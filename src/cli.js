@@ -4,20 +4,24 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
-import { coverage, defaultDb, ingest, kinds, openCatalog, search } from './catalog.js';
+import { coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
 import { initQueue, queueAdd, queueAnalyzer, queueStatus, runQueue } from './queue.js';
+import { serve } from './server.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
   asset-browser search <words> [--kind kind] [--pack pack] [--limit 30] [--offset 0] [--db path]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
+  asset-browser serve [--port 4317] [--db path]
+  asset-browser picks [list] [--db path]
   asset-browser unreal-exporter
   asset-browser queue-add <inventory.json> [--db path]
   asset-browser queue-status [--model gpt-6-luna] [--effort medium] [--db path]
   asset-browser queue-run [--stage-worker path --scratch dir --cache dir] [--model gpt-6-luna] [--effort medium]
                           [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--db path]
 
+Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
@@ -38,6 +42,7 @@ async function main([command, ...args]) {
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
+    ['serve', ['port']], ['picks', []],
     ['queue-add', []], ['queue-status', ['model', 'effort']],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'model', 'effort', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
   ]);
@@ -45,7 +50,8 @@ async function main([command, ...args]) {
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
     options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision'].includes(name) ? 'boolean' : 'string' }])) });
-  if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length : positionals.length > 0) {
+  if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length
+    : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
   if (command === 'unreal-exporter') {
@@ -60,6 +66,11 @@ async function main([command, ...args]) {
   const file = resolve(values.db ?? defaultDb());
   const previews = `${file}.previews`;
   const db = openCatalog(file);
+  if (command === 'serve') {
+    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535));
+    console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
+    return;
+  }
   try {
     let result;
     if (command.startsWith('queue-')) {
@@ -87,6 +98,7 @@ async function main([command, ...args]) {
       }
     }
     if (command === 'ingest') result = ingest(db, resolve(positionals[0]), previews);
+    if (command === 'picks') result = positionals.length ? { list: positionals[0], results: picks(db, positionals[0], previews) } : { lists: pickLists(db) };
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'search') result = { ...search(db, positionals.join(' '), { ...values, limit, offset }, previews), coverage: coverage(db, values) };
     if (command === 'analyze') {

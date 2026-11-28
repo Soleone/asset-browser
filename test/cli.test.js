@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { once } from 'node:events';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -120,4 +121,27 @@ test('sends retained previews to an OpenAI-compatible server after staging is re
     type: 'image_url', image_url: { url: `data:image/png;base64,${tinyPng.toString('base64')}` },
   });
   assert.equal((await f.cli('search', 'pots')).results[0].name, 'SM_Prop_047');
+});
+
+test('serves the catalog to a browser and shares picked assets with agents', async t => {
+  const f = fixture(t);
+  writeFileSync(join(f.dir, 'mesh.png'), tinyPng);
+  await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Prop_001', ['mesh.png']), mesh('SM_Prop_002')]));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+
+  assert.match(await (await fetch(url)).text(), /Asset Browser/);
+  const browse = await (await fetch(new URL('/api/search?q=', url))).json();
+  assert.deepEqual(browse.results.map(a => a.name), ['SM_Prop_001', 'SM_Prop_002']);
+  const image = await fetch(new URL(browse.results[0].previews[0], url));
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), tinyPng);
+
+  const pick = body => fetch(new URL('/api/picks', url), { method: 'POST', body: JSON.stringify(body) });
+  assert.equal((await pick({ list: 'tavern', pack: 'Dungeon', path: browse.results[0].path, picked: true })).status, 200);
+  assert.equal((await pick({ list: 'tavern', pack: 'Dungeon', path: '/Game/Missing', picked: true })).status, 400);
+  assert.deepEqual((await f.cli('picks')).lists, [{ list: 'tavern', assets: 1 }]);
+  const picked = await f.cli('picks', 'tavern');
+  assert.deepEqual(picked.results.map(a => a.path), [browse.results[0].path]);
+  assert.equal(picked.results[0].previews[0], join(f.dir, 'catalog.sqlite.previews', `${browse.results[0].previews[0].split('/').pop()}`));
 });

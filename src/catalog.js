@@ -28,6 +28,12 @@ export function openCatalog(file) {
       UNIQUE(pack, path)
     );
     CREATE INDEX IF NOT EXISTS asset_analysis_cache ON assets(kind, previewKey, analyzer);
+    CREATE TABLE IF NOT EXISTS picks (
+      list TEXT NOT NULL,
+      pack TEXT NOT NULL,
+      path TEXT NOT NULL,
+      PRIMARY KEY(list, pack, path)
+    );
     CREATE VIRTUAL TABLE IF NOT EXISTS asset_search USING fts5(
       name, source, caption, tags, tokenize = 'porter unicode61'
     );
@@ -131,23 +137,55 @@ export function coverage(db, { pack = null, kind = null } = {}) {
     .all(pack, pack, kind, kind);
 }
 
+const present = (previewDir, { source, previews, tags, direct, ...row }) => ({
+  ...row, ...(direct === undefined ? {} : { match: direct ? 'direct' : 'related' }),
+  tags: JSON.parse(tags), metadata: JSON.parse(source),
+  previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
+});
+
+const columns = 'a.pack, a.path, a.name, a.kind, a.source, a.previews, a.caption, a.tags, a.analyzer';
+
+// An empty query lists everything, so packs without captions can still be browsed by eye.
 export function search(db, query, { pack = null, kind = null, limit, offset }, previewDir) {
   const terms = words(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  if (!terms.length) throw new Error('Search needs at least one word');
+  const filters = [pack, pack, kind, kind];
+  if (!terms.length) {
+    if (query.trim()) throw new Error('Search needs at least one word');
+    const rows = db.prepare(`SELECT ${columns} FROM assets a WHERE (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)
+      ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filters, limit + 1, offset);
+    return { results: rows.slice(0, limit).map(row => present(previewDir, row)), nextOffset: rows.length > limit ? offset + limit : null };
+  }
   const direct = terms.map(term => `"${term}"`).join(' AND ');
   // Include adjacent vessels on the pilot query, below direct matches.
   const related = terms.length === 1 && ['pot', 'pots'].includes(terms[0])
     ? `${direct} OR planter OR jar OR urn OR vase OR cauldron OR crock OR vessel` : direct;
-  const filters = [pack, pack, kind, kind];
-  const rows = db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, a.previews, a.caption, a.tags, a.analyzer,
+  const rows = db.prepare(`SELECT ${columns},
       a.id IN (SELECT rowid FROM asset_search WHERE asset_search MATCH ?) AS direct
       FROM asset_search JOIN assets a ON a.id = asset_search.rowid WHERE asset_search MATCH ?
       AND (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)
       ORDER BY direct DESC, bm25(asset_search, 6, 0.3, 2, 4), pack, path LIMIT ? OFFSET ?`)
     .all(direct, related, ...filters, limit + 1, offset);
-  const results = rows.slice(0, limit).map(({ source, previews, tags, direct, ...row }) => ({
-    ...row, match: direct ? 'direct' : 'related', tags: JSON.parse(tags), metadata: JSON.parse(source),
-    previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
-  }));
+  const results = rows.slice(0, limit).map(row => present(previewDir, row));
   return { results, nextOffset: rows.length > limit ? offset + limit : null };
+}
+
+export function packs(db) {
+  return db.prepare(`SELECT pack, coalesce(max(json_extract(source, '$.fabTitle')), pack) AS title, count(*) AS assets
+    FROM assets GROUP BY pack ORDER BY title`).all();
+}
+
+export function pickLists(db) {
+  return db.prepare('SELECT list, count(*) AS assets FROM picks GROUP BY list ORDER BY list').all();
+}
+
+export function picks(db, list, previewDir) {
+  return db.prepare(`SELECT ${columns} FROM picks p JOIN assets a ON a.pack = p.pack AND a.path = p.path
+    WHERE p.list = ? ORDER BY a.pack, a.path`).all(list).map(row => present(previewDir, row));
+}
+
+export function setPick(db, { list, pack, path, picked }) {
+  if (!nonempty(list) || typeof picked !== 'boolean') throw new Error('Expected { list, pack, path, picked: boolean }');
+  if (!picked) return db.prepare('DELETE FROM picks WHERE list = ? AND pack = ? AND path = ?').run(list, pack, path).changes > 0;
+  if (!db.prepare('SELECT 1 FROM assets WHERE pack = ? AND path = ?').get(pack, path)) throw new Error(`Unknown asset: ${path}`);
+  return db.prepare('INSERT OR IGNORE INTO picks(list, pack, path) VALUES (?, ?, ?)').run(list, pack, path).changes > 0;
 }

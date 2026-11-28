@@ -25,6 +25,15 @@ Search emits JSON with exact Unreal paths, source packs, captions, preview paths
 
 Each manifest is a **complete snapshot for one pack key**; re-importing that key removes missing rows. Use distinct keys for different packs or partial exports. Preview files are copied into the catalog's content-addressed cache. Keep a separate project for staging packs, and migrate only selected assets into your game.
 
+### Browse and pick in a web page
+
+```sh
+asset-browser serve --db /path/to/catalog.sqlite   # http://127.0.0.1:4317/
+asset-browser picks tavern --db /path/to/catalog.sqlite
+```
+
+`serve` opens a local page (bound to 127.0.0.1) showing a thumbnail grid with search, kind and pack filters. An empty search lists everything, meshes with images first, so packs without captions can still be browsed by eye. Click an asset to see its caption, tags, exact Unreal path and Fab link, and add it to a named pick list. `picks <list>` prints that list in the same JSON shape as `search`, so you can tell an agent "use the assets in my tavern list". `picks` alone lists the lists.
+
 ### Export a pack from Unreal
 
 `asset-browser unreal-exporter` gives the path of the bundled Python adapter for an editor with Unreal MCP. Run its contents using `editor_toolset.toolsets.python_scripting.PythonScriptingTools.execute_python` after `read_me`. Append an awaited call like this as the final line:
