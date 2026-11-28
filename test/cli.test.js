@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmioAAAAASUVORK5CYII=', 'base64');
+const mesh = (name, previews = []) => ({ path: `/Game/Props/${name}.${name}`, name, kind: 'static-mesh', previews });
+
+function fixture(t, env = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manifest = join(dir, 'manifest.json');
+  return {
+    dir,
+    async cli(...args) {
+      const { stdout } = await run(process.execPath, [cli, ...args], {
+        env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite') },
+      });
+      return JSON.parse(stdout);
+    },
+    writeManifest(pack, assets) {
+      writeFileSync(manifest, JSON.stringify({ pack, assets }));
+      return manifest;
+    },
+  };
+}
+
+test('searches pack snapshots across sources and paginates direct and related matches', async t => {
+  const f = fixture(t);
+  await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));
+  await f.cli('ingest', f.writeManifest('Market', [mesh('SM_FlowerPot'), mesh('SM_Apple')]));
+  const page = await f.cli('search', 'pots', '--limit', '2');
+  assert.deepEqual(page.results.map(a => a.name).sort(), ['SM_CookingPot', 'SM_FlowerPot']);
+  assert.ok(page.results.every(a => a.match === 'direct'));
+  const last = await f.cli('search', 'pots', '--limit', '2', '--offset', String(page.nextOffset));
+  assert.deepEqual(last.results.map(a => [a.name, a.match]), [['SM_Iron_Cauldron', 'related']]);
+  assert.equal(last.nextOffset, null);
+  assert.equal((await f.cli('search', 'pots', '--kind', 'sound')).results.length, 0);
+
+  await assert.rejects(f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Duplicate'), mesh('SM_Duplicate')])), /Duplicate asset path/);
+  assert.equal((await f.cli('search', 'pots', '--pack', 'Dungeon')).results.length, 2);
+  assert.equal((await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Brick')]))).removed, 2);
+  assert.deepEqual((await f.cli('search', 'pots')).results.map(a => a.pack), ['Market']);
+});
+
+test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {
+  const received = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    received.push([req.url, JSON.parse(raw)]);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ message: { content: JSON.stringify({ caption: 'Round terracotta planter.', tags: [' Pot ', 'pot', 'Jar'] }) } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const f = fixture(t, { ASSET_BROWSER_OLLAMA_URL: `http://127.0.0.1:${server.address().port}` });
+  const preview = join(f.dir, 'mesh.png');
+  writeFileSync(preview, tinyPng);
+  const record = mesh('SM_Prop_047', ['mesh.png']);
+  await f.cli('ingest', f.writeManifest('Clutter', [record, mesh('SM_Prop_048', ['mesh.png']), mesh('SM_NoPreview')]));
+  assert.equal((await f.cli('search', 'pots')).results.length, 0);
+  const analysis = await f.cli('analyze', '--model', 'test-vision');
+  assert.equal(analysis.analyzed, 2);
+  assert.equal(analysis.reused, 1);
+  assert.equal(received.length, 1);
+  assert.equal(received[0][0], '/api/chat');
+  assert.deepEqual(received[0][1].messages[0].images, [tinyPng.toString('base64')]);
+
+  const { results, coverage } = await f.cli('search', 'pots');
+  assert.equal(results.length, 2);
+  assert.deepEqual(results[0].tags, ['pot', 'jar']);
+  assert.deepEqual(coverage[0], { pack: 'Clutter', kind: 'static-mesh', total: 3, withPreviews: 2, analyzed: 2, unusable: 0 });
+  assert.ok(existsSync(results[0].previews[0]));
+
+  await f.cli('ingest', f.writeManifest('Clutter', [record]));
+  assert.equal((await f.cli('analyze', '--model', 'test-vision')).selected, 0);
+  writeFileSync(preview, Buffer.concat([tinyPng, Buffer.from([0])]));
+  await f.cli('ingest', f.writeManifest('Clutter', [record]));
+  assert.equal((await f.cli('search', 'pots')).results.length, 0);
+  await f.cli('analyze', '--model', 'test-vision');
+  assert.equal(received.length, 2);
+});

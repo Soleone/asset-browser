@@ -1,0 +1,10 @@
+{
+  "name": "asset-browser",
+  "version": "0.1.0",
+  "description": "An agent-friendly local catalog for Unreal assets",
+  "type": "module",
+  "bin": { "asset-browser": "src/cli.js" },
+  "engines": { "node": ">=24" },
+  "files": ["src", "unreal"],
+  "scripts": { "test": "node --test" }
+}

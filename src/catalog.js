@@ -1,0 +1,144 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, extname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
+export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
+
+export function openCatalog(file) {
+  mkdirSync(dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS assets (
+      id INTEGER PRIMARY KEY,
+      pack TEXT NOT NULL,
+      path TEXT NOT NULL,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      source TEXT NOT NULL,
+      previews TEXT NOT NULL,
+      previewKey TEXT NOT NULL,
+      caption TEXT NOT NULL DEFAULT '',
+      tags TEXT NOT NULL DEFAULT '[]',
+      analyzer TEXT,
+      UNIQUE(pack, path)
+    );
+    CREATE INDEX IF NOT EXISTS asset_analysis_cache ON assets(kind, previewKey, analyzer);
+    CREATE VIRTUAL TABLE IF NOT EXISTS asset_search USING fts5(
+      name, source, caption, tags, tokenize = 'porter unicode61'
+    );
+  `);
+  return db;
+}
+
+function words(value) {
+  return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
+}
+
+function refreshSearch(db, asset) {
+  db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(asset.id);
+  db.prepare('INSERT INTO asset_search(rowid, name, source, caption, tags) VALUES (?, ?, ?, ?, ?)')
+    .run(asset.id, words(asset.name), words(`${asset.path} ${asset.source}`), asset.caption, JSON.parse(asset.tags).join(' '));
+}
+
+function transaction(db, run) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = run();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+
+export function ingest(db, file, previewDir) {
+  const { pack, assets } = JSON.parse(readFileSync(file, 'utf8'));
+  if (!nonempty(pack) || !Array.isArray(assets)) throw new Error('Expected { pack: string, assets: array }');
+  const seen = new Set();
+  const records = assets.map((asset, index) => {
+    const { path, name, kind, previews = [], metadata = {} } = asset ?? {};
+    if (!nonempty(path) || !nonempty(name) || !kinds.includes(kind) || !Array.isArray(previews) || !previews.every(nonempty)
+      || !metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      throw new Error(`Invalid asset at index ${index}: expected path, name, kind, optional previews and metadata`);
+    }
+    if (seen.has(path)) throw new Error(`Duplicate asset path: ${path}`);
+    seen.add(path);
+    const images = previews.map(preview => {
+      const input = resolve(dirname(file), preview);
+      const bytes = readFileSync(input);
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      const extension = extname(input).toLowerCase();
+      if (!['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) throw new Error(`Unsupported preview format: ${input}`);
+      const filename = hash + extension;
+      const image = join(previewDir, filename);
+      mkdirSync(previewDir, { recursive: true });
+      if (!existsSync(image)) writeFileSync(image, bytes);
+      return filename;
+    });
+    return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':') };
+  });
+  return transaction(db, () => {
+    const upsert = db.prepare(`INSERT INTO assets(pack, path, name, kind, source, previews, previewKey)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(pack, path) DO UPDATE SET
+      name = excluded.name, kind = excluded.kind, source = excluded.source, previews = excluded.previews, previewKey = excluded.previewKey,
+      caption = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.caption ELSE '' END,
+      tags = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.tags ELSE '[]' END,
+      analyzer = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.analyzer END
+      RETURNING *`);
+    for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey));
+    let removed = 0;
+    for (const { id, path } of db.prepare('SELECT id, path FROM assets WHERE pack = ?').all(pack)) {
+      if (seen.has(path)) continue;
+      db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(id);
+      db.prepare('DELETE FROM assets WHERE id = ?').run(id);
+      removed++;
+    }
+    return { pack, indexed: records.length, removed, withPreviews: records.filter(row => row.previewKey).length };
+  });
+}
+
+export function saveAnalysis(db, asset, analyzer, { caption, tags }) {
+  return transaction(db, () => {
+    const row = db.prepare(`UPDATE assets SET analyzer = ?, caption = ?, tags = ?
+      WHERE id = ? AND pack = ? AND path = ? AND kind = ? AND previewKey = ? RETURNING *`)
+      .get(analyzer, caption, JSON.stringify(tags), asset.id, asset.pack, asset.path, asset.kind, asset.previewKey);
+    if (row) refreshSearch(db, row);
+    return Boolean(row);
+  });
+}
+
+export function coverage(db, { pack = null, kind = null } = {}) {
+  return db.prepare(`SELECT pack, kind, count(*) AS total, sum(previewKey <> '') AS withPreviews,
+      sum(caption <> '') AS analyzed, sum(analyzer IS NOT NULL AND caption = '') AS unusable FROM assets
+      WHERE (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?) GROUP BY pack, kind ORDER BY pack, kind`)
+    .all(pack, pack, kind, kind);
+}
+
+export function search(db, query, { pack = null, kind = null, limit, offset }, previewDir) {
+  const terms = words(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (!terms.length) throw new Error('Search needs at least one word');
+  const direct = terms.map(term => `"${term}"`).join(' AND ');
+  // Include adjacent vessels on the pilot query, below direct matches.
+  const related = terms.length === 1 && ['pot', 'pots'].includes(terms[0])
+    ? `${direct} OR planter OR jar OR urn OR vase OR cauldron OR crock OR vessel` : direct;
+  const filters = [pack, pack, kind, kind];
+  const rows = db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, a.previews, a.caption, a.tags, a.analyzer,
+      a.id IN (SELECT rowid FROM asset_search WHERE asset_search MATCH ?) AS direct
+      FROM asset_search JOIN assets a ON a.id = asset_search.rowid WHERE asset_search MATCH ?
+      AND (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)
+      ORDER BY direct DESC, bm25(asset_search, 6, 0.3, 2, 4), pack, path LIMIT ? OFFSET ?`)
+    .all(direct, related, ...filters, limit + 1, offset);
+  const results = rows.slice(0, limit).map(({ source, previews, tags, direct, ...row }) => ({
+    ...row, match: direct ? 'direct' : 'related', tags: JSON.parse(tags), metadata: JSON.parse(source),
+    previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
+  }));
+  return { results, nextOffset: rows.length > limit ? offset + limit : null };
+}
