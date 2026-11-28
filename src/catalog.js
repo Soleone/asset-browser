@@ -105,14 +105,23 @@ export function ingest(db, file, previewDir) {
   });
 }
 
-export function saveAnalysis(db, asset, analyzer, { caption, tags }) {
+export function saveAnalyses(db, analyzer, labels) {
   return transaction(db, () => {
-    const row = db.prepare(`UPDATE assets SET analyzer = ?, caption = ?, tags = ?
-      WHERE id = ? AND pack = ? AND path = ? AND kind = ? AND previewKey = ? RETURNING *`)
-      .get(analyzer, caption, JSON.stringify(tags), asset.id, asset.pack, asset.path, asset.kind, asset.previewKey);
-    if (row) refreshSearch(db, row);
-    return Boolean(row);
+    const update = db.prepare(`UPDATE assets SET analyzer = ?, caption = ?, tags = ?
+      WHERE id = ? AND pack = ? AND path = ? AND kind = ? AND previewKey = ? RETURNING *`);
+    let saved = 0;
+    for (const { asset, caption, tags } of labels) {
+      const row = update.get(analyzer, caption, JSON.stringify(tags), asset.id, asset.pack, asset.path, asset.kind, asset.previewKey);
+      if (!row) continue;
+      refreshSearch(db, row);
+      saved++;
+    }
+    return saved;
   });
+}
+
+export function saveAnalysis(db, asset, analyzer, label) {
+  return Boolean(saveAnalyses(db, analyzer, [{ ...label, asset }]));
 }
 
 export function coverage(db, { pack = null, kind = null } = {}) {

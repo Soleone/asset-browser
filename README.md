@@ -80,7 +80,25 @@ Use `ASSET_BROWSER_OPENAI_URL` to persist the endpoint choice for your shell. Th
 
 ### Rotate larger packs through scratch storage
 
-Start with already-local content. For a Fab download, stage one pack in a separate scratch Unreal project, with room for both the download cache and staged copy. Export and check coverage while you still have the pack, since a missing or unusable thumbnail might need a fresh render. Ingest the manifest into a catalog **outside** scratch storage. Once the catalog has what you need, remove only the new scratch copy and, if needed, use the Launcher's **Remove Local Content** for that pack. Analysis reads the copied previews, so it can run after cleanup. The CLI does not download, render, or delete staged packs automatically.
+Start with already-local content. For a Fab download, stage one pack in a separate scratch Unreal project, with room for both the download cache and staged copy. Export and check coverage while you still have the pack, since a missing or unusable thumbnail might need a fresh render. Ingest the manifest into a catalog **outside** scratch storage. Once the catalog has what you need, remove only the new scratch copy and, if needed, use the Launcher's **Remove Local Content** for that pack. Analysis reads the copied previews, so it can run after cleanup. The standalone `ingest` and `analyze` commands do not download, render, or remove pack files.
+
+### Resumable Fab queue
+
+`queue-add` imports a JSON array of owned Fab listings. Each entry needs `listingId`, `title`, and the exact `fabUrl`. For an installable Unreal **asset pack**, include its Fab `engineVersion` (e.g. `UE_5.8`) and optionally `estimatedBytes`. Omit `engineVersion` to track the listing without staging it, and supply an optional `reason`. Existing listing IDs are skipped on repeat imports. Use the listing ID with `search --pack` for queued packs; each result includes the title, Fab link, build, and editor version in its metadata.
+
+```sh
+asset-browser queue-add owned-packs.json --db catalog.sqlite
+asset-browser queue-status --db catalog.sqlite
+asset-browser queue-run --db catalog.sqlite \
+  --stage-worker /absolute/path/to/local-stage-worker \
+  --scratch /mnt/d/workspace/fab-scratch --cache /mnt/c/Users/me/AppData/Local/Temp
+```
+
+**Staging adapter required for real downloads:** the queue ships the worker contract below, not a Windows/Fab stage worker or a library-fetch command. The worker must run on a machine with Unreal and an authenticated Fab session. Do not point it at a game project. The queue allocates a separate workspace per pack and checks scratch and cache free space before starting a download. Its default floor is 10 GiB per side, or the pack estimate if larger; if both paths are on one filesystem it reserves space for both copies in the check. Estimates and floors are preflight checks, not a filesystem quota. The queue never removes shared cache files.
+
+**Worker contract:** the trusted executable gets one JSON argument with `listingId`, `title`, `fabUrl`, `engineVersion`, `workspace`, `cacheRoot` and `manifest`. It has the workspace as its working directory. Stage all project files there, verify Fab completed, export with `unreal-exporter` and put the running Unreal version in `unrealVersion`. Preview files must be inside the workspace. Close the scratch editor before atomically publishing `manifest`, then exit zero. A rerun can get the same workspace after interruption; recover or safely finish the previous download instead of blindly starting a second one. A published `manifest` is the handoff that tells the queue it no longer needs the worker for that pack. After verifying retained rows and preview hashes, the queue removes only that workspace. A missing or bad manifest stops staging and keeps the workspace for inspection.
+
+**Vision:** log into Codex with a ChatGPT subscription (`codex login status` should say `Logged in using ChatGPT`). The default is GPT-6 Luna at Medium. It sends only retained thumbnails to Codex, in batches of up to six, with no project files or original mesh names in the prompt. Staging can run while Codex waits for a known usage reset, up to `--backlog` packs with unprocessed thumbnails (default 3). The queue records pauses in SQLite. An unknown reset or other vision error pauses vision until you opt in with `--retry-vision`; `--no-wait` exits the vision lane rather than sleeping for a known reset. Run without `--stage-worker` to process previously retained queue thumbnails without Unreal.
 
 ## Development
 
@@ -89,4 +107,4 @@ npm test
 npm pack --dry-run
 ```
 
-The CLI tests simulate Ollama and OpenAI-compatible responses; they test the pipeline, not model accuracy. The next milestone is to measure real-model recall on hand-labeled meshes from several packs and use the misses to decide what needs a second camera angle or fresh thumbnails.
+The CLI tests simulate Ollama, OpenAI-compatible responses, Codex usage limits, and an Unreal staging worker. No editor, account, or network is needed. They test the pipeline, not model accuracy, real Fab completion behavior, or the shapes of live Codex quota errors.

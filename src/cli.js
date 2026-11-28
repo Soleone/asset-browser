@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
 import { coverage, defaultDb, ingest, kinds, openCatalog, search } from './catalog.js';
+import { initQueue, queueAdd, queueAnalyzer, queueStatus, runQueue } from './queue.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
@@ -11,8 +13,12 @@ const help = `Usage:
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser unreal-exporter
+  asset-browser queue-add <inventory.json> [--db path]
+  asset-browser queue-status [--model gpt-6-luna] [--effort medium] [--db path]
+  asset-browser queue-run [--stage-worker path --scratch dir --cache dir] [--model gpt-6-luna] [--effort medium]
+                          [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--db path]
 
-Commands return JSON on stdout. Coverage counts only ingested packs.
+Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
 
@@ -32,12 +38,14 @@ async function main([command, ...args]) {
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
+    ['queue-add', []], ['queue-status', ['model', 'effort']],
+    ['queue-run', ['stage-worker', 'scratch', 'cache', 'model', 'effort', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: 'string' }])) });
-  if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length : positionals.length > 0) {
+    options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision'].includes(name) ? 'boolean' : 'string' }])) });
+  if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length : positionals.length > 0) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
   if (command === 'unreal-exporter') {
@@ -54,6 +62,30 @@ async function main([command, ...args]) {
   const db = openCatalog(file);
   try {
     let result;
+    if (command.startsWith('queue-')) {
+      initQueue(db);
+      const queueModel = values.model || 'gpt-6-luna';
+      const effort = values.effort || 'medium';
+      const analyzer = queueAnalyzer(queueModel, effort);
+      if (command === 'queue-add') result = queueAdd(db, JSON.parse(readFileSync(positionals[0], 'utf8')));
+      if (command === 'queue-status') result = queueStatus(db, analyzer);
+      if (command === 'queue-run') {
+        const stop = new AbortController();
+        const interrupt = () => stop.abort(new Error('Queue interrupted; persisted work can be resumed'));
+        process.once('SIGINT', interrupt);
+        process.once('SIGTERM', interrupt);
+        try {
+          result = await runQueue(db, file, { analyzer, model: queueModel, effort, signal: stop.signal,
+            stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache,
+            minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
+            backlog: integer(values.backlog, 3, 'backlog', 1, 1000), noWait: values['no-wait'], retryVision: values['retry-vision'] });
+          if (result.staging === 'failed') process.exitCode = 1;
+        } finally {
+          process.off('SIGINT', interrupt);
+          process.off('SIGTERM', interrupt);
+        }
+      }
+    }
     if (command === 'ingest') result = ingest(db, resolve(positionals[0]), previews);
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'search') result = { ...search(db, positionals.join(' '), { ...values, limit, offset }, previews), coverage: coverage(db, values) };
