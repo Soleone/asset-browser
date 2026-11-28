@@ -88,3 +88,36 @@ test('finds opaque mesh names from image captions, reuses unchanged previews, an
   await f.cli('analyze', '--model', 'test-vision');
   assert.equal(received.length, 2);
 });
+
+test('sends retained previews to an OpenAI-compatible server after staging is removed', async t => {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    requests.push({ url: req.url, body: JSON.parse(raw) });
+    const content = JSON.stringify({ caption: 'A clay pot with a narrow mouth.', tags: ['pot'] });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const endpoint = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+  const f = fixture(t);
+  const preview = join(f.dir, 'mesh.png');
+  writeFileSync(preview, tinyPng);
+  const manifest = f.writeManifest('Scratch Pack', [mesh('SM_Prop_047', ['mesh.png'])]);
+  await f.cli('ingest', manifest);
+  rmSync(manifest);
+  rmSync(preview);
+
+  const analysis = await f.cli('analyze', '--openai-url', endpoint, '--model', 'flash-next-q4');
+  assert.equal(analysis.analyzed, 1);
+  assert.equal(analysis.analyzer, 'openai:flash-next-q4:mesh-v1');
+  assert.equal(requests[0].url, '/v1/chat/completions');
+  assert.equal(requests[0].body.model, 'flash-next-q4');
+  assert.equal(requests[0].body.response_format.type, 'json_schema');
+  assert.deepEqual(requests[0].body.messages[0].content[1], {
+    type: 'image_url', image_url: { url: `data:image/png;base64,${tinyPng.toString('base64')}` },
+  });
+  assert.equal((await f.cli('search', 'pots')).results[0].name, 'SM_Prop_047');
+});
