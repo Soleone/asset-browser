@@ -54,11 +54,13 @@ export function codexLabeler({ model, effort, signal }) {
         return filename;
       }));
       try {
-        await exec(executable, ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
+        const attempt = exec(executable, ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
           '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only',
           '--skip-git-repo-check', '--ephemeral', '--json', '-m', model, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
           '--output-schema', 'schema.json', '-o', 'labels.json', '-i', filenames.join(','), '--', prompt],
         { cwd, timeout: 180_000, maxBuffer: 1024 * 1024, signal });
+        attempt.child.stdin.end();
+        await attempt;
       } catch (error) {
         throw usageLimit(error) ?? new Error(`Codex batch failed (${error.code ?? error.signal ?? error.message})`);
       }

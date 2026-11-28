@@ -1,0 +1,261 @@
+#!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const engine = process.env.ASSET_BROWSER_UNREAL_EXE;
+const port = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
+const url = `http://127.0.0.1:${port}/mcp`;
+const pythonToolset = 'editor_toolset.toolsets.python_scripting.PythonScriptingTools';
+const exporter = readFileSync(new URL('./export_catalog.py', import.meta.url), 'utf8');
+const quote = value => `'${value.replaceAll("'", "''")}'`;
+const windows = path => execFileSync('wslpath', ['-w', path], { encoding: 'utf8' }).trim();
+const powershell = script => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; ${script}`],
+  { encoding: 'utf8', timeout: 50_000 }).trim();
+
+function project(directory) {
+  const name = `FabScratch_${basename(directory).replace(/[^a-z0-9_]/gi, '_')}`;
+  return { directory, name, file: windows(join(directory, `${name}.uproject`)), log: join(directory, 'Saved', 'Logs', `${name}.log`) };
+}
+
+async function poll(run, timeout, message) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const result = await run();
+    if (result) return result;
+    await sleep(1500);
+  }
+  throw new Error(message);
+}
+
+async function connect({ name, file }, pid) {
+  let session;
+  let id = 0;
+  async function request(method, params, timeout = 10_000) {
+    const notifications = method.startsWith('notifications/');
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+    if (session) Object.assign(headers, { 'Mcp-Session-Id': session, 'MCP-Protocol-Version': '2025-11-25' });
+    const response = await fetch(url, { method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(timeout),
+      body: JSON.stringify({ jsonrpc: '2.0', ...(notifications ? {} : { id: ++id }), method, params }) });
+    if (!response.ok) throw new Error(`Scratch MCP HTTP ${response.status}`);
+    if (notifications) return;
+    session ??= response.headers.get('mcp-session-id');
+    const body = await response.json();
+    if (body.error || body.result?.isError) throw new Error(body.error?.message ?? body.result.content[0].text);
+    return body.result;
+  }
+  const identity = await request('initialize', { protocolVersion: '2025-11-25', capabilities: {},
+    clientInfo: { name: 'asset-browser', version: '0.1' } }, 1500);
+  const instance = identity._meta?.['com.epicgames.unrealengine/instance'];
+  if (instance?.projectName !== name || instance.processId !== pid || instance.projectFile?.replaceAll('/', '\\').toLowerCase() !== file.toLowerCase() || !session) {
+    throw new Error('MCP endpoint does not belong to the queue-owned scratch editor');
+  }
+  await request('notifications/initialized', {});
+  async function call(tool_name, args = {}, timeout) {
+    const result = await request('tools/call', { name: 'call_tool', arguments: { toolset_name: pythonToolset, tool_name, arguments: args } }, timeout);
+    const data = JSON.parse(result.content[0].text);
+    if (!Object.hasOwn(data, 'returnValue')) throw new Error(`Scratch Python failed: ${JSON.stringify(data).slice(0, 500)}`);
+    return data.returnValue;
+  }
+  await call('read_me');
+  return async (content, timeout) => {
+    const result = await poll(async () => {
+      try { return { value: await call('execute_python', { script: { language: 'Python', content } }, timeout) }; }
+      catch (error) { if (!error.message.startsWith('Not run: the Unreal Editor is running a slow task')) throw error; }
+    }, 120_000, 'Scratch editor remained busy');
+    return typeof result.value === 'string' ? JSON.parse(result.value) : result.value;
+  };
+}
+
+function running({ file }) {
+  return Number(powershell(`$f=${quote(file)}; $p=@(Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Where-Object {
+    $_.CommandLine -and $_.CommandLine.IndexOf($f,[StringComparison]::OrdinalIgnoreCase) -ge 0 });
+    if($p.Count -gt 1){throw 'Multiple editors for one scratch project'}; if($p.Count -eq 1){$p[0].ProcessId}`));
+}
+
+function closeProject(info, pid) {
+  if (!pid || running(info) !== pid) return;
+  powershell(`$p=Get-Process -Id ${pid}; if(-not $p.CloseMainWindow()){throw 'Could not close the scratch editor'};
+    if(-not $p.WaitForExit(35000)){throw 'Scratch editor did not exit'}`);
+}
+
+async function withProject(info, cache, run) {
+  const { directory, name, file } = info;
+  mkdirSync(join(directory, 'Config'), { recursive: true });
+  mkdirSync(join(directory, 'Content'), { recursive: true });
+  const projectFile = join(directory, `${name}.uproject`);
+  const config = join(directory, 'Config', 'DefaultEditorPerProjectUserSettings.ini');
+  const cacheWin = windows(cache);
+  if (!existsSync(projectFile)) writeFileSync(projectFile, JSON.stringify({ FileVersion: 3,
+    Plugins: ['Fab', 'ModelContextProtocol', 'AllToolsets', 'PythonScriptPlugin'].map(Name => ({ Name, Enabled: true })) }), { flag: 'wx' });
+  if (!existsSync(config)) writeFileSync(config, `[/Script/Fab.FabSettings]\nCacheDirectoryPath=(Path="${cacheWin.replaceAll('\\', '/')}")\n`, { flag: 'wx' });
+  let pid = running(info);
+  if (!pid) {
+    pid = Number(powershell(`$env:TMP=${quote(cacheWin)}; $env:TEMP=$env:TMP;
+      $p=Start-Process -FilePath ${quote(windows(engine))} -ArgumentList @(${quote(`"${file}"`)},'-ModelContextProtocolPort=${port}',
+      '-nosplash','-NoSourceControl','-NoLiveCoding','-NoSound','-NoRestoreOpenAssetTabs') -PassThru; $p.Id`));
+    if (!pid) throw new Error('Unreal Editor did not return a Windows PID');
+  }
+  try {
+    const python = await poll(async () => {
+      try { return await connect(info, pid); }
+      catch (error) {
+        if (['TypeError', 'TimeoutError'].includes(error.name) || error.message.startsWith('Not run: the Unreal Editor is running a slow task')
+          || error.message.startsWith(`Toolset '${pythonToolset}' not found`)) return;
+        throw error;
+      }
+    }, 120_000, `Scratch editor did not become ready: ${info.log}`);
+    const result = await run(python);
+    closeProject(info, pid);
+    return result;
+  } catch (error) {
+    try { closeProject(info, pid); } catch { console.error(`Scratch editor PID ${pid} did not close; workspace kept`); }
+    throw error;
+  }
+}
+
+const unpack = `import json
+import unreal
+import asyncio
+def unpack(value):
+    if isinstance(value, str): return unpack(json.loads(value))
+    if isinstance(value, dict) and 'returnValue' in value: return unpack(value['returnValue'])
+    return value
+`;
+
+async function owned(python) {
+  const rows = [];
+  let cursor = null;
+  const seen = new Set();
+  do {
+    const result = await python(`${unpack}
+args = dict(count=50)
+${cursor ? `args['cursor'] = ${JSON.stringify(cursor)}` : ''}
+r = unpack(await call_tool('FabToolset.FabToolset.SearchFabMyLibrary', **args))
+{'rows': [{k: row.get(k) for k in ('listingId','title','fabUrl','installOptions','notInstallableReason')} for row in r['results']], 'next': r.get('nextCursor')}
+`, 45_000);
+    rows.push(...result.rows);
+    cursor = result.next;
+    if (seen.has(cursor)) throw new Error('Fab library repeated a pagination cursor');
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return [...new Map(rows.map(row => [row.listingId, row])).values()];
+}
+
+function optionsFor(rows, version) {
+  const [major, minor] = version.match(/\d+\.\d+/)[0].split('.').map(Number);
+  return rows.map(({ listingId, title, fabUrl, installOptions, notInstallableReason }) => {
+    const options = (installOptions ?? []).filter(option => {
+      const match = /^UE_(\d+)\.(\d+)$/.exec(option.engineVersion);
+      return option.assetFormat === 'unreal-engine' && option.distributionMethod === 'asset_pack'
+        && match && Number(match[1]) === major && Number(match[2]) <= minor;
+    }).sort((a, b) => b.engineVersion.localeCompare(a.engineVersion, undefined, { numeric: true }));
+    return { listingId, title, fabUrl: fabUrl || `https://www.fab.com/listings/${listingId}`,
+      ...(options.length ? options[0] : { reason: notInstallableReason || 'No compatible Unreal asset pack' }) };
+  });
+}
+
+async function noAi(python, listingId) {
+  const detail = await python(`${unpack}
+r = unpack(await call_tool('FabToolset.FabToolset.GetFabListingDetails', listingId=${JSON.stringify(listingId)}))
+{'aiTrainingForbidden': r.get('aiTrainingForbidden')}
+`, 45_000);
+  if (typeof detail.aiTrainingForbidden !== 'boolean') throw new Error(`Could not verify the NoAI flag for ${listingId}`);
+  return detail.aiTrainingForbidden;
+}
+
+async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest }) {
+  if (!/^[0-9a-f-]{36}$/.test(listingId) || !/^UE_\d+\.\d+$/.test(engineVersion) || workspace !== process.cwd()
+    || manifest !== join(workspace, 'manifest.json')) throw new Error('Expected a queue-owned workspace');
+  const info = project(workspace);
+  const pending = join(workspace, 'exported.json');
+  const marker = join(workspace, 'install-request.json');
+  const done = join(workspace, 'download-complete');
+  const complete = `Fab workflow completed for asset ${listingId}`;
+  const completed = () => {
+    if (existsSync(done)) return true;
+    if (!existsSync(info.log) || !readFileSync(info.log, 'utf8').includes(complete)) return false;
+    writeFileSync(done, '', { flag: 'wx' });
+    return true;
+  };
+  if (existsSync(pending)) {
+    closeProject(info, running(info));
+    const data = JSON.parse(readFileSync(pending, 'utf8'));
+    if (data.unrealVersion && data.assets?.length) { renameSync(pending, manifest); return; }
+  }
+  const inFlight = existsSync(marker);
+  const stageFinished = inFlight && completed();
+  if (inFlight && !stageFinished && !running(info)) {
+    throw new Error('Previous Fab install did not finish and its editor is gone; workspace kept for inspection');
+  }
+  const skip = await withProject(info, cacheRoot, async python => {
+    if (!inFlight) {
+      if (await noAi(python, listingId)) return 'Fab listing is marked NoAI';
+      const option = { assetFormat: 'unreal-engine', distributionMethod: 'asset_pack', engineVersion };
+      writeFileSync(marker, JSON.stringify(option), { flag: 'wx' });
+      const installed = await python(`${unpack}
+unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JSON.stringify(listingId)}, title=${JSON.stringify(title)}, **json.loads(${JSON.stringify(JSON.stringify(option))})))
+`, 45_000);
+      if (installed.status !== 'handed-to-editor') throw new Error(`Fab did not start the install: ${JSON.stringify(installed).slice(0, 350)}`);
+    }
+    if (!stageFinished) await poll(() => {
+      if (completed()) return true;
+      if (!running(info)) throw new Error('Scratch editor exited before Fab completed');
+      return false;
+    }, 90 * 60_000, `Fab did not complete installation; check ${info.log}`);
+    if (!statSync(join(workspace, 'Content')).isDirectory()) throw new Error('Missing staged Content directory');
+    const exported = await python(`${unpack}
+${exporter}
+registry = unreal.AssetRegistryHelpers.get_asset_registry()
+registry.scan_paths_synchronous(['/Game'], force_rescan=True)
+path = ${JSON.stringify(windows(pending))}
+result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path)
+p = Path(path)
+data = json.loads(p.read_text(encoding='utf-8'))
+data['unrealVersion'] = unreal.SystemLibrary.get_engine_version()
+tmp = p.with_suffix('.complete')
+tmp.write_text(json.dumps(data), encoding='utf-8')
+tmp.replace(p)
+result
+`, 20 * 60_000);
+    console.error(`Fab ${listingId}: exported ${exported.assets} assets and ${exported.withPreviews} previews`);
+  });
+  if (skip) {
+    console.error(skip);
+    process.exitCode = 3;
+    return;
+  }
+  renameSync(pending, manifest);
+}
+
+async function main(args) {
+  if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65535 || port === 8000) {
+    throw new Error('Set ASSET_BROWSER_UNREAL_EXE to the WSL path of Windows UnrealEditor.exe; use a dedicated scratch MCP port (default 8016)');
+  }
+  if (args[0] !== 'inventory') return stage(JSON.parse(args[0]));
+  const [, scratch, cache, ...ids] = args;
+  if (!scratch || !cache) throw new Error('Usage: fab-windows.mjs inventory <scratch-directory> <private-cache-directory> [listing-id ...]');
+  mkdirSync(scratch, { recursive: true });
+  mkdirSync(cache, { recursive: true });
+  const directory = mkdtempSync(join(resolve(scratch), 'inventory-'));
+  const inventory = await withProject(project(directory), resolve(cache), async python => {
+    const version = await python(`${unpack}\n{'version': unreal.SystemLibrary.get_engine_version()}`);
+    const rows = optionsFor(await owned(python), version.version);
+    if (!ids.length) return rows;
+    const selected = [];
+    for (const id of ids) {
+      const pack = rows.find(row => row.listingId === id);
+      if (!pack) throw new Error(`Not in the owned Fab library: ${id}`);
+      if (pack.engineVersion && await noAi(python, id)) {
+        selected.push({ listingId: id, title: pack.title, fabUrl: pack.fabUrl, reason: 'Fab listing is marked NoAI' });
+      } else selected.push(pack);
+    }
+    return selected;
+  });
+  rmSync(directory, { recursive: true, force: true });
+  console.log(JSON.stringify(inventory, null, 2));
+}
+
+try { await main(process.argv.slice(2)); }
+catch (error) { console.error(`fab-windows: ${error.message}`); process.exitCode = 1; }

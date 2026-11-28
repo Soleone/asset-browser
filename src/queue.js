@@ -117,7 +117,15 @@ async function stagePack(db, row, options) {
       checkSpace(options, 0);
       const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
         workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      await exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 });
+      try {
+        await exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 });
+      } catch (error) {
+        if (error.code !== 3 || existsSync(request.manifest)) throw error;
+        rmSync(workspace, { recursive: true, force: true });
+        db.prepare("UPDATE fab_queue SET state = 'listing-only', workspace = NULL, error = ? WHERE id = ?")
+          .run(error.stderr.trim().slice(0, 500) || 'Staging worker skipped this listing', row.id);
+        return;
+      }
     }
     importStage(db, options.previewDir, row, workspace);
   }

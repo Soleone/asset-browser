@@ -33,6 +33,7 @@ async function fixture(t, entries = listings.slice(0, 1)) {
 import {appendFileSync, writeFileSync, renameSync} from 'node:fs';
 import {setTimeout} from 'node:timers/promises';
 const {listingId,manifest} = JSON.parse(process.argv[2]);
+if (process.env.TEST_SKIP === listingId) { console.error('Fab listing is marked NoAI'); process.exit(3); }
 appendFileSync(process.env.TEST_LOG, 'stage ' + listingId + '\\n');
 const count = Number(process.env.TEST_MESHES || 1);
 const assets = Array.from({length:count}, (_, i) => {
@@ -52,6 +53,7 @@ import {appendFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 const args = process.argv.slice(2);
 if (args[0] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
 if (args[0] !== 'exec' || !args.includes('--ephemeral')) process.exit(2);
+readFileSync(0);
 const images = args[args.indexOf('-i') + 1].split(',');
 if (images.some(file => readFileSync(file).length < 50)) process.exit(3);
 appendFileSync(process.env.TEST_LOG, 'vision ' + images.length + '\\n');
@@ -125,6 +127,15 @@ test('an unknown reset does not retry and staging continues only up to the backl
   assert.equal((await readFile(f.log, 'utf8')).match(/vision /g).length, 1);
   const resumed = await f.invoke([...f.runArgs, '--retry-vision']);
   assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['evicted', 1]));
+});
+
+test('a NoAI listing is retained without downloading it or blocking the next pack', async t => {
+  const f = await fixture(t, listings.slice(0, 2));
+  const result = await f.invoke(f.runArgs, { TEST_SKIP: listings[0].listingId });
+  assert.deepEqual(result.packs.map(pack => [pack.state, pack.analyzed]), [['listing-only', 0], ['evicted', 1]]);
+  assert.equal(result.packs[0].error, 'Fab listing is marked NoAI');
+  assert.deepEqual(await readdir(f.scratch), []);
+  assert.deepEqual((await readFile(f.log, 'utf8')).trim().split('\n'), [`stage ${listings[1].listingId}`, 'vision 1']);
 });
 
 test('disk guard runs before launching the worker, and unsafe manifest previews prevent eviction', async t => {

@@ -86,17 +86,24 @@ Start with already-local content. For a Fab download, stage one pack in a separa
 
 `queue-add` imports a JSON array of owned Fab listings. Each entry needs `listingId`, `title`, and the exact `fabUrl`. For an installable Unreal **asset pack**, include its Fab `engineVersion` (e.g. `UE_5.8`) and optionally `estimatedBytes`. Omit `engineVersion` to track the listing without staging it, and supply an optional `reason`. Existing listing IDs are skipped on repeat imports. Use the listing ID with `search --pack` for queued packs; each result includes the title, Fab link, build, and editor version in its metadata.
 
+The included Windows Fab adapter runs from WSL and launches the installed Windows editor. It requires a signed-in Fab session and Unreal with the Fab, Model Context Protocol, All Toolsets, and Python Script plugins. It uses a separate editor on port 8016 (`ASSET_BROWSER_UNREAL_PORT` to override) and checks the project path and PID before sending it commands. Use dedicated scratch and cache directories, never a game project or the Launcher vault.
+
 ```sh
-asset-browser queue-add owned-packs.json --db catalog.sqlite
-asset-browser queue-status --db catalog.sqlite
-asset-browser queue-run --db catalog.sqlite \
-  --stage-worker /absolute/path/to/local-stage-worker \
-  --scratch /mnt/d/workspace/fab-scratch --cache /mnt/c/Users/me/AppData/Local/Temp
+worker="$(dirname "$(asset-browser unreal-exporter | jq -r .script)")/fab-windows.mjs"
+export ASSET_BROWSER_UNREAL_EXE='/mnt/d/path/to/UnrealEditor.exe'
+base=/mnt/d/workspace/asset-browser
+mkdir -p "$base"
+"$worker" inventory "$base/scratch" "$base/cache" > "$base/owned-packs.json"
+# Select and order the packs you want to download in selected-packs.json.
+asset-browser queue-add "$base/selected-packs.json" --db "$base/catalog.sqlite"
+asset-browser queue-run --db "$base/catalog.sqlite" \
+  --stage-worker "$worker" --scratch "$base/scratch" --cache "$base/cache"
+asset-browser queue-status --db "$base/catalog.sqlite"
 ```
 
-**Staging adapter required for real downloads:** the queue ships the worker contract below, not a Windows/Fab stage worker or a library-fetch command. The worker must run on a machine with Unreal and an authenticated Fab session. Do not point it at a game project. The queue allocates a separate workspace per pack and checks scratch and cache free space before starting a download. Its default floor is 10 GiB per side, or the pack estimate if larger; if both paths are on one filesystem it reserves space for both copies in the check. Estimates and floors are preflight checks, not a filesystem quota. The queue never removes shared cache files.
+The adapter pages through the signed-in library without downloading anything during `inventory`. Add listing IDs after the two directories to emit only those owned listings and check their NoAI flags ahead of time. The staging worker also checks the flag and leaves NoAI packs as listing-only. It writes a project-specific Fab cache setting (and uses the private cache for the scratch editor's Windows temp files), and uses the editor's Fab workflow and asset registry to export. The queue checks free space before starting a download: 10 GiB per side by default, or the pack estimate if larger. When both paths are on one filesystem, it checks for both copies there. This is a preflight check, not a filesystem quota. The queue never removes shared cache files. If an in-progress download loses its scratch editor and there is no completed export, the worker keeps the workspace and stops rather than blindly re-downloading.
 
-**Worker contract:** the trusted executable gets one JSON argument with `listingId`, `title`, `fabUrl`, `engineVersion`, `workspace`, `cacheRoot` and `manifest`. It has the workspace as its working directory. Stage all project files there, verify Fab completed, export with `unreal-exporter` and put the running Unreal version in `unrealVersion`. Preview files must be inside the workspace. Close the scratch editor before atomically publishing `manifest`, then exit zero. A rerun can get the same workspace after interruption; recover or safely finish the previous download instead of blindly starting a second one. A published `manifest` is the handoff that tells the queue it no longer needs the worker for that pack. After verifying retained rows and preview hashes, the queue removes only that workspace. A missing or bad manifest stops staging and keeps the workspace for inspection.
+**Worker contract:** the trusted executable gets one JSON argument with `listingId`, `title`, `fabUrl`, `engineVersion`, `workspace`, `cacheRoot` and `manifest`. It has the workspace as its working directory. Stage all project files there, verify Fab completed, export with `unreal-exporter` and put the running Unreal version in `unrealVersion`. Preview files must be inside the workspace. Close the scratch editor before atomically publishing `manifest`, then exit zero. For a deliberate listing-only skip, close the editor, print the reason to stderr and exit 3 without publishing a manifest. A rerun can get the same workspace after interruption; recover or safely finish the previous download instead of blindly starting a second one. A published `manifest` is the handoff that tells the queue it no longer needs the worker for that pack. After verifying retained rows and preview hashes, the queue removes only that workspace. A missing or bad manifest stops staging and keeps the workspace for inspection.
 
 **Vision:** log into Codex with a ChatGPT subscription (`codex login status` should say `Logged in using ChatGPT`). The default is GPT-6 Luna at Medium. It sends only retained thumbnails to Codex, in batches of up to six, with no project files or original mesh names in the prompt. Staging can run while Codex waits for a known usage reset, up to `--backlog` packs with unprocessed thumbnails (default 3). The queue records pauses in SQLite. An unknown reset or other vision error pauses vision until you opt in with `--retry-vision`; `--no-wait` exits the vision lane rather than sleeping for a known reset. Run without `--stage-worker` to process previously retained queue thumbnails without Unreal.
 
