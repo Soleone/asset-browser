@@ -3,6 +3,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { packageOf } from './catalog.js';
+import { editorLock } from './queue.js';
 
 const exec = promisify(execFile);
 const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
@@ -113,9 +114,15 @@ function openInEditor(project) {
 
 // Stages each pack with the queue's worker, then copies the closure from the fresh export: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
-export async function applyFetch(plan, { worker, scratch, cache, signal }) {
+export async function applyFetch(plan, { worker, scratch, cache, catalog, signal }) {
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
   if (openInEditor(plan.project)) throw new Error(`Close the editor that has ${plan.project} open, then fetch again`);
+  const lock = editorLock(catalog);
+  try { return await copyPacks(plan, { worker, scratch, cache, signal }); }
+  finally { lock.close(); }
+}
+
+async function copyPacks(plan, { worker, scratch, cache, signal }) {
   mkdirSync(scratch, { recursive: true });
   const copied = [];
   for (const { pack, title, fabUrl, engineVersion, picked } of plan.packs) {

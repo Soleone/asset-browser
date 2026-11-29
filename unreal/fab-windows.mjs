@@ -10,6 +10,8 @@ const port = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
 const url = `http://127.0.0.1:${port}/mcp`;
 const pythonToolset = 'editor_toolset.toolsets.python_scripting.PythonScriptingTools';
 const exporter = readFileSync(new URL('./export_catalog.py', import.meta.url), 'utf8');
+// The exit code that asks the queue to discard this workspace and stage the pack again from scratch.
+const startOver = 75;
 const quote = value => `'${value.replaceAll("'", "''")}'`;
 const windows = path => execFileSync('wslpath', ['-w', path], { encoding: 'utf8' }).trim();
 const powershell = script => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; ${script}`],
@@ -112,6 +114,9 @@ async function withProject(info, cache, run) {
       '-nosplash','-NoSourceControl','-NoLiveCoding','-NoSound','-NoRestoreOpenAssetTabs') -PassThru; $p.Id`));
     if (!pid) throw new Error('Unreal Editor did not return a Windows PID');
   }
+  // Stopping the import closes the editor too, so no window or download stays behind; a later run starts that pack again.
+  const stop = () => { try { closeProject(info, pid); } finally { process.exit(130); } };
+  process.once('SIGINT', stop).once('SIGTERM', stop);
   try {
     const python = await poll(async () => {
       try { return await connect(info, pid); }
@@ -127,6 +132,8 @@ async function withProject(info, cache, run) {
   } catch (error) {
     try { closeProject(info, pid); } catch { console.error(`Scratch editor PID ${pid} did not close; workspace kept`); }
     throw error;
+  } finally {
+    process.off('SIGINT', stop).off('SIGTERM', stop);
   }
 }
 
@@ -202,7 +209,8 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
   const inFlight = existsSync(marker);
   const stageFinished = inFlight && completed();
   if (inFlight && !stageFinished && !running(info)) {
-    throw new Error('Previous Fab install did not finish and its editor is gone; workspace kept for inspection');
+    console.error('fab-windows: the previous Fab install did not finish and its editor is gone; the pack starts over in a new workspace');
+    process.exit(startOver);
   }
   await withProject(info, cacheRoot, async python => {
     if (!inFlight) {

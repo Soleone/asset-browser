@@ -40,11 +40,13 @@ Each manifest is a **complete snapshot for one pack key**; re-importing that key
   "stageWorker": "/path/to/asset-browser/unreal/fab-windows.mjs",
   "scratch": "/mnt/d/workspace/asset-browser/scratch",
   "cache": "/mnt/d/workspace/asset-browser/cache",
-  "unrealExe": "/mnt/d/path/to/UnrealEditor.exe"
+  "unrealExe": "/mnt/d/path/to/UnrealEditor.exe",
+  "vision": ["codex:gpt-6-luna:medium", "claude:claude-haiku-5-5:medium"],
+  "limits": { "codex": { "windows": 2, "reserve": 10 }, "claude": { "windows": 2 } }
 }
 ```
 
-Every command then uses them, so `asset-browser serve` alone opens the page ready to add assets to projects, and `queue-run` stages with that worker. A flag still wins for one run, and `ASSET_BROWSER_DB` wins over `db`.
+`vision` lists the labeling lanes. `limits` sets, per provider, how many 5-hour usage windows a lane may use in one run (`windows`; 1 stops at the first limit, unset waits for every reset) and the percent of each window left for other apps on the same account (`reserve`), read from the same usage numbers Codex and Claude Code show. Every command then uses them, so `asset-browser serve` alone opens the page ready to add assets to projects, and `queue-run` stages with that worker. A flag still wins for one run, and `ASSET_BROWSER_DB` wins over `db`.
 
 ### Browse and pick in a web page
 
@@ -126,6 +128,15 @@ Use `ASSET_BROWSER_OPENAI_URL` to persist the endpoint choice for your shell. Th
 
 Start with already-local content. For a Fab download, stage one pack in a separate scratch Unreal project, with room for both the download cache and staged copy. Export and check coverage while you still have the pack, since a missing or unusable thumbnail might need a fresh render. Ingest the manifest into a catalog **outside** scratch storage. Once the catalog has what you need, remove only the new scratch copy and, if needed, use the Launcher's **Remove Local Content** for that pack. Analysis reads the copied previews, so it can run after cleanup. The standalone `ingest` and `analyze` commands do not download, render, or remove pack files.
 
+### Import the whole Fab library
+
+```sh
+asset-browser import         # sync the library, then download, export and label until done
+asset-browser queue-status   # progress: summary, lane pauses, every pack
+```
+
+`import` reads the signed-in Fab library (a short editor window), queues every pack it hasn't seen as not indexed yet, and reports packs whose Fab build changed. Then it works the queue with the settings above: one pack at a time in a scratch editor that opens and closes per pack, while the lanes label. Downloads never wait for labels. Stop it with Ctrl-C whenever you need the machine: the editor closes too, finished packs and labels are kept, and the next `import` goes on, starting over only the pack that was downloading. A pack that fails is skipped for the rest of the run and retried on the next; three failures in a row stop the downloads. While an import runs, adding to a project from the page waits for it to stop, since both need the scratch editor. Browsing works throughout.
+
 ### Resumable Fab queue
 
 `queue-add` imports a JSON array of owned Fab listings. Each entry needs `listingId`, `title`, and the exact `fabUrl`. For an installable Unreal **asset pack**, include its Fab `engineVersion` (e.g. `UE_5.8`) and optionally `estimatedBytes`. Omit `engineVersion` to track the listing without staging it, and supply an optional `reason`. Existing listing IDs are skipped on repeat imports; `queue-restage <listingId...>` puts finished packs back in line so the next `queue-run` exports them again with the current exporter, keeping labels whose thumbnail is unchanged. Use the listing ID with `search --pack` for queued packs; each result includes the title, Fab link, build, and editor version in its metadata.
@@ -145,7 +156,7 @@ asset-browser queue-run --db "$base/catalog.sqlite" \
 asset-browser queue-status --db "$base/catalog.sqlite"
 ```
 
-The adapter pages through the signed-in library without downloading anything during `inventory`. Add listing IDs after the two directories to emit only those owned listings; one whose Fab details can't be read stays listing-only with the reason, because staging needs them. NoAI packs are staged like any other; the worker records Fab's flag as `fabNoAI` in each asset's metadata. It writes a project-specific Fab cache setting (and uses the private cache for the scratch editor's Windows temp files), and uses the editor's Fab workflow and asset registry to export. The queue checks free space before starting a download: 10 GiB per side by default, or the pack estimate if larger. When both paths are on one filesystem, it checks for both copies there. This is a preflight check, not a filesystem quota. The queue never removes shared cache files. If an in-progress download loses its scratch editor and there is no completed export, the worker keeps the workspace and stops rather than blindly re-downloading.
+The adapter pages through the signed-in library without downloading anything during `inventory`. Add listing IDs after the two directories to emit only those owned listings; one whose Fab details can't be read stays listing-only with the reason, because staging needs them. NoAI packs are staged like any other; the worker records Fab's flag as `fabNoAI` in each asset's metadata. It writes a project-specific Fab cache setting (and uses the private cache for the scratch editor's Windows temp files), and uses the editor's Fab workflow and asset registry to export. The queue checks free space before starting a download: 10 GiB per side by default, or the pack estimate if larger. When both paths are on one filesystem, it checks for both copies there. This is a preflight check, not a filesystem quota. The queue never removes shared cache files. If an in-progress download loses its scratch editor and there is no completed export, the worker exits with code 75 and the queue stages the pack again in a fresh workspace.
 
 **Worker contract:** the trusted executable gets one JSON argument with `listingId`, `title`, `fabUrl`, `engineVersion`, `workspace`, `cacheRoot` and `manifest`. It has the workspace as its working directory. Stage all project files there, verify Fab completed, export with `unreal-exporter` and put the running Unreal version in `unrealVersion`. Preview files must be inside the workspace. Optionally set a boolean `fabNoAI` next to `unrealVersion`. Close the scratch editor before atomically publishing `manifest`, then exit zero. A rerun can get the same workspace after interruption; recover or safely finish the previous download instead of blindly starting a second one. A published `manifest` is the handoff that tells the queue it no longer needs the worker for that pack. After verifying retained rows and preview hashes, the queue removes only that workspace. A missing or bad manifest stops staging and keeps the workspace for inspection.
 
@@ -155,7 +166,7 @@ The adapter pages through the signed-in library without downloading anything dur
 asset-browser queue-run --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium --db "$base/catalog.sqlite"
 ```
 
-Claude runs headless in safe, restricted mode with only the Read tool, in a directory holding just the batch. An asset counts as analyzed once any configured provider labeled it, and its `analyzer` records which one did. `queue-status` takes the same `--vision` flags and shows per-provider counts and pauses. Each provider pauses on its own usage limit while the other keeps going. Staging can run while vision waits for a known usage reset, up to `--backlog` packs with unprocessed thumbnails (default 3). The queue records pauses in SQLite. An unknown reset or other vision error pauses that provider until you opt in with `--retry-vision`; `--no-wait` exits a lane rather than sleeping for a known reset. Run without `--stage-worker` to process previously retained queue thumbnails without Unreal.
+Claude runs headless in safe, restricted mode with only the Read tool, in a directory holding just the batch. An asset counts as analyzed once any configured provider labeled it, and its `analyzer` records which one did. `queue-status` takes the same `--vision` flags and shows per-provider counts and pauses. Each provider pauses on its own usage limit while the other keeps going. Staging can run while vision waits for a known usage reset, up to `--backlog` packs with unprocessed thumbnails (default 3). The queue records pauses in SQLite. An unknown reset stops that lane for the run; another error is retried after 10 minutes, and the third in a row stops the lane. The next run tries a stopped lane again; `--retry-vision` also skips a known reset's wait, and `--no-wait` exits a lane rather than sleeping for one. Run without `--stage-worker` to process previously retained queue thumbnails without Unreal.
 
 ## Development
 

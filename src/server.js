@@ -101,7 +101,8 @@ async function route(db, previewDir, embedder, fetching, job, req, res) {
   sendJson(res, 404, { error: 'Not found' });
 }
 
-// fetching holds the stage worker, scratch and cache directories that adding to a project from the page needs.
+// fetching holds the stage worker, scratch and cache directories that adding to a project from the page needs, and the
+// catalog file whose lock keeps it from starting a scratch editor while the import runs one.
 export function serve(db, previewDir, port, embedder, fetching) {
   // The last add to a project; one runs at a time, since each can download a whole pack.
   const job = { current: null };

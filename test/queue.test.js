@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -37,9 +38,13 @@ async function fixture(t, entries = listings.slice(0, 1)) {
   await writeFile(join(root, 'inventory.json'), JSON.stringify(entries));
   await writeFile(stageWorker, `#!${process.execPath}
 import {appendFileSync, writeFileSync, renameSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {setTimeout} from 'node:timers/promises';
+if (process.argv[2] === 'inventory') { console.log(readFileSync(process.env.TEST_INVENTORY, 'utf8')); process.exit(0); }
 const {listingId,manifest} = JSON.parse(process.argv[2]);
 appendFileSync(process.env.TEST_LOG, 'stage ' + listingId + '\\n');
+if (process.env.TEST_FAIL === listingId) process.exit(1);
+if (process.env.TEST_START_OVER && !existsSync('../started-once')) { writeFileSync('../started-once', ''); process.exit(75); }
 const count = Number(process.env.TEST_MESHES || 1);
 const assets = Array.from({length:count}, (_, i) => {
   const name = 'SM_' + (100+i);
@@ -93,7 +98,7 @@ console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map(
   const invoke = async (args, extra = {}) => JSON.parse((await exec(process.execPath, argv(args), { env: { ...env, ...extra }})).stdout);
   const start = (args, extra = {}) => spawn(process.execPath, argv(args), { env: { ...env, ...extra }, stdio: 'ignore' });
   await invoke(['queue-add', join(root, 'inventory.json')]);
-  return { cache, invoke, log, root, runArgs, scratch, start };
+  return { cache, db, invoke, log, root, runArgs, scratch, start };
 }
 
 test('labels thumbnails of every kind, telling the model what each image shows', async t => {
@@ -147,16 +152,14 @@ test('checkpoints completed batches and resumes automatically at the reported qu
   assert.deepEqual((await readFile(f.log, 'utf8')).trim().split('\n'), [`stage ${listings[0].listingId}`, 'vision 6', 'vision 1', 'vision 1']);
 });
 
-test('an unknown reset does not retry and staging continues only up to the backlog cap', async t => {
+test('an unknown reset stops the lane for this run, the next run tries again, and staging stops at the backlog cap', async t => {
   const f = await fixture(t, listings);
   const paused = await f.invoke([...f.runArgs, '--backlog', '2'], { TEST_LIMIT: '1', TEST_UNKNOWN: '1' });
   assert.equal(paused.vision[0].pause.resetAt, null);
   assert.equal(paused.staging, 'backlog-full');
   assert.deepEqual(paused.packs.map(pack => pack.state), ['evicted', 'evicted', 'listed']);
-  const stopped = await f.invoke(['queue-run']);
-  assert.equal(stopped.lanes[codexAnalyzer], 'paused');
   assert.equal((await readFile(f.log, 'utf8')).match(/vision /g).length, 1);
-  const resumed = await f.invoke([...f.runArgs, '--retry-vision']);
+  const resumed = await f.invoke(f.runArgs);
   assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['evicted', 1]));
 });
 
@@ -217,4 +220,61 @@ test('disk guard runs before launching the worker, and unsafe manifest previews 
   });
   assert.equal((await readdir(f.scratch)).length, 1);
   assert.equal(await readFile(outside, 'utf8'), 'unrelated cache');
+});
+
+test('import queues new packs from the Fab library, reports updated ones and goes on past a failed pack', async t => {
+  const f = await fixture(t);
+  const inventory = join(f.root, 'library.json');
+  await writeFile(inventory, JSON.stringify(listings));
+  const importArgs = ['import', ...f.runArgs.slice(1)];
+  await assert.rejects(f.invoke(importArgs, { TEST_INVENTORY: inventory, TEST_FAIL: listings[1].listingId }), error => {
+    const result = JSON.parse(error.stdout);
+    assert.deepEqual(result.synced, { added: 2, updated: [] });
+    assert.deepEqual(result.packs.map(pack => pack.state), ['evicted', 'staging', 'evicted']);
+    assert.equal(result.summary.failed, 1);
+    return true;
+  });
+  await writeFile(inventory, JSON.stringify(listings.with(0, { ...listings[0], engineVersion: 'UE_5.9' })));
+  const resumed = await f.invoke(importArgs, { TEST_INVENTORY: inventory });
+  assert.deepEqual(resumed.synced, { added: 0, updated: [{ listingId: listings[0].listingId, title: 'Clutter 1', from: 'UE_5.8', to: 'UE_5.9' }] });
+  assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['evicted', 1]));
+  assert.deepEqual(resumed.summary, { packs: 3, indexed: 3, failed: 0, listingOnly: 0, assets: 3, labeled: 3, toLabel: 0 });
+  assert.deepEqual(await readdir(f.scratch), []);
+});
+
+test('a download whose editor is gone starts over in a fresh workspace', async t => {
+  const f = await fixture(t);
+  const { packs } = await f.invoke(f.runArgs, { TEST_START_OVER: '1' });
+  assert.equal(packs[0].state, 'evicted');
+  assert.equal((await readFile(f.log, 'utf8')).match(/stage /g).length, 2);
+  assert.deepEqual((await readdir(f.scratch)).filter(name => name.startsWith('pack-')), []);
+});
+
+test('a lane keeps the reserve and stops after its configured 5-hour windows', async t => {
+  const f = await fixture(t);
+  let resetAt = 0;
+  const usage = createServer((req, res) => res.end(JSON.stringify({ rate_limit: { primary_window:
+    Date.now() < resetAt ? { used_percent: 95, reset_at: resetAt / 1000 } : { used_percent: 3, reset_at: Date.now() / 1000 + 18000 } } })));
+  await new Promise(done => usage.listen(0, '127.0.0.1', done));
+  t.after(() => usage.close());
+  await mkdir(join(f.root, '.codex'));
+  await writeFile(join(f.root, '.codex', 'auth.json'), JSON.stringify({ tokens: { access_token: 'token', account_id: 'account' } }));
+  const settings = async limits => {
+    await mkdir(join(f.root, 'config', 'asset-browser'), { recursive: true });
+    await writeFile(join(f.root, 'config', 'asset-browser', 'config.json'), JSON.stringify({ limits }));
+  };
+  const env = { HOME: f.root, XDG_CONFIG_HOME: join(f.root, 'config'), ASSET_BROWSER_CODEX_USAGE_URL: `http://127.0.0.1:${usage.address().port}/` };
+
+  await settings({ codex: { windows: 1, reserve: 10 } });
+  resetAt = Date.now() + 60_000;
+  const held = await f.invoke(f.runArgs, env);
+  assert.equal(held.lanes[codexAnalyzer], 'paused');
+  assert.match(held.vision[0].pause.reason, /at 95% of its 5-hour window, keeping 10%/);
+  assert.equal(held.packs[0].analyzed, 0);
+
+  await settings({ codex: { windows: 2, reserve: 10 } });
+  resetAt = Date.now() + 2000;
+  const waited = await f.invoke(f.runArgs, env);
+  assert.equal(waited.lanes[codexAnalyzer], 'finished');
+  assert.equal(waited.packs[0].analyzed, 1);
 });

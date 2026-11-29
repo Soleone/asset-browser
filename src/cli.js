@@ -10,6 +10,7 @@ import { loadEmbedder } from './embeddings.js';
 import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { initQueue, queueAdd, queueRestage, queueStatus, runQueue } from './queue.js';
+import { fiveHourWindow } from './usage.js';
 import { serve } from './server.js';
 
 const help = `Usage:
@@ -25,6 +26,7 @@ const help = `Usage:
                       [--apply --stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser config
   asset-browser unreal-exporter
+  asset-browser import [--stage-worker path --scratch dir --cache dir] [--vision codex:gpt-6-luna:medium ...] [--min-free-gib 10] [--db path]
   asset-browser queue-add <inventory.json> [--db path]
   asset-browser queue-restage <listingId...> [--db path]
   asset-browser queue-status [--vision codex:gpt-6-luna:medium ...] [--db path]
@@ -41,6 +43,11 @@ Projects lists the projects fetch can add to by name; the page offers the same l
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
 Config prints the settings file, which can hold db, port, stageWorker, scratch, cache and unrealExe (absolute
 paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
+Import reads the Fab library (a short editor window), queues packs it hasn't seen, then downloads, exports and
+labels until every pack is done. Stop it any time with Ctrl-C and run it again to go on; the editor closes with it, and
+a pack that was downloading starts over. The settings file can hold "vision" (the lanes) and "limits" per provider:
+"windows", how many 5-hour windows a lane uses per run before it stops (unset: waits for every reset), and "reserve",
+the percent of the 5-hour window left for other apps, e.g. "limits": {"codex": {"windows": 2, "reserve": 10}}.
 Queue-restage puts evicted packs back in line, so queue-run exports them again with the current exporter.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
@@ -49,14 +56,26 @@ Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL f
 
 // Settings that would otherwise be typed on every run, by the flag each one fills in.
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'asset-browser', 'config.json');
-const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null };
+const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null,
+  vision: 'vision', limits: null };
 
 function readConfig(file) {
   if (!existsSync(file)) return {};
   const config = JSON.parse(readFileSync(file, 'utf8'));
   for (const [key, value] of Object.entries(config)) {
     if (!(key in settingFlags)) throw new Error(`Unknown setting ${key} in ${file}`);
-    if (key !== 'port' && !isAbsolute(value)) throw new Error(`${key} in ${file} must be an absolute path`);
+    if (key === 'vision') {
+      if (!Array.isArray(value) || !value.length) throw new Error(`vision in ${file} must list lanes like "codex:gpt-6-luna:medium"`);
+      value.forEach(parseVision);
+    } else if (key === 'limits') {
+      for (const [provider, { windows, reserve, ...rest }] of Object.entries(value)) {
+        if (!['codex', 'claude'].includes(provider) || Object.keys(rest).length
+          || (windows !== undefined && !(Number.isInteger(windows) && windows >= 1))
+          || (reserve !== undefined && !(Number.isInteger(reserve) && reserve >= 0 && reserve < 100))) {
+          throw new Error(`limits in ${file} take codex and claude, each with windows (1 or more) and reserve (a percent from 0 to 99)`);
+        }
+      }
+    } else if (key !== 'port' && !isAbsolute(value)) throw new Error(`${key} in ${file} must be an absolute path`);
   }
   return config;
 }
@@ -80,6 +99,7 @@ async function main([command, ...args]) {
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', []], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['queue-add', []], ['queue-restage', []], ['queue-status', ['vision']], ['config', []],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
+    ['import', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
@@ -99,7 +119,7 @@ async function main([command, ...args]) {
   if (config.unrealExe) process.env.ASSET_BROWSER_UNREAL_EXE ??= config.unrealExe;
   for (const [key, flag] of Object.entries(settingFlags)) {
     if (options.includes(flag) && values[flag] === undefined && config[key] !== undefined && !(flag === 'db' && process.env.ASSET_BROWSER_DB)) {
-      values[flag] = String(config[key]);
+      values[flag] = flag === 'vision' ? config[key] : String(config[key]);
     }
   }
   if (command === 'unreal-exporter') {
@@ -118,30 +138,35 @@ async function main([command, ...args]) {
   if (command === 'serve') {
     const stage = values['stage-worker'] || values.scratch || values.cache;
     if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
-    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache) };
+    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file };
     const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching);
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
     return;
   }
   try {
     let result;
-    if (command.startsWith('queue-')) {
+    if (command.startsWith('queue-') || command === 'import') {
       initQueue(db);
       const visions = [...new Set(values.vision ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
       if (command === 'queue-add') result = queueAdd(db, JSON.parse(readFileSync(positionals[0], 'utf8')));
       if (command === 'queue-restage') result = queueRestage(db, positionals);
       if (command === 'queue-status') result = queueStatus(db, visions.map(vision => vision.analyzer));
-      if (command === 'queue-run') {
+      if (command === 'import') {
+        if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('import needs stageWorker, scratch and cache in the settings file or as flags');
+        // Staging never waits for labels here: downloads go on while a lane waits for its reset or has used its windows.
+        values.backlog = String(Number.MAX_SAFE_INTEGER);
+      }
+      if (command === 'queue-run' || command === 'import') {
         const stop = new AbortController();
         const interrupt = () => stop.abort(new Error('Queue interrupted; persisted work can be resumed'));
         process.once('SIGINT', interrupt);
         process.once('SIGTERM', interrupt);
         try {
-          result = await runQueue(db, file, { visions, signal: stop.signal,
+          result = await runQueue(db, file, { visions, signal: stop.signal, limits: config.limits, usage: fiveHourWindow(), sync: command === 'import',
             stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache,
             minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
-            backlog: integer(values.backlog, 3, 'backlog', 1, 1000), noWait: values['no-wait'], retryVision: values['retry-vision'] });
-          if (result.staging === 'failed') process.exitCode = 1;
+            backlog: integer(values.backlog, 3, 'backlog', 1, Number.MAX_SAFE_INTEGER), noWait: values['no-wait'], retryVision: values['retry-vision'] });
+          if (result.summary.failed) process.exitCode = 1;
         } finally {
           process.off('SIGINT', interrupt);
           process.off('SIGTERM', interrupt);
@@ -157,7 +182,7 @@ async function main([command, ...args]) {
       result = planFetch(db, chosen, projectFile(db, values.project));
       if (values.apply) {
         if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
-        result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache) });
+        result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file });
       }
     }
     if (command === 'ingest') result = await ingest(db, resolve(positionals[0]), previews);

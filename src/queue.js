@@ -12,6 +12,8 @@ import { UsageLimit, labeler } from './labelers.js';
 const exec = promisify(execFile);
 const gib = 1024 ** 3;
 // Bound to a JSON array of the configured analyzers: an asset any of them labeled is done.
+// The worker's exit code for a workspace it can't finish, such as a download whose editor was closed.
+const startOver = 75;
 const pending = "previewKey <> '' AND (analyzer IS NULL OR analyzer NOT IN (SELECT value FROM json_each(?)))";
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 
@@ -34,11 +36,17 @@ export function queueAdd(db, inventory) {
   });
   const add = db.prepare(`INSERT INTO fab_queue(id,title,url,engine,estimatedBytes,state,error) VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(id) DO NOTHING`);
+  const known = db.prepare('SELECT engine FROM fab_queue WHERE id = ?');
   db.exec('BEGIN IMMEDIATE');
   try {
+    // A pack whose Fab build changed is only reported; queue-restage exports it again.
+    const updated = entries.flatMap(([id, title, , engine]) => {
+      const row = known.get(id);
+      return row && engine && row.engine !== engine ? [{ listingId: id, title, from: row.engine, to: engine }] : [];
+    });
     const added = entries.reduce((n, entry) => n + add.run(...entry).changes, 0);
     db.exec('COMMIT');
-    return { added, unchanged: entries.length - added };
+    return { added, unchanged: entries.length - added, updated };
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
@@ -65,7 +73,13 @@ export function queueStatus(db, analyzers) {
   const vision = analyzers.map(analyzer => ({ analyzer,
     analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE analyzer = ? AND caption <> ''").get(analyzer).n,
     pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
-  return { vision, packs };
+  const stageable = packs.filter(pack => pack.state !== 'listing-only');
+  const summary = { packs: stageable.length, indexed: stageable.filter(pack => pack.state === 'evicted').length,
+    failed: stageable.filter(pack => pack.error).length, listingOnly: packs.length - stageable.length,
+    assets: packs.reduce((n, pack) => n + pack.assets, 0),
+    labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
+    toLabel: db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${pending}`).get(list).n };
+  return { summary, vision, packs };
 }
 
 function contained(root, path) {
@@ -129,7 +143,13 @@ async function stagePack(db, row, options) {
       checkSpace(options, 0);
       const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
         workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      await exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 });
+      try { await exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 }); }
+      catch (error) {
+        if (error.code !== startOver) throw error;
+        rmSync(workspace, { recursive: true, force: true });
+        db.prepare("UPDATE fab_queue SET state = 'listed', workspace = NULL WHERE id = ?").run(row.id);
+        return stagePack(db, { ...row, state: 'listed', workspace: null }, options);
+      }
     }
     await importStage(db, options.previewDir, row, workspace);
   }
@@ -158,16 +178,27 @@ function claimBatch(db, analyzers, claimed) {
   return { reused: assets.length > 0 && !groups.size, groups: [...groups.values()] };
 }
 
-export async function runQueue(db, file, { visions, stageWorker, scratchRoot, cacheRoot, minFreeGib,
-  backlog, noWait, retryVision, signal }) {
-  // SQLite releases this separate writer lock even if the process is killed. Catalog reads remain available.
+// One scratch editor at a time: the import and adding to a project both hold this lock while they may start one.
+// SQLite releases it even if the process is killed. Catalog reads remain available.
+export function editorLock(file) {
   const lock = new DatabaseSync(`${realpathSync(file)}.queue-lock`);
+  try { lock.exec('BEGIN IMMEDIATE'); }
+  catch (error) {
+    lock.close();
+    if (error.errcode === 5) throw new Error('The import or an add to a project is already using the scratch editor');
+    throw error;
+  }
+  return lock;
+}
+
+const log = message => console.error(`asset-browser: ${new Date().toTimeString().slice(0, 5)} ${message}`);
+
+const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
+
+export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
+  backlog, noWait, retryVision, sync, signal }) {
+  const lock = editorLock(file);
   try {
-    try { lock.exec('BEGIN IMMEDIATE'); }
-    catch (error) {
-      if (error.errcode === 5) throw new Error('A queue runner is already active for this catalog');
-      throw error;
-    }
     const previewDir = `${file}.previews`;
     let options;
     if (stageWorker) {
@@ -180,10 +211,20 @@ export async function runQueue(db, file, { visions, stageWorker, scratchRoot, ca
         .some(path => contained(scratch, path))) throw new Error('Catalog, previews, cache and worker must be outside scratch');
       options = { worker, scratch, cache, previewDir, minFree: minFreeGib * gib, signal };
     }
+    let synced;
+    if (sync) {
+      // The worker's inventory opens a short editor window to list the Fab library; new packs join the queue as listed.
+      const { stdout } = await exec(options.worker, ['inventory', options.scratch, options.cache], { signal, maxBuffer: 64 * 1024 * 1024 });
+      const { added, updated } = queueAdd(db, JSON.parse(stdout));
+      synced = { added, updated };
+      log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab (queue-restage exports them again)` : ''}`);
+    }
     const analyzers = visions.map(vision => vision.analyzer);
     const list = JSON.stringify(analyzers);
     const getPause = db.prepare('SELECT * FROM vision_pause WHERE analyzer = ?');
     const clearPause = db.prepare('DELETE FROM vision_pause WHERE analyzer = ?');
+    // A pause without a reset time stopped its lane for that run; a new run tries again.
+    db.prepare('DELETE FROM vision_pause WHERE resetAt IS NULL').run();
     if (retryVision) for (const analyzer of analyzers) clearPause.run(analyzer);
     const embedder = await loadEmbedder();
     let embedding = null;
@@ -197,40 +238,68 @@ export async function runQueue(db, file, { visions, stageWorker, scratchRoot, ca
     const vision = Object.fromEntries(analyzers.map(analyzer => [analyzer, 'finished']));
     const stage = async () => {
       try {
-        const next = db.prepare("SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') ORDER BY CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid LIMIT 1");
+        const next = db.prepare(`SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') AND id NOT IN (SELECT value FROM json_each(?))
+          ORDER BY CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid LIMIT 1`);
+        const left = db.prepare("SELECT count(*) AS n FROM fab_queue WHERE state IN ('listed','staging','indexed')");
+        // Packs that failed in this run wait for the next one, keeping their workspace so a finished download is reused.
+        const failed = [];
+        let failedInARow = 0;
         const queued = db.prepare(`SELECT count(DISTINCT a.pack) AS count FROM assets a JOIN fab_queue q ON q.id = a.pack
           WHERE ${pending} AND q.state IN ('indexed','evicted')`);
         while (true) {
           signal.throwIfAborted();
-          const row = next.get();
+          const row = next.get(JSON.stringify(failed));
           if (!row) return;
           if (row.state === 'listed' && queued.get(list).count >= backlog) {
             if (!lanesRunning) { staging = 'backlog-full'; return; }
             await sleep(200, undefined, { signal });
             continue;
           }
-          try { await stagePack(db, row, options); }
-          catch (error) {
+          try {
+            log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
+            await stagePack(db, row, options);
+            failedInARow = 0;
+          } catch (error) {
             signal.throwIfAborted();
             const message = String(error.stderr || error.message).trim().slice(0, 500);
             db.prepare('UPDATE fab_queue SET error = ? WHERE id = ?').run(message, row.id);
-            staging = 'failed';
-            return;
+            log(`${row.title} failed: ${message}`);
+            failed.push(row.id);
+            // Several in a row point at the editor, the disk or the login rather than one pack.
+            if (++failedInARow === 3) { staging = 'failed'; return; }
           }
         }
       } finally { stagingDone = true; }
     };
     const lane = async spec => {
-      const { analyzer } = spec;
+      const { analyzer, provider } = spec;
+      const { windows = Infinity, reserve } = limits[provider] ?? {};
       const label = labeler(spec, signal);
+      // 5-hour windows this lane used up in this run: each wait for a reset ends one.
+      let windowsUsed = 0;
+      let errorsInARow = 0;
       try {
         while (true) {
           signal.throwIfAborted();
+          if (reserve !== undefined) {
+            const window = await usage(provider);
+            if (window?.resetAt > Date.now() && window.used >= 100 - reserve) {
+              db.prepare('INSERT OR REPLACE INTO vision_pause VALUES (?,?,?)').run(analyzer, window.resetAt,
+                `${provider} is at ${Math.round(window.used)}% of its 5-hour window, keeping ${reserve}% for other apps`);
+            }
+          }
           const pause = getPause.get(analyzer);
           if (pause) {
-            if (pause.resetAt === null || (noWait && pause.resetAt > Date.now())) { vision[analyzer] = 'paused'; return; }
             const delay = pause.resetAt - Date.now();
-            if (delay > 0) { await sleep(delay, undefined, { signal }); continue; }
+            if (delay > 0 || pause.resetAt === null) {
+              if (pause.resetAt === null || noWait || ++windowsUsed >= windows) {
+                log(`${analyzer} stopped: ${pause.reason}`);
+                vision[analyzer] = 'paused';
+                return;
+              }
+              log(`${analyzer} waits until ${new Date(pause.resetAt).toTimeString().slice(0, 5)}: ${pause.reason}`);
+              await sleep(delay, undefined, { signal });
+            }
             clearPause.run(analyzer);
           }
           const { reused, groups } = claimBatch(db, analyzers, claimed);
@@ -241,16 +310,25 @@ export async function runQueue(db, file, { visions, stageWorker, scratchRoot, ca
             await sleep(200, undefined, { signal });
             continue;
           }
+          let retryIn = 0;
           try {
             const labels = await label(groups.map(([asset]) => join(previewDir, JSON.parse(asset.previews)[0])), groups.map(([asset]) => asset.kind));
             saveAnalyses(db, analyzer, groups.flatMap((group, i) => group.map(asset => ({ asset, ...labels[i] }))));
+            errorsInARow = 0;
           } catch (error) {
             signal.throwIfAborted();
-            db.prepare('INSERT OR REPLACE INTO vision_pause VALUES (?,?,?)').run(analyzer,
-              error instanceof UsageLimit ? error.resetAt : null, error.message);
+            // Another failure may be a dropped connection, so it waits ten minutes; the third in a row stops the lane.
+            if (!(error instanceof UsageLimit) && ++errorsInARow < 3) {
+              log(`${analyzer} retries in 10 minutes: ${error.message}`);
+              retryIn = errorRetryMs;
+            } else {
+              db.prepare('INSERT OR REPLACE INTO vision_pause VALUES (?,?,?)').run(analyzer,
+                error instanceof UsageLimit ? error.resetAt : null, error.message);
+            }
           } finally {
             for (const [asset] of groups) claimed.delete(asset.previewKey);
           }
+          if (retryIn) { await sleep(retryIn, undefined, { signal }); continue; }
           await embedNew();
         }
       } finally { lanesRunning--; }
@@ -258,6 +336,6 @@ export async function runQueue(db, file, { visions, stageWorker, scratchRoot, ca
     const results = await Promise.allSettled([options ? stage() : Promise.resolve(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     await embedNew();
-    return { staging, lanes: vision, ...queueStatus(db, analyzers) };
+    return { ...(synced && { synced }), staging, lanes: vision, ...queueStatus(db, analyzers) };
   } finally { lock.close(); }
 }
