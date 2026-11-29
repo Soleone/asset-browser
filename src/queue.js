@@ -7,11 +7,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
-import { CodexLimit, codexLabeler } from './codex.js';
+import { UsageLimit, labeler } from './labelers.js';
 
 const exec = promisify(execFile);
 const gib = 1024 ** 3;
-const pending = "kind = 'static-mesh' AND previewKey <> '' AND analyzer IS NOT ?";
+// Bound to a JSON array of the configured analyzers: a mesh any of them labeled is done.
+const pending = "kind = 'static-mesh' AND previewKey <> '' AND (analyzer IS NULL OR analyzer NOT IN (SELECT value FROM json_each(?)))";
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 
 export function initQueue(db) {
@@ -44,19 +45,21 @@ export function queueAdd(db, inventory) {
   }
 }
 
-export function queueStatus(db, analyzer) {
+export function queueStatus(db, analyzers) {
+  const list = JSON.stringify(analyzers);
+  const done = 'a.kind = \'static-mesh\' AND a.analyzer IN (SELECT value FROM json_each(?))';
   const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
     q.state, q.workspace, q.error, count(a.id) AS assets,
     count(a.id) FILTER (WHERE a.kind = 'static-mesh') AS meshes,
     count(a.id) FILTER (WHERE a.kind = 'static-mesh' AND a.previewKey <> '') AS withPreviews,
-    count(a.id) FILTER (WHERE a.kind = 'static-mesh' AND a.analyzer = ? AND a.caption <> '') AS analyzed,
-    count(a.id) FILTER (WHERE a.kind = 'static-mesh' AND a.analyzer = ? AND a.caption = '') AS unusable
-    FROM fab_queue q LEFT JOIN assets a ON a.pack = q.id GROUP BY q.id ORDER BY q.rowid`).all(analyzer, analyzer);
-  const pause = db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null;
-  return { analyzer, pause, packs };
+    count(a.id) FILTER (WHERE ${done} AND a.caption <> '') AS analyzed,
+    count(a.id) FILTER (WHERE ${done} AND a.caption = '') AS unusable
+    FROM fab_queue q LEFT JOIN assets a ON a.pack = q.id GROUP BY q.id ORDER BY q.rowid`).all(list, list);
+  const vision = analyzers.map(analyzer => ({ analyzer,
+    analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE kind = 'static-mesh' AND analyzer = ? AND caption <> ''").get(analyzer).n,
+    pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
+  return { vision, packs };
 }
-
-export const queueAnalyzer = (model, effort) => `codex:${model}:${effort}:thumbnail-v1`;
 
 function contained(root, path) {
   const part = relative(root, path);
@@ -128,23 +131,26 @@ async function stagePack(db, row, options) {
   db.prepare("UPDATE fab_queue SET state = 'evicted', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
 }
 
-function visionBatch(db, analyzer) {
+// Picks up to six unclaimed previews for one lane. Previews another configured analyzer already labeled are copied, not sent again.
+function claimBatch(db, analyzers, claimed) {
+  const list = JSON.stringify(analyzers);
   const assets = db.prepare(`SELECT a.* FROM assets a JOIN fab_queue q ON q.id = a.pack
-    WHERE ${pending} AND q.state IN ('indexed','evicted') ORDER BY q.rowid, a.path LIMIT 6`).all(analyzer);
+    WHERE ${pending} AND q.state IN ('indexed','evicted') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
+    ORDER BY q.rowid, a.path LIMIT 6`).all(list, JSON.stringify([...claimed]));
+  const cached = db.prepare(`SELECT analyzer, caption, tags FROM assets WHERE kind = ? AND previewKey = ?
+    AND analyzer IN (SELECT value FROM json_each(?)) LIMIT 1`);
   const groups = new Map();
-  const cached = db.prepare('SELECT caption, tags FROM assets WHERE kind = ? AND previewKey = ? AND analyzer = ? LIMIT 1');
-  const reused = [];
   for (const asset of assets) {
-    const prior = cached.get(asset.kind, asset.previewKey, analyzer);
-    if (prior) reused.push({ asset, caption: prior.caption, tags: JSON.parse(prior.tags) });
+    const prior = cached.get(asset.kind, asset.previewKey, list);
+    if (prior) saveAnalyses(db, prior.analyzer, [{ asset, caption: prior.caption, tags: JSON.parse(prior.tags) }]);
     else if (!groups.has(asset.previewKey)) groups.set(asset.previewKey, [asset]);
     else groups.get(asset.previewKey).push(asset);
   }
-  if (reused.length) saveAnalyses(db, analyzer, reused);
-  return [...groups.values()];
+  for (const key of groups.keys()) claimed.add(key);
+  return { reused: assets.length > 0 && !groups.size, groups: [...groups.values()] };
 }
 
-export async function runQueue(db, file, { analyzer, model, effort, stageWorker, scratchRoot, cacheRoot, minFreeGib,
+export async function runQueue(db, file, { visions, stageWorker, scratchRoot, cacheRoot, minFreeGib,
   backlog, noWait, retryVision, signal }) {
   // SQLite releases this separate writer lock even if the process is killed. Catalog reads remain available.
   const lock = new DatabaseSync(`${realpathSync(file)}.queue-lock`);
@@ -166,14 +172,21 @@ export async function runQueue(db, file, { analyzer, model, effort, stageWorker,
         .some(path => contained(scratch, path))) throw new Error('Catalog, previews, cache and worker must be outside scratch');
       options = { worker, scratch, cache, previewDir, minFree: minFreeGib * gib, signal };
     }
-    const label = codexLabeler({ model, effort, signal });
+    const analyzers = visions.map(vision => vision.analyzer);
+    const list = JSON.stringify(analyzers);
     const getPause = db.prepare('SELECT * FROM vision_pause WHERE analyzer = ?');
     const clearPause = db.prepare('DELETE FROM vision_pause WHERE analyzer = ?');
-    if (retryVision) clearPause.run(analyzer);
+    if (retryVision) for (const analyzer of analyzers) clearPause.run(analyzer);
+    const embedder = await loadEmbedder();
+    let embedding = null;
+    // Lanes share one embedding pass at a time, so new labels become searchable by meaning during long runs.
+    const embedNew = () => embedding ??= embedAssets(db, embedder).finally(() => { embedding = null; });
+    // Previews a lane is labeling right now; lanes run in this process, so a restart releases them.
+    const claimed = new Set();
     let stagingDone = !options;
-    let visionDone = false;
+    let lanesRunning = visions.length;
     let staging = options ? 'finished' : 'worker-not-configured';
-    let vision = 'finished';
+    const vision = Object.fromEntries(analyzers.map(analyzer => [analyzer, 'finished']));
     const stage = async () => {
       try {
         const next = db.prepare("SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') ORDER BY CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid LIMIT 1");
@@ -183,8 +196,8 @@ export async function runQueue(db, file, { analyzer, model, effort, stageWorker,
           signal.throwIfAborted();
           const row = next.get();
           if (!row) return;
-          if (row.state === 'listed' && queued.get(analyzer).count >= backlog) {
-            if (visionDone) { staging = 'backlog-full'; return; }
+          if (row.state === 'listed' && queued.get(list).count >= backlog) {
+            if (!lanesRunning) { staging = 'backlog-full'; return; }
             await sleep(200, undefined, { signal });
             continue;
           }
@@ -199,23 +212,24 @@ export async function runQueue(db, file, { analyzer, model, effort, stageWorker,
         }
       } finally { stagingDone = true; }
     };
-    const analyze = async () => {
+    const lane = async spec => {
+      const { analyzer } = spec;
+      const label = labeler(spec, signal);
       try {
         while (true) {
           signal.throwIfAborted();
           const pause = getPause.get(analyzer);
           if (pause) {
-            if (pause.resetAt === null || (noWait && pause.resetAt > Date.now())) { vision = 'paused'; return; }
+            if (pause.resetAt === null || (noWait && pause.resetAt > Date.now())) { vision[analyzer] = 'paused'; return; }
             const delay = pause.resetAt - Date.now();
             if (delay > 0) { await sleep(delay, undefined, { signal }); continue; }
             clearPause.run(analyzer);
           }
-          const groups = visionBatch(db, analyzer);
+          const { reused, groups } = claimBatch(db, analyzers, claimed);
           if (!groups.length) {
-            const remainder = db.prepare(`SELECT 1 FROM assets a JOIN fab_queue q ON q.id = a.pack
-              WHERE ${pending} AND q.state IN ('indexed','evicted') LIMIT 1`).get(analyzer);
-            if (remainder) continue;
-            if (stagingDone) return;
+            if (reused) continue;
+            // Another lane's batch may fail and return its previews to the backlog.
+            if (stagingDone && !claimed.size) return;
             await sleep(200, undefined, { signal });
             continue;
           }
@@ -225,14 +239,17 @@ export async function runQueue(db, file, { analyzer, model, effort, stageWorker,
           } catch (error) {
             signal.throwIfAborted();
             db.prepare('INSERT OR REPLACE INTO vision_pause VALUES (?,?,?)').run(analyzer,
-              error instanceof CodexLimit ? error.resetAt : null, error.message);
+              error instanceof UsageLimit ? error.resetAt : null, error.message);
+          } finally {
+            for (const [asset] of groups) claimed.delete(asset.previewKey);
           }
+          await embedNew();
         }
-      } finally { visionDone = true; }
+      } finally { lanesRunning--; }
     };
-    const results = await Promise.allSettled([options ? stage() : Promise.resolve(), analyze()]);
+    const results = await Promise.allSettled([options ? stage() : Promise.resolve(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
-    await embedAssets(db, await loadEmbedder());
-    return { staging, vision, ...queueStatus(db, analyzer) };
+    await embedNew();
+    return { staging, lanes: vision, ...queueStatus(db, analyzers) };
   } finally { lock.close(); }
 }

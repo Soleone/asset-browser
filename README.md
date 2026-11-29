@@ -117,7 +117,13 @@ The adapter pages through the signed-in library without downloading anything dur
 
 **Worker contract:** the trusted executable gets one JSON argument with `listingId`, `title`, `fabUrl`, `engineVersion`, `workspace`, `cacheRoot` and `manifest`. It has the workspace as its working directory. Stage all project files there, verify Fab completed, export with `unreal-exporter` and put the running Unreal version in `unrealVersion`. Preview files must be inside the workspace. Optionally set a boolean `fabNoAI` next to `unrealVersion`. Close the scratch editor before atomically publishing `manifest`, then exit zero. A rerun can get the same workspace after interruption; recover or safely finish the previous download instead of blindly starting a second one. A published `manifest` is the handoff that tells the queue it no longer needs the worker for that pack. After verifying retained rows and preview hashes, the queue removes only that workspace. A missing or bad manifest stops staging and keeps the workspace for inspection.
 
-**Vision:** log into Codex with a ChatGPT subscription (`codex login status` should say `Logged in using ChatGPT`). The default is GPT-6 Luna at Medium. It sends only retained thumbnails to Codex, in batches of up to six, with no project files or original mesh names in the prompt. Staging can run while Codex waits for a known usage reset, up to `--backlog` packs with unprocessed thumbnails (default 3). The queue records pauses in SQLite. An unknown reset or other vision error pauses vision until you opt in with `--retry-vision`; `--no-wait` exits the vision lane rather than sleeping for a known reset. Run without `--stage-worker` to process previously retained queue thumbnails without Unreal.
+**Vision:** the queue labels retained thumbnails through subscription CLIs, in batches of up to six, with no project files or original mesh names in the prompt. The default is Codex with GPT-6 Luna at Medium: log in with a ChatGPT subscription (`codex login status` should say `Logged in using ChatGPT`). To add Claude Haiku 5.5 from a Claude subscription (`claude auth status` should show `"authMethod": "claude.ai"`), list both providers. Each gets its own lane, and they share the backlog:
+
+```sh
+asset-browser queue-run --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium --db "$base/catalog.sqlite"
+```
+
+Claude runs headless in safe, restricted mode with only the Read tool, in a directory holding just the batch. A mesh counts as analyzed once any configured provider labeled it, and its `analyzer` records which one did. `queue-status` takes the same `--vision` flags and shows per-provider counts and pauses. Each provider pauses on its own usage limit while the other keeps going. Staging can run while vision waits for a known usage reset, up to `--backlog` packs with unprocessed thumbnails (default 3). The queue records pauses in SQLite. An unknown reset or other vision error pauses that provider until you opt in with `--retry-vision`; `--no-wait` exits a lane rather than sleeping for a known reset. Run without `--stage-worker` to process previously retained queue thumbnails without Unreal.
 
 ## Development
 
@@ -126,4 +132,4 @@ npm test
 npm pack --dry-run
 ```
 
-The CLI tests simulate Ollama, OpenAI-compatible responses, Codex usage limits, and an Unreal staging worker. No editor, account, or network is needed. They test the pipeline, not model accuracy, real Fab completion behavior, or the shapes of live Codex quota errors.
+The CLI tests simulate Ollama, OpenAI-compatible responses, Codex and Claude usage limits, the embedding model, and an Unreal staging worker. No editor, account, model download or network is needed. They test the pipeline, not model accuracy, real Fab completion behavior, or the shapes of live quota errors.

@@ -12,6 +12,8 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
+const codexAnalyzer = 'codex:gpt-6-luna:medium:thumbnail-v1';
+const claudeAnalyzer = 'claude:claude-haiku-5-5:medium:thumbnail-v1';
 const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBfoAAAAASUVORK5CYII=';
 const listings = Array.from({ length: 3 }, (_, i) => {
   const listingId = `12345678-1234-1234-1234-00000000000${i + 1}`;
@@ -26,6 +28,7 @@ async function fixture(t, entries = listings.slice(0, 1)) {
   const db = join(root, 'catalog.sqlite');
   const stageWorker = join(root, 'stage.mjs');
   const codex = join(root, 'codex.mjs');
+  const claude = join(root, 'claude.mjs');
   const log = join(root, 'run.log');
   await mkdir(cache);
   await writeFile(join(cache, 'keep'), 'unrelated cache');
@@ -56,6 +59,7 @@ if (args[0] !== 'exec' || !args.includes('--ephemeral')) process.exit(2);
 readFileSync(0);
 const images = args[args.indexOf('-i') + 1].split(',');
 if (images.some(file => readFileSync(file).length < 50)) process.exit(3);
+if (process.env.TEST_CODEX_DELAY) await new Promise(resolve => setTimeout(resolve, Number(process.env.TEST_CODEX_DELAY)));
 appendFileSync(process.env.TEST_LOG, 'vision ' + images.length + '\\n');
 const count = readFileSync(process.env.TEST_LOG, 'utf8').split('vision ').length - 1;
 if (process.env.TEST_LIMIT && count === Number(process.env.TEST_LIMIT)) {
@@ -64,7 +68,22 @@ if (process.env.TEST_LIMIT && count === Number(process.env.TEST_LIMIT)) {
 }
 writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify({labels:images.map((_, i)=>({image:i+1,caption:'A wooden crate',tags:['crate','wooden container']}))}));
 `, { mode: 0o700 });
-  const env = { ...process.env, ASSET_BROWSER_CODEX: codex, ASSET_BROWSER_EMBEDDER: embedder, TEST_LOG: log };
+  await writeFile(claude, `#!${process.execPath}
+import {appendFileSync, readdirSync, readFileSync} from 'node:fs';
+const args = process.argv.slice(2);
+if (args.join(' ') === 'auth status') { console.log(JSON.stringify({loggedIn:true,authMethod:'claude.ai'})); process.exit(0); }
+if (args[0] !== '-p' || !args.includes('--safe-mode') || args[args.indexOf('--tools') + 1] !== 'Read') process.exit(2);
+const images = readdirSync('.').filter(file => file.startsWith('image-'));
+const calls = readFileSync(process.env.TEST_LOG, 'utf8').split('claude').length;
+if (calls === Number(process.env.TEST_CLAUDE_LIMIT)) {
+  appendFileSync(process.env.TEST_LOG, 'claude-limit ' + images.length + '\\n');
+  console.log(JSON.stringify({is_error:true,result:"You've hit your limit · resets 3am (UTC)"}));
+  process.exit(1);
+}
+appendFileSync(process.env.TEST_LOG, 'claude ' + images.length + '\\n');
+console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map((_, i)=>({image:i+1,caption:'A wooden box',tags:['box']}))}}));
+`, { mode: 0o700 });
+  const env = { ...process.env, ASSET_BROWSER_CODEX: codex, ASSET_BROWSER_CLAUDE: claude, ASSET_BROWSER_EMBEDDER: embedder, TEST_LOG: log };
   const runArgs = ['queue-run', '--stage-worker', stageWorker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
   const argv = args => [cli, ...args, '--db', db];
   const invoke = async (args, extra = {}) => JSON.parse((await exec(process.execPath, argv(args), { env: { ...env, ...extra }})).stdout);
@@ -106,12 +125,12 @@ test('recovers a completed export after interruption, evicts only scratch and se
 test('checkpoints completed batches and resumes automatically at the reported quota reset', async t => {
   const f = await fixture(t);
   const paused = await f.invoke([...f.runArgs, '--no-wait'], { TEST_MESHES: '7', TEST_LIMIT: '2' });
-  assert.equal(paused.vision, 'paused');
+  assert.equal(paused.lanes[codexAnalyzer], 'paused');
   assert.equal(paused.packs[0].state, 'evicted');
   assert.equal(paused.packs[0].analyzed, 6);
-  assert.ok(Number.isInteger(paused.pause.resetAt));
+  assert.ok(Number.isInteger(paused.vision[0].pause.resetAt));
   const resumed = await f.invoke(['queue-run']);
-  assert.equal(resumed.pause, null);
+  assert.equal(resumed.vision[0].pause, null);
   assert.equal(resumed.packs[0].analyzed, 7);
   assert.deepEqual((await readFile(f.log, 'utf8')).trim().split('\n'), [`stage ${listings[0].listingId}`, 'vision 6', 'vision 1', 'vision 1']);
 });
@@ -119,11 +138,11 @@ test('checkpoints completed batches and resumes automatically at the reported qu
 test('an unknown reset does not retry and staging continues only up to the backlog cap', async t => {
   const f = await fixture(t, listings);
   const paused = await f.invoke([...f.runArgs, '--backlog', '2'], { TEST_LIMIT: '1', TEST_UNKNOWN: '1' });
-  assert.equal(paused.pause.resetAt, null);
+  assert.equal(paused.vision[0].pause.resetAt, null);
   assert.equal(paused.staging, 'backlog-full');
   assert.deepEqual(paused.packs.map(pack => pack.state), ['evicted', 'evicted', 'listed']);
   const stopped = await f.invoke(['queue-run']);
-  assert.equal(stopped.vision, 'paused');
+  assert.equal(stopped.lanes[codexAnalyzer], 'paused');
   assert.equal((await readFile(f.log, 'utf8')).match(/vision /g).length, 1);
   const resumed = await f.invoke([...f.runArgs, '--retry-vision']);
   assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['evicted', 1]));
@@ -136,6 +155,22 @@ test('a NoAI listing is staged and labeled like any other pack, keeping the flag
   const flags = async pack => (await f.invoke(['search', 'crate', '--pack', pack])).results.map(a => a.metadata.fabNoAI);
   assert.deepEqual(await flags(listings[0].listingId), [true]);
   assert.deepEqual(await flags(listings[1].listingId), [false]);
+});
+
+test('two vision lanes share the backlog, and one keeps labeling while the other waits for its reset', async t => {
+  const f = await fixture(t);
+  const lanes = ['--vision', 'codex:gpt-6-luna:medium', '--vision', 'claude:claude-haiku-5-5:medium'];
+  const result = await f.invoke([...f.runArgs, ...lanes, '--no-wait'], { TEST_MESHES: '13', TEST_CLAUDE_LIMIT: '2', TEST_CODEX_DELAY: '500' });
+  assert.deepEqual(result.lanes, { [codexAnalyzer]: 'finished', [claudeAnalyzer]: 'paused' });
+  assert.equal(result.packs[0].analyzed, 13);
+  const [codex, claude] = result.vision;
+  assert.equal(codex.analyzed + claude.analyzed, 13);
+  assert.ok(claude.analyzed > 0);
+  const reset = new Date(claude.pause.resetAt);
+  assert.deepEqual([reset.getUTCHours(), reset.getUTCMinutes()], [3, 0]);
+  assert.ok(claude.pause.resetAt - Date.now() <= 86400_000);
+  const sent = (await readFile(f.log, 'utf8')).trim().split('\n').filter(line => /^(vision|claude) /.test(line));
+  assert.equal(sent.reduce((n, line) => n + Number(line.split(' ')[1]), 0), 13, 'no thumbnail is labeled twice');
 });
 
 test('disk guard runs before launching the worker, and unsafe manifest previews prevent eviction', async t => {

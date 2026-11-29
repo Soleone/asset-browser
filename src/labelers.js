@@ -1,0 +1,145 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+// Subscription CLIs that label batches of thumbnails: Codex (ChatGPT) and Claude Code (Claude).
+const exec = promisify(execFile);
+const label = {
+  type: 'object', additionalProperties: false, required: ['image', 'caption', 'tags'],
+  properties: { image: { type: 'integer' }, caption: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } },
+};
+const schema = {
+  type: 'object', additionalProperties: false, required: ['labels'],
+  properties: { labels: { type: 'array', items: label } },
+};
+const prompt = 'Each attached image is a different Unreal Engine static mesh. Use only the images, in order. Ignore editor backgrounds and labels. Return one entry per image with its 1-based number, a one-sentence visible description and 3 to 10 short search tags with justified object names and synonyms. Do not invent functions or parts. For unusable images return an empty caption and tags.';
+
+export class UsageLimit extends Error {
+  constructor(provider, resetAt) {
+    super(resetAt ? `${provider} usage limit; waiting for reset` : `${provider} usage limit without a reliable reset time`);
+    this.resetAt = resetAt;
+  }
+}
+
+// Epoch milliseconds of the next wall-clock time like "3am" or "3:30pm" in an IANA time zone.
+function nextWallClock(hour, minute, meridiem, zone, now) {
+  const h = (hour % 12) + (meridiem.toLowerCase() === 'pm' ? 12 : 0);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23',
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+    .formatToParts(now).map(part => [part.type, Number(part.value)]));
+  const offset = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) - Math.floor(now / 60_000) * 60_000;
+  let reset = Date.UTC(parts.year, parts.month - 1, parts.day, h, minute) - offset;
+  if (reset <= now) reset += 86400_000;
+  return reset;
+}
+
+function usageLimit(provider, error) {
+  const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`.replaceAll('\\"', '"');
+  if (!/usage limit|usage_limit_reached|rate_limit_exceeded|usage_not_included|hit your limit/i.test(output)) return null;
+  const now = Date.now();
+  const epoch = /"resets_at"\s*:\s*"?(\d{10,13})\b/.exec(output)?.[1] ?? /limit reached\|(\d{10,13})\b/i.exec(output)?.[1];
+  const seconds = /"resets_in_seconds"\s*:\s*(\d+)\b/.exec(output)?.[1];
+  const relative = /try again in\s*~?\s*(\d+)\s*(days?|d\b|hours?|hrs?|h\b|minutes?|mins?|m\b|seconds?|secs?|s\b)(?:\s*(\d+)\s*(minutes?|mins?|m\b))?/i.exec(output);
+  const wall = /resets (?:at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([\w/+-]+)\)/i.exec(output);
+  const units = { d: 86400, h: 3600, m: 60, s: 1 };
+  const resetAt = epoch ? Number(epoch) * (epoch.length === 10 ? 1000 : 1)
+    : seconds ? now + Number(seconds) * 1000
+    : relative ? now + (Number(relative[1]) * units[relative[2][0].toLowerCase()] + Number(relative[3] ?? 0) * 60) * 1000
+    : wall ? nextWallClock(Number(wall[1]), Number(wall[2] ?? 0), wall[3], wall[4], now) : null;
+  return new UsageLimit(provider, resetAt > now && resetAt - now <= 8 * 86400_000 ? resetAt : null);
+}
+
+function parseLabels(provider, labels, count) {
+  if (!Array.isArray(labels) || labels.length !== count) throw new Error(`${provider} did not return one label per thumbnail`);
+  return Array.from({ length: count }, (_, i) => {
+    const { caption, tags } = labels.find(item => item?.image === i + 1) ?? {};
+    if (typeof caption !== 'string' || !Array.isArray(tags) || !tags.every(tag => typeof tag === 'string')) {
+      throw new Error(`Invalid ${provider} label for thumbnail ${i + 1}`);
+    }
+    return { caption: caption.trim(), tags: caption.trim() ? [...new Set(tags.map(tag => tag.trim().toLowerCase()).filter(Boolean))] : [] };
+  });
+}
+
+// Copies the batch into a fresh directory as image-1.png, image-2.png, ... so no user path reaches the model or its flags.
+async function inBatchDirectory(images, run) {
+  const cwd = await mkdtemp(join(tmpdir(), 'asset-browser-vision-'));
+  try {
+    const filenames = await Promise.all(images.map(async (image, i) => {
+      const filename = `image-${i + 1}${/\.(png|jpe?g|webp)$/i.exec(image)?.[0] ?? '.png'}`;
+      await writeFile(join(cwd, filename), await readFile(image));
+      return filename;
+    }));
+    return await run(cwd, filenames);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+async function run(executable, args, { cwd, signal, provider }) {
+  try {
+    const attempt = exec(executable, args, { cwd, timeout: 180_000, maxBuffer: 4 * 1024 * 1024, signal });
+    attempt.child.stdin.end();
+    return await attempt;
+  } catch (error) {
+    throw usageLimit(provider, error) ?? new Error(`${provider} batch failed (${error.code ?? error.signal ?? error.message})`);
+  }
+}
+
+function codexLabeler({ model, effort, signal }) {
+  const executable = process.env.ASSET_BROWSER_CODEX || 'codex';
+  let signedIn = false;
+  return async images => {
+    if (!signedIn) {
+      const auth = await exec(executable, ['login', 'status'], { timeout: 15_000, signal });
+      if (!/logged in using ChatGPT/i.test(`${auth.stdout}\n${auth.stderr}`)) throw new Error('Codex must be signed in with ChatGPT, not an API key');
+      signedIn = true;
+    }
+    return inBatchDirectory(images, async (cwd, filenames) => {
+      await writeFile(join(cwd, 'schema.json'), JSON.stringify(schema));
+      await run(executable, ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
+        '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only',
+        '--skip-git-repo-check', '--ephemeral', '--json', '-m', model, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
+        // -i accepts comma-separated filenames, which is why only the batch's own names go here.
+        '--output-schema', 'schema.json', '-o', 'labels.json', '-i', filenames.join(','), '--', prompt],
+      { cwd, signal, provider: 'Codex' });
+      return parseLabels('Codex', JSON.parse(await readFile(join(cwd, 'labels.json'), 'utf8')).labels, images.length);
+    });
+  };
+}
+
+function claudeLabeler({ model, effort, signal }) {
+  const executable = process.env.ASSET_BROWSER_CLAUDE || 'claude';
+  let signedIn = false;
+  return async images => {
+    if (!signedIn) {
+      const auth = JSON.parse((await exec(executable, ['auth', 'status'], { timeout: 15_000, signal })).stdout);
+      if (auth.authMethod !== 'claude.ai') throw new Error('Claude Code must be signed in with a Claude subscription, not an API key');
+      signedIn = true;
+    }
+    return inBatchDirectory(images, async (cwd, filenames) => {
+      // Safe and restricted mode: no user settings, hooks, MCP servers or tools beyond reading this directory.
+      const { stdout } = await run(executable, ['-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', 'Read',
+        '--allowedTools', 'Read', '--permission-mode', 'dontAsk', '--no-session-persistence', '--model', model, '--effort', effort,
+        '--output-format', 'json', '--json-schema', JSON.stringify(schema),
+        `Read ${filenames.join(', ')} in the current directory. ${prompt}`], { cwd, signal, provider: 'Claude' });
+      const result = JSON.parse(stdout);
+      if (result.is_error) throw usageLimit('Claude', { stdout }) ?? new Error(`Claude batch failed: ${String(result.result).slice(0, 300)}`);
+      return parseLabels('Claude', result.structured_output?.labels, images.length);
+    });
+  };
+}
+
+const providers = { codex: codexLabeler, claude: claudeLabeler };
+
+// A vision spec is provider:model:effort, e.g. codex:gpt-6-luna:medium or claude:claude-haiku-5-5:medium.
+export function parseVision(spec) {
+  const [provider, model, effort, ...rest] = spec.split(':');
+  if (!providers[provider] || !model || !effort || rest.length) {
+    throw new Error(`Invalid --vision ${spec}; expected provider:model:effort with provider ${Object.keys(providers).join(' or ')}`);
+  }
+  return { provider, model, effort, analyzer: `${spec}:thumbnail-v1` };
+}
+
+export const labeler = ({ provider, model, effort }, signal) => providers[provider]({ model, effort, signal });

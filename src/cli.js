@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
 import { coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
-import { initQueue, queueAdd, queueAnalyzer, queueStatus, runQueue } from './queue.js';
+import { parseVision } from './labelers.js';
+import { initQueue, queueAdd, queueStatus, runQueue } from './queue.js';
 import { serve } from './server.js';
 
 const help = `Usage:
@@ -19,13 +20,14 @@ const help = `Usage:
   asset-browser picks [list] [--db path]
   asset-browser unreal-exporter
   asset-browser queue-add <inventory.json> [--db path]
-  asset-browser queue-status [--model gpt-6-luna] [--effort medium] [--db path]
-  asset-browser queue-run [--stage-worker path --scratch dir --cache dir] [--model gpt-6-luna] [--effort medium]
+  asset-browser queue-status [--vision codex:gpt-6-luna:medium ...] [--db path]
+  asset-browser queue-run [--stage-worker path --scratch dir --cache dir] [--vision codex:gpt-6-luna:medium ...]
                           [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--db path]
 
 Search returns word matches first, then assets with a similar meaning once embed has run.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
+Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
 
@@ -46,13 +48,14 @@ async function main([command, ...args]) {
     ['ingest', []], ['search', ['kind', 'pack', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
     ['serve', ['port']], ['picks', []],
-    ['queue-add', []], ['queue-status', ['model', 'effort']],
-    ['queue-run', ['stage-worker', 'scratch', 'cache', 'model', 'effort', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
+    ['queue-add', []], ['queue-status', ['vision']],
+    ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision'].includes(name) ? 'boolean' : 'string' }])) });
+    options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision'].includes(name) ? 'boolean' : 'string',
+      multiple: name === 'vision' }])) });
   if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length
     : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
@@ -79,18 +82,16 @@ async function main([command, ...args]) {
     let result;
     if (command.startsWith('queue-')) {
       initQueue(db);
-      const queueModel = values.model || 'gpt-6-luna';
-      const effort = values.effort || 'medium';
-      const analyzer = queueAnalyzer(queueModel, effort);
+      const visions = [...new Set(values.vision ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
       if (command === 'queue-add') result = queueAdd(db, JSON.parse(readFileSync(positionals[0], 'utf8')));
-      if (command === 'queue-status') result = queueStatus(db, analyzer);
+      if (command === 'queue-status') result = queueStatus(db, visions.map(vision => vision.analyzer));
       if (command === 'queue-run') {
         const stop = new AbortController();
         const interrupt = () => stop.abort(new Error('Queue interrupted; persisted work can be resumed'));
         process.once('SIGINT', interrupt);
         process.once('SIGTERM', interrupt);
         try {
-          result = await runQueue(db, file, { analyzer, model: queueModel, effort, signal: stop.signal,
+          result = await runQueue(db, file, { visions, signal: stop.signal,
             stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache,
             minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
             backlog: integer(values.backlog, 3, 'backlog', 1, 1000), noWait: values['no-wait'], retryVision: values['retry-vision'] });
