@@ -7,6 +7,7 @@ A local asset search CLI for people and agents. Catalog Unreal packs in one SQLi
 Requires Node.js 24 or later. From this checkout:
 
 ```sh
+npm run build    # the web page, needs pnpm
 npm install -g .
 asset-browser --help
 ```
@@ -35,7 +36,7 @@ asset-browser serve --db /path/to/catalog.sqlite   # http://127.0.0.1:4317/
 asset-browser picks tavern --db /path/to/catalog.sqlite
 ```
 
-`serve` opens a local page (bound to 127.0.0.1) showing a thumbnail grid with search, kind and pack filters. An empty search lists everything, meshes with images first, so packs without captions can still be browsed by eye. Click an asset to see its caption, tags, exact Unreal path and Fab link, and add it to a named pick list. `picks <list>` prints that list in the same JSON shape as `search`, so you can tell an agent "use the assets in my tavern list". `picks` alone lists the lists.
+`serve` opens a local page (bound to 127.0.0.1) showing a themed thumbnail grid (press `T` for themes) with search, kind and pack filters. An empty search lists everything, meshes with images first, so packs without captions can still be browsed by eye. Click an asset to see its caption, tags, exact Unreal path and Fab link, and add it to a named pick list. `picks <list>` prints that list in the same JSON shape as `search`, so you can tell an agent "use the assets in my tavern list". `picks` alone lists the lists.
 
 ### Export a pack from Unreal
 
@@ -129,7 +130,10 @@ Claude runs headless in safe, restricted mode with only the Read tool, in a dire
 
 ```sh
 npm test
+npm run build
 npm pack --dry-run
 ```
+
+The page is a kit `web` app in [web/](web/README.md) (Vite+, React, shadcn and the `@soleone` theme kit); `serve` only exposes a JSON API to it.
 
 The CLI tests simulate Ollama, OpenAI-compatible responses, Codex and Claude usage limits, the embedding model, and an Unreal staging worker. No editor, account, model download or network is needed. They test the pipeline, not model accuracy, real Fab completion behavior, or the shapes of live quota errors.

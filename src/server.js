@@ -1,10 +1,13 @@
-import { createReadStream, readFileSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { basename, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { kinds, packs, pickLists, picks, search, setPick } from './catalog.js';
 
-const page = readFileSync(new URL('./ui.html', import.meta.url));
+// The page is the web/ app, built by `npm run build`.
+const site = new URL('../web/dist/', import.meta.url).pathname;
 const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+const siteTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2' };
 
 // The page gets preview URLs, not paths on this machine.
 const forPage = asset => ({ ...asset, previews: asset.previews.map(file => `/previews/${basename(file)}`) });
@@ -17,9 +20,14 @@ function sendJson(res, status, body) {
 async function route(db, previewDir, embedder, req, res) {
   const url = new URL(req.url, 'http://localhost');
   const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp)$/);
+  const asset = url.pathname === '/' ? 'index.html' : url.pathname.match(/^\/((?:assets\/)?[\w.-]+)$/)?.[1];
+  if (req.method === 'GET' && asset && siteTypes[extname(asset)] && existsSync(join(site, asset))) {
+    res.writeHead(200, { 'Content-Type': siteTypes[extname(asset)] });
+    return createReadStream(join(site, asset)).pipe(res);
+  }
   if (req.method === 'GET' && url.pathname === '/') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(page);
+    res.writeHead(503, { 'Content-Type': 'text/plain' });
+    return res.end('The Asset Browser page is not built. Run npm run build in the asset-browser checkout.');
   }
   if (req.method === 'GET' && preview) {
     res.writeHead(200, { 'Content-Type': imageTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });

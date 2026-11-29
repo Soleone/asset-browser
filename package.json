@@ -11,9 +11,11 @@
   },
   "files": [
     "src",
-    "unreal"
+    "unreal",
+    "web/dist"
   ],
   "scripts": {
+    "build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

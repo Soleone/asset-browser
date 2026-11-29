@@ -1,0 +1,16 @@
+import type { Asset } from "@/api";
+
+export function Thumb({ asset }: { asset: Asset }) {
+  return asset.previews[0] ? (
+    <img
+      className="aspect-square w-full bg-muted object-contain"
+      src={asset.previews[0]}
+      loading="lazy"
+      alt={asset.name}
+    />
+  ) : (
+    <div className="grid aspect-square w-full place-items-center bg-muted text-xs text-muted-foreground">
+      {asset.kind}
+    </div>
+  );
+}
