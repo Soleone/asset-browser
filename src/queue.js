@@ -171,7 +171,9 @@ async function stagePack(db, row, options) {
       }
     }
     options.onStatus('importing into the catalog');
+    const importStarted = Date.now();
     await importStage(db, options.previewDir, row, workspace);
+    log(`imported ${row.title} in ${minutes(Date.now() - importStarted)}`);
   }
   verifyRetained(db, options.previewDir, row.id);
   db.prepare("UPDATE fab_queue SET state = 'indexed', error = NULL WHERE id = ?").run(row.id);
@@ -223,9 +225,10 @@ let drawn = 0;
 const erase = () => { if (drawn) process.stderr.write(`\x1b[${drawn}F\x1b[J`); drawn = 0; };
 const draw = () => {
   if (!statusLines) return;
-  const lines = statusLines().map(line => line.slice(0, (process.stderr.columns || 120) - 1));
+  const lines = statusLines();
   erase();
-  process.stderr.write(`${lines.join('\n')}\n`);
+  // Without line wrap the terminal cuts a long line at its edge, so each line takes one row and erase finds the top again.
+  process.stderr.write(`\x1b[?7l${lines.join('\n')}\n\x1b[?7h`);
   drawn = lines.length;
 };
 const log = message => {
