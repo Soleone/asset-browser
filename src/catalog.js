@@ -186,7 +186,8 @@ async function related(db, embedder, query, filters, direct) {
 }
 
 // An empty query lists everything, so packs without captions can still be browsed by eye.
-// Word matches come first as "direct", then assets with a similar meaning as "related".
+// Word matches come first as "direct", then assets with a similar meaning as "related". Words match by prefix, and
+// assets with images lead, then hits in name, caption or tags outrank hits only in metadata such as the pack title.
 export async function search(db, query, { pack = null, kind = null, limit, offset }, previewDir, embedder) {
   const terms = words(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const filters = [pack, pack, kind, kind];
@@ -196,10 +197,12 @@ export async function search(db, query, { pack = null, kind = null, limit, offse
       ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filters, limit + 1, offset);
     return { results: rows.slice(0, limit).map(row => present(previewDir, row)), nextOffset: rows.length > limit ? offset + limit : null };
   }
+  const match = terms.map(term => `"${term}"*`).join(' AND ');
   const direct = db.prepare(`SELECT a.id FROM asset_search JOIN assets a ON a.id = asset_search.rowid
       WHERE asset_search MATCH ? AND (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)
-      ORDER BY bm25(asset_search, 6, 0.3, 2, 4), pack, path`)
-    .all(terms.map(term => `"${term}"`).join(' AND '), ...filters).map(row => row.id);
+      ORDER BY previewKey = '', a.id NOT IN (SELECT rowid FROM asset_search WHERE asset_search MATCH ?),
+        bm25(asset_search, 6, 0.3, 2, 4), pack, path`)
+    .all(match, ...filters, `{name caption tags} : (${match})`).map(row => row.id);
   const ids = [...direct, ...await related(db, embedder, query, filters, new Set(direct))];
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
   const results = ids.slice(offset, offset + limit).map((id, i) => present(previewDir, { ...get.get(id), direct: offset + i < direct.length }));

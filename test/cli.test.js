@@ -55,6 +55,19 @@ test('searches pack snapshots across sources and paginates direct and related ma
   assert.deepEqual((await f.cli('search', 'pots')).results.map(a => a.pack), ['Market']);
 });
 
+test('matches word prefixes and ranks assets with images, then name hits, above metadata-only hits', async t => {
+  const f = fixture(t);
+  writeFileSync(join(f.dir, 'mesh.png'), tinyPng);
+  const metadata = { fabTitle: 'Medieval Dinnerware Pack' };
+  await f.cli('ingest', f.writeManifest('Kitchen', [
+    { path: '/Game/T_Rim.T_Rim', name: 'T_Rim', kind: 'texture', metadata },
+    { path: '/Game/MI_Dinnerset.MI_Dinnerset', name: 'MI_Dinnerset', kind: 'material', metadata },
+    { ...mesh('SM_Bowl', ['mesh.png']), metadata },
+    { ...mesh('SM_Dinnerware', ['mesh.png']), metadata },
+  ]));
+  assert.deepEqual((await f.cli('search', 'dinner')).results.map(a => a.name), ['SM_Dinnerware', 'SM_Bowl', 'MI_Dinnerset', 'T_Rim']);
+});
+
 test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {
   const received = [];
   const server = createServer(async (req, res) => {
