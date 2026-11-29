@@ -14,7 +14,13 @@ const schema = {
   type: 'object', additionalProperties: false, required: ['labels'],
   properties: { labels: { type: 'array', items: label } },
 };
-const prompt = 'Each attached image is a different Unreal Engine static mesh. Use only the images, in order. Ignore editor backgrounds and labels. Return one entry per image with its 1-based number, a one-sentence visible description and 3 to 10 short search tags with justified object names and synonyms. Do not invent functions or parts. For unusable images return an empty caption and tags.';
+const looks = {
+  'static-mesh': '3D model', 'skeletal-mesh': 'rigged 3D model', animation: 'animation shown as one pose of its character',
+  material: 'material shown on a preview shape; describe the surface, not the shape', decal: 'decal material; describe the surface marking',
+  texture: 'texture image; describe what it depicts', vfx: 'visual effect',
+};
+const prompt = kinds => `Each attached image is the editor thumbnail of a different Unreal Engine asset: ${
+  kinds.map((kind, i) => `image ${i + 1} is a ${looks[kind]}`).join('; ')}. Use only the images, in order. Ignore editor backgrounds and labels. Return one entry per image with its 1-based number, a one-sentence visible description and 3 to 10 short search tags with justified object names and synonyms. Do not invent functions or parts. For unusable images, including normal, roughness or mask maps that show no recognizable subject, return an empty caption and tags.`;
 
 export class UsageLimit extends Error {
   constructor(provider, resetAt) {
@@ -90,7 +96,7 @@ async function run(executable, args, { cwd, signal, provider }) {
 function codexLabeler({ model, effort, signal }) {
   const executable = process.env.ASSET_BROWSER_CODEX || 'codex';
   let signedIn = false;
-  return async images => {
+  return async (images, kinds) => {
     if (!signedIn) {
       const auth = await exec(executable, ['login', 'status'], { timeout: 15_000, signal });
       if (!/logged in using ChatGPT/i.test(`${auth.stdout}\n${auth.stderr}`)) throw new Error('Codex must be signed in with ChatGPT, not an API key');
@@ -102,7 +108,7 @@ function codexLabeler({ model, effort, signal }) {
         '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only',
         '--skip-git-repo-check', '--ephemeral', '--json', '-m', model, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
         // -i accepts comma-separated filenames, which is why only the batch's own names go here.
-        '--output-schema', 'schema.json', '-o', 'labels.json', '-i', filenames.join(','), '--', prompt],
+        '--output-schema', 'schema.json', '-o', 'labels.json', '-i', filenames.join(','), '--', prompt(kinds)],
       { cwd, signal, provider: 'Codex' });
       return parseLabels('Codex', JSON.parse(await readFile(join(cwd, 'labels.json'), 'utf8')).labels, images.length);
     });
@@ -112,7 +118,7 @@ function codexLabeler({ model, effort, signal }) {
 function claudeLabeler({ model, effort, signal }) {
   const executable = process.env.ASSET_BROWSER_CLAUDE || 'claude';
   let signedIn = false;
-  return async images => {
+  return async (images, kinds) => {
     if (!signedIn) {
       const auth = JSON.parse((await exec(executable, ['auth', 'status'], { timeout: 15_000, signal })).stdout);
       if (auth.authMethod !== 'claude.ai') throw new Error('Claude Code must be signed in with a Claude subscription, not an API key');
@@ -123,7 +129,7 @@ function claudeLabeler({ model, effort, signal }) {
       const { stdout } = await run(executable, ['-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', 'Read',
         '--allowedTools', 'Read', '--permission-mode', 'dontAsk', '--no-session-persistence', '--model', model, '--effort', effort,
         '--output-format', 'json', '--json-schema', JSON.stringify(schema),
-        `Read ${filenames.join(', ')} in the current directory. ${prompt}`], { cwd, signal, provider: 'Claude' });
+        `Read ${filenames.join(', ')} in the current directory. ${prompt(kinds)}`], { cwd, signal, provider: 'Claude' });
       const result = JSON.parse(stdout);
       if (result.is_error) throw usageLimit('Claude', { stdout }) ?? new Error(`Claude batch failed: ${String(result.result).slice(0, 300)}`);
       return parseLabels('Claude', result.structured_output?.labels, images.length);

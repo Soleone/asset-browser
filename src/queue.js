@@ -11,8 +11,8 @@ import { UsageLimit, labeler } from './labelers.js';
 
 const exec = promisify(execFile);
 const gib = 1024 ** 3;
-// Bound to a JSON array of the configured analyzers: a mesh any of them labeled is done.
-const pending = "kind = 'static-mesh' AND previewKey <> '' AND (analyzer IS NULL OR analyzer NOT IN (SELECT value FROM json_each(?)))";
+// Bound to a JSON array of the configured analyzers: an asset any of them labeled is done.
+const pending = "previewKey <> '' AND (analyzer IS NULL OR analyzer NOT IN (SELECT value FROM json_each(?)))";
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 
 export function initQueue(db) {
@@ -47,16 +47,15 @@ export function queueAdd(db, inventory) {
 
 export function queueStatus(db, analyzers) {
   const list = JSON.stringify(analyzers);
-  const done = 'a.kind = \'static-mesh\' AND a.analyzer IN (SELECT value FROM json_each(?))';
+  const done = 'a.analyzer IN (SELECT value FROM json_each(?))';
   const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
     q.state, q.workspace, q.error, count(a.id) AS assets,
-    count(a.id) FILTER (WHERE a.kind = 'static-mesh') AS meshes,
-    count(a.id) FILTER (WHERE a.kind = 'static-mesh' AND a.previewKey <> '') AS withPreviews,
+    count(a.id) FILTER (WHERE a.previewKey <> '') AS withPreviews,
     count(a.id) FILTER (WHERE ${done} AND a.caption <> '') AS analyzed,
     count(a.id) FILTER (WHERE ${done} AND a.caption = '') AS unusable
     FROM fab_queue q LEFT JOIN assets a ON a.pack = q.id GROUP BY q.id ORDER BY q.rowid`).all(list, list);
   const vision = analyzers.map(analyzer => ({ analyzer,
-    analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE kind = 'static-mesh' AND analyzer = ? AND caption <> ''").get(analyzer).n,
+    analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE analyzer = ? AND caption <> ''").get(analyzer).n,
     pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
   return { vision, packs };
 }
@@ -234,7 +233,7 @@ export async function runQueue(db, file, { visions, stageWorker, scratchRoot, ca
             continue;
           }
           try {
-            const labels = await label(groups.map(([asset]) => join(previewDir, JSON.parse(asset.previews)[0])));
+            const labels = await label(groups.map(([asset]) => join(previewDir, JSON.parse(asset.previews)[0])), groups.map(([asset]) => asset.kind));
             saveAnalyses(db, analyzer, groups.flatMap((group, i) => group.map(asset => ({ asset, ...labels[i] }))));
           } catch (error) {
             signal.throwIfAborted();

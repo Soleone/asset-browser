@@ -32,7 +32,7 @@ async def export_catalog(pack, root, output_path):
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
     output = Path(output_path)
     rows = []
-    mesh_rows = []
+    preview_rows = []
     for asset in registry.get_assets_by_path(root, recursive=True, include_only_on_disk_assets=True) or []:
         asset_class = str(asset.asset_class_path.asset_name)
         kind = CLASS_KINDS.get(asset_class)
@@ -48,16 +48,17 @@ async def export_catalog(pack, root, output_path):
                 metadata[tag] = str(value)
         row = {"path": f"{asset.package_name}.{name}", "name": name, "kind": kind, "metadata": metadata}
         rows.append(row)
-        if kind == "static-mesh":
-            mesh_rows.append(row)
+        # A sound's thumbnail is a generic icon, so it is the one kind without a preview.
+        if kind != "sound":
+            preview_rows.append(row)
     if not rows:
         raise ValueError(f"No supported assets found under {root}; no manifest written")
 
     output.parent.mkdir(parents=True, exist_ok=True)
     preview_dir = output.parent / (output.stem + "-previews")
     image_count = 0
-    for start in range(0, len(mesh_rows), 16):
-        batch = mesh_rows[start:start + 16]
+    for start in range(0, len(preview_rows), 16):
+        batch = preview_rows[start:start + 16]
         thumbnails = await call_tool(
             "EditorToolset.EditorAppToolset.GetAssetThumbnails", assetPaths=[row["path"] for row in batch]
         )
@@ -75,4 +76,4 @@ async def export_catalog(pack, root, output_path):
             image_count += 1
         await asyncio.sleep(0)
     output.write_text(json.dumps({"pack": pack, "assets": rows}, indent=2, ensure_ascii=False), encoding="utf-8")
-    return {"manifest": str(output), "assets": len(rows), "staticMeshes": len(mesh_rows), "withPreviews": image_count}
+    return {"manifest": str(output), "assets": len(rows), "withPreviews": image_count}

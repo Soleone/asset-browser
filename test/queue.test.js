@@ -44,7 +44,7 @@ const assets = Array.from({length:count}, (_, i) => {
   const previews = ['preview-' + i + '.png'];
   const bytes = Buffer.concat([Buffer.from(${JSON.stringify(image)}, 'base64'), Buffer.from(String(i) + listingId)]);
   writeFileSync(previews[0], bytes);
-  return {path:'/Game/Pack/' + name + '.' + name, name, kind:'static-mesh', previews};
+  return {path:'/Game/Pack/' + name + '.' + name, name, kind:process.env.TEST_KINDS?.split(',')[i] ?? 'static-mesh', previews};
 });
 if (process.env.TEST_BAD_PREVIEW) assets[0].previews = [process.env.TEST_BAD_PREVIEW];
 writeFileSync(manifest + '.tmp', JSON.stringify({unrealVersion:'5.9',fabNoAI:process.env.TEST_NOAI === listingId,assets}));
@@ -61,6 +61,7 @@ const images = args[args.indexOf('-i') + 1].split(',');
 if (images.some(file => readFileSync(file).length < 50)) process.exit(3);
 if (process.env.TEST_CODEX_DELAY) await new Promise(resolve => setTimeout(resolve, Number(process.env.TEST_CODEX_DELAY)));
 appendFileSync(process.env.TEST_LOG, 'vision ' + images.length + '\\n');
+if (process.env.TEST_KINDS) appendFileSync(process.env.TEST_LOG, args.at(-1) + '\\n');
 const count = readFileSync(process.env.TEST_LOG, 'utf8').split('vision ').length - 1;
 if (process.env.TEST_LIMIT && count === Number(process.env.TEST_LIMIT)) {
   console.error('usage_limit_reached ' + (process.env.TEST_UNKNOWN ? '' : JSON.stringify({resets_in_seconds:2})));
@@ -91,6 +92,14 @@ console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map(
   await invoke(['queue-add', join(root, 'inventory.json')]);
   return { cache, invoke, log, runArgs, scratch, start };
 }
+
+test('labels thumbnails of every kind, telling the model what each image shows', async t => {
+  const f = await fixture(t);
+  const { packs } = await f.invoke(f.runArgs, { TEST_MESHES: '3', TEST_KINDS: 'static-mesh,material,texture' });
+  assert.deepEqual([packs[0].withPreviews, packs[0].analyzed], [3, 3]);
+  const log = await readFile(f.log, 'utf8');
+  assert.match(log, /image 1 is a 3D model; image 2 is a material shown on a preview shape.*; image 3 is a texture image/);
+});
 
 test('recovers a completed export after interruption, evicts only scratch and searches retained labels', async t => {
   const unsupported = { ...listings[1], engineVersion: '', reason: 'Complete project' };
