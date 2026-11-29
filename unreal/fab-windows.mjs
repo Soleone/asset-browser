@@ -244,7 +244,13 @@ async function main(args) {
     for (const id of ids) {
       const pack = rows.find(row => row.listingId === id);
       if (!pack) throw new Error(`Not in the owned Fab library: ${id}`);
-      selected.push(pack);
+      if (!pack.engineVersion) { selected.push(pack); continue; }
+      // Staging reads these details and stops on failure, so keep an unreadable listing out of the queue with its reason.
+      try { await noAi(python, id); selected.push(pack); }
+      catch (error) {
+        if (!/Not found/i.test(error.message)) throw error;
+        selected.push({ listingId: id, title: pack.title, fabUrl: pack.fabUrl, reason: `Fab listing details unavailable: ${error.message.slice(0, 300)}` });
+      }
     }
     return selected;
   });
