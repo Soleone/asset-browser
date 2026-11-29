@@ -116,7 +116,9 @@ def export_media(asset, kind, base):
         unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(export_preview_mesh=False), set())
         return "animation", ".glb"
     if kind == "texture" and isinstance(asset, unreal.Texture2D):
-        export_file(asset, str(base) + ".png", unreal.TextureExporterPNG())
+        # No forced exporter: Unreal then picks one that supports the texture's format and fails cleanly for float
+        # (HDR) textures, where forcing the PNG exporter crashes the editor.
+        export_file(asset, str(base) + ".png", None)
         return "texture", ".png"
     if kind == "sound" and isinstance(asset, unreal.SoundWave):
         export_file(asset, str(base) + ".wav", unreal.SoundExporterWAV())

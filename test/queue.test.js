@@ -68,6 +68,7 @@ if (args[0] !== 'exec' || !args.includes('--ephemeral')) process.exit(2);
 readFileSync(0);
 const images = args[args.indexOf('-i') + 1].split(',');
 if (images.some(file => readFileSync(file).length < 50)) process.exit(3);
+if (process.env.TEST_CODEX_DELAY) appendFileSync(process.env.TEST_LOG, 'started\\n');
 if (process.env.TEST_CODEX_DELAY) await new Promise(resolve => setTimeout(resolve, Number(process.env.TEST_CODEX_DELAY)));
 appendFileSync(process.env.TEST_LOG, 'vision ' + images.length + '\\n');
 if (process.env.TEST_KINDS) appendFileSync(process.env.TEST_LOG, args.at(-1) + '\\n');
@@ -289,4 +290,15 @@ test('a lane keeps the reserve and stops after its configured 5-hour windows', a
   const waited = await f.invoke(f.runArgs, env);
   assert.equal(waited.lanes[codexAnalyzer], 'finished');
   assert.equal(waited.packs[0].analyzed, 1);
+});
+
+test('a lane with parallel set sends that many batches at once and labels each thumbnail once', async t => {
+  const f = await fixture(t);
+  await mkdir(join(f.root, 'config', 'asset-browser'), { recursive: true });
+  await writeFile(join(f.root, 'config', 'asset-browser', 'config.json'), JSON.stringify({ limits: { codex: { parallel: 3 } } }));
+  const result = await f.invoke(f.runArgs, { XDG_CONFIG_HOME: join(f.root, 'config'), TEST_MESHES: '18', TEST_CODEX_DELAY: '500' });
+  assert.equal(result.packs[0].analyzed, 18);
+  const lines = (await readFile(f.log, 'utf8')).trim().split('\n').filter(line => !line.startsWith('stage '));
+  assert.deepEqual(lines.slice(0, 3), ['started', 'started', 'started']);
+  assert.equal(lines.filter(line => line.startsWith('vision ')).reduce((n, line) => n + Number(line.split(' ')[1]), 0), 18);
 });

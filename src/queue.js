@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
@@ -153,7 +154,10 @@ async function stagePack(db, row, options) {
       checkSpace(options, 0);
       const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
         workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      try { await exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 }); }
+      const worker = exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 });
+      // The worker's progress lines, such as download speed and export time, join the import's log.
+      createInterface({ input: worker.child.stderr }).on('line', line => { if (line.startsWith('progress: ')) log(line.slice(10)); });
+      try { await worker; }
       catch (error) {
         if (error.code !== startOver) throw error;
         rmSync(workspace, { recursive: true, force: true });
@@ -204,6 +208,7 @@ export function editorLock(file) {
   return lock;
 }
 
+const minutes = ms => `${Math.floor(ms / 60_000)}m${String(Math.round(ms / 1000) % 60).padStart(2, '0')}s`;
 const log = message => console.error(`asset-browser: ${new Date().toTimeString().slice(0, 5)} ${message}`);
 
 const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
@@ -211,6 +216,7 @@ const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000)
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
   backlog, noWait, retryVision, sync, signal }) {
   const lock = editorLock(file);
+  let pace;
   try {
     const previewDir = `${file}.previews`;
     let options;
@@ -249,6 +255,13 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     let lanesRunning = visions.length;
     let staging = options ? 'finished' : 'worker-not-configured';
     const vision = Object.fromEntries(analyzers.map(analyzer => [analyzer, 'finished']));
+    // Every 10 minutes the log shows the labeling pace, the number to compare with staging's.
+    let labeled = 0;
+    const toLabel = db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${pending}`);
+    pace = setInterval(() => {
+      log(`labeled ${labeled} assets in the last 10 minutes, ${toLabel.get(list).n} waiting`);
+      labeled = 0;
+    }, 600_000);
     const stage = async () => {
       try {
         const next = db.prepare(`SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') AND id NOT IN (SELECT value FROM json_each(?))
@@ -270,7 +283,9 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           }
           try {
             log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
+            const started = Date.now();
             await stagePack(db, row, options);
+            log(`staged ${row.title} in ${minutes(Date.now() - started)}`);
             failedInARow = 0;
           } catch (error) {
             signal.throwIfAborted();
@@ -286,13 +301,15 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     };
     const lane = async spec => {
       const { analyzer, provider } = spec;
-      const { windows = Infinity, reserve } = limits[provider] ?? {};
+      const { windows = Infinity, reserve, parallel = 1 } = limits[provider] ?? {};
       const label = labeler(spec, signal);
-      // 5-hour windows this lane used up in this run: each wait for a reset ends one.
+      // Shared by the lane's parallel batches: the 5-hour windows used up in this run (each wait for a reset ends one),
+      // the wait in progress and the errors in a row.
       let windowsUsed = 0;
+      let waiting = null;
       let errorsInARow = 0;
-      try {
-        while (true) {
+      const batches = async () => {
+        while (vision[analyzer] !== 'paused') {
           signal.throwIfAborted();
           if (reserve !== undefined) {
             const window = await usage(provider);
@@ -305,20 +322,24 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           if (pause) {
             const delay = pause.resetAt - Date.now();
             if (delay > 0 || pause.resetAt === null) {
-              if (pause.resetAt === null || noWait || ++windowsUsed >= windows) {
-                log(`${analyzer} stopped: ${pause.reason}`);
-                vision[analyzer] = 'paused';
-                return;
+              if (!waiting) {
+                if (pause.resetAt === null || noWait || ++windowsUsed >= windows) {
+                  log(`${analyzer} stopped: ${pause.reason}`);
+                  vision[analyzer] = 'paused';
+                  return;
+                }
+                log(`${analyzer} waits until ${new Date(pause.resetAt).toTimeString().slice(0, 5)}: ${pause.reason}`);
+                waiting = sleep(delay, undefined, { signal }).finally(() => { waiting = null; });
               }
-              log(`${analyzer} waits until ${new Date(pause.resetAt).toTimeString().slice(0, 5)}: ${pause.reason}`);
-              await sleep(delay, undefined, { signal });
+              await waiting;
             }
             clearPause.run(analyzer);
+            continue;
           }
           const { reused, groups } = claimBatch(db, analyzers, claimed);
           if (!groups.length) {
             if (reused) continue;
-            // Another lane's batch may fail and return its previews to the backlog.
+            // Another batch may fail and return its previews to the backlog.
             if (stagingDone && !claimed.size) return;
             await sleep(200, undefined, { signal });
             continue;
@@ -326,7 +347,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           let retryIn = 0;
           try {
             const labels = await label(groups.map(([asset]) => join(previewDir, JSON.parse(asset.previews)[0])), groups.map(([asset]) => asset.kind));
-            saveAnalyses(db, analyzer, groups.flatMap((group, i) => group.map(asset => ({ asset, ...labels[i] }))));
+            labeled += saveAnalyses(db, analyzer, groups.flatMap((group, i) => group.map(asset => ({ asset, ...labels[i] }))));
             errorsInARow = 0;
           } catch (error) {
             signal.throwIfAborted();
@@ -344,11 +365,13 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           if (retryIn) { await sleep(retryIn, undefined, { signal }); continue; }
           await embedNew();
         }
-      } finally { lanesRunning--; }
+      };
+      try { await Promise.all(Array.from({ length: parallel }, batches)); }
+      finally { lanesRunning--; }
     };
     const results = await Promise.allSettled([options ? stage() : Promise.resolve(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     await embedNew();
     return { ...(synced && { synced }), staging, lanes: vision, ...queueStatus(db, analyzers) };
-  } finally { lock.close(); }
+  } finally { clearInterval(pace); lock.close(); }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -12,6 +12,11 @@ const pythonToolset = 'editor_toolset.toolsets.python_scripting.PythonScriptingT
 const exporter = readFileSync(new URL('./export_catalog.py', import.meta.url), 'utf8');
 // The exit code that asks the queue to discard this workspace and stage the pack again from scratch.
 const startOver = 75;
+// Lines starting with "progress: " are shown in the import's log.
+const progress = message => console.error(`progress: ${message}`);
+const since = start => `${Math.round((Date.now() - start) / 1000)}s`;
+const bytesIn = directory => readdirSync(directory, { recursive: true, withFileTypes: true })
+  .reduce((sum, entry) => sum + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0);
 const quote = value => `'${value.replaceAll("'", "''")}'`;
 const windows = path => execFileSync('wslpath', ['-w', path], { encoding: 'utf8' }).trim();
 const powershell = script => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; ${script}`],
@@ -107,6 +112,7 @@ async function withProject(info, cache, run) {
   if (!existsSync(projectFile)) writeFileSync(projectFile, JSON.stringify({ FileVersion: 3,
     Plugins: ['Fab', 'ModelContextProtocol', 'AllToolsets', 'PythonScriptPlugin', 'GLTFExporter'].map(Name => ({ Name, Enabled: true })) }), { flag: 'wx' });
   if (!existsSync(config)) writeFileSync(config, `[/Script/Fab.FabSettings]\nCacheDirectoryPath=(Path="${cacheWin.replaceAll('\\', '/')}")\n`, { flag: 'wx' });
+  const started = Date.now();
   let pid = running(info);
   if (!pid) {
     pid = Number(powershell(`$env:TMP=${quote(cacheWin)}; $env:TEMP=$env:TMP;
@@ -126,6 +132,7 @@ async function withProject(info, cache, run) {
         throw error;
       }
     }, 120_000, `Scratch editor did not become ready: ${info.log}`);
+    progress(`editor ready in ${since(started)}`);
     const result = await run(python);
     closeProject(info, pid);
     return result;
@@ -223,11 +230,17 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
       if (installed.status !== 'handed-to-editor') throw new Error(`Fab did not start the install: ${JSON.stringify(installed).slice(0, 350)}`);
     }
     const { fabNoAI } = JSON.parse(readFileSync(marker, 'utf8'));
-    if (!stageFinished) await poll(() => {
-      if (completed()) return true;
-      if (!running(info)) throw new Error('Scratch editor exited before Fab completed');
-      return false;
-    }, 90 * 60_000, `Fab did not complete installation; check ${info.log}`);
+    if (!stageFinished) {
+      const started = Date.now();
+      await poll(() => {
+        if (completed()) return true;
+        if (!running(info)) throw new Error('Scratch editor exited before Fab completed');
+        return false;
+      }, 90 * 60_000, `Fab did not complete installation; check ${info.log}`);
+      const mb = bytesIn(join(workspace, 'Content')) / 1e6;
+      progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
+    }
+    const exportStarted = Date.now();
     if (!statSync(join(workspace, 'Content')).isDirectory()) throw new Error('Missing staged Content directory');
     const exported = await python(`${unpack}
 ${exporter}
@@ -244,7 +257,7 @@ tmp.write_text(json.dumps(data), encoding='utf-8')
 tmp.replace(p)
 result
 `, 20 * 60_000);
-    console.error(`Fab ${listingId}: exported ${exported.assets} assets and ${exported.withPreviews} previews`);
+    progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)}`);
   });
   renameSync(pending, manifest);
 }

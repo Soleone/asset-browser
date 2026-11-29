@@ -47,7 +47,8 @@ Import reads the Fab library (a short editor window), queues packs it hasn't see
 labels until every pack is done. Stop it any time with Ctrl-C and run it again to go on; the editor closes with it, and
 a pack that was downloading starts over. The settings file can hold "vision" (the lanes) and "limits" per provider:
 "windows", how many 5-hour windows a lane uses per run before it stops (unset: waits for every reset), and "reserve",
-the percent of the 5-hour window left for other apps, e.g. "limits": {"codex": {"windows": 2, "reserve": 10}}.
+the percent of the 5-hour window left for other apps, and "parallel", how many batches a lane sends at once (default 1),
+e.g. "limits": {"codex": {"windows": 2, "reserve": 10, "parallel": 3}}.
 Queue-restage puts evicted packs back in line, so queue-run exports them again with the current exporter.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
@@ -68,11 +69,12 @@ function readConfig(file) {
       if (!Array.isArray(value) || !value.length) throw new Error(`vision in ${file} must list lanes like "codex:gpt-6-luna:medium"`);
       value.forEach(parseVision);
     } else if (key === 'limits') {
-      for (const [provider, { windows, reserve, ...rest }] of Object.entries(value)) {
+      for (const [provider, { windows, reserve, parallel, ...rest }] of Object.entries(value)) {
         if (!['codex', 'claude'].includes(provider) || Object.keys(rest).length
           || (windows !== undefined && !(Number.isInteger(windows) && windows >= 1))
-          || (reserve !== undefined && !(Number.isInteger(reserve) && reserve >= 0 && reserve < 100))) {
-          throw new Error(`limits in ${file} take codex and claude, each with windows (1 or more) and reserve (a percent from 0 to 99)`);
+          || (reserve !== undefined && !(Number.isInteger(reserve) && reserve >= 0 && reserve < 100))
+          || (parallel !== undefined && !(Number.isInteger(parallel) && parallel >= 1 && parallel <= 8))) {
+          throw new Error(`limits in ${file} take codex and claude, each with windows (1 or more), reserve (a percent from 0 to 99) and parallel (1 to 8)`);
         }
       }
     } else if (key !== 'port' && !isAbsolute(value)) throw new Error(`${key} in ${file} must be an absolute path`);
