@@ -1,22 +1,27 @@
 import {
+  ContactShadows,
   Environment,
   Lightformer,
   OrbitControls,
-  Stage,
   useAnimations,
   useGLTF,
   useTexture,
 } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type Bone,
   Box3,
+  type Group,
   type Mesh,
   MeshStandardMaterial,
+  type PerspectiveCamera,
   SRGBColorSpace,
   SkeletonHelper,
+  Sphere,
   type Texture,
   Vector2,
+  Vector3,
 } from "three";
 import { type Asset, type Scene, loadScene } from "@/api";
 import { Thumb } from "@/Thumb";
@@ -45,8 +50,7 @@ export default function ModelView({ asset }: { asset: Asset }) {
     <div className="flex flex-col gap-2">
       <Canvas className="aspect-square w-full rounded-lg bg-muted" camera={{ fov: 35 }}>
         <Suspense fallback={null}>
-          {/* Remounting refits the camera so the person for scale is in view. */}
-          <Stage key={String(person)} environment={null} adjustCamera={1.3}>
+          <Fit refit={person}>
             <WithMaterials scene={scene}>
               {(materials) =>
                 sphere ? (
@@ -66,9 +70,10 @@ export default function ModelView({ asset }: { asset: Asset }) {
                 )
               }
             </WithMaterials>
-          </Stage>
+          </Fit>
         </Suspense>
         {/* A local studio instead of a downloaded HDR, so metals have something to reflect offline. */}
+        <directionalLight position={[3, 6, 4]} intensity={1.5} />
         <Environment resolution={256}>
           <Lightformer intensity={2} position={[0, 5, -9]} scale={[10, 10, 1]} />
           <Lightformer
@@ -101,6 +106,49 @@ export default function ModelView({ asset }: { asset: Asset }) {
         </div>
       )}
     </div>
+  );
+}
+
+// Frames what was drawn once it has been posed. Precise bounds apply the skeleton, which compressed skinned meshes need:
+// their vertices keep their real size only in the bind matrix. A bare skeleton has no vertices, so its bones count.
+function Fit({ refit, children }: { refit: unknown; children: ReactNode }) {
+  const group = useRef<Group>(null);
+  const frames = useRef(0);
+  const [floor, setFloor] = useState<{ y: number; size: number } | null>(null);
+  useEffect(() => void (frames.current = 0), [refit]);
+  useFrame((state) => {
+    const camera = state.camera as PerspectiveCamera;
+    const controls = state.controls as unknown as { target: Vector3; update(): void } | null;
+    // The first frames draw the bind pose before the animation has moved the bones.
+    if (++frames.current !== 3 || !group.current || !controls) return;
+    const box = new Box3().setFromObject(group.current, true);
+    group.current.traverse((object) => {
+      if ((object as Bone).isBone) box.expandByPoint(object.getWorldPosition(new Vector3()));
+    });
+    const sphere = box.getBoundingSphere(new Sphere());
+    const distance = (sphere.radius * 1.15) / Math.sin((camera.fov * Math.PI) / 360);
+    camera.position
+      .copy(sphere.center)
+      .add(new Vector3(0, 0.35, 1).normalize().multiplyScalar(distance));
+    camera.near = distance / 100;
+    camera.far = distance * 100;
+    camera.updateProjectionMatrix();
+    controls.target.copy(sphere.center);
+    controls.update();
+    setFloor({ y: box.min.y, size: sphere.radius * 4 });
+  });
+  return (
+    <>
+      <group ref={group}>{children}</group>
+      {floor && (
+        <ContactShadows
+          position-y={floor.y}
+          scale={floor.size}
+          far={floor.size / 4}
+          opacity={0.5}
+        />
+      )}
+    </>
   );
 }
 
@@ -182,13 +230,11 @@ function Model({
     // An animation without a mesh to play on shows its bare skeleton.
     return hasMesh ? null : new SkeletonHelper(scene);
   }, [scene]);
-  // Measured once the model has been drawn: precise bounds apply the posed skeleton, and compressed skinned meshes
-  // keep their real size only in the bind matrix. The box moves into the parent's space, where the person stands.
-  const bounds = useMemo(() => {
-    if (!person) return null;
-    const box = new Box3().setFromObject(scene, true);
-    return scene.parent ? box.applyMatrix4(scene.parent.matrixWorld.clone().invert()) : box;
-  }, [scene, person]);
+  // Measured once the model has been drawn and posed, with precise bounds for the reason Fit gives.
+  const bounds = useMemo(
+    () => (person ? new Box3().setFromObject(scene, true) : null),
+    [scene, person],
+  );
   return (
     <>
       <primitive object={scene} />
