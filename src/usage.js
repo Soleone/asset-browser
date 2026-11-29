@@ -27,17 +27,19 @@ async function get(url, headers) {
   return response.json();
 }
 
-// Reads a provider's windows at most once a minute; a failed read keeps the last good ones, or none.
+// Reads a provider's windows at most once a minute, however many batches ask at once; a failed read keeps the last good
+// ones, and only warns when there are none.
 export function usageWindows() {
   const known = new Map();
-  return async provider => {
+  return provider => {
     const last = known.get(provider);
     if (last && Date.now() - last.at < 60_000) return last.windows;
-    try { known.set(provider, { at: Date.now(), windows: await readers[provider]() }); }
-    catch (error) {
-      console.error(`asset-browser: can't read ${provider}'s usage, so no reserve is kept: ${error.message}`);
-      known.set(provider, { at: Date.now(), windows: last?.windows ?? null });
-    }
-    return known.get(provider).windows;
+    const windows = readers[provider]().catch(async error => {
+      const previous = await last?.windows;
+      if (!previous) console.error(`asset-browser: can't read ${provider}'s usage, so no reserve is kept: ${error.message}`);
+      return previous ?? null;
+    });
+    known.set(provider, { at: Date.now(), windows });
+    return windows;
   };
 }

@@ -108,7 +108,7 @@ function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
   }
 }
 
-async function importStage(db, previewDir, row, workspace) {
+async function importStage(db, previewDir, row, workspace, onStatus) {
   const file = realpathSync(join(workspace, 'manifest.json'));
   if (!contained(workspace, file)) throw new Error('Stage manifest is outside its workspace');
   const { unrealVersion, fabNoAI, assets, packages } = JSON.parse(readFileSync(file, 'utf8'));
@@ -121,6 +121,7 @@ async function importStage(db, previewDir, row, workspace) {
     asset.metadata = { ...asset.metadata, fabListingId: row.id, fabTitle: row.title, fabUrl: row.url,
       fabEngineVersion: row.engine, unrealVersion, ...(typeof fabNoAI === 'boolean' && { fabNoAI }) };
   }
+  onStatus('importing into the catalog', assets.length);
   const staged = join(workspace, 'catalog-input.json');
   // Don't follow a worker-created file or symlink when writing the catalog input.
   rmSync(staged, { force: true });
@@ -170,9 +171,8 @@ async function stagePack(db, row, options) {
         return stagePack(db, { ...row, state: 'listed', workspace: null }, options);
       }
     }
-    options.onStatus('importing into the catalog');
     const importStarted = Date.now();
-    await importStage(db, options.previewDir, row, workspace);
+    await importStage(db, options.previewDir, row, workspace, options.onStatus);
     log(`imported ${row.title} in ${minutes(Date.now() - importStarted)}`);
   }
   verifyRetained(db, options.previewDir, row.id);
@@ -323,10 +323,18 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           const packsLeft = left.get().n;
           const eta = stagedInRun && packsLeft ? `, about ${duration((now - runStarted) / stagedInRun * packsLeft)} to go` : '';
           lines.push(`packs: ${stagedInRun} staged this run, ${packsLeft} left${eta}`);
-          for (const [port, pack] of slots) lines.push(`  ${port}  ${pack.title ? `${pack.title}: ${pack.step} (${minutes(now - pack.started)})` : pack.step}`);
+          const packs = [...slots.values()].filter(pack => pack.title);
+          const steps = Object.entries(Object.groupBy(packs, pack => pack.step.split(/[ ,]/)[0])).map(([step, group]) => {
+            const assets = group.reduce((sum, pack) => sum + (pack.assets ?? 0), 0);
+            return `${group.length} ${step}${assets ? ` (${assets} assets)` : ''}`;
+          });
+          if (steps.length) lines.push(`  ${steps.join(', ')}`);
+          for (const [port, pack] of slots) {
+            lines.push(`  ${port}  ${pack.title ? `${pack.title}: ${pack.step}${pack.assets ? ` ${pack.assets} assets` : ''} (${minutes(now - pack.started)})` : pack.step}`);
+          }
         }
         const perMinute = Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000));
-        lines.push(`labels: ${labeledInRun} this run (${perMinute} a minute), ${counts.waiting} waiting`);
+        lines.push(`labels: ${labeledInRun} this run (${perMinute} a minute), ${claimed.size} being labeled, ${counts.waiting} to label`);
         for (const { analyzer, provider } of visions) {
           const state = lanes[analyzer];
           const text = vision[analyzer] === 'paused' ? 'stopped' : state.done ? 'done' : state.until ? `waits until ${clock(state.until)}`
@@ -369,7 +377,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             const started = Date.now();
             const pack = { title: row.title, step: 'starting', started };
             slots.set(port, pack);
-            await stagePack(db, row, { ...options, port, onStatus: step => { pack.step = step; } });
+            await stagePack(db, row, { ...options, port, onStatus: (step, assets) => Object.assign(pack, { step, assets }) });
             log(`staged ${row.title} in ${minutes(Date.now() - started)}`);
             stagedInRun++;
             failedInARow = 0;
