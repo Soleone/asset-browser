@@ -6,8 +6,9 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const engine = process.env.ASSET_BROWSER_UNREAL_EXE;
+// The first of ten MCP ports this worker may use; withProject picks one and sets url.
 const port = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
-const url = `http://127.0.0.1:${port}/mcp`;
+let url;
 const pythonToolset = 'editor_toolset.toolsets.python_scripting.PythonScriptingTools';
 const exporter = readFileSync(new URL('./export_catalog.py', import.meta.url), 'utf8');
 // The exit code that asks the queue to discard this workspace and stage the pack again from scratch.
@@ -99,10 +100,22 @@ function running({ file }) {
     if($p.Count -gt 1){throw 'Multiple editors for one scratch project'}; if($p.Count -eq 1){$p[0].ProcessId}`));
 }
 
+// A modal dialog blocks a normal close and left editors open for hours, so a scratch editor that doesn't close is
+// stopped: it holds nothing worth saving.
 function closeProject(info, pid) {
   if (!pid || running(info) !== pid) return;
-  powershell(`$p=Get-Process -Id ${pid}; if(-not $p.CloseMainWindow()){throw 'Could not close the scratch editor'};
-    if(-not $p.WaitForExit(35000)){throw 'Scratch editor did not exit'}`);
+  powershell(`$p=Get-Process -Id ${pid}; if(-not ($p.CloseMainWindow() -and $p.WaitForExit(35000))){
+    Stop-Process -Id ${pid} -Force; if(-not $p.WaitForExit(15000)){throw 'Scratch editor did not exit'}}`);
+}
+
+// An open editor keeps the port on its command line. A new one takes the first free port of the ten, since Windows can
+// keep a just-closed editor's port busy for minutes and the new editor then never answers.
+function editorPort(pid) {
+  if (pid) return Number(powershell(`(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`).match(/-ModelContextProtocolPort=(\d+)/)[1]);
+  const free = Number(powershell(`$busy=@(Get-NetTCPConnection -LocalPort (${port}..${port + 9}) -ErrorAction SilentlyContinue | ForEach-Object LocalPort);
+    ${port}..${port + 9} | Where-Object { $busy -notcontains $_ } | Select-Object -First 1`));
+  if (!free) throw new Error(`MCP ports ${port} to ${port + 9} are all in use`);
+  return free;
 }
 
 async function withProject(info, cache, run) {
@@ -118,9 +131,11 @@ async function withProject(info, cache, run) {
   status('starting the editor');
   const started = Date.now();
   let pid = running(info);
+  const editor = editorPort(pid);
+  url = `http://127.0.0.1:${editor}/mcp`;
   if (!pid) {
     pid = Number(powershell(`$env:TMP=${quote(cacheWin)}; $env:TEMP=$env:TMP;
-      $p=Start-Process -FilePath ${quote(windows(engine))} -ArgumentList @(${quote(`"${file}"`)},'-ModelContextProtocolPort=${port}',
+      $p=Start-Process -FilePath ${quote(windows(engine))} -ArgumentList @(${quote(`"${file}"`)},'-ModelContextProtocolPort=${editor}',
       '-nosplash','-NoSourceControl','-NoLiveCoding','-NoSound','-NoRestoreOpenAssetTabs') -PassThru; $p.Id`));
     if (!pid) throw new Error('Unreal Editor did not return a Windows PID');
   }
@@ -274,7 +289,7 @@ result
 }
 
 async function main(args) {
-  if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65535 || port === 8000) {
+  if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65526 || (port <= 8000 && port + 9 >= 8000)) {
     throw new Error('Set ASSET_BROWSER_UNREAL_EXE to the WSL path of Windows UnrealEditor.exe; use a dedicated scratch MCP port (default 8016)');
   }
   if (args[0] !== 'inventory') return stage(JSON.parse(args[0]));
