@@ -21,10 +21,11 @@ Rules live in one file per area, listed here. This README only explains the form
 
 ## Areas
 
-| Area                | Covers                                       |
-| ------------------- | -------------------------------------------- |
-| [Browse](browse.md) | Searching, filtering, details and pick lists |
-| [Theme](theme.md)   | Picking a theme                              |
+| Area                  | Covers                                       |
+| --------------------- | -------------------------------------------- |
+| [Browse](browse.md)   | Searching, filtering, details and pick lists |
+| [Preview](preview.md) | 3D, texture and sound previews in the panel  |
+| [Theme](theme.md)     | Picking a theme                              |
 
 ## Glossary
 

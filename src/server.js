@@ -1,7 +1,7 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
-import { kinds, links, packs, pickLists, picks, search, setPick } from './catalog.js';
+import { kinds, links, packs, pickLists, picks, scene, search, setPick } from './catalog.js';
 
 // The page is the web/ app, built by `npm run build`.
 const site = new URL('../web/dist/', import.meta.url).pathname;
@@ -11,8 +11,9 @@ const siteTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript
   '.woff2': 'font/woff2' };
 
 // The page gets preview URLs, not paths on this machine.
-const forPage = asset => ({ ...asset, previews: asset.previews.map(file => `/previews/${basename(file)}`),
-  media: asset.media.map(entry => ({ ...entry, file: `/previews/${basename(entry.file)}` })) });
+const pageUrl = file => file && `/previews/${basename(file)}`;
+const forPage = asset => ({ ...asset, previews: asset.previews.map(pageUrl),
+  media: asset.media.map(entry => ({ ...entry, file: pageUrl(entry.file) })) });
 
 function sendJson(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -46,6 +47,12 @@ async function route(db, previewDir, embedder, req, res) {
     const found = links(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
     const page = item => item.kind ? forPage(item) : item;
     return sendJson(res, 200, { uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/scene') {
+    const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    const materials = Object.fromEntries(Object.entries(found.materials).map(([name, maps]) =>
+      [name, Object.fromEntries(Object.entries(maps).map(([map, file]) => [map, pageUrl(file)]))]));
+    return sendJson(res, 200, { model: pageUrl(found.model), animation: pageUrl(found.animation), materials });
   }
   if (req.method === 'GET' && url.pathname === '/api/picks') {
     return sendJson(res, 200, { lists: pickLists(db), results: picks(db, url.searchParams.get('list') ?? '', previewDir).map(forPage) });

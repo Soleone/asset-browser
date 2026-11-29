@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { type Asset, type Linked, loadLinks } from "@/api";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { type Asset, type Linked, assetKey, loadLinks } from "@/api";
 import { Thumb } from "@/Thumb";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,10 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { SoundView } from "@/viewers/SoundView";
+import { TextureView } from "@/viewers/TextureView";
+
+const ModelView = lazy(() => import("@/viewers/ModelView"));
 
 type Props = {
   asset: Asset | null;
@@ -55,9 +59,7 @@ export function AssetDetail({
               <SheetDescription>{asset.caption || "No caption yet."}</SheetDescription>
             </SheetHeader>
             <div className="flex flex-col gap-4 px-4 pb-6">
-              <div className="overflow-hidden rounded-lg">
-                <Thumb asset={asset} />
-              </div>
+              <Preview key={assetKey(asset)} asset={asset} />
               <div className="flex gap-2">
                 <Button
                   variant={picked ? "secondary" : "default"}
@@ -113,6 +115,26 @@ export function AssetDetail({
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+function Preview({ asset }: { asset: Asset }) {
+  const media = (role: Asset["media"][number]["role"]) =>
+    asset.media.find((entry) => entry.role === role)?.file;
+  const audio = media("audio");
+  const texture = media("texture");
+  if (audio) return <SoundView src={audio} />;
+  if (texture) return <TextureView src={texture} />;
+  const thumb = (
+    <div className="overflow-hidden rounded-lg">
+      <Thumb asset={asset} />
+    </div>
+  );
+  if (!media("model") && !media("animation") && asset.kind !== "material") return thumb;
+  return (
+    <Suspense fallback={thumb}>
+      <ModelView asset={asset} />
+    </Suspense>
   );
 }
 

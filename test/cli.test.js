@@ -114,6 +114,37 @@ test('converts exported media into small web formats in the preview store', asyn
   assert.ok(model.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute('TEXCOORD_0'), 'UVs stay for the viewer to bind textures');
 });
 
+test('tells the viewer which mesh an animation plays on and which textures fill each material slot', async t => {
+  const f = fixture(t);
+  await writeGlb(join(f.dir, 'SK_Ogre.glb'), 'MI_Skin');
+  for (const name of ['T_Skin', 'T_Skin_N']) {
+    await sharp({ create: { width: 4, height: 4, channels: 3, background: '#808080' } }).png().toFile(join(f.dir, `${name}.png`));
+  }
+  const texture = name => ({ path: `/Game/${name}.${name}`, name, kind: 'texture', media: [{ role: 'texture', file: `${name}.png` }] });
+  const skeleton = "/Script/Engine.Skeleton'/Game/S_Ogre.S_Ogre'";
+  await f.cli('ingest', f.writeManifest('Ogres', [
+    texture('T_Skin'), texture('T_Skin_N'),
+    { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin', normal: '/Game/T_Skin.T_Skin' } } },
+    { path: '/Game/MI_Skin.MI_Skin', name: 'MI_Skin', kind: 'material', metadata: { parent: '/Game/M_Skin.M_Skin', textureMaps: { normal: '/Game/T_Skin_N.T_Skin_N' } } },
+    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'] },
+      media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
+    { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'SK_Ogre.glb' }] },
+  ]));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const scene = async path => (await fetch(new URL(`/api/scene?${new URLSearchParams({ pack: 'Ogres', path })}`, url))).json();
+  const file = async name => (await f.cli('search', name)).results.find(a => a.name === name).media[0].file.replace(/.*\//, '/previews/');
+
+  const walk = await scene('/Game/A_Walk.A_Walk');
+  assert.deepEqual(walk, {
+    model: await file('SK_Ogre'),
+    animation: await file('A_Walk'),
+    materials: { MI_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin_N') } },
+  });
+  assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
+});
+
 test('finds a mesh by the names of what it uses and lists uses and used-by links', async t => {
   const f = fixture(t);
   const material = { path: '/Game/Props/MI_Moss.MI_Moss', name: 'MI_Moss', kind: 'material' };

@@ -287,6 +287,36 @@ export function links(db, pack, path, previewDir) {
   };
 }
 
+// What the viewer draws: the model or animation, the mesh an animation plays on (the first mesh in the pack with a model
+// that shares its skeleton), and each material slot's textures by map, inherited from parent materials.
+export function scene(db, pack, path, previewDir) {
+  const get = db.prepare('SELECT kind, source, media FROM assets WHERE pack = ? AND path = ?');
+  const file = (row, role) => {
+    const entry = row && JSON.parse(row.media).find(m => m.role === role);
+    return entry ? join(previewDir, entry.file) : null;
+  };
+  const maps = materialPath => {
+    const row = get.get(pack, materialPath);
+    if (!row) return {};
+    const { parent, textureMaps = {} } = JSON.parse(row.source);
+    const own = Object.entries(textureMaps).map(([map, texture]) => [map, file(get.get(pack, texture), 'texture')])
+      .filter(([, texture]) => texture);
+    return { ...parent && maps(parent), ...Object.fromEntries(own) };
+  };
+  const asset = get.get(pack, path);
+  if (!asset) throw new Error(`No asset ${path} in pack ${pack}`);
+  const { Skeleton } = JSON.parse(asset.source);
+  const mesh = asset.kind !== 'animation' ? asset : Skeleton && db.prepare(`SELECT source, media FROM assets
+    WHERE pack = ? AND kind = 'skeletal-mesh' AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%'
+    ORDER BY path LIMIT 1`).get(pack, Skeleton);
+  const slots = asset.kind === 'material' ? [path] : mesh ? JSON.parse(mesh.source).materialSlots ?? [] : [];
+  return {
+    model: file(mesh, 'model'),
+    animation: file(asset, 'animation'),
+    materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(slot)])),
+  };
+}
+
 export function packs(db) {
   return db.prepare(`SELECT pack, coalesce(max(json_extract(source, '$.fabTitle')), pack) AS title, count(*) AS assets
     FROM assets GROUP BY pack ORDER BY title`).all();

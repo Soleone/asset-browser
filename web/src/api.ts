@@ -9,6 +9,14 @@ export type Asset = {
   match?: "direct" | "related";
   metadata: Record<string, unknown>;
   previews: string[];
+  media: { role: "model" | "animation" | "texture" | "audio"; file: string; bytes: number }[];
+};
+
+/** Texture URLs by map ("baseColor", "normal", "orm") for each material slot name. */
+export type Scene = {
+  model: string | null;
+  animation: string | null;
+  materials: Record<string, Record<string, string>>;
 };
 
 export type Catalog = {
@@ -42,6 +50,9 @@ export const loadLinks = (asset: Asset) =>
   api<{ uses: Linked[]; usedBy: Linked[] }>(
     `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
   );
+
+export const loadScene = (asset: Asset) =>
+  api<Scene>(`/api/scene?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
 
 export const loadPicks = (list: string) =>
   api<{ lists: PickList[]; results: Asset[] }>(`/api/picks?${new URLSearchParams({ list })}`);

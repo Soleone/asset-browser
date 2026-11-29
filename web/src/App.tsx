@@ -42,6 +42,7 @@ export function App() {
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const hoverSound = useRef<HTMLAudioElement | null>(null);
 
   const titles = Object.fromEntries(catalog.packs.map((p) => [p.pack, p.title]));
   const packTitle = (pack: string) => titles[pack] ?? pack;
@@ -194,6 +195,14 @@ export function App() {
             key={assetKey(asset)}
             type="button"
             onClick={() => setOpen(asset)}
+            onMouseEnter={() => {
+              const audio = asset.media.find((entry) => entry.role === "audio");
+              if (!audio) return;
+              hoverSound.current = new Audio(audio.file);
+              // The browser blocks sound until the page's first click; hovering then stays silent.
+              hoverSound.current.play().catch(() => {});
+            }}
+            onMouseLeave={() => hoverSound.current?.pause()}
             className={`relative overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${picked.has(assetKey(asset)) ? "border-primary" : ""}`}
           >
             <Thumb asset={asset} />
