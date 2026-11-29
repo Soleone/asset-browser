@@ -298,13 +298,18 @@ test('a lane keeps the reserve and stops after its configured 5-hour windows', a
   assert.equal(waited.lanes[codexAnalyzer], 'finished');
   assert.equal(waited.packs[0].analyzed, 1);
 
-  // A full weekly window resets in days, so the lane stops instead of waiting.
+  // Three days before the weekly reset, 3/7 of the reserve is kept: 92% still labels. A full weekly window resets in days,
+  // so at 97% the lane stops instead of waiting.
   weekly = 92;
   await f.invoke(['queue-restage', listings[0].listingId]);
   await settings({ codex: { windows: 3, reserve: 10 } });
-  const weeklyHeld = await f.invoke(f.runArgs, { ...env, TEST_MESHES: '2' });
+  const weeklyOpen = await f.invoke(f.runArgs, { ...env, TEST_MESHES: '2' });
+  assert.equal(weeklyOpen.packs[0].analyzed, 2);
+  weekly = 97;
+  await f.invoke(['queue-restage', listings[0].listingId]);
+  const weeklyHeld = await f.invoke(f.runArgs, { ...env, TEST_MESHES: '3' });
   assert.equal(weeklyHeld.lanes[codexAnalyzer], 'paused');
-  assert.match(weeklyHeld.vision[0].pause.reason, /at 92% of its weekly window, keeping 10%/);
+  assert.match(weeklyHeld.vision[0].pause.reason, /at 97% of its weekly window, keeping 4%/);
 });
 
 test('two editors stage two packs at once, each on its own MCP port', async t => {

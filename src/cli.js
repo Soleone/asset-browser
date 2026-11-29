@@ -48,7 +48,7 @@ Import reads the Fab library (a short editor window), queues packs it hasn't see
 labels until every pack is done. Stop it any time with Ctrl-C and run it again to go on; the editor closes with it, and
 a pack that was downloading starts over. The settings file can hold "vision" (the lanes) and "limits" per provider:
 "windows", how many 5-hour windows a lane uses per run before it stops (unset: waits for every reset), "reserve",
-the percent of the 5-hour and the weekly window left for other apps, and "parallel", how many batches a lane sends at
+the percent of the 5-hour and the weekly window left for other apps (the weekly part shrinks as its reset nears), and "parallel", how many batches a lane sends at
 once (default 1), e.g. "limits": {"codex": {"windows": 2, "reserve": 10, "parallel": 3}}. "editors" (or --editors)
 is how many scratch editors stage packs at once, on MCP ports 8016 and up (default 1). The log is also appended to
 <db>.queue.log.

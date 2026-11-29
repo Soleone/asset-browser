@@ -332,12 +332,14 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         while (vision[analyzer] !== 'paused') {
           signal.throwIfAborted();
           if (reserve !== undefined) {
-            // The reserve holds in the 5-hour and the weekly window; the later reset wins.
-            const full = (await usage(provider) ?? []).filter(window => window.resetAt > Date.now() && window.used >= 100 - reserve);
+            // The reserve holds in the 5-hour and the weekly window; the later reset wins. The weekly part shrinks as its
+            // reset nears, so with hours left in the week the quota is used rather than kept for apps that have no time to use it.
+            const kept = window => window.name === 'weekly' ? reserve * Math.min(1, (window.resetAt - Date.now()) / (7 * 86400_000)) : reserve;
+            const full = (await usage(provider) ?? []).filter(window => window.resetAt > Date.now() && window.used >= 100 - kept(window));
             const window = full.sort((a, b) => b.resetAt - a.resetAt)[0];
             if (window) {
               db.prepare('INSERT OR REPLACE INTO vision_pause VALUES (?,?,?)').run(analyzer, window.resetAt,
-                `${provider} is at ${Math.round(window.used)}% of its ${window.name} window, keeping ${reserve}% for other apps`);
+                `${provider} is at ${Math.round(window.used)}% of its ${window.name} window, keeping ${Math.round(kept(window))}% for other apps`);
             }
           }
           const pause = getPause.get(analyzer);
