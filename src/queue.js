@@ -76,7 +76,7 @@ function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
 function importStage(db, previewDir, row, workspace) {
   const file = realpathSync(join(workspace, 'manifest.json'));
   if (!contained(workspace, file)) throw new Error('Stage manifest is outside its workspace');
-  const { unrealVersion, assets } = JSON.parse(readFileSync(file, 'utf8'));
+  const { unrealVersion, fabNoAI, assets } = JSON.parse(readFileSync(file, 'utf8'));
   if (!nonempty(unrealVersion) || !Array.isArray(assets) || !assets.length) throw new Error('Stage manifest needs unrealVersion and a nonempty asset inventory');
   for (const asset of assets) {
     if (!asset?.path?.startsWith('/Game/')) throw new Error('Expected an asset path under /Game/');
@@ -84,7 +84,7 @@ function importStage(db, previewDir, row, workspace) {
       if (!contained(workspace, realpathSync(resolve(dirname(file), path)))) throw new Error('Stage preview is outside its workspace');
     }
     asset.metadata = { ...asset.metadata, fabListingId: row.id, fabTitle: row.title, fabUrl: row.url,
-      fabEngineVersion: row.engine, unrealVersion };
+      fabEngineVersion: row.engine, unrealVersion, ...(typeof fabNoAI === 'boolean' && { fabNoAI }) };
   }
   const staged = join(workspace, 'catalog-input.json');
   // Don't follow a worker-created file or symlink when writing the catalog input.
@@ -118,15 +118,7 @@ async function stagePack(db, row, options) {
       checkSpace(options, 0);
       const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
         workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      try {
-        await exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 });
-      } catch (error) {
-        if (error.code !== 3 || existsSync(request.manifest)) throw error;
-        rmSync(workspace, { recursive: true, force: true });
-        db.prepare("UPDATE fab_queue SET state = 'listing-only', workspace = NULL, error = ? WHERE id = ?")
-          .run(error.stderr.trim().slice(0, 500) || 'Staging worker skipped this listing', row.id);
-        return;
-      }
+      await exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 });
     }
     importStage(db, options.previewDir, row, workspace);
   }

@@ -189,16 +189,17 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
   if (inFlight && !stageFinished && !running(info)) {
     throw new Error('Previous Fab install did not finish and its editor is gone; workspace kept for inspection');
   }
-  const skip = await withProject(info, cacheRoot, async python => {
+  await withProject(info, cacheRoot, async python => {
     if (!inFlight) {
-      if (await noAi(python, listingId)) return 'Fab listing is marked NoAI';
       const option = { assetFormat: 'unreal-engine', distributionMethod: 'asset_pack', engineVersion };
-      writeFileSync(marker, JSON.stringify(option), { flag: 'wx' });
+      // The marker keeps the NoAI flag for a resumed install; the flag is pack metadata only.
+      writeFileSync(marker, JSON.stringify({ ...option, fabNoAI: await noAi(python, listingId) }), { flag: 'wx' });
       const installed = await python(`${unpack}
 unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JSON.stringify(listingId)}, title=${JSON.stringify(title)}, **json.loads(${JSON.stringify(JSON.stringify(option))})))
 `, 45_000);
       if (installed.status !== 'handed-to-editor') throw new Error(`Fab did not start the install: ${JSON.stringify(installed).slice(0, 350)}`);
     }
+    const { fabNoAI } = JSON.parse(readFileSync(marker, 'utf8'));
     if (!stageFinished) await poll(() => {
       if (completed()) return true;
       if (!running(info)) throw new Error('Scratch editor exited before Fab completed');
@@ -214,6 +215,7 @@ result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path)
 p = Path(path)
 data = json.loads(p.read_text(encoding='utf-8'))
 data['unrealVersion'] = unreal.SystemLibrary.get_engine_version()
+data['fabNoAI'] = json.loads(${JSON.stringify(JSON.stringify(fabNoAI))})
 tmp = p.with_suffix('.complete')
 tmp.write_text(json.dumps(data), encoding='utf-8')
 tmp.replace(p)
@@ -221,11 +223,6 @@ result
 `, 20 * 60_000);
     console.error(`Fab ${listingId}: exported ${exported.assets} assets and ${exported.withPreviews} previews`);
   });
-  if (skip) {
-    console.error(skip);
-    process.exitCode = 3;
-    return;
-  }
   renameSync(pending, manifest);
 }
 
@@ -247,9 +244,7 @@ async function main(args) {
     for (const id of ids) {
       const pack = rows.find(row => row.listingId === id);
       if (!pack) throw new Error(`Not in the owned Fab library: ${id}`);
-      if (pack.engineVersion && await noAi(python, id)) {
-        selected.push({ listingId: id, title: pack.title, fabUrl: pack.fabUrl, reason: 'Fab listing is marked NoAI' });
-      } else selected.push(pack);
+      selected.push(pack);
     }
     return selected;
   });
