@@ -1,4 +1,4 @@
-import { LayoutGrid, List, X } from "lucide-react";
+import { Box, LayoutGrid, List, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Asset,
@@ -198,7 +198,10 @@ export function App() {
   ];
   const packItems = [
     { value: ALL, label: "All packs" },
-    ...catalog.packs.map((p) => ({ value: p.pack, label: `${p.title} (${p.assets})` })),
+    ...catalog.packs.map((p) => ({
+      value: p.pack,
+      label: `${p.title} (${p.assets})${p.withMedia ? "" : " · thumbnails only"}`,
+    })),
   ];
   const listItems = [
     ...listNames.map((name) => ({ value: name, label: `List: ${name} (${counts[name] ?? 0})` })),
@@ -356,8 +359,14 @@ export function App() {
               hoverSound.current.play().catch(() => {});
             }}
             onMouseLeave={() => hoverSound.current?.pause()}
-            className={`overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2" : ""} ${picked.has(assetKey(asset)) ? "border-primary" : ""}`}
+            className={`relative overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2" : ""} ${picked.has(assetKey(asset)) ? "border-primary" : ""}`}
           >
+            {has3d(asset) && (
+              <Box
+                aria-label="3D preview"
+                className="absolute top-1.5 right-1.5 size-5 rounded bg-background/80 p-0.5"
+              />
+            )}
             {view === "grid" ? (
               <>
                 <Thumb asset={asset} />
@@ -437,6 +446,9 @@ export function App() {
     </div>
   );
 }
+
+const has3d = (asset: Asset) =>
+  asset.media.some((entry) => entry.role === "model" || entry.role === "animation");
 
 type Item = { value: string; label: string };
 

@@ -415,8 +415,9 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
 }
 
 export function packs(db) {
-  return db.prepare(`SELECT pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets
-    FROM assets GROUP BY pack`).all().map(row => ({ pack: row.pack, title: packTitle(row.pack, row.path, row.title), assets: row.assets }))
+  return db.prepare(`SELECT pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets,
+    count(*) FILTER (WHERE media != '[]') AS withMedia FROM assets GROUP BY pack`).all()
+    .map(row => ({ pack: row.pack, title: packTitle(row.pack, row.path, row.title), assets: row.assets, withMedia: row.withMedia }))
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 

@@ -28,7 +28,8 @@ export type Scene = {
 };
 
 export type Catalog = {
-  packs: { pack: string; title: string; assets: number }[];
+  /** withMedia counts assets with more than a thumbnail: a 3D model, full texture or sound. */
+  packs: { pack: string; title: string; assets: number; withMedia: number }[];
   kinds: string[];
   lists: PickList[];
 };

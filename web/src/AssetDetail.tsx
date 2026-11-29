@@ -110,6 +110,12 @@ export function AssetDetail({
             </SheetHeader>
             <div className="flex flex-col gap-4 px-4 pb-6">
               <Preview asset={asset} neighbours={neighbours} />
+              {asset.media.length === 0 && asset.kind !== "material" && (
+                <p className="text-xs text-muted-foreground">
+                  Only a thumbnail so far: this pack was cataloged before 3D models, full textures
+                  and sounds were saved. Staging the pack again adds them.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 <Button
                   variant={picked ? "secondary" : "default"}
