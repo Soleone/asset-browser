@@ -90,10 +90,7 @@ export function App() {
   useEffect(() => {
     if (index >= 0 && index >= page.results.length - 2) loadMore();
   }, [index, page.results.length, loadMore]);
-  const step = (by: number) => {
-    const next = index >= 0 ? page.results[index + by] : undefined;
-    return next ? () => setOpen(next) : null;
-  };
+  const step = (by: number) => (index >= 0 ? (page.results[index + by] ?? null) : null);
 
   useEffect(() => {
     void loadCatalog().then((c) =>
@@ -254,8 +251,8 @@ export function App() {
           filter({ q: tag });
         }}
         onOpen={setOpen}
-        onPrev={step(-1)}
-        onNext={step(1)}
+        prev={step(-1)}
+        next={step(1)}
         onClose={() => setOpen(null)}
       />
     </div>

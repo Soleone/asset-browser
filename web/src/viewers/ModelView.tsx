@@ -26,72 +26,131 @@ import {
 import { type Asset, type Scene, loadScene } from "@/api";
 import { Thumb } from "@/Thumb";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 type Materials = Record<string, MeshStandardMaterial>;
 
-// The 3D viewer and three.js load only when a panel shows a model, an animation or a material.
-export default function ModelView({ asset }: { asset: Asset }) {
-  const [scene, setScene] = useState<Scene | null>(null);
+const meshChoice = (asset: Asset) =>
+  typeof asset.metadata.Skeleton === "string"
+    ? `mesh:${asset.pack}:${asset.metadata.Skeleton}`
+    : null;
+const sceneOf = (asset: Asset) => {
+  const key = meshChoice(asset);
+  return loadScene(asset, key && localStorage.getItem(key));
+};
+const textureUrls = (scene: Scene) => [
+  ...new Set(Object.values(scene.materials).flatMap((maps) => Object.values(maps))),
+];
+
+// The 3D viewer and three.js load only when a panel shows a model, an animation or a material. It stays mounted while
+// stepping through assets and keeps showing the last model until the next one has loaded, and loads the neighbours
+// ahead so stepping to them is instant.
+export default function ModelView({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
+  const [pending, setPending] = useState<Scene | null>(null);
+  const [shown, setShown] = useState<Scene | null>(null);
+  const [ahead, setAhead] = useState<Scene[]>([]);
+  const [chosen, setChosen] = useState(0);
   const [wireframe, setWireframe] = useState(false);
   const [person, setPerson] = useState(false);
   useEffect(() => {
-    void loadScene(asset).then(setScene);
-  }, [asset]);
-  const sphere = asset.kind === "material";
-  const maps = Object.values(scene?.materials ?? {});
-  if (!scene || (sphere && !maps.some((m) => Object.keys(m).length)))
-    return (
-      <div className="overflow-hidden rounded-lg">
-        <Thumb asset={asset} />
-      </div>
-    );
-  const url = scene.model ?? scene.animation;
+    let current = true;
+    void sceneOf(asset).then((scene) => current && setPending(scene));
+    return () => {
+      current = false;
+    };
+  }, [asset, chosen]);
+  useEffect(() => {
+    void Promise.all(neighbours.map(sceneOf)).then(setAhead);
+  }, [neighbours]);
+  const choose = (mesh: string) => {
+    const key = meshChoice(asset);
+    if (key) localStorage.setItem(key, mesh);
+    setChosen((n) => n + 1);
+  };
+  const sphere = shown !== null && !shown.model && !shown.animation;
+  const bare = sphere && !textureUrls(shown).length;
+  const url = shown?.model ?? shown?.animation;
+  const meshes = pending?.meshes ?? [];
   return (
     <div className="flex flex-col gap-2">
-      <Canvas className="aspect-square w-full rounded-lg bg-muted" camera={{ fov: 35 }}>
-        <Suspense fallback={null}>
-          <Fit refit={person}>
-            <WithMaterials scene={scene}>
-              {(materials) =>
-                sphere ? (
-                  <mesh material={Object.values(materials)[0]}>
-                    <sphereGeometry args={[0.5, 64, 32]} />
-                  </mesh>
-                ) : (
-                  url && (
-                    <Model
-                      url={url}
-                      clipUrl={scene.animation ?? url}
-                      materials={materials}
-                      wireframe={wireframe}
-                      person={person}
-                    />
-                  )
-                )
-              }
-            </WithMaterials>
-          </Fit>
-        </Suspense>
-        {/* A local studio instead of a downloaded HDR, so metals have something to reflect offline. */}
-        <directionalLight position={[3, 6, 4]} intensity={1.5} />
-        <Environment resolution={256}>
-          <Lightformer intensity={2} position={[0, 5, -9]} scale={[10, 10, 1]} />
-          <Lightformer
-            intensity={1.5}
-            position={[-6, 2, 2]}
-            rotation-y={Math.PI / 2}
-            scale={[20, 4, 1]}
-          />
-          <Lightformer
-            intensity={1.5}
-            position={[6, 2, 2]}
-            rotation-y={-Math.PI / 2}
-            scale={[20, 4, 1]}
-          />
-          <Lightformer intensity={1} position={[0, 2, 8]} rotation-y={Math.PI} scale={[10, 4, 1]} />
-        </Environment>
-        <OrbitControls makeDefault />
-      </Canvas>
+      <div className="relative">
+        <Canvas
+          className={`aspect-square w-full rounded-lg bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
+          camera={{ fov: 35 }}
+        >
+          {pending && (
+            <Suspense fallback={null}>
+              <Loaded scene={pending} onLoaded={setShown} />
+            </Suspense>
+          )}
+          {ahead.map((scene, i) => (
+            <Suspense key={i} fallback={null}>
+              <Loaded scene={scene} />
+            </Suspense>
+          ))}
+          {shown && (
+            <Suspense fallback={null}>
+              <Fit refit={`${url}|${shown.animation}|${person}`}>
+                <WithMaterials scene={shown}>
+                  {(materials) =>
+                    sphere ? (
+                      <mesh material={Object.values(materials)[0]}>
+                        <sphereGeometry args={[0.5, 64, 32]} />
+                      </mesh>
+                    ) : (
+                      url && (
+                        <Model
+                          url={url}
+                          clipUrl={shown.animation ?? url}
+                          materials={materials}
+                          wireframe={wireframe}
+                          person={person}
+                        />
+                      )
+                    )
+                  }
+                </WithMaterials>
+              </Fit>
+            </Suspense>
+          )}
+          <directionalLight position={[3, 6, 4]} intensity={1.5} />
+          {/* A local studio instead of a downloaded HDR, so metals have something to reflect offline. */}
+          <Environment resolution={256}>
+            <Lightformer intensity={2} position={[0, 5, -9]} scale={[10, 10, 1]} />
+            <Lightformer
+              intensity={1.5}
+              position={[-6, 2, 2]}
+              rotation-y={Math.PI / 2}
+              scale={[20, 4, 1]}
+            />
+            <Lightformer
+              intensity={1.5}
+              position={[6, 2, 2]}
+              rotation-y={-Math.PI / 2}
+              scale={[20, 4, 1]}
+            />
+            <Lightformer
+              intensity={1}
+              position={[0, 2, 8]}
+              rotation-y={Math.PI}
+              scale={[10, 4, 1]}
+            />
+          </Environment>
+          <OrbitControls makeDefault />
+        </Canvas>
+        {/* Until the first model loads, or for a material without textures, the thumbnail stands in. */}
+        {(!shown || (bare && shown === pending)) && (
+          <div className="absolute inset-0 overflow-hidden rounded-lg">
+            <Thumb asset={asset} />
+          </div>
+        )}
+      </div>
       {!sphere && (
         <div className="flex gap-2">
           <Button
@@ -105,8 +164,38 @@ export default function ModelView({ asset }: { asset: Asset }) {
           </Button>
         </div>
       )}
+      {pending && meshes.length > 1 && (
+        <Select
+          items={meshes.map((m) => ({ value: m.path, label: `Shown on ${m.name}` }))}
+          value={pending.mesh}
+          onValueChange={(mesh) => mesh && choose(mesh)}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {meshes.map((m) => (
+              <SelectItem key={m.path} value={m.path}>
+                Shown on {m.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
     </div>
   );
+}
+
+// Loads what a scene draws through the same cached loaders the model uses, so drawing it later doesn't wait.
+function Loaded({ scene, onLoaded }: { scene: Scene; onLoaded?: (scene: Scene) => void }) {
+  useTexture(textureUrls(scene));
+  useEffect(() => onLoaded?.(scene), [scene, onLoaded]);
+  return [scene.model, scene.animation].map((url) => url && <Gltf key={url} url={url} />);
+}
+
+function Gltf({ url }: { url: string }) {
+  useGLTF(url, false, true);
+  return null;
 }
 
 // Frames what was drawn once it has been posed. Precise bounds apply the skeleton, which compressed skinned meshes need:
@@ -159,10 +248,7 @@ function WithMaterials({
   scene: Scene;
   children: (materials: Materials) => React.ReactNode;
 }) {
-  const urls = useMemo(
-    () => [...new Set(Object.values(scene.materials).flatMap((maps) => Object.values(maps)))],
-    [scene],
-  );
+  const urls = useMemo(() => textureUrls(scene), [scene]);
   const textures = useTexture(urls);
   const materials = useMemo(() => {
     const byUrl = new Map(urls.map((url, i) => [url, textures[i]]));
@@ -176,8 +262,11 @@ function WithMaterials({
 function standard(maps: Record<string, string>, textures: Map<string, Texture>) {
   const get = (map: string) => {
     const texture = maps[map] ? textures.get(maps[map]) : undefined;
-    // glTF UVs start at the top left.
-    if (texture) texture.flipY = false;
+    // glTF UVs start at the top left. A texture loaded ahead was already uploaded flipped, so it uploads again.
+    if (texture?.flipY) {
+      texture.flipY = false;
+      texture.needsUpdate = true;
+    }
     return texture ?? null;
   };
   const material = new MeshStandardMaterial({ roughness: 1, metalness: maps.orm ? 1 : 0 });

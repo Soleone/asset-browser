@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
-import { type Asset, type Linked, assetKey, loadLinks } from "@/api";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { type Asset, type Linked, loadLinks } from "@/api";
 import { Thumb } from "@/Thumb";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,9 +24,9 @@ type Props = {
   onTogglePick: (asset: Asset) => void;
   onTag: (tag: string) => void;
   onOpen: (asset: Asset) => void;
-  /** Null at either end of the results, or for an asset opened from a link. */
-  onPrev: (() => void) | null;
-  onNext: (() => void) | null;
+  /** The assets before and after this one in the results: null at either end, or for an asset opened from a link. */
+  prev: Asset | null;
+  next: Asset | null;
   onClose: () => void;
 };
 
@@ -38,8 +38,8 @@ export function AssetDetail({
   onTogglePick,
   onTag,
   onOpen,
-  onPrev,
-  onNext,
+  prev,
+  next,
   onClose,
 }: Props) {
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -54,14 +54,18 @@ export function AssetDetail({
       current = false;
     };
   }, [asset]);
+  const neighbours = useMemo(
+    () => [prev, next].filter((a) => a !== null).filter(shows3d),
+    [prev, next],
+  );
   const shown = links && asset && links.path === asset.path ? links : null;
   return (
     <Sheet open={asset !== null} onOpenChange={(open) => open || onClose()}>
       <SheetContent
         className="overflow-y-auto"
         onKeyDown={(event) => {
-          if (event.key === "ArrowLeft") onPrev?.();
-          if (event.key === "ArrowRight") onNext?.();
+          if (event.key === "ArrowLeft" && prev) onOpen(prev);
+          if (event.key === "ArrowRight" && next) onOpen(next);
         }}
       >
         {asset && (
@@ -75,8 +79,8 @@ export function AssetDetail({
                   size="icon"
                   aria-label="Previous asset"
                   title="Previous asset (←)"
-                  disabled={!onPrev}
-                  onClick={() => onPrev?.()}
+                  disabled={!prev}
+                  onClick={() => prev && onOpen(prev)}
                 >
                   <ChevronLeft />
                 </Button>
@@ -85,15 +89,15 @@ export function AssetDetail({
                   size="icon"
                   aria-label="Next asset"
                   title="Next asset (→)"
-                  disabled={!onNext}
-                  onClick={() => onNext?.()}
+                  disabled={!next}
+                  onClick={() => next && onOpen(next)}
                 >
                   <ChevronRight />
                 </Button>
               </div>
             </SheetHeader>
             <div className="flex flex-col gap-4 px-4 pb-6">
-              <Preview key={assetKey(asset)} asset={asset} />
+              <Preview asset={asset} neighbours={neighbours} />
               <div className="flex gap-2">
                 <Button
                   variant={picked ? "secondary" : "default"}
@@ -152,22 +156,25 @@ export function AssetDetail({
   );
 }
 
-function Preview({ asset }: { asset: Asset }) {
-  const media = (role: Asset["media"][number]["role"]) =>
-    asset.media.find((entry) => entry.role === role)?.file;
-  const audio = media("audio");
-  const texture = media("texture");
-  if (audio) return <SoundView src={audio} />;
-  if (texture) return <TextureView src={texture} />;
+const media = (asset: Asset, role: Asset["media"][number]["role"]) =>
+  asset.media.find((entry) => entry.role === role)?.file;
+const shows3d = (asset: Asset) =>
+  Boolean(media(asset, "model") ?? media(asset, "animation")) || asset.kind === "material";
+
+function Preview({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
+  const audio = media(asset, "audio");
+  const texture = media(asset, "texture");
+  if (audio) return <SoundView key={audio} src={audio} />;
+  if (texture) return <TextureView key={texture} src={texture} />;
   const thumb = (
     <div className="overflow-hidden rounded-lg">
       <Thumb asset={asset} />
     </div>
   );
-  if (!media("model") && !media("animation") && asset.kind !== "material") return thumb;
+  if (!shows3d(asset)) return thumb;
   return (
     <Suspense fallback={thumb}>
-      <ModelView asset={asset} />
+      <ModelView asset={asset} neighbours={neighbours} />
     </Suspense>
   );
 }
