@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
+import { request as httpRequest } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -29,6 +30,21 @@ async function poll(run, timeout, message) {
   throw new Error(message);
 }
 
+// Not fetch: its built-in 5 minute wait for response headers cuts off a long media export.
+function post(headers, body, timeout) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(url, { method: 'POST', headers, signal: AbortSignal.timeout(timeout) }, response => {
+      let text = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { text += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, text }));
+      response.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 async function connect({ name, file }, pid) {
   let session;
   let id = 0;
@@ -36,12 +52,11 @@ async function connect({ name, file }, pid) {
     const notifications = method.startsWith('notifications/');
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
     if (session) Object.assign(headers, { 'Mcp-Session-Id': session, 'MCP-Protocol-Version': '2025-11-25' });
-    const response = await fetch(url, { method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(timeout),
-      body: JSON.stringify({ jsonrpc: '2.0', ...(notifications ? {} : { id: ++id }), method, params }) });
-    if (!response.ok) throw new Error(`Scratch MCP HTTP ${response.status}`);
+    const response = await post(headers, JSON.stringify({ jsonrpc: '2.0', ...(notifications ? {} : { id: ++id }), method, params }), timeout);
+    if (response.status < 200 || response.status > 299) throw new Error(`Scratch MCP HTTP ${response.status}`);
     if (notifications) return;
-    session ??= response.headers.get('mcp-session-id');
-    const body = await response.json();
+    session ??= response.headers['mcp-session-id'];
+    const body = JSON.parse(response.text);
     if (body.error || body.result?.isError) throw new Error(body.error?.message ?? body.result.content[0].text);
     return body.result;
   }
@@ -101,7 +116,7 @@ async function withProject(info, cache, run) {
     const python = await poll(async () => {
       try { return await connect(info, pid); }
       catch (error) {
-        if (['TypeError', 'TimeoutError'].includes(error.name) || error.message.startsWith('Not run: the Unreal Editor is running a slow task')
+        if (['TypeError', 'TimeoutError', 'AbortError'].includes(error.name) || ['ECONNREFUSED', 'ECONNRESET'].includes(error.code) || error.message.startsWith('Not run: the Unreal Editor is running a slow task')
           || error.message.startsWith(`Toolset '${pythonToolset}' not found`)) return;
         throw error;
       }
