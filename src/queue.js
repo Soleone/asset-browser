@@ -51,6 +51,7 @@ export function queueStatus(db, analyzers) {
   const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
     q.state, q.workspace, q.error, count(a.id) AS assets,
     count(a.id) FILTER (WHERE a.previewKey <> '') AS withPreviews,
+    coalesce(sum((SELECT sum(m.value ->> 'bytes') FROM json_each(a.media) m)), 0) AS mediaBytes,
     count(a.id) FILTER (WHERE ${done} AND a.caption <> '') AS analyzed,
     count(a.id) FILTER (WHERE ${done} AND a.caption = '') AS unusable
     FROM fab_queue q LEFT JOIN assets a ON a.pack = q.id GROUP BY q.id ORDER BY q.rowid`).all(list, list);
@@ -75,14 +76,14 @@ function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
   }
 }
 
-function importStage(db, previewDir, row, workspace) {
+async function importStage(db, previewDir, row, workspace) {
   const file = realpathSync(join(workspace, 'manifest.json'));
   if (!contained(workspace, file)) throw new Error('Stage manifest is outside its workspace');
   const { unrealVersion, fabNoAI, assets } = JSON.parse(readFileSync(file, 'utf8'));
   if (!nonempty(unrealVersion) || !Array.isArray(assets) || !assets.length) throw new Error('Stage manifest needs unrealVersion and a nonempty asset inventory');
   for (const asset of assets) {
     if (!asset?.path?.startsWith('/Game/')) throw new Error('Expected an asset path under /Game/');
-    for (const path of asset.previews ?? []) {
+    for (const path of [...asset.previews ?? [], ...(asset.media ?? []).map(entry => entry.file)]) {
       if (!contained(workspace, realpathSync(resolve(dirname(file), path)))) throw new Error('Stage preview is outside its workspace');
     }
     asset.metadata = { ...asset.metadata, fabListingId: row.id, fabTitle: row.title, fabUrl: row.url,
@@ -91,16 +92,17 @@ function importStage(db, previewDir, row, workspace) {
   const staged = join(workspace, 'catalog-input.json');
   // Don't follow a worker-created file or symlink when writing the catalog input.
   rmSync(staged, { force: true });
-  const normalized = assets.map(asset => ({ ...asset, previews: (asset.previews ?? []).map(path => resolve(dirname(file), path)) }));
+  const normalized = assets.map(asset => ({ ...asset, previews: (asset.previews ?? []).map(path => resolve(dirname(file), path)),
+    media: (asset.media ?? []).map(entry => ({ ...entry, file: resolve(dirname(file), entry.file) })) }));
   writeFileSync(staged, JSON.stringify({ pack: row.id, assets: normalized }), { flag: 'wx' });
-  const { indexed } = ingest(db, staged, previewDir);
+  const { indexed } = await ingest(db, staged, previewDir);
   if (indexed !== assets.length) throw new Error('Retained asset count differs from staged inventory');
 }
 
 function verifyRetained(db, previewDir, listingId) {
-  const retained = db.prepare('SELECT previews FROM assets WHERE pack = ?').all(listingId);
+  const retained = db.prepare('SELECT previews, media FROM assets WHERE pack = ?').all(listingId);
   if (!retained.length) throw new Error('No retained asset inventory');
-  for (const name of new Set(retained.flatMap(asset => JSON.parse(asset.previews)))) {
+  for (const name of new Set(retained.flatMap(asset => [...JSON.parse(asset.previews), ...JSON.parse(asset.media).map(entry => entry.file)]))) {
     const hash = createHash('sha256').update(readFileSync(join(previewDir, name))).digest('hex');
     if (hash !== name.split('.')[0]) throw new Error(`Retained preview failed verification: ${name}`);
   }
@@ -122,7 +124,7 @@ async function stagePack(db, row, options) {
         workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
       await exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 });
     }
-    importStage(db, options.previewDir, row, workspace);
+    await importStage(db, options.previewDir, row, workspace);
   }
   verifyRetained(db, options.previewDir, row.id);
   db.prepare("UPDATE fab_queue SET state = 'indexed', error = NULL WHERE id = ?").run(row.id);

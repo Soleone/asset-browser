@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { convertMedia, roles } from './media.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
@@ -22,6 +23,7 @@ export function openCatalog(file) {
       source TEXT NOT NULL,
       previews TEXT NOT NULL,
       previewKey TEXT NOT NULL,
+      media TEXT NOT NULL DEFAULT '[]',
       caption TEXT NOT NULL DEFAULT '',
       tags TEXT NOT NULL DEFAULT '[]',
       analyzer TEXT,
@@ -57,6 +59,9 @@ export function openCatalog(file) {
   if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'embedder')) {
     db.exec('ALTER TABLE assets ADD COLUMN embedding BLOB; ALTER TABLE assets ADD COLUMN embedder TEXT');
   }
+  if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'media')) {
+    db.exec("ALTER TABLE assets ADD COLUMN media TEXT NOT NULL DEFAULT '[]'");
+  }
   return db;
 }
 
@@ -91,7 +96,28 @@ function transaction(db, run) {
 
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 
-export function ingest(db, file, previewDir) {
+// Writes bytes into the content-addressed store and returns the stored file name.
+function store(previewDir, bytes, extension) {
+  const filename = createHash('sha256').update(bytes).digest('hex') + extension;
+  const image = join(previewDir, filename);
+  mkdirSync(previewDir, { recursive: true });
+  if (!existsSync(image)) writeFileSync(image, bytes);
+  return filename;
+}
+
+// shortcut: converts four files at a time and re-encodes on every ingest; cache by source hash if re-ingests get slow.
+async function convertAll(previewDir, jobs) {
+  const queue = [...jobs];
+  const worker = async () => {
+    for (let job; (job = queue.shift());) {
+      const { extension, bytes } = await convertMedia(job.role, job.input);
+      Object.assign(job.entry, { file: store(previewDir, bytes, extension), bytes: bytes.length });
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
+}
+
+export async function ingest(db, file, previewDir) {
   const { pack, assets, packages } = JSON.parse(readFileSync(file, 'utf8'));
   if (!nonempty(pack) || !Array.isArray(assets)) throw new Error('Expected { pack: string, assets: array }');
   const graph = Object.entries(packages ?? {});
@@ -101,11 +127,13 @@ export function ingest(db, file, previewDir) {
     }
   }
   const seen = new Set();
+  const jobs = [];
   const records = assets.map((asset, index) => {
-    const { path, name, kind, previews = [], metadata = {} } = asset ?? {};
+    const { path, name, kind, previews = [], media = [], metadata = {} } = asset ?? {};
     if (!nonempty(path) || !nonempty(name) || !kinds.includes(kind) || !Array.isArray(previews) || !previews.every(nonempty)
+      || !Array.isArray(media) || !media.every(entry => roles.includes(entry?.role) && nonempty(entry.file))
       || !metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-      throw new Error(`Invalid asset at index ${index}: expected path, name, kind, optional previews and metadata`);
+      throw new Error(`Invalid asset at index ${index}: expected path, name, kind, optional previews, media and metadata`);
     }
     if (seen.has(path)) throw new Error(`Duplicate asset path: ${path}`);
     seen.add(path);
@@ -115,14 +143,13 @@ export function ingest(db, file, previewDir) {
       const hash = createHash('sha256').update(bytes).digest('hex');
       const extension = extname(input).toLowerCase();
       if (!['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) throw new Error(`Unsupported preview format: ${input}`);
-      const filename = hash + extension;
-      const image = join(previewDir, filename);
-      mkdirSync(previewDir, { recursive: true });
-      if (!existsSync(image)) writeFileSync(image, bytes);
-      return filename;
+      return store(previewDir, bytes, extension);
     });
-    return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':') };
+    const stored = media.map(({ role }) => ({ role }));
+    media.forEach(({ role, file: from }, i) => jobs.push({ role, input: resolve(dirname(file), from), entry: stored[i] }));
+    return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':'), media: stored };
   });
+  await convertAll(previewDir, jobs);
   return transaction(db, () => {
     db.prepare('DELETE FROM packages WHERE pack = ?').run(pack);
     db.prepare('DELETE FROM package_uses WHERE pack = ?').run(pack);
@@ -132,16 +159,17 @@ export function ingest(db, file, previewDir) {
       addPackage.run(pack, name, bytes);
       for (const used of uses) addUse.run(pack, name, used);
     }
-    const upsert = db.prepare(`INSERT INTO assets(pack, path, name, kind, source, previews, previewKey)
-      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(pack, path) DO UPDATE SET
+    const upsert = db.prepare(`INSERT INTO assets(pack, path, name, kind, source, previews, previewKey, media)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(pack, path) DO UPDATE SET
       name = excluded.name, kind = excluded.kind, source = excluded.source, previews = excluded.previews, previewKey = excluded.previewKey,
+      media = excluded.media,
       caption = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.caption ELSE '' END,
       tags = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.tags ELSE '[]' END,
       analyzer = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.analyzer END,
       embedder = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind AND assets.name = excluded.name
         THEN assets.embedder END
       RETURNING *`);
-    for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey));
+    for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey, JSON.stringify(row.media)));
     let removed = 0;
     for (const { id, path } of db.prepare('SELECT id, path FROM assets WHERE pack = ?').all(pack)) {
       if (seen.has(path)) continue;
@@ -149,7 +177,8 @@ export function ingest(db, file, previewDir) {
       db.prepare('DELETE FROM assets WHERE id = ?').run(id);
       removed++;
     }
-    return { pack, indexed: records.length, removed, withPreviews: records.filter(row => row.previewKey).length, packages: graph.length };
+    return { pack, indexed: records.length, removed, withPreviews: records.filter(row => row.previewKey).length, packages: graph.length,
+      mediaBytes: jobs.reduce((sum, job) => sum + job.entry.bytes, 0) };
   });
 }
 
@@ -179,13 +208,14 @@ export function coverage(db, { pack = null, kind = null } = {}) {
     .all(pack, pack, kind, kind);
 }
 
-const present = (previewDir, { source, previews, tags, direct, ...row }) => ({
+const present = (previewDir, { source, previews, media, tags, direct, ...row }) => ({
   ...row, ...(direct === undefined ? {} : { match: direct ? 'direct' : 'related' }),
   tags: JSON.parse(tags), metadata: JSON.parse(source),
   previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
+  media: JSON.parse(media).map(entry => ({ ...entry, file: join(previewDir, entry.file) })),
 });
 
-const columns = 'a.pack, a.path, a.name, a.kind, a.source, a.previews, a.caption, a.tags, a.analyzer';
+const columns = 'a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, a.caption, a.tags, a.analyzer';
 
 const embeddingText = asset => ({
   title: words(asset.name), text: asset.caption ? `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}` : 'none',

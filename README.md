@@ -12,7 +12,7 @@ npm install -g .
 asset-browser --help
 ```
 
-You can also run `node src/cli.js`. The only runtime dependency is [node-llama-cpp](https://node-llama-cpp.withcat.ai/), which runs the semantic search model in-process. The package is not yet published. The default catalog is `$XDG_DATA_HOME/asset-browser/catalog.sqlite` (falling back to `~/.local/share`). Use `--db <path>` or `ASSET_BROWSER_DB` to select another. Keep the adjacent `catalog.sqlite.previews` directory if you move a closed catalog.
+You can also run `node src/cli.js`. Runtime dependencies are [node-llama-cpp](https://node-llama-cpp.withcat.ai/), which runs the semantic search model in-process, and sharp, gltf-transform and meshoptimizer for preview media. Ingesting sounds needs `ffmpeg` with libopus on the `PATH`. The package is not yet published. The default catalog is `$XDG_DATA_HOME/asset-browser/catalog.sqlite` (falling back to `~/.local/share`). Use `--db <path>` or `ASSET_BROWSER_DB` to select another. Keep the adjacent `catalog.sqlite.previews` directory if you move a closed catalog.
 
 ## Index and search
 
@@ -76,7 +76,7 @@ Other exporters can produce the same manifest directly. For example:
 }
 ```
 
-`previews` and `metadata` are optional. An optional top-level `packages` map gives each package's hard dependencies and file size (`"/Game/Market/SM_Prop_047": { "uses": ["/Game/Market/MI_Wood"], "bytes": 51200 }`). Search then also finds an asset by the names of what it uses (a mesh by its mossy material), and the page shows what each asset uses and what uses it. An image path can be absolute or relative to the manifest. PNG, JPEG, and WebP are supported. Import only manifests you trust: ingest reads the image paths they provide.
+`previews` and `metadata` are optional. An optional top-level `packages` map gives each package's hard dependencies and file size (`"/Game/Market/SM_Prop_047": { "uses": ["/Game/Market/MI_Wood"], "bytes": 51200 }`). Search then also finds an asset by the names of what it uses (a mesh by its mossy material), and the page shows what each asset uses and what uses it. An optional `media` list per asset holds full previews as `{ "role": "model" | "animation" | "texture" | "audio", "file": "..." }`. Ingest converts them for the page: models and animations get meshopt compression and lose embedded images (the page binds each material's textures from the catalog), textures become WebP at most 1024 px, sounds become Opus. The results go into the previews directory, and `queue-status` reports `mediaBytes` per pack. An image path can be absolute or relative to the manifest. PNG, JPEG, and WebP are supported. Import only manifests you trust: ingest reads the image paths they provide.
 
 ### Analyze static-mesh previews
 

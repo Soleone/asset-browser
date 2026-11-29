@@ -120,7 +120,7 @@ async function main([command, ...args]) {
         result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache) });
       }
     }
-    if (command === 'ingest') result = ingest(db, resolve(positionals[0]), previews);
+    if (command === 'ingest') result = await ingest(db, resolve(positionals[0]), previews);
     if (command === 'picks') result = positionals.length ? { list: positionals[0], results: picks(db, positionals[0], previews) } : { lists: pickLists(db) };
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'search') result = { ...await search(db, positionals.join(' '), { ...values, limit, offset }, previews, await loadEmbedder()), coverage: coverage(db, values) };

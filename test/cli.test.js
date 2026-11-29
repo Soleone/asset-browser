@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
+import { Document, NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { MeshoptDecoder } from 'meshoptimizer';
+import sharp from 'sharp';
 
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -66,6 +70,34 @@ test('matches word prefixes and ranks assets with images, then name hits, above 
     { ...mesh('SM_Dinnerware', ['mesh.png']), metadata },
   ]));
   assert.deepEqual((await f.cli('search', 'dinner')).results.map(a => a.name), ['SM_Dinnerware', 'SM_Bowl', 'MI_Dinnerset', 'T_Rim']);
+});
+
+test('converts exported media into small web formats in the preview store', async t => {
+  const f = fixture(t);
+  await sharp({ create: { width: 2048, height: 1024, channels: 3, background: '#804020' } }).png().toFile(join(f.dir, 'T_Bark.png'));
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', join(f.dir, 'Hit.wav')]);
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const image = doc.createTexture('T_Baked').setImage(tinyPng).setMimeType('image/png');
+  const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer);
+  const log = doc.createMesh().addPrimitive(doc.createPrimitive().setAttribute('POSITION', position)
+    .setMaterial(doc.createMaterial('MI_Bark').setBaseColorTexture(image)));
+  doc.createScene().addChild(doc.createNode().setMesh(log));
+  writeFileSync(join(f.dir, 'SM_Log.glb'), await new NodeIO().writeBinary(doc));
+  const ingested = await f.cli('ingest', f.writeManifest('Forest', [
+    { ...mesh('SM_Log'), media: [{ role: 'model', file: 'SM_Log.glb' }] },
+    { path: '/Game/T_Bark.T_Bark', name: 'T_Bark', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark.png' }] },
+    { path: '/Game/Hit.Hit', name: 'Hit', kind: 'sound', media: [{ role: 'audio', file: 'Hit.wav' }] },
+  ]));
+  const found = await Promise.all(['SM_Log', 'T_Bark', 'Hit'].map(name => f.cli('search', name)));
+  const media = Object.fromEntries(found.map(({ results: [a] }) => [a.name, a.media[0]]));
+  assert.deepEqual(Object.values(media).map(m => [m.role, extname(m.file)]).sort(), [['audio', '.ogg'], ['model', '.glb'], ['texture', '.webp']]);
+  assert.equal(ingested.mediaBytes, Object.values(media).reduce((sum, m) => sum + m.bytes, 0));
+  assert.deepEqual(await sharp(media.T_Bark.file).metadata().then(m => [m.width, m.height, m.format]), [1024, 512, 'webp']);
+  assert.equal(readFileSync(media.Hit.file).subarray(0, 4).toString(), 'OggS');
+  await MeshoptDecoder.ready;
+  const model = await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder }).read(media.SM_Log.file);
+  assert.deepEqual([model.getRoot().listTextures().length, model.getRoot().listMaterials().map(m => m.getName())], [0, ['MI_Bark']]);
 });
 
 test('finds a mesh by the names of what it uses and lists uses and used-by links', async t => {

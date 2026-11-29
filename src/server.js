@@ -5,12 +5,14 @@ import { kinds, links, packs, pickLists, picks, search, setPick } from './catalo
 
 // The page is the web/ app, built by `npm run build`.
 const site = new URL('../web/dist/', import.meta.url).pathname;
-const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg' };
 const siteTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2' };
 
 // The page gets preview URLs, not paths on this machine.
-const forPage = asset => ({ ...asset, previews: asset.previews.map(file => `/previews/${basename(file)}`) });
+const forPage = asset => ({ ...asset, previews: asset.previews.map(file => `/previews/${basename(file)}`),
+  media: asset.media.map(entry => ({ ...entry, file: `/previews/${basename(entry.file)}` })) });
 
 function sendJson(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -19,7 +21,7 @@ function sendJson(res, status, body) {
 
 async function route(db, previewDir, embedder, req, res) {
   const url = new URL(req.url, 'http://localhost');
-  const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp)$/);
+  const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp|\.glb|\.ogg)$/);
   const asset = url.pathname === '/' ? 'index.html' : url.pathname.match(/^\/((?:assets\/)?[\w.-]+)$/)?.[1];
   if (req.method === 'GET' && asset && siteTypes[extname(asset)] && existsSync(join(site, asset))) {
     res.writeHead(200, { 'Content-Type': siteTypes[extname(asset)] });
@@ -30,7 +32,7 @@ async function route(db, previewDir, embedder, req, res) {
     return res.end('The Asset Browser page is not built. Run npm run build in the asset-browser checkout.');
   }
   if (req.method === 'GET' && preview) {
-    res.writeHead(200, { 'Content-Type': imageTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
+    res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
     return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
   }
   if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db) });
