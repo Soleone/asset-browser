@@ -312,14 +312,14 @@ test('a lane keeps the reserve and stops after its configured 5-hour windows', a
   assert.match(weeklyHeld.vision[0].pause.reason, /at 97% of its weekly window, keeping 4%/);
 });
 
-test('two editors stage two packs at once, each on its own MCP port', async t => {
+test('two editors stage two packs at once, each with its own block of MCP ports', async t => {
   const f = await fixture(t, listings.slice(0, 2));
   const result = await f.invoke([...f.runArgs, '--editors', '2'], { TEST_STAGE_DELAY: '500' });
   assert.deepEqual(result.packs.map(pack => pack.state), ['evicted', 'evicted']);
   const lines = (await readFile(f.log, 'utf8')).trim().split('\n').filter(line => /^(stage|done) /.test(line));
   assert.deepEqual(lines.slice(0, 2).map(line => line.split(' ')[0]), ['stage', 'stage'], 'both packs start before either finishes');
   const ports = (await readFile(f.log, 'utf8')).match(/^port \d+$/gm).sort();
-  assert.deepEqual(ports, ['port 8016', 'port 8017']);
+  assert.deepEqual(ports, ['port 8016', 'port 8026']);
   assert.match(await readFile(f.db + '.queue.log', 'utf8'), /staged .* in 0m0\ds/);
 });
 

@@ -113,8 +113,13 @@ async function importStage(db, previewDir, row, workspace, onStatus) {
   if (!contained(workspace, file)) throw new Error('Stage manifest is outside its workspace');
   const { unrealVersion, fabNoAI, assets, packages } = JSON.parse(readFileSync(file, 'utf8'));
   if (!nonempty(unrealVersion) || !Array.isArray(assets) || !assets.length) throw new Error('Stage manifest needs unrealVersion and a nonempty asset inventory');
+  let missing = 0;
   for (const asset of assets) {
     if (!asset?.path?.startsWith('/Game/')) throw new Error('Expected an asset path under /Game/');
+    // Unreal can report an export as done and write no file; the asset stays, without that full preview.
+    const media = (asset.media ?? []).filter(entry => existsSync(resolve(dirname(file), entry.file)));
+    missing += (asset.media ?? []).length - media.length;
+    asset.media = media;
     for (const path of [...asset.previews ?? [], ...(asset.media ?? []).map(entry => entry.file)]) {
       if (!contained(workspace, realpathSync(resolve(dirname(file), path)))) throw new Error('Stage preview is outside its workspace');
     }
@@ -122,6 +127,7 @@ async function importStage(db, previewDir, row, workspace, onStatus) {
       fabEngineVersion: row.engine, unrealVersion, ...(typeof fabNoAI === 'boolean' && { fabNoAI }) };
   }
   onStatus('importing into the catalog', assets.length);
+  if (missing) log(`${row.title}: ${missing} exported files are missing, those assets have no full preview`);
   const staged = join(workspace, 'catalog-input.json');
   // Don't follow a worker-created file or symlink when writing the catalog input.
   rmSync(staged, { force: true });
@@ -302,6 +308,11 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       log(`labeled ${count} assets in the last 10 minutes, ${toLabel.get(list).n} waiting${quota.filter(Boolean).map(text => `; ${text}`).join('')}`);
     }, 600_000);
     const left = db.prepare("SELECT count(*) AS n FROM fab_queue WHERE state IN ('listed','staging','indexed')");
+    // Idle lanes and editors wait for news instead of querying the catalog in a loop, which on /mnt/d starved the import:
+    // a pack imported, a batch done or handed back, staging over. The timeout is a safety net.
+    let wake = Promise.withResolvers();
+    const announce = () => { wake.resolve(); wake = Promise.withResolvers(); };
+    const news = () => Promise.race([wake.promise, sleep(30_000, undefined, { signal, ref: false })]);
     // The live status: each editor's pack and step, the labeling pace and each lane's state with its quota.
     const runStarted = Date.now();
     let stagedInRun = 0;
@@ -329,8 +340,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             return `${group.length} ${step}${assets ? ` (${assets} assets)` : ''}`;
           });
           if (steps.length) lines.push(`  ${steps.join(', ')}`);
-          for (const [port, pack] of slots) {
-            lines.push(`  ${port}  ${pack.title ? `${pack.title}: ${pack.step}${pack.assets ? ` ${pack.assets} assets` : ''} (${minutes(now - pack.started)})` : pack.step}`);
+          for (const [editor, pack] of slots) {
+            lines.push(`  editor ${editor}  ${pack.title ? `${pack.title}: ${pack.step}${pack.assets ? ` ${pack.assets} assets` : ''} (${minutes(now - pack.started)})` : pack.step}`);
           }
         }
         const perMinute = Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000));
@@ -352,7 +363,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     }
     const stage = async () => {
       const next = db.prepare(`SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') AND id NOT IN (SELECT value FROM json_each(?))
-        ORDER BY CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid LIMIT 1`);
+        ORDER BY error IS NOT NULL, CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid LIMIT 1`);
       // Packs that failed in this run wait for the next one, keeping their workspace so a finished download is reused.
       const failed = [];
       const inFlight = new Set();
@@ -360,15 +371,15 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const queued = db.prepare(`SELECT count(DISTINCT a.pack) AS count FROM assets a JOIN fab_queue q ON q.id = a.pack
         WHERE ${pending} AND q.state IN ('indexed','evicted')`);
       // Each slot runs its own scratch editor on its own MCP port, one pack at a time.
-      const slot = async port => {
+      const slot = async (editor, port) => {
         while (staging !== 'failed') {
           signal.throwIfAborted();
           const row = next.get(JSON.stringify([...failed, ...inFlight]));
-          if (!row) { slots.set(port, { step: 'done' }); return; }
+          if (!row) { slots.set(editor, { step: 'done' }); return; }
           if (row.state === 'listed' && queued.get(list).count >= backlog) {
-            slots.set(port, { step: 'waits for labeling to catch up' });
+            slots.set(editor, { step: 'waits for labeling to catch up' });
             if (!lanesRunning) { staging = 'backlog-full'; return; }
-            await sleep(200, undefined, { signal });
+            await news();
             continue;
           }
           inFlight.add(row.id);
@@ -376,26 +387,33 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
             const started = Date.now();
             const pack = { title: row.title, step: 'starting', started };
-            slots.set(port, pack);
+            slots.set(editor, pack);
             await stagePack(db, row, { ...options, port, onStatus: (step, assets) => Object.assign(pack, { step, assets }) });
             log(`staged ${row.title} in ${minutes(Date.now() - started)}`);
             stagedInRun++;
+            announce();
             failedInARow = 0;
           } catch (error) {
             signal.throwIfAborted();
-            const message = String(error.stderr || error.message).trim().slice(0, 500);
+            const message = String(error.stderr || error.message).split('\n').filter(line => !/^(status|progress): /.test(line))
+              .join('\n').trim().slice(0, 500);
             db.prepare('UPDATE fab_queue SET error = ? WHERE id = ?').run(message, row.id);
             log(`${row.title} failed: ${message}`);
             failed.push(row.id);
             // Several in a row point at the editor, the disk or the login rather than one pack.
-            if (++failedInARow === 3) staging = 'failed';
+            if (++failedInARow === 3) {
+              staging = 'failed';
+              log('downloads stop after three failures in a row; labeling goes on');
+            }
           } finally { inFlight.delete(row.id); }
         }
+        slots.set(editor, { step: 'stopped after three failures in a row' });
       };
       const firstPort = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
-      for (let i = 0; i < editors; i++) slots.set(firstPort + i, { step: 'idle' });
-      try { await Promise.all(Array.from({ length: editors }, (_, i) => slot(firstPort + i))); }
-      finally { stagingDone = true; }
+      for (let i = 1; i <= editors; i++) slots.set(i, { step: 'idle' });
+      // Each editor gets its own block of ten MCP ports, so a port Windows still holds after a close is skipped.
+      try { await Promise.all(Array.from({ length: editors }, (_, i) => slot(i + 1, firstPort + i * 10))); }
+      finally { stagingDone = true; announce(); }
     };
     const lane = async spec => {
       const { analyzer, provider } = spec;
@@ -446,7 +464,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             if (reused) continue;
             // Another batch may fail and return its previews to the backlog.
             if (stagingDone && !claimed.size) return;
-            await sleep(200, undefined, { signal });
+            await news();
             continue;
           }
           let retryIn = 0;
@@ -470,13 +488,14 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           } finally {
             state.busy--;
             for (const [asset] of groups) claimed.delete(asset.previewKey);
+            announce();
           }
           if (retryIn) { await sleep(retryIn, undefined, { signal }); continue; }
           await embedNew();
         }
       };
       try { await Promise.all(Array.from({ length: parallel }, batches)); }
-      finally { lanesRunning--; state.done = true; }
+      finally { lanesRunning--; state.done = true; announce(); }
     };
     const results = await Promise.allSettled([options ? stage() : Promise.resolve(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
