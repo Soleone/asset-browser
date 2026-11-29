@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { packageOf } from './catalog.js';
 import { editorLock } from './queue.js';
+import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
 const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
@@ -12,13 +13,13 @@ const relative = name => name.replace(/^\/Game\//, '');
 
 // Projects assets are fetched into, listed by hand so nothing writes to a project nobody chose.
 export function projects(db) {
-  return db.prepare('SELECT name, file FROM projects ORDER BY name COLLATE NOCASE').all().map(({ name, file }) => ({ name, file,
+  return db.prepare('SELECT name, file FROM projects ORDER BY name COLLATE NOCASE').all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file }) => ({ name, file,
     engine: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).EngineAssociation ?? '' : null }));
 }
 
 // Takes a .uproject file or its folder, as a WSL path or a Windows one such as D:\Games\Game.
 export function addProject(db, input) {
-  let file = resolve(/^[A-Za-z]:[\\/]/.test(input) ? execFileSync('wslpath', ['-u', input], { encoding: 'utf8' }).trim() : input);
+  let file = resolve(nativePath(input));
   if (existsSync(file) && statSync(file).isDirectory()) {
     const found = readdirSync(file).filter(name => name.endsWith('.uproject'));
     if (found.length !== 1) throw new Error(`${file} has ${found.length} .uproject files; give the file itself`);
@@ -28,7 +29,7 @@ export function addProject(db, input) {
   JSON.parse(readFileSync(file, 'utf8'));
   const name = basename(file, '.uproject');
   const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(name);
-  if (listed && listed.file !== file) throw new Error(`A project named ${name} is already listed at ${listed.file}`);
+  if (listed && nativePath(listed.file) !== file) throw new Error(`A project named ${name} is already listed at ${listed.file}`);
   db.prepare('INSERT OR IGNORE INTO projects(name, file) VALUES (?, ?)').run(name, file);
   return projects(db);
 }
@@ -41,7 +42,7 @@ export function removeProject(db, name) {
 // A listed project's name, or a path to any .uproject file.
 export function projectFile(db, value) {
   const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(value);
-  if (listed) return listed.file;
+  if (listed) return nativePath(listed.file);
   if (value.endsWith('.uproject')) return resolve(value);
   throw new Error(`Unknown project ${value}; add it with asset-browser projects add <file.uproject>`);
 }
@@ -102,11 +103,12 @@ export function planFetch(db, picks, project) {
   return { project, engine, content, packs, conflicts, blockers };
 }
 
-// shortcut: only sees Windows editors, for projects on a Windows drive under WSL; add a native process check
-// when someone runs Unreal on Linux or macOS.
+// shortcut: only sees Windows editors, for projects on a Windows drive; add a native process check when someone runs
+// Unreal on Linux or macOS.
 function openInEditor(project) {
-  if (!project.startsWith('/mnt/')) return false;
-  const target = execFileSync('wslpath', ['-w', project], { encoding: 'utf8' }).trim().replaceAll('\\', '/').toLowerCase();
+  const windows = process.platform === 'win32';
+  if (!windows && !project.startsWith('/mnt/')) return false;
+  const target = (windows ? project : execFileSync('wslpath', ['-w', project], { encoding: 'utf8' }).trim()).replaceAll('\\', '/').toLowerCase();
   const lines = execFileSync('powershell.exe', ['-NoProfile', '-Command',
     "Get-CimInstance Win32_Process -Filter \"Name like 'UnrealEditor%'\" | ForEach-Object CommandLine"], { encoding: 'utf8' });
   return lines.replaceAll('\\', '/').toLowerCase().includes(target);
@@ -128,7 +130,7 @@ async function copyPacks(plan, { worker, scratch, cache, signal }) {
   for (const { pack, title, fabUrl, engineVersion, picked } of plan.packs) {
     const workspace = mkdtempSync(join(scratch, `fetch-${pack}-`));
     const manifest = join(workspace, 'manifest.json');
-    await exec(worker, [JSON.stringify({ listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest })],
+    await exec(...workerCommand(worker, [JSON.stringify({ listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest })]),
       { cwd: workspace, signal, timeout: 2 * 3600_000 });
     const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
     const { found, missing } = closure(picked.map(packageOf), name => packages[name]);

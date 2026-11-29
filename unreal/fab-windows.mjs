@@ -21,7 +21,8 @@ const since = start => `${Math.round((Date.now() - start) / 1000)}s`;
 const bytesIn = directory => readdirSync(directory, { recursive: true, withFileTypes: true })
   .reduce((sum, entry) => sum + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0);
 const quote = value => `'${value.replaceAll("'", "''")}'`;
-const windows = path => execFileSync('wslpath', ['-w', path], { encoding: 'utf8' }).trim();
+// The worker runs under WSL or on Windows itself, where paths need no translation.
+const windows = path => process.platform === 'win32' ? path : execFileSync('wslpath', ['-w', path], { encoding: 'utf8' }).trim();
 const powershell = script => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; ${script}`],
   { encoding: 'utf8', timeout: 50_000 }).trim();
 
@@ -290,7 +291,7 @@ result
 
 async function main(args) {
   if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65526 || (port <= 8000 && port + 9 >= 8000)) {
-    throw new Error('Set ASSET_BROWSER_UNREAL_EXE to the WSL path of Windows UnrealEditor.exe; use a dedicated scratch MCP port (default 8016)');
+    throw new Error('Set ASSET_BROWSER_UNREAL_EXE to Windows UnrealEditor.exe (its /mnt path under WSL); use a dedicated scratch MCP port (default 8016)');
   }
   if (args[0] !== 'inventory') return stage(JSON.parse(args[0]));
   const [, scratch, cache, ...ids] = args;

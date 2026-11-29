@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labeler } from './labelers.js';
+import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
 const gib = 1024 ** 3;
@@ -148,7 +149,7 @@ function verifyRetained(db, previewDir, listingId) {
 }
 
 async function stagePack(db, row, options) {
-  let workspace = row.workspace;
+  let workspace = row.workspace && nativePath(row.workspace);
   if (!workspace) {
     checkSpace(options, row.estimatedBytes);
     workspace = mkdtempSync(join(options.scratch, `pack-${row.id}-`));
@@ -161,7 +162,7 @@ async function stagePack(db, row, options) {
       checkSpace(options, 0);
       const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
         workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      const worker = exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000,
+      const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000,
         env: { ...process.env, ASSET_BROWSER_UNREAL_PORT: String(options.port) } });
       // The worker's progress lines, such as download speed and export time, join the import's log; its status lines
       // only update the live status.
@@ -271,7 +272,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     let synced;
     if (sync) {
       // The worker's inventory opens a short editor window to list the Fab library; new packs join the queue as listed.
-      const { stdout } = await exec(options.worker, ['inventory', options.scratch, options.cache], { signal, maxBuffer: 64 * 1024 * 1024 });
+      const { stdout } = await exec(...workerCommand(options.worker, ['inventory', options.scratch, options.cache]), { signal, maxBuffer: 64 * 1024 * 1024 });
       const { added, updated } = queueAdd(db, JSON.parse(stdout));
       synced = { added, updated };
       log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab (queue-restage exports them again)` : ''}`);

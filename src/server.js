@@ -1,11 +1,12 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, kinds, links, packs, pickLists, picks, scene, search, setPick } from './catalog.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 
 // The page is the web/ app, built by `npm run build`.
-const site = new URL('../web/dist/', import.meta.url).pathname;
+const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
 const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg' };
 const siteTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
