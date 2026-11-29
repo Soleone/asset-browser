@@ -9,7 +9,7 @@ import { coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists
 import { loadEmbedder } from './embeddings.js';
 import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
-import { initQueue, queueAdd, queueStatus, runQueue } from './queue.js';
+import { initQueue, queueAdd, queueRestage, queueStatus, runQueue } from './queue.js';
 import { serve } from './server.js';
 
 const help = `Usage:
@@ -26,6 +26,7 @@ const help = `Usage:
   asset-browser config
   asset-browser unreal-exporter
   asset-browser queue-add <inventory.json> [--db path]
+  asset-browser queue-restage <listingId...> [--db path]
   asset-browser queue-status [--vision codex:gpt-6-luna:medium ...] [--db path]
   asset-browser queue-run [--stage-worker path --scratch dir --cache dir] [--vision codex:gpt-6-luna:medium ...]
                           [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--db path]
@@ -40,6 +41,7 @@ Projects lists the projects fetch can add to by name; the page offers the same l
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
 Config prints the settings file, which can hold db, port, stageWorker, scratch, cache and unrealExe (absolute
 paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
+Queue-restage puts evicted packs back in line, so queue-run exports them again with the current exporter.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Kinds: ${kinds.join(', ')}
@@ -76,7 +78,7 @@ async function main([command, ...args]) {
     ['ingest', []], ['search', ['kind', 'pack', 'hide-cues', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', []], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
-    ['queue-add', []], ['queue-status', ['vision']], ['config', []],
+    ['queue-add', []], ['queue-restage', []], ['queue-status', ['vision']], ['config', []],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
@@ -84,7 +86,7 @@ async function main([command, ...args]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
     options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision', 'apply', 'hide-cues'].includes(name) ? 'boolean' : 'string',
       multiple: name === 'vision' }])) });
-  if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length
+  if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : ['search', 'queue-restage'].includes(command) ? !positionals.length
     : command === 'projects' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
@@ -127,6 +129,7 @@ async function main([command, ...args]) {
       initQueue(db);
       const visions = [...new Set(values.vision ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
       if (command === 'queue-add') result = queueAdd(db, JSON.parse(readFileSync(positionals[0], 'utf8')));
+      if (command === 'queue-restage') result = queueRestage(db, positionals);
       if (command === 'queue-status') result = queueStatus(db, visions.map(vision => vision.analyzer));
       if (command === 'queue-run') {
         const stop = new AbortController();

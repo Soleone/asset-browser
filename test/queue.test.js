@@ -49,7 +49,8 @@ const assets = Array.from({length:count}, (_, i) => {
   return {path:'/Game/Pack/' + name + '.' + name, name, kind:process.env.TEST_KINDS?.split(',')[i] ?? 'static-mesh', previews};
 });
 if (process.env.TEST_BAD_PREVIEW) assets[0].previews = [process.env.TEST_BAD_PREVIEW];
-writeFileSync(manifest + '.tmp', JSON.stringify({unrealVersion:'5.9',fabNoAI:process.env.TEST_NOAI === listingId,assets}));
+const packages = Object.fromEntries(assets.map(a => [a.path.split('.')[0], {uses:[], bytes:1}]));
+writeFileSync(manifest + '.tmp', JSON.stringify({unrealVersion:'5.9',fabNoAI:process.env.TEST_NOAI === listingId,assets,packages}));
 renameSync(manifest + '.tmp', manifest);
 if (process.env.TEST_INTERRUPT) await setTimeout(30_000);
 `, { mode: 0o700 });
@@ -92,7 +93,7 @@ console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map(
   const invoke = async (args, extra = {}) => JSON.parse((await exec(process.execPath, argv(args), { env: { ...env, ...extra }})).stdout);
   const start = (args, extra = {}) => spawn(process.execPath, argv(args), { env: { ...env, ...extra }, stdio: 'ignore' });
   await invoke(['queue-add', join(root, 'inventory.json')]);
-  return { cache, invoke, log, runArgs, scratch, start };
+  return { cache, invoke, log, root, runArgs, scratch, start };
 }
 
 test('labels thumbnails of every kind, telling the model what each image shows', async t => {
@@ -157,6 +158,20 @@ test('an unknown reset does not retry and staging continues only up to the backl
   assert.equal((await readFile(f.log, 'utf8')).match(/vision /g).length, 1);
   const resumed = await f.invoke([...f.runArgs, '--retry-vision']);
   assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['evicted', 1]));
+});
+
+test('a restaged pack is exported again, keeps its labels and gains the dependency graph', async t => {
+  const f = await fixture(t);
+  await f.invoke(f.runArgs);
+  assert.deepEqual(await f.invoke(['queue-restage', listings[0].listingId, listings[1].listingId]), { restaged: 1, unchanged: 1 });
+  const { packs } = await f.invoke(f.runArgs);
+  assert.deepEqual(packs.map(pack => [pack.state, pack.analyzed]), [['evicted', 1]]);
+  assert.deepEqual((await readFile(f.log, 'utf8')).trim().split('\n'), [`stage ${listings[0].listingId}`, 'vision 1', `stage ${listings[0].listingId}`]);
+  const project = join(f.root, 'Game', 'Game.uproject');
+  await mkdir(join(f.root, 'Game'));
+  await writeFile(project, '{}');
+  const plan = await f.invoke(['fetch', '--path', '/Game/Pack/SM_100.SM_100', '--pack', listings[0].listingId, '--project', project]);
+  assert.deepEqual(plan.blockers, []);
 });
 
 test('a NoAI listing is staged and labeled like any other pack, keeping the flag as metadata', async t => {

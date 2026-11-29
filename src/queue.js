@@ -45,6 +45,13 @@ export function queueAdd(db, inventory) {
   }
 }
 
+// Puts finished packs back in line, so the next queue-run downloads and exports them again with the current exporter.
+export function queueRestage(db, ids) {
+  const relist = db.prepare("UPDATE fab_queue SET state = 'listed' WHERE id = ? AND state = 'evicted'");
+  const restaged = ids.reduce((n, id) => n + relist.run(id.toLowerCase()).changes, 0);
+  return { restaged, unchanged: ids.length - restaged };
+}
+
 export function queueStatus(db, analyzers) {
   const list = JSON.stringify(analyzers);
   const done = 'a.analyzer IN (SELECT value FROM json_each(?))';
@@ -79,7 +86,7 @@ function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
 async function importStage(db, previewDir, row, workspace) {
   const file = realpathSync(join(workspace, 'manifest.json'));
   if (!contained(workspace, file)) throw new Error('Stage manifest is outside its workspace');
-  const { unrealVersion, fabNoAI, assets } = JSON.parse(readFileSync(file, 'utf8'));
+  const { unrealVersion, fabNoAI, assets, packages } = JSON.parse(readFileSync(file, 'utf8'));
   if (!nonempty(unrealVersion) || !Array.isArray(assets) || !assets.length) throw new Error('Stage manifest needs unrealVersion and a nonempty asset inventory');
   for (const asset of assets) {
     if (!asset?.path?.startsWith('/Game/')) throw new Error('Expected an asset path under /Game/');
@@ -94,7 +101,7 @@ async function importStage(db, previewDir, row, workspace) {
   rmSync(staged, { force: true });
   const normalized = assets.map(asset => ({ ...asset, previews: (asset.previews ?? []).map(path => resolve(dirname(file), path)),
     media: (asset.media ?? []).map(entry => ({ ...entry, file: resolve(dirname(file), entry.file) })) }));
-  writeFileSync(staged, JSON.stringify({ pack: row.id, assets: normalized }), { flag: 'wx' });
+  writeFileSync(staged, JSON.stringify({ pack: row.id, assets: normalized, packages }), { flag: 'wx' });
   const { indexed } = await ingest(db, staged, previewDir);
   if (indexed !== assets.length) throw new Error('Retained asset count differs from staged inventory');
 }
