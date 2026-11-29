@@ -9,6 +9,7 @@
 | `preview.material`  | A material is opened                          | A sphere shows it with its textures, including those set on parent materials; without any, its thumbnail |
 | `preview.texture`   | A texture is opened                           | A click toggles fit and actual pixels; R, G, B and A show one channel in gray; Tile repeats it 3 × 3     |
 | `preview.sound`     | A sound is opened                             | Its waveform shows with Play; clicking the waveform plays from that point                                |
+| `preview.cue`       | A sound cue is opened or hovered              | It plays the first sound wave it uses                                                                    |
 | `preview.hover`     | The pointer rests on a sound card in the grid | The sound plays until the pointer leaves, once the page has had a first click                            |
 | `preview.load`      | A 3D preview first opens                      | Only then does the 3D viewer's code load, so the grid stays light                                        |
 

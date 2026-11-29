@@ -150,6 +150,10 @@ export async function ingest(db, file, previewDir) {
     return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':'), media: stored };
   });
   await convertAll(previewDir, jobs);
+  // A sound cue has no audio of its own, so it plays the first sound wave it uses.
+  const audioByPackage = new Map(records.filter(row => row.media.some(m => m.role === 'audio')).map(row => [packageOf(row.path), row.media]));
+  const mediaOf = row => row.kind !== 'sound' || row.media.length ? row.media
+    : (packages?.[packageOf(row.path)]?.uses ?? []).map(used => audioByPackage.get(used)).find(Boolean) ?? [];
   return transaction(db, () => {
     db.prepare('DELETE FROM packages WHERE pack = ?').run(pack);
     db.prepare('DELETE FROM package_uses WHERE pack = ?').run(pack);
@@ -169,7 +173,7 @@ export async function ingest(db, file, previewDir) {
       embedder = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind AND assets.name = excluded.name
         THEN assets.embedder END
       RETURNING *`);
-    for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey, JSON.stringify(row.media)));
+    for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey, JSON.stringify(mediaOf(row))));
     let removed = 0;
     for (const { id, path } of db.prepare('SELECT id, path FROM assets WHERE pack = ?').all(pack)) {
       if (seen.has(path)) continue;
