@@ -298,7 +298,9 @@ function Model({
   const { scene } = useGLTF(url, false, true);
   // An animation plays on its mesh; without one, clipUrl is url itself and the clip plays on the bare skeleton.
   const clip = useGLTF(clipUrl, false, true).animations[0];
-  const { mixer } = useAnimations(clip ? [clip] : [], scene);
+  // A new array on every render would make drei stop the clip on the next render.
+  const clips = useMemo(() => (clip ? [clip] : []), [clip]);
+  const { mixer } = useAnimations(clips, scene);
   useEffect(() => {
     if (!clip) return;
     mixer.clipAction(clip, scene).play();
