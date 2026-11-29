@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -87,6 +87,33 @@ test('finds a mesh by the names of what it uses and lists uses and used-by links
 
   await f.cli('ingest', f.writeManifest('Ruins', [mesh('SM_Pillar'), material]));
   assert.deepEqual((await f.cli('search', 'moss')).results.map(a => a.name), ['MI_Moss']);
+});
+
+test('plans a fetch of picked assets with their dependency closure, conflicts and engine checks', async t => {
+  const f = fixture(t);
+  const metadata = { fabTitle: 'Ruins', fabEngineVersion: 'UE_5.8' };
+  await f.cli('ingest', f.writeManifest('Ruins', [{ ...mesh('SM_Pillar'), metadata }, { ...mesh('SM_Loose'), metadata }], {
+    '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 900 },
+    '/Game/Props/MI_Moss': { uses: ['/Game/Props/T_Moss'], bytes: 200 },
+    '/Game/Props/T_Moss': { uses: [], bytes: 5000 },
+  }));
+  const project = join(f.dir, 'Game', 'Game.uproject');
+  mkdirSync(join(f.dir, 'Game', 'Content', 'Props'), { recursive: true });
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  const fetch = (...args) => f.cli('fetch', '--project', project, '--pack', 'Ruins', '--path', ...args);
+
+  const plan = await fetch('/Game/Props/SM_Pillar.SM_Pillar');
+  assert.deepEqual(plan.blockers, []);
+  assert.deepEqual(plan.packs[0].packages.map(p => p.package), ['/Game/Props/SM_Pillar', '/Game/Props/MI_Moss', '/Game/Props/T_Moss']);
+  assert.equal(plan.packs[0].bytes, 6100);
+  assert.equal(plan.packs[0].engineVersion, 'UE_5.8');
+
+  writeFileSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'), '');
+  assert.deepEqual((await fetch('/Game/Props/SM_Pillar.SM_Pillar')).conflicts.map(c => c.package), ['/Game/Props/T_Moss']);
+  assert.match((await fetch('/Game/Props/SM_Loose.SM_Loose')).blockers[0], /no dependency graph/);
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.7' }));
+  assert.match((await fetch('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /needs Unreal 5.8 or newer/);
+  await assert.rejects(fetch('/Game/Props/SM_Nope.SM_Nope'), /Unknown asset/);
 });
 
 test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {

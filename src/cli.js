@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
 import { coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
+import { planFetch } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { initQueue, queueAdd, queueStatus, runQueue } from './queue.js';
 import { serve } from './server.js';
@@ -18,6 +19,7 @@ const help = `Usage:
   asset-browser embed [--pack pack] [--limit n] [--db path]
   asset-browser serve [--port 4317] [--db path]
   asset-browser picks [list] [--db path]
+  asset-browser fetch (--list name | --path /Game/... --pack pack) --project path/Game.uproject [--db path]
   asset-browser unreal-exporter
   asset-browser queue-add <inventory.json> [--db path]
   asset-browser queue-status [--vision codex:gpt-6-luna:medium ...] [--db path]
@@ -25,6 +27,8 @@ const help = `Usage:
                           [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--db path]
 
 Search returns word matches first, then assets with a similar meaning once embed has run.
+Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
+files, conflicts and blockers, and changes nothing.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
@@ -47,7 +51,7 @@ async function main([command, ...args]) {
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port']], ['picks', []],
+    ['serve', ['port']], ['picks', []], ['fetch', ['list', 'path', 'pack', 'project']],
     ['queue-add', []], ['queue-status', ['vision']],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
   ]);
@@ -101,6 +105,14 @@ async function main([command, ...args]) {
           process.off('SIGTERM', interrupt);
         }
       }
+    }
+    if (command === 'fetch') {
+      if (!values.project?.endsWith('.uproject') || Boolean(values.list) === Boolean(values.path) || Boolean(values.path) !== Boolean(values.pack)) {
+        throw new Error('fetch needs --project <file.uproject> and either --list or --path with --pack');
+      }
+      const chosen = values.list ? picks(db, values.list, previews) : [{ pack: values.pack, path: values.path }];
+      if (!chosen.length) throw new Error(`No picks in list ${values.list}`);
+      result = planFetch(db, chosen, resolve(values.project));
     }
     if (command === 'ingest') result = ingest(db, resolve(positionals[0]), previews);
     if (command === 'picks') result = positionals.length ? { list: positionals[0], results: picks(db, positionals[0], previews) } : { lists: pickLists(db) };

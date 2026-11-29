@@ -65,7 +65,7 @@ function words(value) {
 }
 
 // An Unreal object path is its package path plus ".ObjectName".
-const packageOf = path => path.replace(/\.[^/]*$/, '');
+export const packageOf = path => path.replace(/\.[^/]*$/, '');
 const leaf = path => path.split('/').at(-1);
 
 // Names of the packages an asset uses count as metadata, so a mesh is found by its material.

@@ -38,6 +38,15 @@ asset-browser picks tavern --db /path/to/catalog.sqlite
 
 `serve` opens a local page (bound to 127.0.0.1) showing a themed thumbnail grid (press `T` for themes) with search, kind and pack filters. An empty search lists everything, meshes with images first, so packs without captions can still be browsed by eye. Click an asset to see its caption, tags, exact Unreal path and Fab link, and add it to a named pick list. `picks <list>` prints that list in the same JSON shape as `search`, so you can tell an agent "use the assets in my tavern list". `picks` alone lists the lists.
 
+### Fetch picked assets into a project
+
+```sh
+asset-browser fetch --list tavern --project /mnt/d/path/to/Game/Game.uproject
+asset-browser fetch --path /Game/Pack/SM_Crate.SM_Crate --pack <pack> --project /mnt/d/path/to/Game/Game.uproject
+```
+
+`fetch` plans getting assets into an Unreal project. It works out every package the picks need from the stored dependency graph, then lists the packs to download, the files with their sizes, and conflicts with files already in the project or with the same package from two packs. It also lists blockers: packs exported without a dependency graph, and projects on an older engine than the pack. It changes nothing.
+
 ### Export a pack from Unreal
 
 `asset-browser unreal-exporter` gives the path of the bundled Python adapter for an editor with Unreal MCP. Run its contents using `editor_toolset.toolsets.python_scripting.PythonScriptingTools.execute_python` after `read_me`. Append an awaited call like this as the final line:
