@@ -27,8 +27,8 @@ function fixture(t, env = {}) {
       });
       return JSON.parse(stdout);
     },
-    writeManifest(pack, assets) {
-      writeFileSync(manifest, JSON.stringify({ pack, assets }));
+    writeManifest(pack, assets, packages) {
+      writeFileSync(manifest, JSON.stringify({ pack, assets, packages }));
       return manifest;
     },
   };
@@ -66,6 +66,27 @@ test('matches word prefixes and ranks assets with images, then name hits, above 
     { ...mesh('SM_Dinnerware', ['mesh.png']), metadata },
   ]));
   assert.deepEqual((await f.cli('search', 'dinner')).results.map(a => a.name), ['SM_Dinnerware', 'SM_Bowl', 'MI_Dinnerset', 'T_Rim']);
+});
+
+test('finds a mesh by the names of what it uses and lists uses and used-by links', async t => {
+  const f = fixture(t);
+  const material = { path: '/Game/Props/MI_Moss.MI_Moss', name: 'MI_Moss', kind: 'material' };
+  await f.cli('ingest', f.writeManifest('Ruins', [mesh('SM_Pillar'), material], {
+    '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 900 },
+    '/Game/Props/MI_Moss': { uses: ['/Game/Props/MF_Blend'], bytes: 200 },
+    '/Game/Props/MF_Blend': { uses: [], bytes: 50 },
+  }));
+  assert.deepEqual((await f.cli('search', 'moss')).results.map(a => a.name), ['MI_Moss', 'SM_Pillar']);
+
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const links = await (await fetch(new URL(`/api/links?${new URLSearchParams({ pack: 'Ruins', path: material.path })}`, url))).json();
+  assert.deepEqual(links.uses, [{ path: '/Game/Props/MF_Blend', name: 'MF_Blend' }]);
+  assert.deepEqual(links.usedBy.map(a => [a.name, a.kind]), [['SM_Pillar', 'static-mesh']]);
+
+  await f.cli('ingest', f.writeManifest('Ruins', [mesh('SM_Pillar'), material]));
+  assert.deepEqual((await f.cli('search', 'moss')).results.map(a => a.name), ['MI_Moss']);
 });
 
 test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {

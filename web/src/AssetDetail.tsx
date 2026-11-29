@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { type Asset } from "@/api";
+import { useEffect, useState } from "react";
+import { type Asset, type Linked, loadLinks } from "@/api";
 import { Thumb } from "@/Thumb";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ type Props = {
   picked: boolean;
   onTogglePick: (asset: Asset) => void;
   onTag: (tag: string) => void;
+  onOpen: (asset: Asset) => void;
   onClose: () => void;
 };
 
@@ -28,9 +29,22 @@ export function AssetDetail({
   picked,
   onTogglePick,
   onTag,
+  onOpen,
   onClose,
 }: Props) {
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [links, setLinks] = useState<{ path: string; uses: Linked[]; usedBy: Linked[] } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!asset) return;
+    let current = true;
+    void loadLinks(asset).then((found) => current && setLinks({ path: asset.path, ...found }));
+    return () => {
+      current = false;
+    };
+  }, [asset]);
+  const shown = links && asset && links.path === asset.path ? links : null;
   return (
     <Sheet open={asset !== null} onOpenChange={(open) => open || onClose()}>
       <SheetContent className="overflow-y-auto">
@@ -83,7 +97,9 @@ export function AssetDetail({
                   </div>
                 ))}
               </dl>
-              {asset.metadata.fabUrl && (
+              {shown && <LinkList title="Uses" items={shown.uses} onOpen={onOpen} />}
+              {shown && <LinkList title="Used by" items={shown.usedBy} onOpen={onOpen} />}
+              {typeof asset.metadata.fabUrl === "string" && (
                 <Button
                   variant="link"
                   className="self-start"
@@ -100,15 +116,72 @@ export function AssetDetail({
   );
 }
 
+function LinkList({
+  title,
+  items,
+  onOpen,
+}: {
+  title: string;
+  items: Linked[];
+  onOpen: (asset: Asset) => void;
+}) {
+  if (!items.length) return null;
+  return (
+    <section className="flex flex-col gap-1 text-sm">
+      <h3 className="font-medium">
+        {title} ({items.length})
+      </h3>
+      <ul className="flex flex-col">
+        {items.map((item) => (
+          <li key={item.path} className="truncate" title={item.path}>
+            {item.kind ? (
+              <button
+                type="button"
+                className="text-primary underline-offset-4 hover:underline"
+                onClick={() => onOpen(item)}
+              >
+                {item.name}
+              </button>
+            ) : (
+              <span className="text-muted-foreground">{item.name}</span>
+            )}
+            {item.kind && <span className="text-muted-foreground"> · {item.kind}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// Unreal reports a sound that loops forever as 10000 seconds long.
+const LOOPS_FOREVER = 10000;
+
 function facts(asset: Asset, packTitle: (pack: string) => string) {
   const m = asset.metadata;
-  const rows: [string, string | null | undefined][] = [
+  const size = Array.isArray(m.sizeCm)
+    ? `${m.sizeCm.map((n: number) => Math.round(n)).join(" × ")} cm`
+    : null;
+  const seconds = typeof m.durationSeconds === "number" ? m.durationSeconds : null;
+  const rows: [string, unknown][] = [
     ["Kind", asset.kind],
     ["Pack", packTitle(asset.pack)],
+    ["Size", size],
     ["Triangles", m.Triangles],
     ["Vertices", m.Vertices],
+    ["LODs", m.lods],
+    ["Collision shapes", m.collisionShapes],
+    ["Resolution", m.width && m.height ? `${String(m.width)} × ${String(m.height)}` : null],
+    ["Compression", m.compression],
+    [
+      "Length",
+      seconds === null ? null : seconds >= LOOPS_FOREVER ? "Loops" : `${seconds.toFixed(1)} s`,
+    ],
+    ["Channels", m.channels],
+    ["Sample rate", m.sampleRate && `${String(m.sampleRate)} Hz`],
     ["Engine", m.fabEngineVersion],
     ["Labeled by", asset.analyzer],
   ];
-  return rows.filter((row): row is [string, string] => Boolean(row[1]));
+  return rows
+    .filter(([, value]) => value !== null && value !== undefined && value !== "")
+    .map(([label, value]) => [label, String(value)]);
 }

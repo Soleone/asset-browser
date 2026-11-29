@@ -36,6 +36,19 @@ export function openCatalog(file) {
       path TEXT NOT NULL,
       PRIMARY KEY(list, pack, path)
     );
+    CREATE TABLE IF NOT EXISTS packages (
+      pack TEXT NOT NULL,
+      package TEXT NOT NULL,
+      bytes INTEGER NOT NULL,
+      PRIMARY KEY(pack, package)
+    );
+    CREATE TABLE IF NOT EXISTS package_uses (
+      pack TEXT NOT NULL,
+      package TEXT NOT NULL,
+      uses TEXT NOT NULL,
+      PRIMARY KEY(pack, package, uses)
+    );
+    CREATE INDEX IF NOT EXISTS package_used_by ON package_uses(pack, uses);
     CREATE VIRTUAL TABLE IF NOT EXISTS asset_search USING fts5(
       name, source, caption, tags, tokenize = 'porter unicode61'
     );
@@ -51,10 +64,17 @@ function words(value) {
   return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
 }
 
+// An Unreal object path is its package path plus ".ObjectName".
+const packageOf = path => path.replace(/\.[^/]*$/, '');
+const leaf = path => path.split('/').at(-1);
+
+// Names of the packages an asset uses count as metadata, so a mesh is found by its material.
 function refreshSearch(db, asset) {
+  const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?').all(asset.pack, packageOf(asset.path));
   db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(asset.id);
   db.prepare('INSERT INTO asset_search(rowid, name, source, caption, tags) VALUES (?, ?, ?, ?, ?)')
-    .run(asset.id, words(asset.name), words(`${asset.path} ${asset.source}`), asset.caption, JSON.parse(asset.tags).join(' '));
+    .run(asset.id, words(asset.name), words(`${asset.path} ${asset.source} ${uses.map(row => leaf(row.uses)).join(' ')}`),
+      asset.caption, JSON.parse(asset.tags).join(' '));
 }
 
 function transaction(db, run) {
@@ -72,8 +92,14 @@ function transaction(db, run) {
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 
 export function ingest(db, file, previewDir) {
-  const { pack, assets } = JSON.parse(readFileSync(file, 'utf8'));
+  const { pack, assets, packages } = JSON.parse(readFileSync(file, 'utf8'));
   if (!nonempty(pack) || !Array.isArray(assets)) throw new Error('Expected { pack: string, assets: array }');
+  const graph = Object.entries(packages ?? {});
+  for (const [name, entry] of graph) {
+    if (!Array.isArray(entry?.uses) || !entry.uses.every(nonempty) || !Number.isInteger(entry.bytes) || entry.bytes < 0) {
+      throw new Error(`Invalid package ${name}: expected { uses: string[], bytes: integer }`);
+    }
+  }
   const seen = new Set();
   const records = assets.map((asset, index) => {
     const { path, name, kind, previews = [], metadata = {} } = asset ?? {};
@@ -98,6 +124,14 @@ export function ingest(db, file, previewDir) {
     return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':') };
   });
   return transaction(db, () => {
+    db.prepare('DELETE FROM packages WHERE pack = ?').run(pack);
+    db.prepare('DELETE FROM package_uses WHERE pack = ?').run(pack);
+    const addPackage = db.prepare('INSERT INTO packages(pack, package, bytes) VALUES (?, ?, ?)');
+    const addUse = db.prepare('INSERT OR IGNORE INTO package_uses(pack, package, uses) VALUES (?, ?, ?)');
+    for (const [name, { uses, bytes }] of graph) {
+      addPackage.run(pack, name, bytes);
+      for (const used of uses) addUse.run(pack, name, used);
+    }
     const upsert = db.prepare(`INSERT INTO assets(pack, path, name, kind, source, previews, previewKey)
       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(pack, path) DO UPDATE SET
       name = excluded.name, kind = excluded.kind, source = excluded.source, previews = excluded.previews, previewKey = excluded.previewKey,
@@ -115,7 +149,7 @@ export function ingest(db, file, previewDir) {
       db.prepare('DELETE FROM assets WHERE id = ?').run(id);
       removed++;
     }
-    return { pack, indexed: records.length, removed, withPreviews: records.filter(row => row.previewKey).length };
+    return { pack, indexed: records.length, removed, withPreviews: records.filter(row => row.previewKey).length, packages: graph.length };
   });
 }
 
@@ -207,6 +241,20 @@ export async function search(db, query, { pack = null, kind = null, limit, offse
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
   const results = ids.slice(offset, offset + limit).map((id, i) => present(previewDir, { ...get.get(id), direct: offset + i < direct.length }));
   return { results, nextOffset: ids.length > offset + limit ? offset + limit : null };
+}
+
+// Packages that are not catalog assets (skeletons, material functions) come back as { path, name } only.
+export function links(db, pack, path, previewDir) {
+  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`);
+  const resolve = packageName => {
+    const row = get.get(pack, `${packageName}.${leaf(packageName)}`);
+    return row ? present(previewDir, row) : { path: packageName, name: leaf(packageName) };
+  };
+  const packageName = packageOf(path);
+  return {
+    uses: db.prepare('SELECT uses AS p FROM package_uses WHERE pack = ? AND package = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
+    usedBy: db.prepare('SELECT package AS p FROM package_uses WHERE pack = ? AND uses = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
+  };
 }
 
 export function packs(db) {

@@ -65,7 +65,7 @@ Other exporters can produce the same manifest directly. For example:
 }
 ```
 
-`previews` and `metadata` are optional. An image path can be absolute or relative to the manifest. PNG, JPEG, and WebP are supported. Import only manifests you trust: ingest reads the image paths they provide.
+`previews` and `metadata` are optional. An optional top-level `packages` map gives each package's hard dependencies and file size (`"/Game/Market/SM_Prop_047": { "uses": ["/Game/Market/MI_Wood"], "bytes": 51200 }`). Search then also finds an asset by the names of what it uses (a mesh by its mossy material), and the page shows what each asset uses and what uses it. An image path can be absolute or relative to the manifest. PNG, JPEG, and WebP are supported. Import only manifests you trust: ingest reads the image paths they provide.
 
 ### Analyze static-mesh previews
 

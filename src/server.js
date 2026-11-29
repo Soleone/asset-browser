@@ -1,7 +1,7 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
-import { kinds, packs, pickLists, picks, search, setPick } from './catalog.js';
+import { kinds, links, packs, pickLists, picks, search, setPick } from './catalog.js';
 
 // The page is the web/ app, built by `npm run build`.
 const site = new URL('../web/dist/', import.meta.url).pathname;
@@ -39,6 +39,11 @@ async function route(db, previewDir, embedder, req, res) {
     const result = await search(db, q.get('q') ?? '', { pack: q.get('pack') || null, kind: q.get('kind') || null,
       limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/links') {
+    const found = links(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    const page = item => item.kind ? forPage(item) : item;
+    return sendJson(res, 200, { uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
   }
   if (req.method === 'GET' && url.pathname === '/api/picks') {
     return sendJson(res, 200, { lists: pickLists(db), results: picks(db, url.searchParams.get('list') ?? '', previewDir).map(forPage) });

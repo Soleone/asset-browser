@@ -7,7 +7,7 @@ export type Asset = {
   tags: string[];
   analyzer: string | null;
   match?: "direct" | "related";
-  metadata: Record<string, string | undefined>;
+  metadata: Record<string, unknown>;
   previews: string[];
 };
 
@@ -16,6 +16,9 @@ export type Catalog = {
   kinds: string[];
   lists: PickList[];
 };
+
+/** A linked package that is not a catalog asset (a skeleton, a material function) has no kind. */
+export type Linked = Asset | { path: string; name: string; kind?: undefined };
 
 export type PickList = { list: string; assets: number };
 
@@ -33,6 +36,11 @@ export const loadCatalog = () => api<Catalog>("/api/packs");
 export const searchAssets = (query: { q: string; kind: string; pack: string; offset: number }) =>
   api<{ results: Asset[]; nextOffset: number | null }>(
     `/api/search?${new URLSearchParams({ ...query, offset: String(query.offset) })}`,
+  );
+
+export const loadLinks = (asset: Asset) =>
+  api<{ uses: Linked[]; usedBy: Linked[] }>(
+    `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
   );
 
 export const loadPicks = (list: string) =>

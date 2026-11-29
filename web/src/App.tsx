@@ -227,6 +227,7 @@ export function App() {
           setTyped(tag);
           filter({ q: tag });
         }}
+        onOpen={setOpen}
         onClose={() => setOpen(null)}
       />
     </div>
