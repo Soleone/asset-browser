@@ -49,10 +49,11 @@ async function route(db, previewDir, embedder, req, res) {
     return sendJson(res, 200, { uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
   }
   if (req.method === 'GET' && url.pathname === '/api/scene') {
-    const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir,
+      url.searchParams.get('mesh'));
     const materials = Object.fromEntries(Object.entries(found.materials).map(([name, maps]) =>
       [name, Object.fromEntries(Object.entries(maps).map(([map, file]) => [map, pageUrl(file)]))]));
-    return sendJson(res, 200, { model: pageUrl(found.model), animation: pageUrl(found.animation), materials });
+    return sendJson(res, 200, { ...found, model: pageUrl(found.model), animation: pageUrl(found.animation), materials });
   }
   if (req.method === 'GET' && url.pathname === '/api/picks') {
     return sendJson(res, 200, { lists: pickLists(db), results: picks(db, url.searchParams.get('list') ?? '', previewDir).map(forPage) });

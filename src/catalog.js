@@ -291,9 +291,10 @@ export function links(db, pack, path, previewDir) {
   };
 }
 
-// What the viewer draws: the model or animation, the mesh an animation plays on (the first mesh in the pack with a model
-// that shares its skeleton), and each material slot's textures by map, inherited from parent materials.
-export function scene(db, pack, path, previewDir) {
+// What the viewer draws: the model or animation, the meshes in the pack with a model that share an animation's skeleton
+// and the one it plays on (the chosen one, else the first), and each material slot's textures by map, inherited from
+// parent materials.
+export function scene(db, pack, path, previewDir, chosenMesh = null) {
   const get = db.prepare('SELECT kind, source, media FROM assets WHERE pack = ? AND path = ?');
   const file = (row, role) => {
     const entry = row && JSON.parse(row.media).find(m => m.role === role);
@@ -310,13 +311,16 @@ export function scene(db, pack, path, previewDir) {
   const asset = get.get(pack, path);
   if (!asset) throw new Error(`No asset ${path} in pack ${pack}`);
   const { Skeleton } = JSON.parse(asset.source);
-  const mesh = asset.kind !== 'animation' ? asset : Skeleton && db.prepare(`SELECT source, media FROM assets
+  const meshes = asset.kind !== 'animation' || !Skeleton ? [] : db.prepare(`SELECT path, name, source, media FROM assets
     WHERE pack = ? AND kind = 'skeletal-mesh' AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%'
-    ORDER BY path LIMIT 1`).get(pack, Skeleton);
+    ORDER BY path`).all(pack, Skeleton);
+  const mesh = asset.kind !== 'animation' ? asset : meshes.find(m => m.path === chosenMesh) ?? meshes[0];
   const slots = asset.kind === 'material' ? [path] : mesh ? JSON.parse(mesh.source).materialSlots ?? [] : [];
   return {
     model: file(mesh, 'model'),
     animation: file(asset, 'animation'),
+    mesh: asset.kind === 'animation' ? mesh?.path ?? null : null,
+    meshes: meshes.map(m => ({ path: m.path, name: m.name })),
     materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(slot)])),
   };
 }

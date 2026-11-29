@@ -16,6 +16,9 @@ export type Asset = {
 export type Scene = {
   model: string | null;
   animation: string | null;
+  /** For an animation: the skeletal meshes it can play on, and the one it does. */
+  mesh: string | null;
+  meshes: { path: string; name: string }[];
   materials: Record<string, Record<string, string>>;
 };
 
@@ -51,8 +54,14 @@ export const loadLinks = (asset: Asset) =>
     `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
   );
 
-export const loadScene = (asset: Asset) =>
-  api<Scene>(`/api/scene?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
+// Kept per URL, so stepping back to an asset, or to one loaded ahead, reuses the same scene.
+const scenes = new Map<string, Promise<Scene>>();
+export const loadScene = (asset: Asset, mesh: string | null) => {
+  const url = `/api/scene?${new URLSearchParams({ pack: asset.pack, path: asset.path, mesh: mesh ?? "" })}`;
+  let scene = scenes.get(url);
+  if (!scene) scenes.set(url, (scene = api<Scene>(url)));
+  return scene;
+};
 
 export const loadPicks = (list: string) =>
   api<{ lists: PickList[]; results: Asset[] }>(`/api/picks?${new URLSearchParams({ list })}`);

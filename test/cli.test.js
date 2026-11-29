@@ -119,6 +119,7 @@ test('converts exported media into small web formats in the preview store', asyn
 test('tells the viewer which mesh an animation plays on and which textures fill each material slot', async t => {
   const f = fixture(t);
   await writeGlb(join(f.dir, 'SK_Ogre.glb'), 'MI_Skin');
+  await writeGlb(join(f.dir, 'SK_Chief.glb'), 'MI_Chief');
   for (const name of ['T_Skin', 'T_Skin_N']) {
     await sharp({ create: { width: 4, height: 4, channels: 3, background: '#808080' } }).png().toFile(join(f.dir, `${name}.png`));
   }
@@ -131,11 +132,13 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'] },
       media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
     { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'SK_Ogre.glb' }] },
+    { path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton },
+      media: [{ role: 'model', file: 'SK_Chief.glb' }] },
   ]));
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
-  const scene = async path => (await fetch(new URL(`/api/scene?${new URLSearchParams({ pack: 'Ogres', path })}`, url))).json();
+  const scene = async (path, mesh = '') => (await fetch(new URL(`/api/scene?${new URLSearchParams({ pack: 'Ogres', path, mesh })}`, url))).json();
   const file = async name => (await f.cli('search', name)).results.find(a => a.name === name).media[0].file.replace(/.*\//, '/previews/');
 
   const walk = await scene('/Game/A_Walk.A_Walk');
@@ -143,7 +146,11 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     model: await file('SK_Ogre'),
     animation: await file('A_Walk'),
     materials: { MI_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin_N') } },
+    mesh: '/Game/SK_Ogre.SK_Ogre',
+    meshes: [{ path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' }, { path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief' }],
   });
+  const chief = await scene('/Game/A_Walk.A_Walk', '/Game/SK_Ogre_Chief.SK_Ogre_Chief');
+  assert.deepEqual([chief.mesh, chief.model], ['/Game/SK_Ogre_Chief.SK_Ogre_Chief', await file('SK_Ogre_Chief')], 'the chosen mesh plays it');
   assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
 });
 
