@@ -43,6 +43,9 @@ export function App() {
   const [open, setOpen] = useState<Asset | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);
+  const more = useRef<HTMLDivElement>(null);
+  // The offset last asked for, so scrolling and arrow keys don't load the same page twice.
+  const requested = useRef<number | null>(null);
 
   const titles = Object.fromEntries(catalog.packs.map((p) => [p.pack, p.title]));
   const packTitle = (pack: string) => titles[pack] ?? pack;
@@ -56,6 +59,7 @@ export function App() {
 
   const load = useCallback(
     async (offset = 0) => {
+      requested.current = offset;
       try {
         if (showPicks) return setPage({ results: await refreshPicks(), nextOffset: null });
         const next = await searchAssets({ ...query, offset });
@@ -69,6 +73,27 @@ export function App() {
     },
     [query, showPicks, refreshPicks],
   );
+
+  const loadMore = useCallback(() => {
+    if (page.nextOffset !== null && requested.current !== page.nextOffset)
+      void load(page.nextOffset);
+  }, [page.nextOffset, load]);
+  useEffect(() => {
+    if (!more.current) return;
+    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && loadMore(), {
+      rootMargin: "800px",
+    });
+    observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [loadMore]);
+  const index = open ? page.results.findIndex((a) => assetKey(a) === assetKey(open)) : -1;
+  useEffect(() => {
+    if (index >= 0 && index >= page.results.length - 2) loadMore();
+  }, [index, page.results.length, loadMore]);
+  const step = (by: number) => {
+    const next = index >= 0 ? page.results[index + by] : undefined;
+    return next ? () => setOpen(next) : null;
+  };
 
   useEffect(() => {
     void loadCatalog().then((c) =>
@@ -216,15 +241,7 @@ export function App() {
           </button>
         ))}
       </main>
-      {page.nextOffset !== null && (
-        <Button
-          variant="outline"
-          className="mx-auto mb-8"
-          onClick={() => load(page.nextOffset ?? 0)}
-        >
-          Load more
-        </Button>
-      )}
+      <div ref={more} />
       <AssetDetail
         asset={open}
         packTitle={packTitle}
@@ -237,6 +254,8 @@ export function App() {
           filter({ q: tag });
         }}
         onOpen={setOpen}
+        onPrev={step(-1)}
+        onNext={step(1)}
         onClose={() => setOpen(null)}
       />
     </div>

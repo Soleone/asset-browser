@@ -1,3 +1,4 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { type Asset, type Linked, assetKey, loadLinks } from "@/api";
 import { Thumb } from "@/Thumb";
@@ -23,6 +24,9 @@ type Props = {
   onTogglePick: (asset: Asset) => void;
   onTag: (tag: string) => void;
   onOpen: (asset: Asset) => void;
+  /** Null at either end of the results, or for an asset opened from a link. */
+  onPrev: (() => void) | null;
+  onNext: (() => void) | null;
   onClose: () => void;
 };
 
@@ -34,6 +38,8 @@ export function AssetDetail({
   onTogglePick,
   onTag,
   onOpen,
+  onPrev,
+  onNext,
   onClose,
 }: Props) {
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -51,12 +57,40 @@ export function AssetDetail({
   const shown = links && asset && links.path === asset.path ? links : null;
   return (
     <Sheet open={asset !== null} onOpenChange={(open) => open || onClose()}>
-      <SheetContent className="overflow-y-auto">
+      <SheetContent
+        className="overflow-y-auto"
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft") onPrev?.();
+          if (event.key === "ArrowRight") onNext?.();
+        }}
+      >
         {asset && (
           <>
             <SheetHeader>
               <SheetTitle className="break-all">{asset.name}</SheetTitle>
               <SheetDescription>{asset.caption || "No caption yet."}</SheetDescription>
+              <div className="flex gap-1">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label="Previous asset"
+                  title="Previous asset (←)"
+                  disabled={!onPrev}
+                  onClick={() => onPrev?.()}
+                >
+                  <ChevronLeft />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label="Next asset"
+                  title="Next asset (→)"
+                  disabled={!onNext}
+                  onClick={() => onNext?.()}
+                >
+                  <ChevronRight />
+                </Button>
+              </div>
             </SheetHeader>
             <div className="flex flex-col gap-4 px-4 pb-6">
               <Preview key={assetKey(asset)} asset={asset} />
