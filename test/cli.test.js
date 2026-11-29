@@ -97,7 +97,7 @@ test('searches pack snapshots across sources and paginates direct and related ma
   assert.deepEqual((await f.cli('search', 'pots')).results.map(a => a.pack), ['Market']);
 });
 
-test('matches word prefixes and ranks assets with images, then name hits, above metadata-only hits', async t => {
+test('matches word prefixes and quoted phrases, and ranks assets with images, then name hits, above metadata-only hits', async t => {
   const f = fixture(t);
   writeFileSync(join(f.dir, 'mesh.png'), tinyPng);
   const metadata = { fabTitle: 'Medieval Dinnerware Pack' };
@@ -108,6 +108,8 @@ test('matches word prefixes and ranks assets with images, then name hits, above 
     { ...mesh('SM_Dinnerware', ['mesh.png']), metadata },
   ]));
   assert.deepEqual((await f.cli('search', 'dinner')).results.map(a => a.name), ['SM_Dinnerware', 'SM_Bowl', 'MI_Dinnerset', 'T_Rim']);
+  assert.deepEqual((await f.cli('search', '"dinner"')).results, [], 'a phrase matches whole words only');
+  assert.deepEqual((await f.cli('search', '"dinnerware pack"', 'bow')).results.map(a => a.name), ['SM_Bowl']);
 });
 
 test('converts exported media into small web formats in the preview store', async t => {

@@ -299,22 +299,29 @@ async function related(db, embedder, query, filters, direct) {
 // An empty query lists everything, so packs without captions can still be browsed by eye.
 // Word matches come first as "direct", then assets with a similar meaning as "related". Words match by prefix, and
 // assets with images lead, then hits in name, caption or tags outrank hits only in metadata such as the pack title.
+// A "quoted phrase" matches only those words in that order as written, and brings no related matches.
 export async function search(db, query, { pack = null, kind = null, cues = true, limit, offset }, previewDir, embedder) {
-  const terms = words(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
+  const terms = tokens(query.replace(/"[^"]*"/g, ' '));
   const filters = [pack, pack, kind, kind, Number(cues)];
-  if (!terms.length) {
+  if (!terms.length && !phrases.length) {
     if (query.trim()) throw new Error('Search needs at least one word');
     const rows = db.prepare(`SELECT ${columns} FROM assets a WHERE ${filtered}
       ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filters, limit + 1, offset);
     return { results: rows.slice(0, limit).map(row => present(previewDir, row)), nextOffset: rows.length > limit ? offset + limit : null };
   }
-  const match = terms.map(term => `"${term}"*`).join(' AND ');
-  const direct = db.prepare(`SELECT a.id FROM asset_search JOIN assets a ON a.id = asset_search.rowid
+  const match = [...phrases.map(phrase => `"${phrase.join(' ')}"`), ...terms.map(term => `"${term}"*`)].join(' AND ');
+  // The index stems words, so "opening" also finds "open"; each phrase is checked again against the indexed text.
+  const exact = phrases.map(phrase => new RegExp(`(?<![\\p{L}\\p{N}])${phrase.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'u'));
+  const direct = db.prepare(`SELECT a.id, lower(asset_search.name || ' ' || asset_search.source || ' ' || asset_search.caption || ' '
+      || asset_search.tags) AS indexed FROM asset_search JOIN assets a ON a.id = asset_search.rowid
       WHERE asset_search MATCH ? AND ${filtered}
       ORDER BY previewKey = '', a.id NOT IN (SELECT rowid FROM asset_search WHERE asset_search MATCH ?),
         bm25(asset_search, 6, 0.3, 2, 4), pack, path`)
-    .all(match, ...filters, `{name caption tags} : (${match})`).map(row => row.id);
-  const ids = [...direct, ...await related(db, embedder, query, filters, new Set(direct))];
+    .all(match, ...filters, `{name caption tags} : (${match})`)
+    .filter(row => exact.every(phrase => phrase.test(row.indexed))).map(row => row.id);
+  const ids = [...direct, ...phrases.length ? [] : await related(db, embedder, query, filters, new Set(direct))];
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
   const results = ids.slice(offset, offset + limit).map((id, i) => present(previewDir, { ...get.get(id), direct: offset + i < direct.length }));
   return { results, nextOffset: ids.length > offset + limit ? offset + limit : null };
