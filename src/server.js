@@ -1,7 +1,7 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
-import { kinds, links, packs, pickLists, picks, scene, search, setPick } from './catalog.js';
+import { describe, kinds, links, packs, pickLists, picks, scene, search, setPick } from './catalog.js';
 
 // The page is the web/ app, built by `npm run build`.
 const site = new URL('../web/dist/', import.meta.url).pathname;
@@ -12,7 +12,7 @@ const siteTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript
 
 // The page gets preview URLs, not paths on this machine.
 const pageUrl = file => file && `/previews/${basename(file)}`;
-const forPage = asset => ({ ...asset, previews: asset.previews.map(pageUrl),
+const forPage = asset => ({ ...asset, facts: describe(asset).facts, previews: asset.previews.map(pageUrl),
   media: asset.media.map(entry => ({ ...entry, file: pageUrl(entry.file) })) });
 
 function sendJson(res, status, body) {
@@ -40,7 +40,7 @@ async function route(db, previewDir, embedder, req, res) {
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
     const result = await search(db, q.get('q') ?? '', { pack: q.get('pack') || null, kind: q.get('kind') || null,
-      limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
+      cues: q.get('cues') !== 'hidden', limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/links') {
@@ -50,7 +50,7 @@ async function route(db, previewDir, embedder, req, res) {
   }
   if (req.method === 'GET' && url.pathname === '/api/scene') {
     const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir,
-      url.searchParams.get('mesh'));
+      { mesh: url.searchParams.get('mesh'), candidates: url.searchParams.getAll('candidate') });
     const materials = Object.fromEntries(Object.entries(found.materials).map(([name, maps]) =>
       [name, Object.fromEntries(Object.entries(maps).map(([map, file]) => [map, pageUrl(file)]))]));
     return sendJson(res, 200, { ...found, model: pageUrl(found.model), animation: pageUrl(found.animation), materials });

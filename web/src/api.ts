@@ -10,15 +10,20 @@ export type Asset = {
   metadata: Record<string, unknown>;
   previews: string[];
   media: { role: "model" | "animation" | "texture" | "audio"; file: string; bytes: number }[];
+  /** Everything known about the asset as label and value, and as the text agents read in CLI search results. */
+  facts: [string, string][];
+  text: string;
 };
+
+type MeshRef = { pack: string; path: string; name: string };
 
 /** Texture URLs by map ("baseColor", "normal", "orm") for each material slot name. */
 export type Scene = {
   model: string | null;
   animation: string | null;
   /** For an animation: the skeletal meshes it can play on, and the one it does. */
-  mesh: string | null;
-  meshes: { path: string; name: string }[];
+  mesh: MeshRef | null;
+  meshes: MeshRef[];
   materials: Record<string, Record<string, string>>;
 };
 
@@ -33,7 +38,7 @@ export type Linked = Asset | { path: string; name: string; kind?: undefined };
 
 export type PickList = { list: string; assets: number };
 
-export const assetKey = (asset: Asset) => `${asset.pack}\n${asset.path}`;
+export const assetKey = (asset: { pack: string; path: string }) => `${asset.pack}\n${asset.path}`;
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, body ? { method: "POST", body: JSON.stringify(body) } : {});
@@ -44,7 +49,13 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
 
 export const loadCatalog = () => api<Catalog>("/api/packs");
 
-export const searchAssets = (query: { q: string; kind: string; pack: string; offset: number }) =>
+export const searchAssets = (query: {
+  q: string;
+  kind: string;
+  pack: string;
+  cues: string;
+  offset: number;
+}) =>
   api<{ results: Asset[]; nextOffset: number | null }>(
     `/api/search?${new URLSearchParams({ ...query, offset: String(query.offset) })}`,
   );
@@ -56,8 +67,14 @@ export const loadLinks = (asset: Asset) =>
 
 // Kept per URL, so stepping back to an asset, or to one loaded ahead, reuses the same scene.
 const scenes = new Map<string, Promise<Scene>>();
-export const loadScene = (asset: Asset, mesh: string | null) => {
-  const url = `/api/scene?${new URLSearchParams({ pack: asset.pack, path: asset.path, mesh: mesh ?? "" })}`;
+// mesh and candidates are asset keys: the mesh to play an animation on, and meshes from other packs it may play on.
+export const loadScene = (asset: Asset, mesh: string | null, candidates: string[]) => {
+  const url = `/api/scene?${new URLSearchParams([
+    ["pack", asset.pack],
+    ["path", asset.path],
+    ["mesh", mesh ?? ""],
+    ...candidates.map((key) => ["candidate", key]),
+  ])}`;
   let scene = scenes.get(url);
   if (!scene) scenes.set(url, (scene = api<Scene>(url)));
   return scene;

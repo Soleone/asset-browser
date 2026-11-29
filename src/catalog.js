@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -212,12 +212,50 @@ export function coverage(db, { pack = null, kind = null } = {}) {
     .all(pack, pack, kind, kind);
 }
 
-const present = (previewDir, { source, previews, media, tags, direct, ...row }) => ({
-  ...row, ...(direct === undefined ? {} : { match: direct ? 'direct' : 'related' }),
-  tags: JSON.parse(tags), metadata: JSON.parse(source),
-  previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
-  media: JSON.parse(media).map(entry => ({ ...entry, file: join(previewDir, entry.file) })),
-});
+const present = (previewDir, { source, previews, media, tags, direct, ...row }) => {
+  const asset = { ...row, ...(direct === undefined ? {} : { match: direct ? 'direct' : 'related' }),
+    tags: JSON.parse(tags), metadata: JSON.parse(source),
+    previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
+    media: JSON.parse(media).map(entry => ({ ...entry, file: join(previewDir, entry.file) })) };
+  return { ...asset, text: describe(asset).text };
+};
+
+// A pack without a Fab title, such as a free download, is named by its folder under /Game.
+const packTitle = (pack, path, fabTitle) => fabTitle ?? (path.split('/').length > 3 ? words(path.split('/')[2]) : pack);
+
+// Unreal reports a sound that loops forever as 10000 seconds long.
+const LOOPS_FOREVER = 10000;
+// An object path, bare or as an asset registry tag such as /Script/Engine.Skeleton'/Game/S.S', reads as its name.
+const objectName = value => typeof value === 'string' && value.startsWith('/')
+  ? value.replace(/'$/, '').split('/').at(-1).split('.').at(-1) : value;
+const factLabels = { unrealClass: 'Unreal class', sizeCm: 'Size', durationSeconds: 'Length', SequenceLength: 'Length',
+  sampleRate: 'Sample rate', lods: 'LODs', collisionShapes: 'Collision shapes', materialSlots: 'Materials',
+  textureMaps: 'Textures', parent: 'Parent material', width: 'Resolution', srgb: 'sRGB', fabUrl: 'Fab page',
+  fabNoAI: 'Fab NoAI', fabEngineVersion: 'Made for', unrealVersion: 'Exported with' };
+// The pack line names the listing, Skeleton repeats skeleton and Resolution includes the height.
+const unlisted = new Set(['fabListingId', 'fabTitle', 'skeleton', 'height']);
+const factValue = (key, value, metadata) => {
+  if (key === 'sizeCm') return `${value.map(n => Math.round(n)).join(' × ')} cm`;
+  if (key === 'durationSeconds' || key === 'SequenceLength') return Number(value) >= LOOPS_FOREVER ? 'loops' : `${Number(value).toFixed(1)} s`;
+  if (key === 'sampleRate') return `${value} Hz`;
+  if (key === 'width') return `${value} × ${metadata.height}`;
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (Array.isArray(value)) return value.map(objectName).join(', ');
+  if (value && typeof value === 'object') return Object.entries(value).map(([k, v]) => `${k} ${objectName(v)}`).join(', ');
+  return String(objectName(value));
+};
+
+// Everything known about an asset, as label and value pairs and as the text an agent reads in search results.
+export function describe(asset) {
+  const facts = [['Kind', asset.kind.replace('-', ' ')], ['Pack', packTitle(asset.pack, asset.path, asset.metadata.fabTitle)],
+    ...Object.entries(asset.metadata).filter(([key, value]) => !unlisted.has(key) && value !== null && value !== '')
+      .map(([key, value]) => [factLabels[key] ?? words(key).replace(/^./, c => c.toUpperCase()), factValue(key, value, asset.metadata)])];
+  const analysis = asset.caption
+    ? [['Caption', asset.caption], ['Tags', asset.tags.join(', ')], ['Labeled by', asset.analyzer]]
+    : [['Caption', 'not analyzed yet']];
+  const text = [['Name', asset.name], ['Path', asset.path], ...analysis, ...facts].map(([label, value]) => `${label}: ${value}`).join('\n');
+  return { facts, text };
+}
 
 const columns = 'a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, a.caption, a.tags, a.analyzer';
 
@@ -241,9 +279,14 @@ export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}
   return { embedder: embedder.id, selected: rows.length, embedded };
 }
 
+// Pack, kind and whether sound cues show, bound in that order. A cue plays the sound wave it uses, so hiding cues
+// leaves each sound once.
+const filtered = `(? IS NULL OR a.pack = ?) AND (? IS NULL OR a.kind = ?)
+  AND (? OR json_extract(a.source, '$.unrealClass') IS NOT 'SoundCue')`;
+
 // shortcut: scans every stored vector per query; fine to ~100k assets, then add a vector index.
 async function related(db, embedder, query, filters, direct) {
-  const rows = db.prepare(`SELECT id, embedding FROM assets WHERE embedder = ? AND (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)`)
+  const rows = db.prepare(`SELECT id, embedding FROM assets a WHERE embedder = ? AND ${filtered}`)
     .all(embedder.id, ...filters).filter(row => !direct.has(row.id));
   if (!rows.length) return [];
   const target = await embedder.embedQuery(query);
@@ -256,18 +299,18 @@ async function related(db, embedder, query, filters, direct) {
 // An empty query lists everything, so packs without captions can still be browsed by eye.
 // Word matches come first as "direct", then assets with a similar meaning as "related". Words match by prefix, and
 // assets with images lead, then hits in name, caption or tags outrank hits only in metadata such as the pack title.
-export async function search(db, query, { pack = null, kind = null, limit, offset }, previewDir, embedder) {
+export async function search(db, query, { pack = null, kind = null, cues = true, limit, offset }, previewDir, embedder) {
   const terms = words(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const filters = [pack, pack, kind, kind];
+  const filters = [pack, pack, kind, kind, Number(cues)];
   if (!terms.length) {
     if (query.trim()) throw new Error('Search needs at least one word');
-    const rows = db.prepare(`SELECT ${columns} FROM assets a WHERE (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)
+    const rows = db.prepare(`SELECT ${columns} FROM assets a WHERE ${filtered}
       ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filters, limit + 1, offset);
     return { results: rows.slice(0, limit).map(row => present(previewDir, row)), nextOffset: rows.length > limit ? offset + limit : null };
   }
   const match = terms.map(term => `"${term}"*`).join(' AND ');
   const direct = db.prepare(`SELECT a.id FROM asset_search JOIN assets a ON a.id = asset_search.rowid
-      WHERE asset_search MATCH ? AND (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)
+      WHERE asset_search MATCH ? AND ${filtered}
       ORDER BY previewKey = '', a.id NOT IN (SELECT rowid FROM asset_search WHERE asset_search MATCH ?),
         bm25(asset_search, 6, 0.3, 2, 4), pack, path`)
     .all(match, ...filters, `{name caption tags} : (${match})`).map(row => row.id);
@@ -291,43 +334,79 @@ export function links(db, pack, path, previewDir) {
   };
 }
 
-// What the viewer draws: the model or animation, the meshes in the pack with a model that share an animation's skeleton
-// and the one it plays on (the chosen one, else the first), and each material slot's textures by map, inherited from
-// parent materials.
-export function scene(db, pack, path, previewDir, chosenMesh = null) {
-  const get = db.prepare('SELECT kind, source, media FROM assets WHERE pack = ? AND path = ?');
+// Names of the nodes a glTF file has and of those its first animation moves, read from its JSON chunk alone.
+// Stored files never change, so each is read once. shortcut: unbounded cache, fine for a session's worth of files.
+const nodeNames = new Map();
+function gltfNodes(file) {
+  if (!nodeNames.has(file)) {
+    const fd = openSync(file, 'r');
+    try {
+      const header = Buffer.alloc(20);
+      readSync(fd, header, 0, 20, 0);
+      const chunk = Buffer.alloc(header.readUInt32LE(12));
+      readSync(fd, chunk, 0, chunk.length, 20);
+      const { nodes = [], animations = [] } = JSON.parse(chunk.toString());
+      nodeNames.set(file, { all: new Set(nodes.map(node => node.name)),
+        animated: new Set((animations[0]?.channels ?? []).map(channel => nodes[channel.target.node]?.name)) });
+    } finally {
+      closeSync(fd);
+    }
+  }
+  return nodeNames.get(file);
+}
+
+// A mesh from another pack can play an animation when it has at least half the bones the animation moves.
+const MIN_SHARED_BONES = 0.5;
+
+// What the viewer draws: the model or animation, and each material slot's textures by map, inherited from parent
+// materials. An animation plays on a mesh from its pack that shares its skeleton, or on a candidate mesh (given as
+// "pack\npath") from any pack that has its bones: the chosen one when it is either, else the first.
+export function scene(db, pack, path, previewDir, { mesh: chosen = null, candidates = [] } = {}) {
+  const get = db.prepare('SELECT pack, path, name, kind, source, media FROM assets WHERE pack = ? AND path = ?');
   const file = (row, role) => {
     const entry = row && JSON.parse(row.media).find(m => m.role === role);
     return entry ? join(previewDir, entry.file) : null;
   };
-  const maps = materialPath => {
-    const row = get.get(pack, materialPath);
+  const maps = (from, materialPath) => {
+    const row = get.get(from, materialPath);
     if (!row) return {};
     const { parent, textureMaps = {} } = JSON.parse(row.source);
-    const own = Object.entries(textureMaps).map(([map, texture]) => [map, file(get.get(pack, texture), 'texture')])
+    const own = Object.entries(textureMaps).map(([map, texture]) => [map, file(get.get(from, texture), 'texture')])
       .filter(([, texture]) => texture);
-    return { ...parent && maps(parent), ...Object.fromEntries(own) };
+    return { ...parent && maps(from, parent), ...Object.fromEntries(own) };
   };
   const asset = get.get(pack, path);
   if (!asset) throw new Error(`No asset ${path} in pack ${pack}`);
+  const animation = asset.kind === 'animation' ? file(asset, 'animation') : null;
   const { Skeleton } = JSON.parse(asset.source);
-  const meshes = asset.kind !== 'animation' || !Skeleton ? [] : db.prepare(`SELECT path, name, source, media FROM assets
+  const own = !animation || !Skeleton ? [] : db.prepare(`SELECT pack, path, name, source, media FROM assets
     WHERE pack = ? AND kind = 'skeletal-mesh' AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%'
     ORDER BY path`).all(pack, Skeleton);
-  const mesh = asset.kind !== 'animation' ? asset : meshes.find(m => m.path === chosenMesh) ?? meshes[0];
+  const key = row => `${row.pack}\n${row.path}`;
+  const fits = row => {
+    const { animated } = gltfNodes(animation);
+    const { all } = gltfNodes(file(row, 'model'));
+    return animated.size > 0 && [...animated].filter(name => all.has(name)).length >= animated.size * MIN_SHARED_BONES;
+  };
+  const others = !animation ? [] : [...new Set(candidates)].map(candidate => get.get(...candidate.split('\n')))
+    .filter(row => row?.kind === 'skeletal-mesh' && file(row, 'model') && !own.some(m => key(m) === key(row)) && fits(row));
+  const meshes = [...own, ...others];
+  const mesh = asset.kind !== 'animation' ? asset : meshes.find(m => key(m) === chosen) ?? meshes[0];
   const slots = asset.kind === 'material' ? [path] : mesh ? JSON.parse(mesh.source).materialSlots ?? [] : [];
+  const named = row => row && { pack: row.pack, path: row.path, name: row.name };
   return {
     model: file(mesh, 'model'),
-    animation: file(asset, 'animation'),
-    mesh: asset.kind === 'animation' ? mesh?.path ?? null : null,
-    meshes: meshes.map(m => ({ path: m.path, name: m.name })),
-    materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(slot)])),
+    animation,
+    mesh: asset.kind === 'animation' ? named(mesh) ?? null : null,
+    meshes: meshes.map(named),
+    materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(mesh?.pack ?? pack, slot)])),
   };
 }
 
 export function packs(db) {
-  return db.prepare(`SELECT pack, coalesce(max(json_extract(source, '$.fabTitle')), pack) AS title, count(*) AS assets
-    FROM assets GROUP BY pack ORDER BY title`).all();
+  return db.prepare(`SELECT pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets
+    FROM assets GROUP BY pack`).all().map(row => ({ pack: row.pack, title: packTitle(row.pack, row.path, row.title), assets: row.assets }))
+    .sort((a, b) => a.title.localeCompare(b.title));
 }
 
 export function pickLists(db) {

@@ -1,3 +1,4 @@
+import { LayoutGrid, List } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Asset,
@@ -11,7 +12,9 @@ import {
 import { AssetDetail } from "@/AssetDetail";
 import { Thumb } from "@/Thumb";
 import { ThemePicker } from "@/components/soleone/theme-picker";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -31,7 +34,10 @@ export function App() {
     q: params.get("q") ?? "",
     kind: params.get("kind") ?? "",
     pack: params.get("pack") ?? "",
+    cues: params.get("cues") ?? "",
   });
+  const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
+  const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
   const [typed, setTyped] = useState(query.q);
   const [list, setList] = useState(params.get("list") || localStorage.list || "picks");
   const [naming, setNaming] = useState(false);
@@ -135,6 +141,20 @@ export function App() {
     else await refreshPicks();
   };
 
+  const chooseView = (next: "grid" | "list") => {
+    localStorage.view = next;
+    setView(next);
+  };
+  const toggleAutoplay = (on: boolean) => {
+    localStorage.autoplay = on ? "on" : "off";
+    setAutoplay(on);
+  };
+  // Shown while sounds can be listed, and while cues are hidden so they can come back.
+  const soundOptions =
+    query.kind === "sound" ||
+    Boolean(query.cues) ||
+    page.results.some((asset) => asset.kind === "sound");
+
   const listNames = [...new Set([list, ...catalog.lists.map((l) => l.list)])].sort((a, b) =>
     a.localeCompare(b),
   );
@@ -206,12 +226,55 @@ export function App() {
           variant={showPicks ? "secondary" : "outline"}
           onClick={() => setShowPicks((s) => !s)}
         >
-          Show list
+          Only this list
         </Button>
         <ThemePicker />
       </header>
-      <p className="px-4 pt-3 text-sm text-muted-foreground">{status}</p>
-      <main className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 p-4">
+      <div className="flex flex-wrap items-center gap-4 px-4 pt-3 text-sm">
+        <p className="text-muted-foreground">{status}</p>
+        {soundOptions && (
+          <>
+            <label className="flex items-center gap-2">
+              <Checkbox checked={autoplay} onCheckedChange={toggleAutoplay} />
+              Auto-play sounds
+            </label>
+            <label className="flex items-center gap-2">
+              <Checkbox
+                checked={!query.cues}
+                onCheckedChange={(on) => filter({ cues: on ? "" : "hidden" })}
+              />
+              Sound cues
+            </label>
+          </>
+        )}
+        <div className="ml-auto flex gap-1">
+          <Button
+            variant={view === "grid" ? "secondary" : "ghost"}
+            size="icon"
+            aria-label="Grid"
+            title="Grid"
+            onClick={() => chooseView("grid")}
+          >
+            <LayoutGrid />
+          </Button>
+          <Button
+            variant={view === "list" ? "secondary" : "ghost"}
+            size="icon"
+            aria-label="List"
+            title="List"
+            onClick={() => chooseView("list")}
+          >
+            <List />
+          </Button>
+        </div>
+      </div>
+      <main
+        className={
+          view === "grid"
+            ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 p-4"
+            : "flex flex-col gap-2 p-4"
+        }
+      >
         {page.results.map((asset) => (
           <button
             key={assetKey(asset)}
@@ -219,22 +282,45 @@ export function App() {
             onClick={() => setOpen(asset)}
             onMouseEnter={() => {
               const audio = asset.media.find((entry) => entry.role === "audio");
-              if (!audio) return;
+              if (!audio || !autoplay) return;
               hoverSound.current = new Audio(audio.file);
               // The browser blocks sound until the page's first click; hovering then stays silent.
               hoverSound.current.play().catch(() => {});
             }}
             onMouseLeave={() => hoverSound.current?.pause()}
-            className={`relative overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${picked.has(assetKey(asset)) ? "border-primary" : ""}`}
+            className={`overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2" : ""} ${picked.has(assetKey(asset)) ? "border-primary" : ""}`}
           >
-            <Thumb asset={asset} />
-            <div className="truncate px-2 pt-1.5 text-sm" title={asset.name}>
-              {asset.name}
-            </div>
-            <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
-              {asset.match === "related" ? "Related · " : ""}
-              {packTitle(asset.pack)}
-            </div>
+            {view === "grid" ? (
+              <>
+                <Thumb asset={asset} />
+                <div className="truncate px-2 pt-1.5 text-sm" title={asset.name}>
+                  {asset.name}
+                </div>
+                <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
+                  {asset.match === "related" ? "Related · " : ""}
+                  {packTitle(asset.pack)}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="w-16 shrink-0 overflow-hidden rounded-md">
+                  <Thumb asset={asset} />
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="font-medium break-all">{asset.name}</span>
+                  <span className="line-clamp-2 text-sm text-muted-foreground">
+                    {asset.caption || "Not analyzed yet."}
+                  </span>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1 text-xs text-muted-foreground">
+                  <Badge variant="outline">{asset.kind.replace("-", " ")}</Badge>
+                  <span>
+                    {asset.match === "related" ? "Related · " : ""}
+                    {packTitle(asset.pack)}
+                  </span>
+                </div>
+              </>
+            )}
           </button>
         ))}
       </main>

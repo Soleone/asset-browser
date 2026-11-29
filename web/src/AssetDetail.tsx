@@ -42,7 +42,12 @@ export function AssetDetail({
   next,
   onClose,
 }: Props) {
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  // Which of the asset's path or text was copied last, so the button says so.
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = async (value: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopied(value);
+  };
   const [links, setLinks] = useState<{ path: string; uses: Linked[]; usedBy: Linked[] } | null>(
     null,
   );
@@ -72,7 +77,9 @@ export function AssetDetail({
           <>
             <SheetHeader>
               <SheetTitle className="break-all">{asset.name}</SheetTitle>
-              <SheetDescription>{asset.caption || "No caption yet."}</SheetDescription>
+              <SheetDescription>
+                {asset.kind.replace("-", " ")} · {packTitle(asset.pack)}
+              </SheetDescription>
               <div className="flex gap-1">
                 <Button
                   variant="outline"
@@ -105,49 +112,72 @@ export function AssetDetail({
                 >
                   {picked ? `Remove from "${list}"` : `Add to "${list}"`}
                 </Button>
-                <Button
-                  variant="outline"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(asset.path);
-                    setCopiedPath(asset.path);
-                  }}
-                >
-                  {copiedPath === asset.path ? "Copied" : "Copy path"}
+                <Button variant="outline" onClick={() => void copy(asset.path)}>
+                  {copied === asset.path ? "Copied" : "Copy path"}
                 </Button>
               </div>
-              {asset.tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {asset.tags.map((tag) => (
-                    <Badge
-                      key={tag}
-                      variant="outline"
-                      render={<button type="button" onClick={() => onTag(tag)} />}
-                    >
-                      {tag}
-                    </Badge>
-                  ))}
-                </div>
-              )}
-              <code className="rounded-md bg-muted p-2 text-xs break-all">{asset.path}</code>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-                {facts(asset, packTitle).map(([label, value]) => (
-                  <div key={label} className="contents">
-                    <dt className="text-muted-foreground">{label}</dt>
-                    <dd className="break-all">{value}</dd>
+              <section className="flex flex-col gap-2 text-sm">
+                <h3 className="font-medium">What the AI saw</h3>
+                <p className={asset.caption ? "" : "text-muted-foreground"}>
+                  {asset.caption || "Not analyzed yet."}
+                </p>
+                {asset.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {asset.tags.map((tag) => (
+                      <Badge
+                        key={tag}
+                        variant="outline"
+                        render={<button type="button" onClick={() => onTag(tag)} />}
+                      >
+                        {tag}
+                      </Badge>
+                    ))}
                   </div>
-                ))}
-              </dl>
+                )}
+                {asset.analyzer && (
+                  <p className="text-xs text-muted-foreground">Labeled by {asset.analyzer}</p>
+                )}
+              </section>
+              <section className="flex flex-col gap-2 text-sm">
+                <h3 className="font-medium">Details</h3>
+                <code className="rounded-md bg-muted p-2 text-xs break-all">{asset.path}</code>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                  {asset.facts.map(([label, value]) => (
+                    <div key={label} className="contents">
+                      <dt className="text-muted-foreground">{label}</dt>
+                      <dd className="break-all">
+                        {value.startsWith("https://") ? (
+                          <a
+                            className="text-primary underline-offset-4 hover:underline"
+                            href={value}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Open on Fab
+                          </a>
+                        ) : (
+                          value
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
               {shown && <LinkList title="Uses" items={shown.uses} onOpen={onOpen} />}
               {shown && <LinkList title="Used by" items={shown.usedBy} onOpen={onOpen} />}
-              {typeof asset.metadata.fabUrl === "string" && (
-                <Button
-                  variant="link"
-                  className="self-start"
-                  render={<a href={asset.metadata.fabUrl} target="_blank" rel="noreferrer" />}
-                >
-                  Open on Fab
+              <details className="text-sm">
+                <summary className="font-medium">As text for agents</summary>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  The same text comes with each result of asset-browser search, and search matches
+                  its words.
+                </p>
+                <pre className="mt-2 rounded-md bg-muted p-2 text-xs whitespace-pre-wrap break-all">
+                  {asset.text}
+                </pre>
+                <Button variant="outline" className="mt-2" onClick={() => void copy(asset.text)}>
+                  {copied === asset.text ? "Copied" : "Copy text"}
                 </Button>
-              )}
+              </details>
             </div>
           </>
         )}
@@ -214,37 +244,4 @@ function LinkList({
       </ul>
     </section>
   );
-}
-
-// Unreal reports a sound that loops forever as 10000 seconds long.
-const LOOPS_FOREVER = 10000;
-
-function facts(asset: Asset, packTitle: (pack: string) => string) {
-  const m = asset.metadata;
-  const size = Array.isArray(m.sizeCm)
-    ? `${m.sizeCm.map((n: number) => Math.round(n)).join(" × ")} cm`
-    : null;
-  const seconds = typeof m.durationSeconds === "number" ? m.durationSeconds : null;
-  const rows: [string, unknown][] = [
-    ["Kind", asset.kind],
-    ["Pack", packTitle(asset.pack)],
-    ["Size", size],
-    ["Triangles", m.Triangles],
-    ["Vertices", m.Vertices],
-    ["LODs", m.lods],
-    ["Collision shapes", m.collisionShapes],
-    ["Resolution", m.width && m.height ? `${String(m.width)} × ${String(m.height)}` : null],
-    ["Compression", m.compression],
-    [
-      "Length",
-      seconds === null ? null : seconds >= LOOPS_FOREVER ? "Loops" : `${seconds.toFixed(1)} s`,
-    ],
-    ["Channels", m.channels],
-    ["Sample rate", m.sampleRate && `${String(m.sampleRate)} Hz`],
-    ["Engine", m.fabEngineVersion],
-    ["Labeled by", asset.analyzer],
-  ];
-  return rows
-    .filter(([, value]) => value !== null && value !== undefined && value !== "")
-    .map(([label, value]) => [label, String(value)]);
 }

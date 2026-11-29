@@ -23,7 +23,7 @@ import {
   Vector2,
   Vector3,
 } from "three";
-import { type Asset, type Scene, loadScene } from "@/api";
+import { type Asset, type Scene, assetKey, loadScene } from "@/api";
 import { Thumb } from "@/Thumb";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,14 +36,15 @@ import {
 
 type Materials = Record<string, MeshStandardMaterial>;
 
-const meshChoice = (asset: Asset) =>
-  typeof asset.metadata.Skeleton === "string"
-    ? `mesh:${asset.pack}:${asset.metadata.Skeleton}`
-    : null;
-const sceneOf = (asset: Asset) => {
-  const key = meshChoice(asset);
-  return loadScene(asset, key && localStorage.getItem(key));
-};
+// Skeletal meshes marked to show animations from other packs, and the mesh animations last played on, as asset keys.
+// Every animation tries the last mesh, so stepping through animations keeps it wherever it fits.
+const CANDIDATES = "meshCandidates";
+const LAST_MESH = "animationMesh";
+const readCandidates = (): string[] => JSON.parse(localStorage.getItem(CANDIDATES) ?? "[]");
+const sceneOf = (asset: Asset) =>
+  asset.kind === "animation"
+    ? loadScene(asset, localStorage.getItem(LAST_MESH), readCandidates())
+    : loadScene(asset, null, []);
 const textureUrls = (scene: Scene) => [
   ...new Set(Object.values(scene.materials).flatMap((maps) => Object.values(maps))),
 ];
@@ -56,6 +57,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
   const [shown, setShown] = useState<Scene | null>(null);
   const [ahead, setAhead] = useState<Scene[]>([]);
   const [chosen, setChosen] = useState(0);
+  const [candidates, setCandidates] = useState(readCandidates);
   const [wireframe, setWireframe] = useState(false);
   const [person, setPerson] = useState(false);
   useEffect(() => {
@@ -69,9 +71,16 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
     void Promise.all(neighbours.map(sceneOf)).then(setAhead);
   }, [neighbours]);
   const choose = (mesh: string) => {
-    const key = meshChoice(asset);
-    if (key) localStorage.setItem(key, mesh);
+    localStorage.setItem(LAST_MESH, mesh);
     setChosen((n) => n + 1);
+  };
+  const candidate = candidates.includes(assetKey(asset));
+  const toggleCandidate = () => {
+    const next = candidate
+      ? candidates.filter((key) => key !== assetKey(asset))
+      : [...candidates, assetKey(asset)];
+    localStorage.setItem(CANDIDATES, JSON.stringify(next));
+    setCandidates(next);
   };
   const sphere = shown !== null && !shown.model && !shown.animation;
   const bare = sphere && !textureUrls(shown).length;
@@ -152,7 +161,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
         )}
       </div>
       {!sphere && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant={wireframe ? "secondary" : "outline"}
             onClick={() => setWireframe((w) => !w)}
@@ -162,29 +171,46 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
           <Button variant={person ? "secondary" : "outline"} onClick={() => setPerson((p) => !p)}>
             Person for scale
           </Button>
+          {asset.kind === "skeletal-mesh" && (
+            <Button
+              variant={candidate ? "secondary" : "outline"}
+              title="Offer this mesh to animations from other packs that share its bones"
+              onClick={toggleCandidate}
+            >
+              {candidate ? "Animation candidate ✓" : "Animation candidate"}
+            </Button>
+          )}
         </div>
       )}
-      {pending && meshes.length > 1 && (
+      {pending?.mesh && (
         <Select
-          items={meshes.map((m) => ({ value: m.path, label: `Shown on ${m.name}` }))}
-          value={pending.mesh}
+          items={meshes.map((m) => ({ value: assetKey(m), label: label(m, asset) }))}
+          value={assetKey(pending.mesh)}
           onValueChange={(mesh) => mesh && choose(mesh)}
         >
-          <SelectTrigger className="w-full">
+          <SelectTrigger className="w-full" disabled={meshes.length < 2}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {meshes.map((m) => (
-              <SelectItem key={m.path} value={m.path}>
-                Shown on {m.name}
+              <SelectItem key={assetKey(m)} value={assetKey(m)}>
+                {label(m, asset)}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       )}
+      {pending?.mesh && !candidates.length && (
+        <p className="text-xs text-muted-foreground">
+          Mark skeletal meshes from any pack as animation candidates to play animations on them.
+        </p>
+      )}
     </div>
   );
 }
+
+const label = (mesh: { pack: string; name: string }, asset: Asset) =>
+  `Shown on ${mesh.name}${mesh.pack === asset.pack ? "" : " (other pack)"}`;
 
 // Loads what a scene draws through the same cached loaders the model uses, so drawing it later doesn't wait.
 function Loaded({ scene, onLoaded }: { scene: Scene; onLoaded?: (scene: Scene) => void }) {
