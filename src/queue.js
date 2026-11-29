@@ -11,10 +11,20 @@ import { UsageLimit, labeler } from './labelers.js';
 
 const exec = promisify(execFile);
 const gib = 1024 ** 3;
-// Bound to a JSON array of the configured analyzers: an asset any of them labeled is done.
 // The worker's exit code for a workspace it can't finish, such as a download whose editor was closed.
 const startOver = 75;
+// Bound to doneBy(analyzers): an asset any of them labeled is done.
 const pending = "previewKey <> '' AND (analyzer IS NULL OR analyzer NOT IN (SELECT value FROM json_each(?)))";
+// Normal, mask and other linear textures look alike to a vision model; Unreal's own settings say what they are.
+const channelMap = 'local:channel-map';
+const doneBy = analyzers => JSON.stringify([...analyzers, channelMap]);
+function channelMapLabel({ kind, source }) {
+  const { srgb, compression } = JSON.parse(source);
+  if (kind !== 'texture' || srgb !== false) return null;
+  if (compression === 'TC_NORMALMAP') return { caption: 'A normal map.', tags: ['normal map'] };
+  if (compression === 'TC_MASKS') return { caption: 'A packed mask map, such as roughness, metallic and occlusion.', tags: ['mask map', 'packed channels'] };
+  return { caption: 'A linear data map, such as roughness, height or opacity.', tags: ['data map'] };
+}
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 
 export function initQueue(db) {
@@ -61,7 +71,7 @@ export function queueRestage(db, ids) {
 }
 
 export function queueStatus(db, analyzers) {
-  const list = JSON.stringify(analyzers);
+  const list = doneBy(analyzers);
   const done = 'a.analyzer IN (SELECT value FROM json_each(?))';
   const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
     q.state, q.workspace, q.error, count(a.id) AS assets,
@@ -159,9 +169,10 @@ async function stagePack(db, row, options) {
   db.prepare("UPDATE fab_queue SET state = 'evicted', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
 }
 
-// Picks up to six unclaimed previews for one lane. Previews another configured analyzer already labeled are copied, not sent again.
+// Picks up to six unclaimed previews for one lane. Previews another configured analyzer already labeled are copied, and
+// channel maps are labeled locally, not sent again.
 function claimBatch(db, analyzers, claimed) {
-  const list = JSON.stringify(analyzers);
+  const list = doneBy(analyzers);
   const assets = db.prepare(`SELECT a.* FROM assets a JOIN fab_queue q ON q.id = a.pack
     WHERE ${pending} AND q.state IN ('indexed','evicted') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
     ORDER BY q.rowid, a.path LIMIT 6`).all(list, JSON.stringify([...claimed]));
@@ -169,6 +180,8 @@ function claimBatch(db, analyzers, claimed) {
     AND analyzer IN (SELECT value FROM json_each(?)) LIMIT 1`);
   const groups = new Map();
   for (const asset of assets) {
+    const local = channelMapLabel(asset);
+    if (local) { saveAnalyses(db, channelMap, [{ asset, ...local }]); continue; }
     const prior = cached.get(asset.kind, asset.previewKey, list);
     if (prior) saveAnalyses(db, prior.analyzer, [{ asset, caption: prior.caption, tags: JSON.parse(prior.tags) }]);
     else if (!groups.has(asset.previewKey)) groups.set(asset.previewKey, [asset]);
@@ -220,7 +233,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab (queue-restage exports them again)` : ''}`);
     }
     const analyzers = visions.map(vision => vision.analyzer);
-    const list = JSON.stringify(analyzers);
+    const list = doneBy(analyzers);
     const getPause = db.prepare('SELECT * FROM vision_pause WHERE analyzer = ?');
     const clearPause = db.prepare('DELETE FROM vision_pause WHERE analyzer = ?');
     // A pause without a reset time stopped its lane for that run; a new run tries again.

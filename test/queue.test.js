@@ -51,7 +51,8 @@ const assets = Array.from({length:count}, (_, i) => {
   const previews = ['preview-' + i + '.png'];
   const bytes = Buffer.concat([Buffer.from(${JSON.stringify(image)}, 'base64'), Buffer.from(String(i) + listingId)]);
   writeFileSync(previews[0], bytes);
-  return {path:'/Game/Pack/' + name + '.' + name, name, kind:process.env.TEST_KINDS?.split(',')[i] ?? 'static-mesh', previews};
+  return {path:'/Game/Pack/' + name + '.' + name, name, kind:process.env.TEST_KINDS?.split(',')[i] ?? 'static-mesh', previews,
+    metadata:JSON.parse(process.env.TEST_METADATA || '[]')[i]};
 });
 if (process.env.TEST_BAD_PREVIEW) assets[0].previews = [process.env.TEST_BAD_PREVIEW];
 const packages = Object.fromEntries(assets.map(a => [a.path.split('.')[0], {uses:[], bytes:1}]));
@@ -107,6 +108,17 @@ test('labels thumbnails of every kind, telling the model what each image shows',
   assert.deepEqual([packs[0].withPreviews, packs[0].analyzed], [3, 3]);
   const log = await readFile(f.log, 'utf8');
   assert.match(log, /image 1 is a 3D model; image 2 is a material shown on a preview shape.*; image 3 is a texture image/);
+});
+
+test('normal and mask maps are labeled from their Unreal settings, only color textures go to vision', async t => {
+  const f = await fixture(t);
+  const metadata = [{ srgb: false, compression: 'TC_NORMALMAP' }, { srgb: false, compression: 'TC_MASKS' }, { srgb: true, compression: 'TC_DEFAULT' }];
+  const result = await f.invoke(f.runArgs, { TEST_MESHES: '3', TEST_KINDS: 'texture,texture,texture', TEST_METADATA: JSON.stringify(metadata) });
+  assert.deepEqual([result.summary.labeled, result.summary.toLabel], [3, 0]);
+  assert.match(await readFile(f.log, 'utf8'), /^vision 1$/m);
+  const captions = async query => (await f.invoke(['search', query])).results.map(a => a.caption);
+  assert.deepEqual(await captions('normal map'), ['A normal map.']);
+  assert.deepEqual(await captions('crate'), ['A wooden crate']);
 });
 
 test('recovers a completed export after interruption, evicts only scratch and searches retained labels', async t => {
