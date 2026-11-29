@@ -43,6 +43,11 @@ import {setTimeout} from 'node:timers/promises';
 if (process.argv[2] === 'inventory') { console.log(readFileSync(process.env.TEST_INVENTORY, 'utf8')); process.exit(0); }
 const {listingId,manifest} = JSON.parse(process.argv[2]);
 appendFileSync(process.env.TEST_LOG, 'stage ' + listingId + '\\n');
+if (process.env.TEST_STAGE_DELAY) {
+  appendFileSync(process.env.TEST_LOG, 'port ' + process.env.ASSET_BROWSER_UNREAL_PORT + '\\n');
+  await setTimeout(Number(process.env.TEST_STAGE_DELAY));
+  appendFileSync(process.env.TEST_LOG, 'done ' + listingId + '\\n');
+}
 if (process.env.TEST_FAIL === listingId) process.exit(1);
 if (process.env.TEST_START_OVER && !existsSync('../started-once')) { writeFileSync('../started-once', ''); process.exit(75); }
 const count = Number(process.env.TEST_MESHES || 1);
@@ -266,8 +271,10 @@ test('a download whose editor is gone starts over in a fresh workspace', async t
 test('a lane keeps the reserve and stops after its configured 5-hour windows', async t => {
   const f = await fixture(t);
   let resetAt = 0;
-  const usage = createServer((req, res) => res.end(JSON.stringify({ rate_limit: { primary_window:
-    Date.now() < resetAt ? { used_percent: 95, reset_at: resetAt / 1000 } : { used_percent: 3, reset_at: Date.now() / 1000 + 18000 } } })));
+  let weekly = 30;
+  const usage = createServer((req, res) => res.end(JSON.stringify({ rate_limit: {
+    primary_window: Date.now() < resetAt ? { used_percent: 95, reset_at: resetAt / 1000 } : { used_percent: 3, reset_at: Date.now() / 1000 + 18000 },
+    secondary_window: { used_percent: weekly, reset_at: Date.now() / 1000 + 3 * 86400 } } })));
   await new Promise(done => usage.listen(0, '127.0.0.1', done));
   t.after(() => usage.close());
   await mkdir(join(f.root, '.codex'));
@@ -290,6 +297,25 @@ test('a lane keeps the reserve and stops after its configured 5-hour windows', a
   const waited = await f.invoke(f.runArgs, env);
   assert.equal(waited.lanes[codexAnalyzer], 'finished');
   assert.equal(waited.packs[0].analyzed, 1);
+
+  // A full weekly window resets in days, so the lane stops instead of waiting.
+  weekly = 92;
+  await f.invoke(['queue-restage', listings[0].listingId]);
+  await settings({ codex: { windows: 3, reserve: 10 } });
+  const weeklyHeld = await f.invoke(f.runArgs, { ...env, TEST_MESHES: '2' });
+  assert.equal(weeklyHeld.lanes[codexAnalyzer], 'paused');
+  assert.match(weeklyHeld.vision[0].pause.reason, /at 92% of its weekly window, keeping 10%/);
+});
+
+test('two editors stage two packs at once, each on its own MCP port', async t => {
+  const f = await fixture(t, listings.slice(0, 2));
+  const result = await f.invoke([...f.runArgs, '--editors', '2'], { TEST_STAGE_DELAY: '500' });
+  assert.deepEqual(result.packs.map(pack => pack.state), ['evicted', 'evicted']);
+  const lines = (await readFile(f.log, 'utf8')).trim().split('\n').filter(line => /^(stage|done) /.test(line));
+  assert.deepEqual(lines.slice(0, 2).map(line => line.split(' ')[0]), ['stage', 'stage'], 'both packs start before either finishes');
+  const ports = (await readFile(f.log, 'utf8')).match(/^port \d+$/gm).sort();
+  assert.deepEqual(ports, ['port 8016', 'port 8017']);
+  assert.match(await readFile(f.db + '.queue.log', 'utf8'), /staged .* in 0m0\ds/);
 });
 
 test('a lane with parallel set sends that many batches at once and labels each thumbnail once', async t => {

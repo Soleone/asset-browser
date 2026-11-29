@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -154,7 +154,8 @@ async function stagePack(db, row, options) {
       checkSpace(options, 0);
       const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
         workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      const worker = exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000 });
+      const worker = exec(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000,
+        env: { ...process.env, ASSET_BROWSER_UNREAL_PORT: String(options.port) } });
       // The worker's progress lines, such as download speed and export time, join the import's log.
       createInterface({ input: worker.child.stderr }).on('line', line => { if (line.startsWith('progress: ')) log(line.slice(10)); });
       try { await worker; }
@@ -209,14 +210,21 @@ export function editorLock(file) {
 }
 
 const minutes = ms => `${Math.floor(ms / 60_000)}m${String(Math.round(ms / 1000) % 60).padStart(2, '0')}s`;
-const log = message => console.error(`asset-browser: ${new Date().toTimeString().slice(0, 5)} ${message}`);
+// A run also appends its log next to the catalog, so a night's numbers can be read the next day.
+let logFile = null;
+const log = message => {
+  const line = `asset-browser: ${new Date().toTimeString().slice(0, 5)} ${message}`;
+  console.error(line);
+  if (logFile) appendFileSync(logFile, `${new Date().toISOString().slice(0, 10)} ${line}\n`);
+};
 
 const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
 
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
-  backlog, noWait, retryVision, sync, signal }) {
+  backlog, noWait, retryVision, sync, editors = 1, signal }) {
   const lock = editorLock(file);
   let pace;
+  logFile = `${file}.queue.log`;
   try {
     const previewDir = `${file}.previews`;
     let options;
@@ -258,33 +266,42 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     // Every 10 minutes the log shows the labeling pace, the number to compare with staging's.
     let labeled = 0;
     const toLabel = db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${pending}`);
-    pace = setInterval(() => {
-      log(`labeled ${labeled} assets in the last 10 minutes, ${toLabel.get(list).n} waiting`);
+    const providers = [...new Set(visions.map(vision => vision.provider))];
+    pace = setInterval(async () => {
+      const count = labeled;
       labeled = 0;
+      const quota = await Promise.all(providers.map(async provider => {
+        const windows = await usage?.(provider);
+        return windows && `${provider} ${windows.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ')}`;
+      }));
+      log(`labeled ${count} assets in the last 10 minutes, ${toLabel.get(list).n} waiting${quota.filter(Boolean).map(text => `; ${text}`).join('')}`);
     }, 600_000);
     const stage = async () => {
-      try {
-        const next = db.prepare(`SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') AND id NOT IN (SELECT value FROM json_each(?))
-          ORDER BY CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid LIMIT 1`);
-        const left = db.prepare("SELECT count(*) AS n FROM fab_queue WHERE state IN ('listed','staging','indexed')");
-        // Packs that failed in this run wait for the next one, keeping their workspace so a finished download is reused.
-        const failed = [];
-        let failedInARow = 0;
-        const queued = db.prepare(`SELECT count(DISTINCT a.pack) AS count FROM assets a JOIN fab_queue q ON q.id = a.pack
-          WHERE ${pending} AND q.state IN ('indexed','evicted')`);
-        while (true) {
+      const next = db.prepare(`SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') AND id NOT IN (SELECT value FROM json_each(?))
+        ORDER BY CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid LIMIT 1`);
+      const left = db.prepare("SELECT count(*) AS n FROM fab_queue WHERE state IN ('listed','staging','indexed')");
+      // Packs that failed in this run wait for the next one, keeping their workspace so a finished download is reused.
+      const failed = [];
+      const inFlight = new Set();
+      let failedInARow = 0;
+      const queued = db.prepare(`SELECT count(DISTINCT a.pack) AS count FROM assets a JOIN fab_queue q ON q.id = a.pack
+        WHERE ${pending} AND q.state IN ('indexed','evicted')`);
+      // Each slot runs its own scratch editor on its own MCP port, one pack at a time.
+      const slot = async port => {
+        while (staging !== 'failed') {
           signal.throwIfAborted();
-          const row = next.get(JSON.stringify(failed));
+          const row = next.get(JSON.stringify([...failed, ...inFlight]));
           if (!row) return;
           if (row.state === 'listed' && queued.get(list).count >= backlog) {
             if (!lanesRunning) { staging = 'backlog-full'; return; }
             await sleep(200, undefined, { signal });
             continue;
           }
+          inFlight.add(row.id);
           try {
             log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
             const started = Date.now();
-            await stagePack(db, row, options);
+            await stagePack(db, row, { ...options, port });
             log(`staged ${row.title} in ${minutes(Date.now() - started)}`);
             failedInARow = 0;
           } catch (error) {
@@ -294,10 +311,13 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             log(`${row.title} failed: ${message}`);
             failed.push(row.id);
             // Several in a row point at the editor, the disk or the login rather than one pack.
-            if (++failedInARow === 3) { staging = 'failed'; return; }
-          }
+            if (++failedInARow === 3) staging = 'failed';
+          } finally { inFlight.delete(row.id); }
         }
-      } finally { stagingDone = true; }
+      };
+      const firstPort = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
+      try { await Promise.all(Array.from({ length: editors }, (_, i) => slot(firstPort + i))); }
+      finally { stagingDone = true; }
     };
     const lane = async spec => {
       const { analyzer, provider } = spec;
@@ -312,10 +332,12 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         while (vision[analyzer] !== 'paused') {
           signal.throwIfAborted();
           if (reserve !== undefined) {
-            const window = await usage(provider);
-            if (window?.resetAt > Date.now() && window.used >= 100 - reserve) {
+            // The reserve holds in the 5-hour and the weekly window; the later reset wins.
+            const full = (await usage(provider) ?? []).filter(window => window.resetAt > Date.now() && window.used >= 100 - reserve);
+            const window = full.sort((a, b) => b.resetAt - a.resetAt)[0];
+            if (window) {
               db.prepare('INSERT OR REPLACE INTO vision_pause VALUES (?,?,?)').run(analyzer, window.resetAt,
-                `${provider} is at ${Math.round(window.used)}% of its 5-hour window, keeping ${reserve}% for other apps`);
+                `${provider} is at ${Math.round(window.used)}% of its ${window.name} window, keeping ${reserve}% for other apps`);
             }
           }
           const pause = getPause.get(analyzer);
@@ -323,7 +345,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             const delay = pause.resetAt - Date.now();
             if (delay > 0 || pause.resetAt === null) {
               if (!waiting) {
-                if (pause.resetAt === null || noWait || ++windowsUsed >= windows) {
+                // A weekly reset is days away, so the lane stops rather than sleeping through the run.
+                if (pause.resetAt === null || noWait || delay > 5 * 3600_000 || ++windowsUsed >= windows) {
                   log(`${analyzer} stopped: ${pause.reason}`);
                   vision[analyzer] = 'paused';
                   return;
@@ -373,5 +396,5 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     await embedNew();
     return { ...(synced && { synced }), staging, lanes: vision, ...queueStatus(db, analyzers) };
-  } finally { clearInterval(pace); lock.close(); }
+  } finally { clearInterval(pace); logFile = null; lock.close(); }
 }

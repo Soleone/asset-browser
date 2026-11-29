@@ -10,7 +10,7 @@ import { loadEmbedder } from './embeddings.js';
 import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { initQueue, queueAdd, queueRestage, queueStatus, runQueue } from './queue.js';
-import { fiveHourWindow } from './usage.js';
+import { usageWindows } from './usage.js';
 import { serve } from './server.js';
 
 const help = `Usage:
@@ -26,12 +26,13 @@ const help = `Usage:
                       [--apply --stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser config
   asset-browser unreal-exporter
-  asset-browser import [--stage-worker path --scratch dir --cache dir] [--vision codex:gpt-6-luna:medium ...] [--min-free-gib 10] [--db path]
+  asset-browser import [--stage-worker path --scratch dir --cache dir] [--vision codex:gpt-6-luna:medium ...] [--min-free-gib 10]
+                       [--editors 1] [--db path]
   asset-browser queue-add <inventory.json> [--db path]
   asset-browser queue-restage <listingId...> [--db path]
   asset-browser queue-status [--vision codex:gpt-6-luna:medium ...] [--db path]
   asset-browser queue-run [--stage-worker path --scratch dir --cache dir] [--vision codex:gpt-6-luna:medium ...]
-                          [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--db path]
+                          [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--editors 1] [--db path]
 
 Search returns word matches first, then assets with a similar meaning once embed has run. Each result's text says
 everything known about the asset; --hide-cues leaves out sound cues, which play a sound wave already listed.
@@ -46,9 +47,11 @@ paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over 
 Import reads the Fab library (a short editor window), queues packs it hasn't seen, then downloads, exports and
 labels until every pack is done. Stop it any time with Ctrl-C and run it again to go on; the editor closes with it, and
 a pack that was downloading starts over. The settings file can hold "vision" (the lanes) and "limits" per provider:
-"windows", how many 5-hour windows a lane uses per run before it stops (unset: waits for every reset), and "reserve",
-the percent of the 5-hour window left for other apps, and "parallel", how many batches a lane sends at once (default 1),
-e.g. "limits": {"codex": {"windows": 2, "reserve": 10, "parallel": 3}}.
+"windows", how many 5-hour windows a lane uses per run before it stops (unset: waits for every reset), "reserve",
+the percent of the 5-hour and the weekly window left for other apps, and "parallel", how many batches a lane sends at
+once (default 1), e.g. "limits": {"codex": {"windows": 2, "reserve": 10, "parallel": 3}}. "editors" (or --editors)
+is how many scratch editors stage packs at once, on MCP ports 8016 and up (default 1). The log is also appended to
+<db>.queue.log.
 Queue-restage puts evicted packs back in line, so queue-run exports them again with the current exporter.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
@@ -58,7 +61,7 @@ Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL f
 // Settings that would otherwise be typed on every run, by the flag each one fills in.
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'asset-browser', 'config.json');
 const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null,
-  vision: 'vision', limits: null };
+  vision: 'vision', limits: null, editors: 'editors' };
 
 function readConfig(file) {
   if (!existsSync(file)) return {};
@@ -77,6 +80,8 @@ function readConfig(file) {
           throw new Error(`limits in ${file} take codex and claude, each with windows (1 or more), reserve (a percent from 0 to 99) and parallel (1 to 8)`);
         }
       }
+    } else if (key === 'editors') {
+      if (!(Number.isInteger(value) && value >= 1 && value <= 6)) throw new Error(`editors in ${file} must be an integer from 1 to 6`);
     } else if (key !== 'port' && !isAbsolute(value)) throw new Error(`${key} in ${file} must be an absolute path`);
   }
   return config;
@@ -100,8 +105,8 @@ async function main([command, ...args]) {
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', []], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['queue-add', []], ['queue-restage', []], ['queue-status', ['vision']], ['config', []],
-    ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
-    ['import', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib']],
+    ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision', 'editors']],
+    ['import', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
@@ -164,7 +169,8 @@ async function main([command, ...args]) {
         process.once('SIGINT', interrupt);
         process.once('SIGTERM', interrupt);
         try {
-          result = await runQueue(db, file, { visions, signal: stop.signal, limits: config.limits, usage: fiveHourWindow(), sync: command === 'import',
+          result = await runQueue(db, file, { visions, signal: stop.signal, limits: config.limits, usage: usageWindows(), sync: command === 'import',
+            editors: integer(values.editors, 1, 'editors', 1, 6),
             stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache,
             minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
             backlog: integer(values.backlog, 3, 'backlog', 1, Number.MAX_SAFE_INTEGER), noWait: values['no-wait'], retryVision: values['retry-vision'] });
