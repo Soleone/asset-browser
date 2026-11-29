@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
 import { coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
@@ -22,6 +23,7 @@ const help = `Usage:
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser fetch (--list name | --path /Game/... --pack pack) --project (name | path/Game.uproject)
                       [--apply --stage-worker path --scratch dir --cache dir] [--db path]
+  asset-browser config
   asset-browser unreal-exporter
   asset-browser queue-add <inventory.json> [--db path]
   asset-browser queue-status [--vision codex:gpt-6-luna:medium ...] [--db path]
@@ -36,10 +38,26 @@ the files into the project's Content without overwriting, and removes the downlo
 Projects lists the projects fetch can add to by name; the page offers the same list. Serve with --stage-worker,
 --scratch and --cache to add assets to a project from the page.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
+Config prints the settings file, which can hold db, port, stageWorker, scratch, cache and unrealExe (absolute
+paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
+
+// Settings that would otherwise be typed on every run, by the flag each one fills in.
+const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'asset-browser', 'config.json');
+const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null };
+
+function readConfig(file) {
+  if (!existsSync(file)) return {};
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  for (const [key, value] of Object.entries(config)) {
+    if (!(key in settingFlags)) throw new Error(`Unknown setting ${key} in ${file}`);
+    if (key !== 'port' && !isAbsolute(value)) throw new Error(`${key} in ${file} must be an absolute path`);
+  }
+  return config;
+}
 
 function integer(value, fallback, name, min, max) {
   if (value === undefined) return fallback;
@@ -58,7 +76,7 @@ async function main([command, ...args]) {
     ['ingest', []], ['search', ['kind', 'pack', 'hide-cues', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', []], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
-    ['queue-add', []], ['queue-status', ['vision']],
+    ['queue-add', []], ['queue-status', ['vision']], ['config', []],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
@@ -70,6 +88,17 @@ async function main([command, ...args]) {
     : command === 'projects' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
+  }
+  const config = readConfig(configFile());
+  if (command === 'config') {
+    console.log(JSON.stringify({ file: configFile(), settings: config }, null, 2));
+    return;
+  }
+  if (config.unrealExe) process.env.ASSET_BROWSER_UNREAL_EXE ??= config.unrealExe;
+  for (const [key, flag] of Object.entries(settingFlags)) {
+    if (options.includes(flag) && values[flag] === undefined && config[key] !== undefined && !(flag === 'db' && process.env.ASSET_BROWSER_DB)) {
+      values[flag] = String(config[key]);
+    }
   }
   if (command === 'unreal-exporter') {
     console.log(JSON.stringify({ script: fileURLToPath(new URL('../unreal/export_catalog.py', import.meta.url)) }));

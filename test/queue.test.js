@@ -11,6 +11,8 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+// Tests never read the settings file of whoever runs them.
+process.env.XDG_CONFIG_HOME = join(tmpdir(), 'asset-browser-tests-no-config');
 const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
 const codexAnalyzer = 'codex:gpt-6-luna:medium:thumbnail-v1';
 const claudeAnalyzer = 'claude:claude-haiku-5-5:medium:thumbnail-v1';

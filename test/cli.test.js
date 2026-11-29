@@ -14,6 +14,8 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import sharp from 'sharp';
 
 const run = promisify(execFile);
+// Tests never read the settings file of whoever runs them.
+process.env.XDG_CONFIG_HOME = join(tmpdir(), 'asset-browser-tests-no-config');
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmioAAAAASUVORK5CYII=', 'base64');
@@ -271,8 +273,14 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
   const other = join(f.dir, 'Other', 'Other.uproject');
   mkdirSync(join(f.dir, 'Other', 'Content'), { recursive: true });
   writeFileSync(other, JSON.stringify({ EngineAssociation: '5.9' }));
-  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--stage-worker', worker, '--scratch', scratch, '--cache', join(f.dir, 'cache')],
-    { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  // The settings file supplies what adding needs, so serve takes no flags for it.
+  const settings = { XDG_CONFIG_HOME: join(f.dir, 'config') };
+  mkdirSync(join(f.dir, 'config', 'asset-browser'), { recursive: true });
+  writeFileSync(join(f.dir, 'config', 'asset-browser', 'config.json'), JSON.stringify({ stageWorker: worker, scratch, cache: join(f.dir, 'cache') }));
+  const config = await run(process.execPath, [cli, 'config'], { env: { ...process.env, ...settings } });
+  assert.equal(JSON.parse(config.stdout).settings.scratch, scratch);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'],
+    { env: { ...process.env, ...settings, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const post = async (path, body) => (await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' },

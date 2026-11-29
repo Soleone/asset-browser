@@ -29,6 +29,23 @@ Related matches need `embed`, which stores a vector per asset from its name, cap
 
 Each manifest is a **complete snapshot for one pack key**; re-importing that key removes missing rows. Use distinct keys for different packs or partial exports. Preview files are copied into the catalog's content-addressed cache. Keep a separate project for staging packs, and migrate only selected assets into your game.
 
+### Settings
+
+`asset-browser config` prints where the settings file is (`~/.config/asset-browser/config.json`, or under `$XDG_CONFIG_HOME`) and what it holds. Put the values you would otherwise type on every run there, as absolute paths:
+
+```json
+{
+  "db": "/mnt/d/workspace/asset-browser/catalog.sqlite",
+  "port": 4318,
+  "stageWorker": "/path/to/asset-browser/unreal/fab-windows.mjs",
+  "scratch": "/mnt/d/workspace/asset-browser/scratch",
+  "cache": "/mnt/d/workspace/asset-browser/cache",
+  "unrealExe": "/mnt/d/path/to/UnrealEditor.exe"
+}
+```
+
+Every command then uses them, so `asset-browser serve` alone opens the page ready to add assets to projects, and `queue-run` stages with that worker. A flag still wins for one run, and `ASSET_BROWSER_DB` wins over `db`.
+
 ### Browse and pick in a web page
 
 ```sh
