@@ -25,7 +25,8 @@ const powershell = script => execFileSync('powershell.exe', ['-NoProfile', '-Non
   { encoding: 'utf8', timeout: 50_000 }).trim();
 
 function project(directory) {
-  const name = `FabScratch_${basename(directory).replace(/[^a-z0-9_]/gi, '_')}`;
+  // Unreal warns about project names over 20 characters; the folder name's end (listing id tail and random suffix) is unique.
+  const name = `Fab_${basename(directory).replace(/[^a-z0-9_]/gi, '_').slice(-15)}`;
   return { directory, name, file: windows(join(directory, `${name}.uproject`)), log: join(directory, 'Saved', 'Logs', `${name}.log`) };
 }
 
