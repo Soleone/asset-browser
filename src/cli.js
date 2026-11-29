@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
 import { coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
-import { planFetch } from './fetch.js';
+import { applyFetch, planFetch } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { initQueue, queueAdd, queueStatus, runQueue } from './queue.js';
 import { serve } from './server.js';
@@ -19,7 +19,8 @@ const help = `Usage:
   asset-browser embed [--pack pack] [--limit n] [--db path]
   asset-browser serve [--port 4317] [--db path]
   asset-browser picks [list] [--db path]
-  asset-browser fetch (--list name | --path /Game/... --pack pack) --project path/Game.uproject [--db path]
+  asset-browser fetch (--list name | --path /Game/... --pack pack) --project path/Game.uproject
+                      [--apply --stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser unreal-exporter
   asset-browser queue-add <inventory.json> [--db path]
   asset-browser queue-status [--vision codex:gpt-6-luna:medium ...] [--db path]
@@ -28,7 +29,8 @@ const help = `Usage:
 
 Search returns word matches first, then assets with a similar meaning once embed has run.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
-files, conflicts and blockers, and changes nothing.
+files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
+the files into the project's Content without overwriting, and removes the download.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
@@ -51,14 +53,14 @@ async function main([command, ...args]) {
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port']], ['picks', []], ['fetch', ['list', 'path', 'pack', 'project']],
+    ['serve', ['port']], ['picks', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['queue-add', []], ['queue-status', ['vision']],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision', 'apply'].includes(name) ? 'boolean' : 'string',
       multiple: name === 'vision' }])) });
   if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length
     : positionals.length > (command === 'picks' ? 1 : 0)) {
@@ -113,6 +115,10 @@ async function main([command, ...args]) {
       const chosen = values.list ? picks(db, values.list, previews) : [{ pack: values.pack, path: values.path }];
       if (!chosen.length) throw new Error(`No picks in list ${values.list}`);
       result = planFetch(db, chosen, resolve(values.project));
+      if (values.apply) {
+        if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
+        result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache) });
+      }
     }
     if (command === 'ingest') result = ingest(db, resolve(positionals[0]), previews);
     if (command === 'picks') result = positionals.length ? { list: positionals[0], results: picks(db, positionals[0], previews) } : { lists: pickLists(db) };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,7 +91,7 @@ test('finds a mesh by the names of what it uses and lists uses and used-by links
 
 test('plans a fetch of picked assets with their dependency closure, conflicts and engine checks', async t => {
   const f = fixture(t);
-  const metadata = { fabTitle: 'Ruins', fabEngineVersion: 'UE_5.8' };
+  const metadata = { fabTitle: 'Ruins', fabUrl: 'https://www.fab.com/listings/ruins', fabEngineVersion: 'UE_5.8' };
   await f.cli('ingest', f.writeManifest('Ruins', [{ ...mesh('SM_Pillar'), metadata }, { ...mesh('SM_Loose'), metadata }], {
     '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 900 },
     '/Game/Props/MI_Moss': { uses: ['/Game/Props/T_Moss'], bytes: 200 },
@@ -114,6 +114,27 @@ test('plans a fetch of picked assets with their dependency closure, conflicts an
   writeFileSync(project, JSON.stringify({ EngineAssociation: '5.7' }));
   assert.match((await fetch('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /needs Unreal 5.8 or newer/);
   await assert.rejects(fetch('/Game/Props/SM_Nope.SM_Nope'), /Unknown asset/);
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+
+  // The staged pack is authoritative: here the texture also needs a mask the catalog did not know about.
+  const worker = join(f.dir, 'stage.mjs');
+  writeFileSync(worker, `#!${process.execPath}
+import { mkdirSync, writeFileSync } from 'node:fs';
+const { manifest } = JSON.parse(process.argv[2]);
+mkdirSync('Content/Props', { recursive: true });
+for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'T_Moss.uasset', 'T_Moss.ubulk', 'T_Mask.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
+writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
+  '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 1 }, '/Game/Props/MI_Moss': { uses: ['/Game/Props/T_Moss'], bytes: 1 },
+  '/Game/Props/T_Moss': { uses: ['/Game/Props/T_Mask'], bytes: 1 }, '/Game/Props/T_Mask': { uses: [], bytes: 1 } } }));
+`, { mode: 0o700 });
+  rmSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'));
+  const scratch = join(f.dir, 'scratch');
+  const applied = await fetch('/Game/Props/SM_Pillar.SM_Pillar', '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', join(f.dir, 'cache'));
+  assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 4, files: 5 }]);
+  assert.deepEqual(readdirSync(join(f.dir, 'Game', 'Content', 'Props')).sort(),
+    ['MI_Moss.uasset', 'SM_Pillar.uasset', 'T_Mask.uasset', 'T_Moss.uasset', 'T_Moss.ubulk']);
+  assert.deepEqual(readdirSync(scratch), []);
+  assert.match((await fetch('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /already exist/);
 });
 
 test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {

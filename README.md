@@ -45,7 +45,9 @@ asset-browser fetch --list tavern --project /mnt/d/path/to/Game/Game.uproject
 asset-browser fetch --path /Game/Pack/SM_Crate.SM_Crate --pack <pack> --project /mnt/d/path/to/Game/Game.uproject
 ```
 
-`fetch` plans getting assets into an Unreal project. It works out every package the picks need from the stored dependency graph, then lists the packs to download, the files with their sizes, and conflicts with files already in the project or with the same package from two packs. It also lists blockers: packs exported without a dependency graph, and projects on an older engine than the pack. It changes nothing.
+`fetch` plans getting assets into an Unreal project. It works out every package the picks need from the stored dependency graph, then lists the packs to download, the files with their sizes, and conflicts with files already in the project or with the same package from two packs. It also lists blockers: packs exported without a dependency graph, packs that are not queued Fab listings, and projects on an older engine than the pack. It changes nothing.
+
+Add `--apply --stage-worker <worker> --scratch <dir> --cache <dir>` (the same worker and directories as `queue-run`) to do it. Each pack is downloaded into a new scratch workspace, the closure is worked out again from that fresh export, and its package files (`.uasset`, `.uexp`, `.ubulk` and so on) are copied into the project's `Content` folder at the same paths. Nothing in the project is ever overwritten, and the workspace is removed afterwards. Fetch refuses while a Windows editor has the project open, so close it first, and open the project once the copy is done. The result lists the copied packs and assets.
 
 ### Export a pack from Unreal
 
