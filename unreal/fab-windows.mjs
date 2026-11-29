@@ -14,6 +14,8 @@ const exporter = readFileSync(new URL('./export_catalog.py', import.meta.url), '
 const startOver = 75;
 // Lines starting with "progress: " are shown in the import's log.
 const progress = message => console.error(`progress: ${message}`);
+// Lines starting with "status: " only replace this pack's line in the import's live status.
+const status = message => console.error(`status: ${message}`);
 const since = start => `${Math.round((Date.now() - start) / 1000)}s`;
 const bytesIn = directory => readdirSync(directory, { recursive: true, withFileTypes: true })
   .reduce((sum, entry) => sum + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0);
@@ -112,6 +114,7 @@ async function withProject(info, cache, run) {
   if (!existsSync(projectFile)) writeFileSync(projectFile, JSON.stringify({ FileVersion: 3,
     Plugins: ['Fab', 'ModelContextProtocol', 'AllToolsets', 'PythonScriptPlugin', 'GLTFExporter'].map(Name => ({ Name, Enabled: true })) }), { flag: 'wx' });
   if (!existsSync(config)) writeFileSync(config, `[/Script/Fab.FabSettings]\nCacheDirectoryPath=(Path="${cacheWin.replaceAll('\\', '/')}")\n`, { flag: 'wx' });
+  status('starting the editor');
   const started = Date.now();
   let pid = running(info);
   if (!pid) {
@@ -232,14 +235,21 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
     const { fabNoAI } = JSON.parse(readFileSync(marker, 'utf8'));
     if (!stageFinished) {
       const started = Date.now();
+      let shown = 0;
       await poll(() => {
         if (completed()) return true;
+        if (Date.now() - shown > 10_000) {
+          shown = Date.now();
+          const gb = bytesIn(join(workspace, 'Content')) / 1e9;
+          status(gb ? `downloading, ${gb.toFixed(1)} GB so far` : 'downloading');
+        }
         if (!running(info)) throw new Error('Scratch editor exited before Fab completed');
         return false;
       }, 90 * 60_000, `Fab did not complete installation; check ${info.log}`);
       const mb = bytesIn(join(workspace, 'Content')) / 1e6;
       progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
     }
+    status('exporting');
     const exportStarted = Date.now();
     if (!statSync(join(workspace, 'Content')).isDirectory()) throw new Error('Missing staged Content directory');
     const exported = await python(`${unpack}
