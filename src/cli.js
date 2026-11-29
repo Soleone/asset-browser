@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
-import { coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
+import { coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
+import { loadEmbedder } from './embeddings.js';
 import { initQueue, queueAdd, queueAnalyzer, queueStatus, runQueue } from './queue.js';
 import { serve } from './server.js';
 
@@ -13,6 +14,7 @@ const help = `Usage:
   asset-browser search <words> [--kind kind] [--pack pack] [--limit 30] [--offset 0] [--db path]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
+  asset-browser embed [--pack pack] [--limit n] [--db path]
   asset-browser serve [--port 4317] [--db path]
   asset-browser picks [list] [--db path]
   asset-browser unreal-exporter
@@ -21,6 +23,7 @@ const help = `Usage:
   asset-browser queue-run [--stage-worker path --scratch dir --cache dir] [--model gpt-6-luna] [--effort medium]
                           [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--db path]
 
+Search returns word matches first, then assets with a similar meaning once embed has run.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Kinds: ${kinds.join(', ')}
@@ -41,7 +44,7 @@ async function main([command, ...args]) {
   }
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'limit', 'offset']],
-    ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
+    ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
     ['serve', ['port']], ['picks', []],
     ['queue-add', []], ['queue-status', ['model', 'effort']],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'model', 'effort', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision']],
@@ -59,7 +62,8 @@ async function main([command, ...args]) {
     return;
   }
   if (values.kind && !kinds.includes(values.kind)) throw new Error(`Unknown kind: ${values.kind}`);
-  const limit = integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
+  const limit = command === 'embed' ? integer(values.limit, -1, 'limit', 1, Number.MAX_SAFE_INTEGER)
+    : integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
   const offset = integer(values.offset, 0, 'offset', 0, Number.MAX_SAFE_INTEGER);
   const model = values.model || process.env.ASSET_BROWSER_MODEL;
   if (command === 'analyze' && !model) throw new Error('Set --model or ASSET_BROWSER_MODEL to a served vision model');
@@ -67,7 +71,7 @@ async function main([command, ...args]) {
   const previews = `${file}.previews`;
   const db = openCatalog(file);
   if (command === 'serve') {
-    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535));
+    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder());
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
     return;
   }
@@ -100,7 +104,8 @@ async function main([command, ...args]) {
     if (command === 'ingest') result = ingest(db, resolve(positionals[0]), previews);
     if (command === 'picks') result = positionals.length ? { list: positionals[0], results: picks(db, positionals[0], previews) } : { lists: pickLists(db) };
     if (command === 'coverage') result = { packs: coverage(db, values) };
-    if (command === 'search') result = { ...search(db, positionals.join(' '), { ...values, limit, offset }, previews), coverage: coverage(db, values) };
+    if (command === 'search') result = { ...await search(db, positionals.join(' '), { ...values, limit, offset }, previews, await loadEmbedder()), coverage: coverage(db, values) };
+    if (command === 'embed') result = await embedAssets(db, await loadEmbedder(), { pack: values.pack, limit });
     if (command === 'analyze') {
       const openaiUrl = values['openai-url'] || process.env.ASSET_BROWSER_OPENAI_URL;
       const protocol = openaiUrl ? 'openai' : 'ollama';

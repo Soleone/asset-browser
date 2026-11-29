@@ -108,7 +108,7 @@ function render() {
   $('grid').replaceChildren(...state.results.map(asset => {
     const card = make('div', { className: 'card', onclick: () => openDetail(asset) }, [
       thumb(asset), make('div', { className: 'name', textContent: asset.name, title: asset.name }),
-      make('div', { className: 'sub', textContent: packTitles[asset.pack] ?? asset.pack }),
+      make('div', { className: 'sub', textContent: (asset.match === 'related' ? 'Related · ' : '') + (packTitles[asset.pack] ?? asset.pack) }),
     ]);
     card.classList.toggle('picked', state.picked.has(key(asset)));
     card.classList.toggle('open', state.open && key(state.open) === key(asset));

@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { ingest, saveAnalyses } from './catalog.js';
+import { embedAssets, ingest, saveAnalyses } from './catalog.js';
+import { loadEmbedder } from './embeddings.js';
 import { CodexLimit, codexLabeler } from './codex.js';
 
 const exec = promisify(execFile);
@@ -239,6 +240,7 @@ export async function runQueue(db, file, { analyzer, model, effort, stageWorker,
     };
     const results = await Promise.allSettled([options ? stage() : Promise.resolve(), analyze()]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
+    await embedAssets(db, await loadEmbedder());
     return { staging, vision, ...queueStatus(db, analyzer) };
   } finally { lock.close(); }
 }

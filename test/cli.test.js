@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmioAAAAASUVORK5CYII=', 'base64');
 const mesh = (name, previews = []) => ({ path: `/Game/Props/${name}.${name}`, name, kind: 'static-mesh', previews });
 
@@ -22,7 +23,7 @@ function fixture(t, env = {}) {
     dir,
     async cli(...args) {
       const { stdout } = await run(process.execPath, [cli, ...args], {
-        env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite') },
+        env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
       });
       return JSON.parse(stdout);
     },
@@ -37,6 +38,9 @@ test('searches pack snapshots across sources and paginates direct and related ma
   const f = fixture(t);
   await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));
   await f.cli('ingest', f.writeManifest('Market', [mesh('SM_FlowerPot'), mesh('SM_Apple')]));
+  assert.equal((await f.cli('search', 'pots')).results.length, 2, 'related matches need embeddings');
+  assert.deepEqual(await f.cli('embed'), { embedder: 'fake:groups', selected: 5, embedded: 5 });
+  assert.equal((await f.cli('embed')).selected, 0);
   const page = await f.cli('search', 'pots', '--limit', '2');
   assert.deepEqual(page.results.map(a => a.name).sort(), ['SM_CookingPot', 'SM_FlowerPot']);
   assert.ok(page.results.every(a => a.match === 'direct'));

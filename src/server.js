@@ -14,7 +14,7 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-async function route(db, previewDir, req, res) {
+async function route(db, previewDir, embedder, req, res) {
   const url = new URL(req.url, 'http://localhost');
   const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp)$/);
   if (req.method === 'GET' && url.pathname === '/') {
@@ -28,8 +28,8 @@ async function route(db, previewDir, req, res) {
   if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db) });
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
-    const result = search(db, q.get('q') ?? '', { pack: q.get('pack') || null, kind: q.get('kind') || null,
-      limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir);
+    const result = await search(db, q.get('q') ?? '', { pack: q.get('pack') || null, kind: q.get('kind') || null,
+      limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/picks') {
@@ -43,8 +43,8 @@ async function route(db, previewDir, req, res) {
   sendJson(res, 404, { error: 'Not found' });
 }
 
-export function serve(db, previewDir, port) {
-  const server = createServer((req, res) => route(db, previewDir, req, res)
+export function serve(db, previewDir, port, embedder) {
+  const server = createServer((req, res) => route(db, previewDir, embedder, req, res)
     .catch(error => sendJson(res, 400, { error: error.message })));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => done(server));

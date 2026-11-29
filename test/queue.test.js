@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
 const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBfoAAAAASUVORK5CYII=';
 const listings = Array.from({ length: 3 }, (_, i) => {
   const listingId = `12345678-1234-1234-1234-00000000000${i + 1}`;
@@ -64,7 +65,7 @@ if (process.env.TEST_LIMIT && count === Number(process.env.TEST_LIMIT)) {
 }
 writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify({labels:images.map((_, i)=>({image:i+1,caption:'A wooden crate',tags:['crate','wooden container']}))}));
 `, { mode: 0o700 });
-  const env = { ...process.env, ASSET_BROWSER_CODEX: codex, TEST_LOG: log };
+  const env = { ...process.env, ASSET_BROWSER_CODEX: codex, ASSET_BROWSER_EMBEDDER: embedder, TEST_LOG: log };
   const runArgs = ['queue-run', '--stage-worker', stageWorker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
   const argv = args => [cli, ...args, '--db', db];
   const invoke = async (args, extra = {}) => JSON.parse((await exec(process.execPath, argv(args), { env: { ...env, ...extra }})).stdout);

@@ -25,6 +25,8 @@ export function openCatalog(file) {
       caption TEXT NOT NULL DEFAULT '',
       tags TEXT NOT NULL DEFAULT '[]',
       analyzer TEXT,
+      embedding BLOB,
+      embedder TEXT,
       UNIQUE(pack, path)
     );
     CREATE INDEX IF NOT EXISTS asset_analysis_cache ON assets(kind, previewKey, analyzer);
@@ -38,6 +40,10 @@ export function openCatalog(file) {
       name, source, caption, tags, tokenize = 'porter unicode61'
     );
   `);
+  // Catalogs created before semantic search lack the embedding columns.
+  if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'embedder')) {
+    db.exec('ALTER TABLE assets ADD COLUMN embedding BLOB; ALTER TABLE assets ADD COLUMN embedder TEXT');
+  }
   return db;
 }
 
@@ -97,7 +103,9 @@ export function ingest(db, file, previewDir) {
       name = excluded.name, kind = excluded.kind, source = excluded.source, previews = excluded.previews, previewKey = excluded.previewKey,
       caption = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.caption ELSE '' END,
       tags = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.tags ELSE '[]' END,
-      analyzer = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.analyzer END
+      analyzer = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind THEN assets.analyzer END,
+      embedder = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind AND assets.name = excluded.name
+        THEN assets.embedder END
       RETURNING *`);
     for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey));
     let removed = 0;
@@ -113,7 +121,7 @@ export function ingest(db, file, previewDir) {
 
 export function saveAnalyses(db, analyzer, labels) {
   return transaction(db, () => {
-    const update = db.prepare(`UPDATE assets SET analyzer = ?, caption = ?, tags = ?
+    const update = db.prepare(`UPDATE assets SET analyzer = ?, caption = ?, tags = ?, embedding = NULL, embedder = NULL
       WHERE id = ? AND pack = ? AND path = ? AND kind = ? AND previewKey = ? RETURNING *`);
     let saved = 0;
     for (const { asset, caption, tags } of labels) {
@@ -145,8 +153,41 @@ const present = (previewDir, { source, previews, tags, direct, ...row }) => ({
 
 const columns = 'a.pack, a.path, a.name, a.kind, a.source, a.previews, a.caption, a.tags, a.analyzer';
 
+const embeddingText = asset => ({
+  title: words(asset.name), text: asset.caption ? `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}` : 'none',
+});
+
+// Embeds assets whose name, caption or tags changed since their last embedding.
+export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}) {
+  const rows = db.prepare(`SELECT id, name, caption, tags FROM assets WHERE embedder IS NOT ? AND (? IS NULL OR pack = ?)
+    ORDER BY id LIMIT ?`).all(embedder.id, pack, pack, limit);
+  const save = db.prepare(`UPDATE assets SET embedding = ?, embedder = ? WHERE id = ? AND name = ? AND caption = ? AND tags = ?`);
+  let embedded = 0;
+  for (let i = 0; i < rows.length; i += 64) {
+    const batch = rows.slice(i, i + 64);
+    const vectors = await embedder.embedDocuments(batch.map(embeddingText));
+    embedded += transaction(db, () => batch.reduce((n, row, j) =>
+      n + save.run(new Uint8Array(vectors[j].buffer, vectors[j].byteOffset, vectors[j].byteLength), embedder.id,
+        row.id, row.name, row.caption, row.tags).changes, 0));
+  }
+  return { embedder: embedder.id, selected: rows.length, embedded };
+}
+
+// shortcut: scans every stored vector per query; fine to ~100k assets, then add a vector index.
+async function related(db, embedder, query, filters, direct) {
+  const rows = db.prepare(`SELECT id, embedding FROM assets WHERE embedder = ? AND (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)`)
+    .all(embedder.id, ...filters).filter(row => !direct.has(row.id));
+  if (!rows.length) return [];
+  const target = await embedder.embedQuery(query);
+  return rows.map(({ id, embedding }) => {
+    const vector = new Float32Array(embedding.slice().buffer);
+    return { id, score: vector.reduce((sum, value, i) => sum + value * target[i], 0) };
+  }).filter(row => row.score >= embedder.minScore).sort((a, b) => b.score - a.score).slice(0, 200).map(row => row.id);
+}
+
 // An empty query lists everything, so packs without captions can still be browsed by eye.
-export function search(db, query, { pack = null, kind = null, limit, offset }, previewDir) {
+// Word matches come first as "direct", then assets with a similar meaning as "related".
+export async function search(db, query, { pack = null, kind = null, limit, offset }, previewDir, embedder) {
   const terms = words(query).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const filters = [pack, pack, kind, kind];
   if (!terms.length) {
@@ -155,18 +196,14 @@ export function search(db, query, { pack = null, kind = null, limit, offset }, p
       ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filters, limit + 1, offset);
     return { results: rows.slice(0, limit).map(row => present(previewDir, row)), nextOffset: rows.length > limit ? offset + limit : null };
   }
-  const direct = terms.map(term => `"${term}"`).join(' AND ');
-  // Include adjacent vessels on the pilot query, below direct matches.
-  const related = terms.length === 1 && ['pot', 'pots'].includes(terms[0])
-    ? `${direct} OR planter OR jar OR urn OR vase OR cauldron OR crock OR vessel` : direct;
-  const rows = db.prepare(`SELECT ${columns},
-      a.id IN (SELECT rowid FROM asset_search WHERE asset_search MATCH ?) AS direct
-      FROM asset_search JOIN assets a ON a.id = asset_search.rowid WHERE asset_search MATCH ?
-      AND (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)
-      ORDER BY direct DESC, bm25(asset_search, 6, 0.3, 2, 4), pack, path LIMIT ? OFFSET ?`)
-    .all(direct, related, ...filters, limit + 1, offset);
-  const results = rows.slice(0, limit).map(row => present(previewDir, row));
-  return { results, nextOffset: rows.length > limit ? offset + limit : null };
+  const direct = db.prepare(`SELECT a.id FROM asset_search JOIN assets a ON a.id = asset_search.rowid
+      WHERE asset_search MATCH ? AND (? IS NULL OR pack = ?) AND (? IS NULL OR kind = ?)
+      ORDER BY bm25(asset_search, 6, 0.3, 2, 4), pack, path`)
+    .all(terms.map(term => `"${term}"`).join(' AND '), ...filters).map(row => row.id);
+  const ids = [...direct, ...await related(db, embedder, query, filters, new Set(direct))];
+  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
+  const results = ids.slice(offset, offset + limit).map((id, i) => present(previewDir, { ...get.get(id), direct: offset + i < direct.length }));
+  return { results, nextOffset: ids.length > offset + limit ? offset + limit : null };
 }
 
 export function packs(db) {
