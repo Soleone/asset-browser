@@ -27,13 +27,125 @@ CLASS_KINDS = {
     "MetaSoundSource": "sound",
 }
 
+# Material baking crashes in UE 5.9 (MaterialBaking IsValid assert), so models export without baked materials
+# and each material records which of its textures fill the base color, normal and ORM slots.
+TEXTURE_ROLES = (("normal", ("normal", "_n")), ("orm", ("orm",)), ("baseColor", ("albedo", "basecolor", "base color", "diffuse", "color", "_d")))
 
-async def export_catalog(pack, root, output_path):
+
+def texture_role(parameter, texture):
+    for role, words in TEXTURE_ROLES:
+        if any(word in parameter.lower() for word in words if not word.startswith("_")):
+            return role
+    for role, words in TEXTURE_ROLES:
+        if any(texture.lower().endswith(word) for word in words if word.startswith("_")):
+            return role
+    return None
+
+
+def gltf_options(**values):
+    options = unreal.GLTFExportOptions()
+    options.set_editor_property("bake_material_inputs", unreal.GLTFMaterialBakeMode.DISABLED)
+    options.set_editor_property("use_mesh_quantization", True)
+    for key, value in values.items():
+        options.set_editor_property(key, value)
+    return options
+
+
+def export_file(asset, filename, exporter):
+    task = unreal.AssetExportTask()
+    task.object = asset
+    task.filename = filename
+    task.automated = True
+    task.prompt = False
+    task.replace_identical = True
+    task.exporter = exporter
+    if not unreal.Exporter.run_asset_export_task(task):
+        raise RuntimeError(f"Export failed: {list(task.errors)[:3]}")
+
+
+def mesh_facts(asset, metadata):
+    extent = asset.get_bounds().box_extent
+    metadata["sizeCm"] = [round(2 * value, 1) for value in (extent.x, extent.y, extent.z)]
+    if isinstance(asset, unreal.StaticMesh):
+        meshes = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        metadata["lods"] = meshes.get_lod_count(asset)
+        metadata["collisionShapes"] = meshes.get_simple_collision_count(asset)
+        slots = asset.static_materials
+    else:
+        metadata["skeleton"] = asset.skeleton.get_path_name()
+        slots = asset.materials
+    metadata["materialSlots"] = [slot.material_interface.get_path_name() if slot.material_interface else None for slot in slots]
+
+
+def material_facts(asset, metadata):
+    if isinstance(asset, unreal.MaterialInstanceConstant):
+        textures = [(str(value.parameter_info.name), value.parameter_value) for value in asset.texture_parameter_values if value.parameter_value]
+        if asset.parent:
+            metadata["parent"] = asset.parent.get_path_name()
+    else:
+        textures = [(texture.get_name(), texture) for texture in unreal.MaterialEditingLibrary.get_used_textures(asset)]
+    maps = {}
+    for parameter, texture in textures:
+        role = texture_role(parameter, texture.get_name())
+        if role and role not in maps:
+            maps[role] = texture.get_path_name()
+    metadata["textureMaps"] = maps
+
+
+def texture_facts(asset, metadata):
+    metadata["width"] = asset.blueprint_get_size_x()
+    metadata["height"] = asset.blueprint_get_size_y()
+    metadata["compression"] = str(asset.get_editor_property("compression_settings")).split(".")[-1].split(":")[0]
+    metadata["srgb"] = bool(asset.get_editor_property("srgb"))
+
+
+def sound_facts(asset, metadata):
+    metadata["durationSeconds"] = round(float(asset.get_editor_property("duration")), 3)
+    if isinstance(asset, unreal.SoundWave):
+        metadata["channels"] = int(asset.get_editor_property("num_channels"))
+        metadata["sampleRate"] = int(asset.get_editor_property("imported_sample_rate"))
+        metadata["looping"] = bool(asset.get_editor_property("looping"))
+
+
+def export_media(asset, kind, base):
+    """Writes the asset's full preview file; returns (role, filename) or None."""
+    if kind in ("static-mesh", "skeletal-mesh"):
+        unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(), set())
+        return "model", ".glb"
+    if kind == "animation" and isinstance(asset, unreal.AnimSequence):
+        unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(export_preview_mesh=False), set())
+        return "animation", ".glb"
+    if kind == "texture" and isinstance(asset, unreal.Texture2D):
+        export_file(asset, str(base) + ".png", unreal.TextureExporterPNG())
+        return "texture", ".png"
+    if kind == "sound" and isinstance(asset, unreal.SoundWave):
+        export_file(asset, str(base) + ".wav", unreal.SoundExporterWAV())
+        return "audio", ".wav"
+    return None
+
+
+FACTS = {"static-mesh": mesh_facts, "skeletal-mesh": mesh_facts, "material": material_facts, "decal": material_facts,
+         "texture": texture_facts, "sound": sound_facts}
+
+
+async def export_catalog(pack, root, output_path, media=True):
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
     output = Path(output_path)
+    content = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()))
+    hard = unreal.AssetRegistryDependencyOptions(include_soft_package_references=False, include_hard_package_references=True,
+                                                 include_searchable_names=False, include_hard_management_references=False)
+    media_dir = output.parent / (output.stem + "-media")
     rows = []
     preview_rows = []
+    packages = {}
+    errors = 0
     for asset in registry.get_assets_by_path(root, recursive=True, include_only_on_disk_assets=True) or []:
+        package = str(asset.package_name)
+        if package not in packages:
+            # Fetch copies a picked asset with every /Game package it needs, so record the whole graph, not just catalog rows.
+            uses = sorted({str(name) for name in registry.get_dependencies(package, hard) or [] if str(name).startswith("/Game/")})
+            files = [path for path in content.glob(package[len("/Game/"):] + ".*") if path.suffix in (".uasset", ".umap", ".ubulk", ".uexp", ".uptnl")]
+            packages[package] = {"uses": uses, "bytes": sum(path.stat().st_size for path in files)}
         asset_class = str(asset.asset_class_path.asset_name)
         kind = CLASS_KINDS.get(asset_class)
         if not kind:
@@ -46,11 +158,25 @@ async def export_catalog(pack, root, output_path):
             value = asset.get_tag_value(tag)
             if value:
                 metadata[tag] = str(value)
-        row = {"path": f"{asset.package_name}.{name}", "name": name, "kind": kind, "metadata": metadata}
+        row = {"path": f"{package}.{name}", "name": name, "kind": kind, "metadata": metadata}
         rows.append(row)
+        try:
+            loaded = asset.get_asset()
+            if kind in FACTS:
+                FACTS[kind](loaded, metadata)
+            if media:
+                media_dir.mkdir(parents=True, exist_ok=True)
+                base = media_dir / hashlib.sha256(row["path"].encode()).hexdigest()[:24]
+                written = export_media(loaded, kind, base)
+                if written:
+                    row["media"] = [{"role": written[0], "file": f"{media_dir.name}/{base.name}{written[1]}"}]
+        except Exception as error:
+            metadata["exportError"] = str(error)[:300]
+            errors += 1
         # A sound's thumbnail is a generic icon, so it is the one kind without a preview.
         if kind != "sound":
             preview_rows.append(row)
+        await asyncio.sleep(0)
     if not rows:
         raise ValueError(f"No supported assets found under {root}; no manifest written")
 
@@ -75,5 +201,6 @@ async def export_catalog(pack, root, output_path):
             row["previews"] = [f"{preview_dir.name}/{filename}"]
             image_count += 1
         await asyncio.sleep(0)
-    output.write_text(json.dumps({"pack": pack, "assets": rows}, indent=2, ensure_ascii=False), encoding="utf-8")
-    return {"manifest": str(output), "assets": len(rows), "withPreviews": image_count}
+    output.write_text(json.dumps({"pack": pack, "assets": rows, "packages": packages}, indent=2, ensure_ascii=False), encoding="utf-8")
+    return {"manifest": str(output), "assets": len(rows), "withPreviews": image_count,
+            "withMedia": sum(1 for row in rows if "media" in row), "packages": len(packages), "exportErrors": errors}

@@ -88,7 +88,7 @@ async function withProject(info, cache, run) {
   const config = join(directory, 'Config', 'DefaultEditorPerProjectUserSettings.ini');
   const cacheWin = windows(cache);
   if (!existsSync(projectFile)) writeFileSync(projectFile, JSON.stringify({ FileVersion: 3,
-    Plugins: ['Fab', 'ModelContextProtocol', 'AllToolsets', 'PythonScriptPlugin'].map(Name => ({ Name, Enabled: true })) }), { flag: 'wx' });
+    Plugins: ['Fab', 'ModelContextProtocol', 'AllToolsets', 'PythonScriptPlugin', 'GLTFExporter'].map(Name => ({ Name, Enabled: true })) }), { flag: 'wx' });
   if (!existsSync(config)) writeFileSync(config, `[/Script/Fab.FabSettings]\nCacheDirectoryPath=(Path="${cacheWin.replaceAll('\\', '/')}")\n`, { flag: 'wx' });
   let pid = running(info);
   if (!pid) {

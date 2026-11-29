@@ -46,7 +46,7 @@ asset-browser picks tavern --db /path/to/catalog.sqlite
 await export_catalog('Market Props', '/Game/MarketProps', r'D:\Shared\market.json')
 ```
 
-The path is on the **Unreal editor host**. For Windows Unreal and a WSL CLI, write to a shared Windows drive, then ingest the corresponding `/mnt/...` path. The exporter reads the Asset Registry and copies the editor thumbnail of every supported asset except sounds, whose thumbnail is a generic icon. Materials show on a preview shape, textures as themselves. It does not download packs or modify Unreal assets. Missing thumbnails are counted as gaps. Sounds are inventoried by name and registry metadata only.
+The path is on the **Unreal editor host**. For Windows Unreal and a WSL CLI, write to a shared Windows drive, then ingest the corresponding `/mnt/...` path. The exporter reads the Asset Registry and copies the editor thumbnail of every supported asset except sounds, whose thumbnail is a generic icon. Materials show on a preview shape, textures as themselves. It also records facts (size in cm, LODs, material slots and their texture maps, texture format, sound length), every package's hard `/Game` dependencies, and exports full previews next to the manifest: meshes and animations as `.glb`, textures as PNG and sounds as WAV (the glTF Exporter plugin must be enabled). It does not download packs or modify Unreal assets. Missing thumbnails are counted as gaps.
 
 Other exporters can produce the same manifest directly. For example:
 
