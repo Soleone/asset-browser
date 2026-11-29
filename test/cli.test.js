@@ -19,6 +19,19 @@ const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmioAAAAASUVORK5CYII=', 'base64');
 const mesh = (name, previews = []) => ({ path: `/Game/Props/${name}.${name}`, name, kind: 'static-mesh', previews });
 
+// A one-triangle model whose material carries an embedded texture.
+async function writeGlb(file, materialName) {
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const image = doc.createTexture('T_Baked').setImage(tinyPng).setMimeType('image/png');
+  const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer);
+  const uv = doc.createAccessor().setType('VEC2').setArray(new Float32Array([0, 0, 1, 0, 0, 1])).setBuffer(buffer);
+  const triangle = doc.createMesh().addPrimitive(doc.createPrimitive().setAttribute('POSITION', position).setAttribute('TEXCOORD_0', uv)
+    .setMaterial(doc.createMaterial(materialName).setBaseColorTexture(image)));
+  doc.createScene().addChild(doc.createNode().setMesh(triangle));
+  writeFileSync(file, await new NodeIO().writeBinary(doc));
+}
+
 function fixture(t, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'asset-browser-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -76,28 +89,29 @@ test('converts exported media into small web formats in the preview store', asyn
   const f = fixture(t);
   await sharp({ create: { width: 2048, height: 1024, channels: 3, background: '#804020' } }).png().toFile(join(f.dir, 'T_Bark.png'));
   await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', join(f.dir, 'Hit.wav')]);
-  const doc = new Document();
-  const buffer = doc.createBuffer();
-  const image = doc.createTexture('T_Baked').setImage(tinyPng).setMimeType('image/png');
-  const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer);
-  const log = doc.createMesh().addPrimitive(doc.createPrimitive().setAttribute('POSITION', position)
-    .setMaterial(doc.createMaterial('MI_Bark').setBaseColorTexture(image)));
-  doc.createScene().addChild(doc.createNode().setMesh(log));
-  writeFileSync(join(f.dir, 'SM_Log.glb'), await new NodeIO().writeBinary(doc));
+  // A packed mask whose alpha is not opacity: its color must survive the transparent pixels.
+  await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 200, g: 100, b: 50, alpha: 0 } } }).png()
+    .toFile(join(f.dir, 'T_Bark_ORM.png'));
+  await writeGlb(join(f.dir, 'SM_Log.glb'), 'MI_Bark');
   const ingested = await f.cli('ingest', f.writeManifest('Forest', [
     { ...mesh('SM_Log'), media: [{ role: 'model', file: 'SM_Log.glb' }] },
     { path: '/Game/T_Bark.T_Bark', name: 'T_Bark', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark.png' }] },
+    { path: '/Game/T_Bark_ORM.T_Bark_ORM', name: 'T_Bark_ORM', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark_ORM.png' }] },
     { path: '/Game/Hit.Hit', name: 'Hit', kind: 'sound', media: [{ role: 'audio', file: 'Hit.wav' }] },
   ]));
-  const found = await Promise.all(['SM_Log', 'T_Bark', 'Hit'].map(name => f.cli('search', name)));
+  const found = await Promise.all(['SM_Log', 'T_Bark', 'T_Bark_ORM', 'Hit'].map(name => f.cli('search', name)));
   const media = Object.fromEntries(found.map(({ results: [a] }) => [a.name, a.media[0]]));
-  assert.deepEqual(Object.values(media).map(m => [m.role, extname(m.file)]).sort(), [['audio', '.ogg'], ['model', '.glb'], ['texture', '.webp']]);
+  assert.deepEqual(Object.values(media).map(m => [m.role, extname(m.file)]).sort(),
+    [['audio', '.ogg'], ['model', '.glb'], ['texture', '.webp'], ['texture', '.webp']]);
   assert.equal(ingested.mediaBytes, Object.values(media).reduce((sum, m) => sum + m.bytes, 0));
   assert.deepEqual(await sharp(media.T_Bark.file).metadata().then(m => [m.width, m.height, m.format]), [1024, 512, 'webp']);
+  const orm = (await sharp(media.T_Bark_ORM.file).raw().toBuffer()).subarray(0, 3);
+  assert.ok([200, 100, 50].every((value, i) => Math.abs(orm[i] - value) <= 3), `ORM color kept, got ${[...orm]}`);
   assert.equal(readFileSync(media.Hit.file).subarray(0, 4).toString(), 'OggS');
   await MeshoptDecoder.ready;
   const model = await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder }).read(media.SM_Log.file);
   assert.deepEqual([model.getRoot().listTextures().length, model.getRoot().listMaterials().map(m => m.getName())], [0, ['MI_Bark']]);
+  assert.ok(model.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute('TEXCOORD_0'), 'UVs stay for the viewer to bind textures');
 });
 
 test('finds a mesh by the names of what it uses and lists uses and used-by links', async t => {
