@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { packageOf } from './catalog.js';
 
@@ -8,6 +8,42 @@ const exec = promisify(execFile);
 const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
 const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 const relative = name => name.replace(/^\/Game\//, '');
+
+// Projects assets are fetched into, listed by hand so nothing writes to a project nobody chose.
+export function projects(db) {
+  return db.prepare('SELECT name, file FROM projects ORDER BY name COLLATE NOCASE').all().map(({ name, file }) => ({ name, file,
+    engine: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).EngineAssociation ?? '' : null }));
+}
+
+// Takes a .uproject file or its folder, as a WSL path or a Windows one such as D:\Games\Game.
+export function addProject(db, input) {
+  let file = resolve(/^[A-Za-z]:[\\/]/.test(input) ? execFileSync('wslpath', ['-u', input], { encoding: 'utf8' }).trim() : input);
+  if (existsSync(file) && statSync(file).isDirectory()) {
+    const found = readdirSync(file).filter(name => name.endsWith('.uproject'));
+    if (found.length !== 1) throw new Error(`${file} has ${found.length} .uproject files; give the file itself`);
+    file = join(file, found[0]);
+  }
+  if (!file.endsWith('.uproject') || !existsSync(file)) throw new Error(`No Unreal project at ${file}`);
+  JSON.parse(readFileSync(file, 'utf8'));
+  const name = basename(file, '.uproject');
+  const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(name);
+  if (listed && listed.file !== file) throw new Error(`A project named ${name} is already listed at ${listed.file}`);
+  db.prepare('INSERT OR IGNORE INTO projects(name, file) VALUES (?, ?)').run(name, file);
+  return projects(db);
+}
+
+export function removeProject(db, name) {
+  db.prepare('DELETE FROM projects WHERE name = ?').run(name);
+  return projects(db);
+}
+
+// A listed project's name, or a path to any .uproject file.
+export function projectFile(db, value) {
+  const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(value);
+  if (listed) return listed.file;
+  if (value.endsWith('.uproject')) return resolve(value);
+  throw new Error(`Unknown project ${value}; add it with asset-browser projects add <file.uproject>`);
+}
 
 // Every package the roots need, by following hard dependencies. lookup(name) gives { bytes, uses } or nothing.
 function closure(roots, lookup) {
@@ -40,6 +76,7 @@ export function planFetch(db, picks, project) {
   const packs = [...Map.groupBy(picks, pick => pick.pack)].map(([pack, picked]) => {
     const info = db.prepare(`SELECT max(json_extract(source, '$.fabTitle')) AS title, max(json_extract(source, '$.fabUrl')) AS fabUrl,
       max(json_extract(source, '$.fabEngineVersion')) AS engineVersion FROM assets WHERE pack = ?`).get(pack);
+    const label = info.title ?? pack;
     const { found, missing } = closure(picked.map(pick => packageOf(pick.path)), name => {
       const row = size.get(pack, name);
       return row && { bytes: row.bytes, uses: uses.all(pack, name).map(r => r.uses) };
@@ -51,10 +88,10 @@ export function planFetch(db, picks, project) {
       else if (owner.has(name)) conflicts.push({ package: name, packs: [owner.get(name), pack] });
       else owner.set(name, pack);
     }
-    if (missing.length) blockers.push(`${pack}: ${missing.length} packages have no dependency graph; ingest a newer export of this pack`);
-    if (!info.fabUrl || !info.engineVersion) blockers.push(`${pack}: not a queued Fab pack, so it cannot be downloaded`);
+    if (missing.length) blockers.push(`${label}: ${missing.length} packages have no dependency graph; ingest a newer export of this pack`);
+    if (!info.fabUrl || !info.engineVersion) blockers.push(`${label}: not a queued Fab pack, so it cannot be downloaded`);
     if (version(engine) && version(info.engineVersion) && older(version(engine), version(info.engineVersion))) {
-      blockers.push(`${pack}: needs Unreal ${info.engineVersion.replace('UE_', '')} or newer, the project uses ${engine}`);
+      blockers.push(`${label}: needs Unreal ${info.engineVersion.replace('UE_', '')} or newer, the project uses ${engine}`);
     }
     return { pack, ...info, picked: picked.map(pick => pick.path), missing,
       packages: [...found].map(([name, bytes]) => ({ package: name, bytes })),

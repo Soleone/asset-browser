@@ -2,6 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { describe, kinds, links, packs, pickLists, picks, scene, search, setPick } from './catalog.js';
+import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 
 // The page is the web/ app, built by `npm run build`.
 const site = new URL('../web/dist/', import.meta.url).pathname;
@@ -20,8 +21,27 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-async function route(db, previewDir, embedder, req, res) {
+async function readJson(req) {
+  let raw = '';
+  for await (const chunk of req) raw += chunk;
+  return JSON.parse(raw);
+}
+
+// What a fetch from the page targets: a listed project, and a pick list or one asset.
+function fetchPlan(db, previewDir, { project, list, pack, path }) {
+  const target = projects(db).find(p => p.name === project);
+  if (!target) throw new Error(`Unknown project ${project}`);
+  const chosen = list ? picks(db, list, previewDir) : [{ pack, path }];
+  if (!chosen.length) throw new Error(`No picks in list ${list}`);
+  return planFetch(db, chosen, target.file);
+}
+
+async function route(db, previewDir, embedder, fetching, job, req, res) {
   const url = new URL(req.url, 'http://localhost');
+  // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
+  // browser ask before a cross-site POST, which this server never allows.
+  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return sendJson(res, 403, { error: 'Forbidden host' });
+  if (req.method === 'POST' && req.headers['content-type'] !== 'application/json') return sendJson(res, 415, { error: 'Send JSON' });
   const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp|\.glb|\.ogg)$/);
   const asset = url.pathname === '/' ? 'index.html' : url.pathname.match(/^\/((?:assets\/)?[\w.-]+)$/)?.[1];
   if (req.method === 'GET' && asset && siteTypes[extname(asset)] && existsSync(join(site, asset))) {
@@ -58,16 +78,34 @@ async function route(db, previewDir, embedder, req, res) {
   if (req.method === 'GET' && url.pathname === '/api/picks') {
     return sendJson(res, 200, { lists: pickLists(db), results: picks(db, url.searchParams.get('list') ?? '', previewDir).map(forPage) });
   }
-  if (req.method === 'POST' && url.pathname === '/api/picks') {
-    let raw = '';
-    for await (const chunk of req) raw += chunk;
-    return sendJson(res, 200, { changed: setPick(db, JSON.parse(raw)) });
+  if (req.method === 'POST' && url.pathname === '/api/picks') return sendJson(res, 200, { changed: setPick(db, await readJson(req)) });
+  if (url.pathname === '/api/projects') {
+    const change = req.method === 'POST' ? await readJson(req) : {};
+    const listed = change.add ? addProject(db, change.add) : change.remove ? removeProject(db, change.remove) : projects(db);
+    return sendJson(res, 200, { projects: listed, canApply: Boolean(fetching) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/fetch/plan') return sendJson(res, 200, fetchPlan(db, previewDir, await readJson(req)));
+  if (req.method === 'GET' && url.pathname === '/api/fetch') return sendJson(res, 200, { job: job.current });
+  if (req.method === 'POST' && url.pathname === '/api/fetch') {
+    if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to add assets from the page');
+    if (job.current?.state === 'running') return sendJson(res, 409, { error: 'An add to a project is already running' });
+    const target = await readJson(req);
+    const plan = fetchPlan(db, previewDir, target);
+    job.current = { project: target.project, assets: plan.packs.flatMap(p => p.picked).length, packs: plan.packs.map(p => p.title ?? p.pack),
+      state: 'running', startedAt: Date.now() };
+    const current = job.current;
+    applyFetch(plan, fetching).then(result => Object.assign(current, { state: 'done', result, endedAt: Date.now() }),
+      error => Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() }));
+    return sendJson(res, 200, { job: current });
   }
   sendJson(res, 404, { error: 'Not found' });
 }
 
-export function serve(db, previewDir, port, embedder) {
-  const server = createServer((req, res) => route(db, previewDir, embedder, req, res)
+// fetching holds the stage worker, scratch and cache directories that adding to a project from the page needs.
+export function serve(db, previewDir, port, embedder, fetching) {
+  // The last add to a project; one runs at a time, since each can download a whole pack.
+  const job = { current: null };
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, req, res)
     .catch(error => sendJson(res, 400, { error: error.message })));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => done(server));

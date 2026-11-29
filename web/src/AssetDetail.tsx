@@ -22,6 +22,9 @@ type Props = {
   list: string;
   picked: boolean;
   onTogglePick: (asset: Asset) => void;
+  /** The project chosen in the header, empty when none. */
+  project: string;
+  onAddToProject: (asset: Asset) => void;
   onTag: (tag: string) => void;
   onOpen: (asset: Asset) => void;
   /** The assets before and after this one in the results: null at either end, or for an asset opened from a link. */
@@ -36,6 +39,8 @@ export function AssetDetail({
   list,
   picked,
   onTogglePick,
+  project,
+  onAddToProject,
   onTag,
   onOpen,
   prev,
@@ -105,7 +110,7 @@ export function AssetDetail({
             </SheetHeader>
             <div className="flex flex-col gap-4 px-4 pb-6">
               <Preview asset={asset} neighbours={neighbours} />
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   variant={picked ? "secondary" : "default"}
                   onClick={() => onTogglePick(asset)}
@@ -114,6 +119,9 @@ export function AssetDetail({
                 </Button>
                 <Button variant="outline" onClick={() => void copy(asset.path)}>
                   {copied === asset.path ? "Copied" : "Copy path"}
+                </Button>
+                <Button variant="outline" onClick={() => onAddToProject(asset)}>
+                  Add to {project || "a project"}…
                 </Button>
               </div>
               <section className="flex flex-col gap-2 text-sm">

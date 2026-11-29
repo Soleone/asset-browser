@@ -229,20 +229,22 @@ test('plans a fetch of picked assets with their dependency closure, conflicts an
   const project = join(f.dir, 'Game', 'Game.uproject');
   mkdirSync(join(f.dir, 'Game', 'Content', 'Props'), { recursive: true });
   writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
-  const fetch = (...args) => f.cli('fetch', '--project', project, '--pack', 'Ruins', '--path', ...args);
+  assert.deepEqual((await f.cli('projects', 'add', join(f.dir, 'Game'))).projects, [{ name: 'Game', file: project, engine: '5.9' }]);
+  await assert.rejects(f.cli('projects', 'add', join(f.dir, 'Nowhere.uproject')), /No Unreal project/);
+  const plan = (...args) => f.cli('fetch', '--project', 'Game', '--pack', 'Ruins', '--path', ...args);
 
-  const plan = await fetch('/Game/Props/SM_Pillar.SM_Pillar');
-  assert.deepEqual(plan.blockers, []);
-  assert.deepEqual(plan.packs[0].packages.map(p => p.package), ['/Game/Props/SM_Pillar', '/Game/Props/MI_Moss', '/Game/Props/T_Moss']);
-  assert.equal(plan.packs[0].bytes, 6100);
-  assert.equal(plan.packs[0].engineVersion, 'UE_5.8');
+  const planned = await plan('/Game/Props/SM_Pillar.SM_Pillar');
+  assert.deepEqual(planned.blockers, []);
+  assert.deepEqual(planned.packs[0].packages.map(p => p.package), ['/Game/Props/SM_Pillar', '/Game/Props/MI_Moss', '/Game/Props/T_Moss']);
+  assert.equal(planned.packs[0].bytes, 6100);
+  assert.equal(planned.packs[0].engineVersion, 'UE_5.8');
 
   writeFileSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'), '');
-  assert.deepEqual((await fetch('/Game/Props/SM_Pillar.SM_Pillar')).conflicts.map(c => c.package), ['/Game/Props/T_Moss']);
-  assert.match((await fetch('/Game/Props/SM_Loose.SM_Loose')).blockers[0], /no dependency graph/);
+  assert.deepEqual((await plan('/Game/Props/SM_Pillar.SM_Pillar')).conflicts.map(c => c.package), ['/Game/Props/T_Moss']);
+  assert.match((await plan('/Game/Props/SM_Loose.SM_Loose')).blockers[0], /no dependency graph/);
   writeFileSync(project, JSON.stringify({ EngineAssociation: '5.7' }));
-  assert.match((await fetch('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /needs Unreal 5.8 or newer/);
-  await assert.rejects(fetch('/Game/Props/SM_Nope.SM_Nope'), /Unknown asset/);
+  assert.match((await plan('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /needs Unreal 5.8 or newer/);
+  await assert.rejects(plan('/Game/Props/SM_Nope.SM_Nope'), /Unknown asset/);
   writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
 
   // The staged pack is authoritative: here the texture also needs a mask the catalog did not know about.
@@ -258,12 +260,36 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
 `, { mode: 0o700 });
   rmSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'));
   const scratch = join(f.dir, 'scratch');
-  const applied = await fetch('/Game/Props/SM_Pillar.SM_Pillar', '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', join(f.dir, 'cache'));
+  const applied = await plan('/Game/Props/SM_Pillar.SM_Pillar', '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', join(f.dir, 'cache'));
   assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 4, files: 5 }]);
   assert.deepEqual(readdirSync(join(f.dir, 'Game', 'Content', 'Props')).sort(),
     ['MI_Moss.uasset', 'SM_Pillar.uasset', 'T_Mask.uasset', 'T_Moss.uasset', 'T_Moss.ubulk']);
   assert.deepEqual(readdirSync(scratch), []);
-  assert.match((await fetch('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /already exist/);
+  assert.match((await plan('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /already exist/);
+
+  // The page plans and adds to listed projects only, one add at a time in the background.
+  const other = join(f.dir, 'Other', 'Other.uproject');
+  mkdirSync(join(f.dir, 'Other', 'Content'), { recursive: true });
+  writeFileSync(other, JSON.stringify({ EngineAssociation: '5.9' }));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--stage-worker', worker, '--scratch', scratch, '--cache', join(f.dir, 'cache')],
+    { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const post = async (path, body) => (await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) })).json();
+  const target = { project: 'Other', pack: 'Ruins', path: '/Game/Props/SM_Pillar.SM_Pillar' };
+  assert.match((await post('/api/fetch/plan', { ...target, project: 'Nope' })).error, /Unknown project/);
+  assert.equal((await post('/api/projects', { add: other })).canApply, true);
+  assert.deepEqual((await post('/api/fetch/plan', target)).blockers, []);
+  assert.equal((await fetch(new URL('/api/fetch', url), { method: 'POST', body: JSON.stringify(target) })).status, 415);
+  assert.equal((await post('/api/fetch', target)).job.state, 'running');
+  let job;
+  do {
+    await new Promise(done => setTimeout(done, 50));
+    job = (await (await fetch(new URL('/api/fetch', url))).json()).job;
+  } while (job.state === 'running');
+  assert.deepEqual([job.state, job.result.copied[0].files], ['done', 5]);
+  assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
 });
 
 test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {
@@ -352,7 +378,7 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   const image = await fetch(new URL(browse.results[0].previews[0], url));
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), tinyPng);
 
-  const pick = body => fetch(new URL('/api/picks', url), { method: 'POST', body: JSON.stringify(body) });
+  const pick = body => fetch(new URL('/api/picks', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   assert.equal((await pick({ list: 'tavern', pack: 'Dungeon', path: browse.results[0].path, picked: true })).status, 200);
   assert.equal((await pick({ list: 'tavern', pack: 'Dungeon', path: '/Game/Missing', picked: true })).status, 400);
   assert.deepEqual((await f.cli('picks')).lists, [{ list: 'tavern', assets: 1 }]);

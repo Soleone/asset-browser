@@ -41,7 +41,16 @@ export type PickList = { list: string; assets: number };
 export const assetKey = (asset: { pack: string; path: string }) => `${asset.pack}\n${asset.path}`;
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, body ? { method: "POST", body: JSON.stringify(body) } : {});
+  const res = await fetch(
+    path,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {},
+  );
   const json = await res.json();
   if (!res.ok) throw new Error(json.error);
   return json;
@@ -82,6 +91,47 @@ export const loadScene = (asset: Asset, mesh: string | null, candidates: string[
 
 export const loadPicks = (list: string) =>
   api<{ lists: PickList[]; results: Asset[] }>(`/api/picks?${new URLSearchParams({ list })}`);
+
+/** engine is null when the .uproject file is gone. */
+type Project = { name: string; file: string; engine: string | null };
+/** canApply: serve was started with what adding needs (stage worker, scratch and cache). */
+export type Projects = { projects: Project[]; canApply: boolean };
+
+export const loadProjects = () => api<Projects>("/api/projects");
+export const changeProjects = (change: { add: string } | { remove: string }) =>
+  api<Projects>("/api/projects", change);
+
+/** What gets added: a whole pick list or one asset. */
+export type FetchTarget = { project: string } & ({ list: string } | { pack: string; path: string });
+
+export type FetchPlan = {
+  engine: string;
+  packs: {
+    pack: string;
+    title: string | null;
+    engineVersion: string | null;
+    picked: string[];
+    packages: { package: string; bytes: number }[];
+    bytes: number;
+  }[];
+  conflicts: { package: string; file?: string; packs?: string[] }[];
+  blockers: string[];
+};
+
+export type FetchJob = {
+  project: string;
+  assets: number;
+  packs: string[];
+  state: "running" | "done" | "failed";
+  startedAt: number;
+  endedAt?: number;
+  result?: { copied: { pack: string; files: number }[] };
+  error?: string;
+};
+
+export const planFetch = (target: FetchTarget) => api<FetchPlan>("/api/fetch/plan", target);
+export const startFetch = (target: FetchTarget) => api<{ job: FetchJob }>("/api/fetch", target);
+export const loadFetchJob = () => api<{ job: FetchJob | null }>("/api/fetch");
 
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

@@ -1,15 +1,21 @@
-import { LayoutGrid, List } from "lucide-react";
+import { LayoutGrid, List, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Asset,
   type Catalog,
+  type FetchJob,
+  type FetchTarget,
+  type Projects,
   assetKey,
   loadCatalog,
+  loadFetchJob,
   loadPicks,
+  loadProjects,
   searchAssets,
   setPick,
 } from "@/api";
 import { AssetDetail } from "@/AssetDetail";
+import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Thumb } from "@/Thumb";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +32,8 @@ import {
 
 const ALL = "all";
 const NEW_LIST = "new-list";
+const NO_PROJECT = "no-project";
+const MANAGE_PROJECTS = "manage-projects";
 const params = new URLSearchParams(location.search);
 
 export function App() {
@@ -47,6 +55,11 @@ export function App() {
   );
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
+  const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
+  const [project, setProject] = useState<string>(localStorage.project ?? "");
+  const [managing, setManaging] = useState(false);
+  const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
+  const [job, setJob] = useState<FetchJob | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);
   const more = useRef<HTMLDivElement>(null);
@@ -107,6 +120,15 @@ export function App() {
     void refreshPicks();
   }, [refreshPicks]);
   useEffect(() => {
+    void loadProjects().then(setProjects);
+    void loadFetchJob().then((found) => setJob(found.job));
+  }, []);
+  useEffect(() => {
+    if (job?.state !== "running") return;
+    const id = setInterval(() => void loadFetchJob().then((found) => setJob(found.job)), 3000);
+    return () => clearInterval(id);
+  }, [job?.state]);
+  useEffect(() => {
     const p = new URLSearchParams(Object.entries({ ...query, list }).filter(([, v]) => v));
     history.replaceState(null, "", `?${p}`);
     void load();
@@ -141,6 +163,17 @@ export function App() {
     else await refreshPicks();
   };
 
+  const chooseProject = (name: string) => {
+    if (name === MANAGE_PROJECTS) return setManaging(true);
+    localStorage.project = name === NO_PROJECT ? "" : name;
+    setProject(localStorage.project);
+  };
+  // Without a project yet, adding opens the list of projects to add one.
+  const addToProject = (target: Omit<FetchTarget, "project">, label: string) => {
+    if (!projects.projects.some((p) => p.name === project)) return setManaging(true);
+    setAdding({ target: { ...target, project } as FetchTarget, label });
+  };
+
   const chooseView = (next: "grid" | "list") => {
     localStorage.view = next;
     setView(next);
@@ -171,6 +204,19 @@ export function App() {
     ...listNames.map((name) => ({ value: name, label: `List: ${name} (${counts[name] ?? 0})` })),
     { value: NEW_LIST, label: "New list…" },
   ];
+  const projectItems = [
+    { value: NO_PROJECT, label: "No project" },
+    ...projects.projects.map((p) => ({ value: p.name, label: `Project: ${p.name}` })),
+    { value: MANAGE_PROJECTS, label: "Manage projects…" },
+  ];
+  const plural = (n: number) => `${n} asset${n === 1 ? "" : "s"}`;
+  const jobStatus =
+    job &&
+    {
+      running: `Adding ${plural(job.assets)} to ${job.project}: downloading ${job.packs.join(", ")} in an Unreal editor window (started ${new Date(job.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`,
+      done: `Added ${plural(job.assets)} to ${job.project}, ${job.result?.copied.reduce((n, c) => n + c.files, 0)} files. Open the project in Unreal to use them.`,
+      failed: `Adding to ${job.project} failed: ${job.error}`,
+    }[job.state];
   const status =
     page.error ??
     (showPicks
@@ -228,10 +274,32 @@ export function App() {
         >
           Only this list
         </Button>
+        <FilterSelect
+          items={projectItems}
+          value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
+          onChange={chooseProject}
+        />
         <ThemePicker />
       </header>
+      {jobStatus && (
+        <div
+          className={`flex items-center gap-2 border-b px-4 py-2 text-sm ${job?.state === "failed" ? "text-destructive" : ""}`}
+        >
+          <p className="flex-1">{jobStatus}</p>
+          {job?.state !== "running" && (
+            <Button variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setJob(null)}>
+              <X />
+            </Button>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-4 px-4 pt-3 text-sm">
         <p className="text-muted-foreground">{status}</p>
+        {showPicks && page.results.length > 0 && (
+          <Button variant="outline" onClick={() => addToProject({ list }, `list "${list}"`)}>
+            Add list to {project || "a project"}…
+          </Button>
+        )}
         {soundOptions && (
           <>
             <label className="flex items-center gap-2">
@@ -331,6 +399,8 @@ export function App() {
         list={list}
         picked={open !== null && picked.has(assetKey(open))}
         onTogglePick={togglePick}
+        project={project}
+        onAddToProject={(asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name)}
         onTag={(tag) => {
           setOpen(null);
           setTyped(tag);
@@ -340,6 +410,29 @@ export function App() {
         prev={step(-1)}
         next={step(1)}
         onClose={() => setOpen(null)}
+      />
+      <ProjectsDialog
+        open={managing}
+        onOpenChange={setManaging}
+        projects={projects}
+        onChange={(next) => {
+          // A project just added becomes the one assets are added to.
+          const added = next.projects.find(
+            (p) => !projects.projects.some((known) => known.name === p.name),
+          );
+          setProjects(next);
+          if (added) chooseProject(added.name);
+        }}
+      />
+      <AddDialog
+        target={adding?.target ?? null}
+        label={adding?.label ?? ""}
+        canApply={projects.canApply}
+        onClose={() => setAdding(null)}
+        onStarted={() => {
+          setAdding(null);
+          void loadFetchJob().then((found) => setJob(found.job));
+        }}
       />
     </div>
   );

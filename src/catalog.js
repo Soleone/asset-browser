@@ -38,6 +38,10 @@ export function openCatalog(file) {
       path TEXT NOT NULL,
       PRIMARY KEY(list, pack, path)
     );
+    CREATE TABLE IF NOT EXISTS projects (
+      name TEXT PRIMARY KEY,
+      file TEXT NOT NULL UNIQUE
+    );
     CREATE TABLE IF NOT EXISTS packages (
       pack TEXT NOT NULL,
       package TEXT NOT NULL,
