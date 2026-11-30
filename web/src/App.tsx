@@ -18,6 +18,8 @@ import {
 import { AssetDetail } from "@/AssetDetail";
 import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
+import { FilterSelect } from "@/FilterSelect";
+import { ImportDialog } from "@/Import";
 import { StepDot } from "@/Steps";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
@@ -34,13 +36,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 
 const ALL = "all";
 const NEW_LIST = "new-list";
@@ -74,6 +69,7 @@ export function App() {
   const [managing, setManaging] = useState(false);
   const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
   const [job, setJob] = useState<FetchJob | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);
   const more = useRef<HTMLDivElement>(null);
@@ -309,6 +305,10 @@ export function App() {
           value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
           onChange={chooseProject}
         />
+        <Button variant="outline" onClick={() => setImportOpen(true)}>
+          Import
+        </Button>
+        <ImportDialog open={importOpen} onOpenChange={setImportOpen} catalog={catalog} />
         <ThemePicker />
       </header>
       {jobStatus && (
@@ -601,32 +601,5 @@ function NewListDialog({
         </form>
       </AnchoredDialogContent>
     </Dialog>
-  );
-}
-
-type Item = { value: string; label: string };
-
-function FilterSelect({
-  items,
-  value,
-  onChange,
-}: {
-  items: Item[];
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <Select items={items} value={value} onValueChange={(next) => next !== null && onChange(next)}>
-      <SelectTrigger>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {items.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   );
 }

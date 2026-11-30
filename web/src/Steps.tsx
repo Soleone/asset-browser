@@ -1,7 +1,7 @@
 import type { Asset, StepState } from "@/api";
 import { Tip } from "@/Tip";
 
-const names: Record<string, string> = {
+export const stepNames: Record<string, string> = {
   render: "Rendered",
   label: "Described from its picture",
   embed: "Searchable by meaning",
@@ -39,8 +39,10 @@ export function StepList({ asset }: { asset: Asset }) {
         const row = (
           <span className="flex items-center gap-1.5">
             <span className={dot(state)} />
-            {names[step] ?? step}
-            {state !== "done" && <span className="text-muted-foreground">{waiting[state] ?? state}</span>}
+            {stepNames[step] ?? step}
+            {state !== "done" && (
+              <span className="text-muted-foreground">{waiting[state] ?? state}</span>
+            )}
           </span>
         );
         return (

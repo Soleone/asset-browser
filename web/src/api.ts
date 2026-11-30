@@ -89,9 +89,7 @@ export const loadLinks = (asset: Asset) =>
     skeleton: string | null;
     animations: Asset[];
     mesh: Asset | null;
-  }>(
-    `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
-  );
+  }>(`/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
 
 /** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */
 export const loadSimilar = (asset: Asset) =>
@@ -164,6 +162,44 @@ export type FetchJob = {
 export const planFetch = (target: FetchTarget) => api<FetchPlan>("/api/fetch/plan", target);
 export const startFetch = (target: FetchTarget) => api<{ job: FetchJob }>("/api/fetch", target);
 export const loadFetchJob = () => api<{ job: FetchJob | null }>("/api/fetch");
+
+/** The import as started from the page; status holds the lines its terminal would show, refreshed each second. */
+export type ImportJob = {
+  state: "running" | "stopping" | "done" | "stopped" | "failed";
+  stage: boolean;
+  startedAt: number;
+  endedAt?: number;
+  error?: string;
+  status: string[];
+};
+
+type UsageWindow = { name: string; used: number; resetAt: number };
+
+/** What import has done so far, by step and by pack, the vision quota and the end of the import log. */
+export type ImportOverview = {
+  job: ImportJob | null;
+  canStage: boolean;
+  quota: Record<string, UsageWindow[] | null>;
+  log: string[];
+  summary: { packs: number; imported: number; failed: number; listingOnly: number };
+  steps: Record<string, Partial<Record<StepState, number>>>;
+  vision: { analyzer: string; pause: { resetAt: number | null; reason: string } | null }[];
+  packs: {
+    listingId: string;
+    title: string;
+    state: string;
+    error: string | null;
+    assets: number;
+  }[];
+};
+
+export const loadImport = () => api<ImportOverview>("/api/import");
+export const startImport = (stage: boolean) =>
+  api<{ job: ImportJob }>("/api/import/start", { stage });
+export const stopImport = () => api<{ stopped: true }>("/api/import/stop", {});
+/** step is an import step or "stage", which downloads and exports packs again; pack limits it to one pack. */
+export const redoImportStep = (step: string, pack: string) =>
+  api<{ redone: number }>("/api/import/redo", { step, pack });
 
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });
