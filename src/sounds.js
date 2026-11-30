@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { saveSoundCaption, saveSoundVector } from './catalog.js';
-import { inputOf, pending, record, steps } from './steps.js';
+import { inputOf, pending, record, redoneFirst, steps } from './steps.js';
 
 // The audio models run in Python, in the environment audio/README.md sets up in the folder ASSET_BROWSER_AUDIO_MODELS
 // names. ASSET_BROWSER_AUDIO_WORKER names a Node script that stands in for the worker (tests use a fake).
@@ -45,9 +45,9 @@ const tasks = {
 // Runs a sound step on every sound it hasn't heard yet. The worker starts only when there is work, since loading a
 // model takes a while and most of the GPU.
 export async function hearSounds(db, previewDir, step, { log, signal }) {
-  // The pack with the fewest left goes first, so packs finish one by one.
+  // A redone pack goes first, then the pack with the fewest left, so packs finish one by one.
   const targets = db.prepare(`SELECT id, path, media, ${inputOf(step)} FROM assets a WHERE ${pending(step)}
-    ORDER BY count(*) OVER (PARTITION BY pack), pack, path`).all();
+    ORDER BY ${redoneFirst('a.pack')}, count(*) OVER (PARTITION BY pack), pack, path`).all();
   const done = { heard: 0, failed: 0 };
   if (!targets.length) return done;
   const { worker: task, save } = tasks[step];

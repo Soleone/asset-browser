@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { embedAssets, ingest, openCatalog, renderTargets } from '../src/catalog.js';
 import { record, redo, stateOf } from '../src/steps.js';
+import { redoStep } from '../src/queue.js';
 
 test('each step is redone when its input or version changes, and a failure waits for a redo', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'asset-browser-'));
@@ -39,4 +40,18 @@ test('each step is redone when its input or version changes, and a failure waits
   assert.equal(state('render', 'M_Stone'), 'missing');
   record(db, 'render', stone, 'render-v0');
   assert.equal(state('render', 'M_Stone'), 'stale', 'an older render version is redone');
+});
+
+test('a pack the user redoes goes ahead of packs with fewer steps left', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = openCatalog(join(dir, 'catalog.sqlite'));
+  for (const [pack, names] of [['Big', ['M_A', 'M_B']], ['Small', ['M_C']]]) {
+    const manifest = join(dir, `${pack}.json`);
+    writeFileSync(manifest, JSON.stringify({ pack, assets: names.map(name => ({ path: `/Game/${name}.${name}`, name, kind: 'material' })) }));
+    await ingest(db, manifest, join(dir, 'previews'));
+  }
+  assert.equal(renderTargets(db)[0].pack, 'Small');
+  redoStep(db, 'render', 'Big');
+  assert.deepEqual(renderTargets(db).map(asset => asset.pack), ['Big', 'Big', 'Small']);
 });

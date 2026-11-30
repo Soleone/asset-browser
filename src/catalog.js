@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { convertMedia, roles } from './media.js';
-import { initSteps, inputOf, pending, record, stateOf, steps } from './steps.js';
+import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
@@ -248,11 +248,11 @@ export function saveSoundVector(db, asset, vector) {
   });
 }
 
-// The pack with the fewest left goes first, so packs finish one by one.
+// A redone pack goes first, then the pack with the fewest left, so packs finish one by one.
 export function renderTargets(db, { pack = null, limit = -1 } = {}) {
   return db.prepare(`SELECT id, pack, path, kind, previews, previewKey, media, ${inputOf('render')} FROM assets a
     WHERE (? IS NULL OR pack = ?) AND ${pending('render')}
-    ORDER BY count(*) OVER (PARTITION BY pack), pack, path LIMIT ?`).all(pack, pack, limit);
+    ORDER BY ${redoneFirst('a.pack')}, count(*) OVER (PARTITION BY pack), pack, path LIMIT ?`).all(pack, pack, limit);
 }
 
 // Adds renders to an asset's media, unless an ingest replaced its media since it was read. shown puts the render

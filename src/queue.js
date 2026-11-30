@@ -10,7 +10,7 @@ import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { renderAssets } from './render.js';
 import { hearSounds } from './sounds.js';
 import { folders, scanFolders } from './folders.js';
-import { packStepCounts, pending, redo, stateOf } from './steps.js';
+import { packStepCounts, pending, redo, redoneFirst, stateOf } from './steps.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -76,6 +76,7 @@ export function queueAdd(db, inventory) {
 
 // Does a step again for every asset, or one pack's; stage downloads and exports imported packs again.
 export function redoStep(db, step, pack = null) {
+  if (pack) db.prepare('INSERT OR REPLACE INTO redone_packs VALUES (?, ?)').run(pack, Date.now());
   if (step !== 'stage') return redo(db, step, pack);
   const ids = pack ? [pack] : db.prepare("SELECT id FROM fab_queue WHERE state = 'imported'").all().map(row => row.id);
   return queueRestage(db, ids).restaged;
@@ -217,13 +218,13 @@ async function stagePack(db, row, options) {
   db.prepare("UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
 }
 
-// Picks up to six unclaimed previews for one lane, from the pack with the fewest left, so packs finish one by one. Previews another analyzer already labeled are copied, and
+// Picks up to six unclaimed previews for one lane, from a redone pack or else the pack with the fewest left, so packs finish one by one. Previews another analyzer already labeled are copied, and
 // channel maps are labeled locally, not sent again. While renders run, an asset waits for its render, which may become
 // the picture to label.
 function claimBatch(db, claimed, rendering) {
   const assets = db.prepare(`SELECT a.* FROM assets a ${labelable}
     ${rendering ? `AND ${stateOf('render')} NOT IN ('missing', 'stale')` : ''} AND a.previewKey NOT IN (SELECT value FROM json_each(?))
-    ORDER BY count(*) OVER (PARTITION BY a.pack), a.pack, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
+    ORDER BY ${redoneFirst('a.pack')}, count(*) OVER (PARTITION BY a.pack), a.pack, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
   const cached = db.prepare(`SELECT analyzer, caption, tags FROM assets WHERE kind = ? AND previewKey = ?
     AND analyzer IS NOT NULL LIMIT 1`);
   const groups = new Map();
@@ -406,7 +407,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     }
     const stage = async () => {
       const next = db.prepare(`SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') AND id NOT IN (SELECT value FROM json_each(?))
-        ORDER BY error IS NOT NULL, CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid LIMIT 1`);
+        ORDER BY error IS NOT NULL, CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, ${redoneFirst('fab_queue.id')}, rowid LIMIT 1`);
       // Packs that failed in this run wait for the next one, keeping their workspace so a finished download is reused.
       const failed = [];
       const inFlight = new Set();

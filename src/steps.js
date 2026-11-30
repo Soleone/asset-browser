@@ -36,9 +36,13 @@ export function stateOf(step, version = steps[step].version) {
 }
 
 export const pending = (step, version) => `${stateOf(step, version)} IN ('missing', 'stale')`;
+// Orders the latest redone pack first, then every pack that wasn't redone.
+export const redoneFirst = pack => `coalesce((SELECT at FROM redone_packs WHERE pack = ${pack}), 0) DESC`;
 export const inputOf = step => `${steps[step].input} AS input`;
 
 export function initSteps(db) {
+  // Packs whose step the user redid, so they go first instead of waiting behind packs with fewer steps left.
+  db.exec('CREATE TABLE IF NOT EXISTS redone_packs (pack TEXT PRIMARY KEY, at INTEGER NOT NULL)');
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'asset_steps'").get()) return;
   db.exec(`CREATE TABLE asset_steps (asset INTEGER NOT NULL, step TEXT NOT NULL, input TEXT NOT NULL, producer TEXT NOT NULL,
     error TEXT, PRIMARY KEY(asset, step));
