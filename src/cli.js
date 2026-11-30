@@ -11,6 +11,7 @@ import { addProject, applyFetch, planFetch, projectFile, projects, removeProject
 import { parseVision } from './labelers.js';
 import { initQueue, queueAdd, queueRestage, queueStatus, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
+import { renderAssets } from './render.js';
 import { serve } from './server.js';
 
 const help = `Usage:
@@ -19,6 +20,7 @@ const help = `Usage:
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser embed [--pack pack] [--limit n] [--db path]
+  asset-browser render [--pack pack] [--limit n] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
@@ -58,6 +60,8 @@ is how many scratch editors stage packs at once, on MCP ports 8016 and up (defau
 Queue-restage puts evicted packs back in line, so queue-run exports them again with the current exporter.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
+Render draws models, animations and textured materials from their exported files in a headless browser (Edge on
+Windows, else the Chromium in ASSET_BROWSER_CHROME): a picture each, and for animations a sheet of six poses.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
 
@@ -105,7 +109,7 @@ async function main([command, ...args]) {
   }
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'hide-composites', 'limit', 'offset']],
-    ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
+    ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['render', ['pack', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['queue-add', []], ['queue-restage', []], ['queue-status', ['vision']], ['config', []],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision', 'editors']],
@@ -137,7 +141,7 @@ async function main([command, ...args]) {
     return;
   }
   if (values.kind && !kinds.includes(values.kind)) throw new Error(`Unknown kind: ${values.kind}`);
-  const limit = command === 'embed' ? integer(values.limit, -1, 'limit', 1, Number.MAX_SAFE_INTEGER)
+  const limit = ['embed', 'render'].includes(command) ? integer(values.limit, -1, 'limit', 1, Number.MAX_SAFE_INTEGER)
     : integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
   const offset = integer(values.offset, 0, 'offset', 0, Number.MAX_SAFE_INTEGER);
   const model = values.model || process.env.ASSET_BROWSER_MODEL;
@@ -210,6 +214,8 @@ async function main([command, ...args]) {
     }
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'search') result = { ...await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'], limit, offset }, previews, await loadEmbedder()), coverage: coverage(db, values) };
+    if (command === 'render') result = await renderAssets(db, previews, { pack: values.pack, limit,
+      executablePath: process.env.ASSET_BROWSER_CHROME, log: line => console.error(line) });
     if (command === 'embed') result = await embedAssets(db, await loadEmbedder(), { pack: values.pack, limit });
     if (command === 'analyze') {
       const openaiUrl = values['openai-url'] || process.env.ASSET_BROWSER_OPENAI_URL;

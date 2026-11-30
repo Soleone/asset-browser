@@ -16,6 +16,7 @@ import {
   type Group,
   type Mesh,
   MeshStandardMaterial,
+  type Object3D,
   type PerspectiveCamera,
   SRGBColorSpace,
   SkeletonHelper,
@@ -30,7 +31,7 @@ import { IconButton } from "@/Tip";
 import { OverlaySelectTrigger } from "@/components/variants/select";
 import { Select, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
 
-type Materials = Record<string, MeshStandardMaterial>;
+export type Materials = Record<string, MeshStandardMaterial>;
 
 // Skeletal meshes marked to show animations from other packs, and the mesh animations last played on, as asset keys.
 // Every animation tries the last mesh, so stepping through animations keeps it wherever it fits.
@@ -41,7 +42,7 @@ const sceneOf = (asset: Asset) =>
   asset.kind === "animation"
     ? loadScene(asset, localStorage.getItem(LAST_MESH), readCandidates())
     : loadScene(asset, null, []);
-const textureUrls = (scene: Scene) => [
+export const textureUrls = (scene: Scene) => [
   ...new Set(Object.values(scene.materials).flatMap((maps) => Object.values(maps))),
 ];
 
@@ -125,24 +126,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
             </Fit>
           </Suspense>
         )}
-        <directionalLight position={[3, 6, 4]} intensity={1.5} />
-        {/* A local studio instead of a downloaded HDR, so metals have something to reflect offline. */}
-        <Environment resolution={256}>
-          <Lightformer intensity={2} position={[0, 5, -9]} scale={[10, 10, 1]} />
-          <Lightformer
-            intensity={1.5}
-            position={[-6, 2, 2]}
-            rotation-y={Math.PI / 2}
-            scale={[20, 4, 1]}
-          />
-          <Lightformer
-            intensity={1.5}
-            position={[6, 2, 2]}
-            rotation-y={-Math.PI / 2}
-            scale={[20, 4, 1]}
-          />
-          <Lightformer intensity={1} position={[0, 2, 8]} rotation-y={Math.PI} scale={[10, 4, 1]} />
-        </Environment>
+        <Studio />
         <OrbitControls makeDefault />
       </Canvas>
       {/* Until the first model loads, or for a material without textures, the thumbnail stands in. */}
@@ -217,6 +201,32 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
   );
 }
 
+// The lights, shared with the render page so renders look like the viewer.
+export function Studio() {
+  return (
+    <>
+      <directionalLight position={[3, 6, 4]} intensity={1.5} />
+      {/* A local studio instead of a downloaded HDR, so metals have something to reflect offline. */}
+      <Environment resolution={256}>
+        <Lightformer intensity={2} position={[0, 5, -9]} scale={[10, 10, 1]} />
+        <Lightformer
+          intensity={1.5}
+          position={[-6, 2, 2]}
+          rotation-y={Math.PI / 2}
+          scale={[20, 4, 1]}
+        />
+        <Lightformer
+          intensity={1.5}
+          position={[6, 2, 2]}
+          rotation-y={-Math.PI / 2}
+          scale={[20, 4, 1]}
+        />
+        <Lightformer intensity={1} position={[0, 2, 8]} rotation-y={Math.PI} scale={[10, 4, 1]} />
+      </Environment>
+    </>
+  );
+}
+
 const label = (mesh: { pack: string; name: string }, asset: Asset) =>
   `On ${mesh.name}${mesh.pack === asset.pack ? "" : " (other pack)"}`;
 
@@ -275,7 +285,7 @@ function Fit({ refit, children }: { refit: unknown; children: ReactNode }) {
   );
 }
 
-function WithMaterials({
+export function WithMaterials({
   scene,
   children,
 }: {
@@ -314,6 +324,23 @@ function standard(maps: Record<string, string>, textures: Map<string, Texture>) 
   return material;
 }
 
+export function dress(scene: Object3D, materials: Materials, wireframe = false) {
+  scene.traverse((object) => {
+    const mesh = object as Mesh;
+    if (!mesh.isMesh) return;
+    const own = mesh.material as MeshStandardMaterial;
+    mesh.material = materials[own.name] ?? own;
+    (mesh.material as MeshStandardMaterial).wireframe = wireframe;
+  });
+}
+
+// An animation without a mesh to play on shows its bare skeleton.
+export function bareSkeleton(scene: Object3D) {
+  let hasMesh = false;
+  scene.traverse((object) => void (hasMesh ||= (object as Mesh).isMesh));
+  return hasMesh ? null : new SkeletonHelper(scene);
+}
+
 const PERSON_HEIGHT = 1.8;
 
 function Model({
@@ -340,21 +367,8 @@ function Model({
     mixer.clipAction(clip, scene).play();
     return () => void mixer.stopAllAction();
   }, [mixer, clip, scene]);
-  useEffect(() => {
-    scene.traverse((object) => {
-      const mesh = object as Mesh;
-      if (!mesh.isMesh) return;
-      const own = mesh.material as MeshStandardMaterial;
-      mesh.material = materials[own.name] ?? own;
-      (mesh.material as MeshStandardMaterial).wireframe = wireframe;
-    });
-  }, [scene, materials, wireframe]);
-  const helper = useMemo(() => {
-    let hasMesh = false;
-    scene.traverse((object) => void (hasMesh ||= (object as Mesh).isMesh));
-    // An animation without a mesh to play on shows its bare skeleton.
-    return hasMesh ? null : new SkeletonHelper(scene);
-  }, [scene]);
+  useEffect(() => dress(scene, materials, wireframe), [scene, materials, wireframe]);
+  const helper = useMemo(() => bareSkeleton(scene), [scene]);
   // Measured once the model has been drawn and posed, with precise bounds for the reason Fit gives.
   const bounds = useMemo(
     () => (person ? new Box3().setFromObject(scene, true) : null),

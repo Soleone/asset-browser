@@ -102,7 +102,7 @@ function transaction(db, run) {
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 
 // Writes bytes into the content-addressed store and returns the stored file name.
-function store(previewDir, bytes, extension) {
+export function store(previewDir, bytes, extension) {
   const filename = createHash('sha256').update(bytes).digest('hex') + extension;
   const image = join(previewDir, filename);
   mkdirSync(previewDir, { recursive: true });
@@ -200,6 +200,20 @@ export function saveAnalyses(db, analyzer, labels) {
     }
     return saved;
   });
+}
+
+// Assets the render command draws: models, animations and materials, until they have a render.
+export function renderTargets(db, { pack = null, limit = -1 } = {}) {
+  return db.prepare(`SELECT id, pack, path, kind, media FROM assets WHERE (? IS NULL OR pack = ?)
+    AND (kind = 'material' OR EXISTS (SELECT 1 FROM json_each(media) WHERE json_extract(value, '$.role') IN ('model', 'animation')))
+    AND NOT EXISTS (SELECT 1 FROM json_each(media) WHERE json_extract(value, '$.role') = 'render')
+    ORDER BY pack, path LIMIT ?`).all(pack, pack, limit);
+}
+
+// Adds renders to an asset's media, unless an ingest replaced its media since it was read.
+export function saveRenders(db, asset, entries) {
+  return db.prepare('UPDATE assets SET media = ? WHERE id = ? AND media = ?')
+    .run(JSON.stringify([...JSON.parse(asset.media), ...entries]), asset.id, asset.media).changes > 0;
 }
 
 export function saveAnalysis(db, asset, analyzer, label) {

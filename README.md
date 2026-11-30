@@ -20,12 +20,15 @@ You can also run `node src/cli.js`. Runtime dependencies are [node-llama-cpp](ht
 asset-browser ingest /path/to/pack.json
 asset-browser coverage --kind static-mesh
 asset-browser embed
+asset-browser render --pack <pack>
 asset-browser search pots --kind static-mesh --limit 30
 ```
 
 Search emits JSON with exact Unreal paths, source packs, captions, preview paths, and coverage. Use `nextOffset` with `--offset` to read the next page and `--pack` to narrow results. Search includes names, paths, metadata, captions, and tags, matching words by their start (`dinner` finds "Dinnerware"). Assets with images rank first, and a hit in a name, caption or tag beats one only in metadata such as the pack title. Word matches come first (`"match": "direct"`), then assets with a similar meaning (`"related"`), so `jar` also finds pots and `seat` finds a bench. Quote words to match them as an exact phrase, with no related matches: `'"rectangular opening"'` skips assets that only say "rectangular" or "open".
 
 Related matches need `embed`, which stores a vector per asset from its name, caption and tags using [EmbeddingGemma](https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF) running locally. The first run downloads the model (about 330 MB) to `~/.node-llama-cpp/models`. Rerun `embed` after `ingest` or `analyze`; it only embeds assets whose text changed. The queue does this itself. Search loads the model only when the catalog has embeddings; nothing leaves your machine. Coverage only counts ingested packs; no matches does not rule out assets in packs that were never ingested or meshes with no usable preview.
+
+`render` draws each model, animation and textured material from its exported files with the page's own 3D viewer in a headless browser (Edge on Windows, otherwise the Chromium named by `ASSET_BROWSER_CHROME`), with no Unreal and no download. Each gets a 512 px picture with a transparent background, and each animation also a sheet of six poses spread over its clip, with how far it travels on the ground. They are added to the asset's `media` as `render` and `poses`. It draws only assets without a render, so it can run again after more packs are imported; a re-ingested pack is drawn again.
 
 Each manifest is a **complete snapshot for one pack key**; re-importing that key removes missing rows. Use distinct keys for different packs or partial exports. Preview files are copied into the catalog's content-addressed cache. Keep a separate project for staging packs, and migrate only selected assets into your game.
 

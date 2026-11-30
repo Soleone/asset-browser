@@ -47,8 +47,10 @@ async function writeRig(file, bones, animated = false) {
   const skin = doc.createSkin().setInverseBindMatrices(doc.createAccessor().setType('MAT4')
     .setArray(new Float32Array(bones.flatMap(() => identity))).setBuffer(buffer));
   nodes.forEach(node => skin.addJoint(node));
-  doc.getRoot().listScenes()[0].addChild(doc.createNode('Body').setSkin(skin)
-    .setMesh(doc.createMesh().addPrimitive(doc.createPrimitive().setAttribute('POSITION', position))));
+  const joints = doc.createAccessor().setType('VEC4').setArray(new Uint16Array(12)).setBuffer(buffer);
+  const weights = doc.createAccessor().setType('VEC4').setArray(new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])).setBuffer(buffer);
+  doc.getRoot().listScenes()[0].addChild(doc.createNode('Body').setSkin(skin).setMesh(doc.createMesh().addPrimitive(doc.createPrimitive()
+    .setAttribute('POSITION', position).setAttribute('JOINTS_0', joints).setAttribute('WEIGHTS_0', weights))));
   if (animated) {
     const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 1])).setBuffer(buffer);
     const moves = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 0, 1, 0])).setBuffer(buffer);
@@ -207,6 +209,33 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   assert.deepEqual([human.mesh.name, human.model], ['SK_Human', await file('SK_Human')]);
   assert.deepEqual((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a mesh from another pack plays only as a candidate');
   assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
+});
+
+test('renders models, animations and textured materials into pictures once',
+  { skip: !process.env.ASSET_BROWSER_CHROME && process.platform !== 'win32' && 'set ASSET_BROWSER_CHROME to a Chromium' }, async t => {
+  const f = fixture(t);
+  await writeGlb(join(f.dir, 'SK_Ogre.glb'), 'M_Skin');
+  await writeRig(join(f.dir, 'A_Walk.glb'), ['pelvis', 'spine'], true);
+  await sharp({ create: { width: 4, height: 4, channels: 3, background: '#a04020' } }).png().toFile(join(f.dir, 'T_Skin.png'));
+  const skeleton = "/Script/Engine.Skeleton'/Game/S_Ogre.S_Ogre'";
+  await f.cli('ingest', f.writeManifest('Ogres', [
+    { path: '/Game/T_Skin.T_Skin', name: 'T_Skin', kind: 'texture', media: [{ role: 'texture', file: 'T_Skin.png' }] },
+    { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin' } } },
+    { path: '/Game/M_Bare.M_Bare', name: 'M_Bare', kind: 'material' },
+    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton, materialSlots: ['/Game/M_Skin.M_Skin'] },
+      media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
+    { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
+  ]));
+  assert.deepEqual(await f.cli('render'), { rendered: 3, skipped: 1, failed: [] }, 'a material without textures keeps its thumbnail');
+  assert.deepEqual(await f.cli('render'), { rendered: 0, skipped: 1, failed: [] }, 'rendered assets are not drawn again');
+  const [walk] = (await f.cli('search', 'A_Walk')).results;
+  assert.deepEqual(walk.media.map(m => [m.role, extname(m.file)]), [['animation', '.glb'], ['render', '.webp'], ['poses', '.webp']]);
+  assert.equal(typeof walk.media[2].travel, 'number');
+  const sheet = await sharp(walk.media[2].file).metadata();
+  assert.equal(sheet.width / sheet.height, 3 / 2, 'six poses in three columns');
+  const [ogre] = (await f.cli('search', 'SK_Ogre')).results;
+  const { channels } = await sharp(ogre.media[1].file).stats();
+  assert.ok(channels[0].max > channels[2].max, 'the mesh is drawn with its reddish texture');
 });
 
 test('finds a mesh by the names of what it uses and lists uses and used-by links', async t => {

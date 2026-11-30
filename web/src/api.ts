@@ -9,7 +9,12 @@ export type Asset = {
   match?: "direct" | "related";
   metadata: Record<string, unknown>;
   previews: string[];
-  media: { role: "model" | "animation" | "texture" | "audio"; file: string; bytes: number }[];
+  /** render and poses are drawn by the render command: a picture, and an animation's sheet of poses. */
+  media: {
+    role: "model" | "animation" | "texture" | "audio" | "render" | "poses";
+    file: string;
+    bytes: number;
+  }[];
   /** Everything known about the asset as label and value, and as the text agents read in CLI search results. */
   facts: [string, string][];
   text: string;
@@ -82,7 +87,11 @@ export const loadLinks = (asset: Asset) =>
 // Kept per URL, so stepping back to an asset, or to one loaded ahead, reuses the same scene.
 const scenes = new Map<string, Promise<Scene>>();
 // mesh and candidates are asset keys: the mesh to play an animation on, and meshes from other packs it may play on.
-export const loadScene = (asset: Asset, mesh: string | null, candidates: string[]) => {
+export const loadScene = (
+  asset: { pack: string; path: string },
+  mesh: string | null,
+  candidates: string[],
+) => {
   const url = `/api/scene?${new URLSearchParams([
     ["pack", asset.pack],
     ["path", asset.path],
