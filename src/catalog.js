@@ -386,9 +386,10 @@ export function links(db, pack, path, previewDir) {
     AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%' ORDER BY pack != ?, pack, path LIMIT 1`).get(skeleton, pack) : null;
   return {
     mesh: mesh ? present(previewDir, mesh) : null,
-    // Meshes and animations on the same skeleton, in any pack, for the page to jump between them.
-    skeleton: skeleton ? { path: skeleton, name: objectName(skeleton), ...Object.fromEntries(['skeletal-mesh', 'animation'].map(kind => [kind,
-      db.prepare(`SELECT count(*) AS n FROM assets WHERE json_extract(source, '$.Skeleton') = ? AND kind = ?`).get(skeleton, kind).n])) } : null,
+    skeleton: skeleton ?? null,
+    // The other animations on the same skeleton, in any pack, its own pack's first.
+    animations: skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'animation' AND json_extract(source, '$.Skeleton') = ?
+      AND NOT (pack = ? AND path = ?) ORDER BY pack != ?, pack, path`).all(skeleton, pack, path, pack).map(row => present(previewDir, row)) : [],
     uses: db.prepare('SELECT uses AS p FROM package_uses WHERE pack = ? AND package = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
     usedBy: db.prepare('SELECT package AS p FROM package_uses WHERE pack = ? AND uses = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
   };

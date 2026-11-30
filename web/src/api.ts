@@ -76,12 +76,15 @@ export const searchAssets = (query: {
     `/api/search?${new URLSearchParams({ ...query, offset: String(query.offset) })}`,
   );
 
-/** The skeleton an animation or skeletal mesh is on, with how many of each use it across packs. */
-export type Skeleton = { path: string; name: string; "skeletal-mesh": number; animation: number };
-
-/** mesh: for an animation, the skeletal mesh it plays on by default. */
+/** skeleton: the stored Skeleton value; animations: the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
 export const loadLinks = (asset: Asset) =>
-  api<{ uses: Linked[]; usedBy: Linked[]; skeleton: Skeleton | null; mesh: Asset | null }>(
+  api<{
+    uses: Linked[];
+    usedBy: Linked[];
+    skeleton: string | null;
+    animations: Asset[];
+    mesh: Asset | null;
+  }>(
     `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
   );
 

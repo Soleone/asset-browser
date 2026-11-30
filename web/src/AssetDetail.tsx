@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { type Asset, type Linked, type Skeleton, loadLinks } from "@/api";
+import { type Asset, type Linked, loadLinks } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { Thumb } from "@/Thumb";
 import { IconButton, Tip } from "@/Tip";
@@ -74,7 +74,8 @@ export function AssetDetail({
     path: string;
     uses: Linked[];
     usedBy: Linked[];
-    skeleton: Skeleton | null;
+    skeleton: string | null;
+    animations: Asset[];
     mesh: Asset | null;
   } | null>(null);
   useEffect(() => {
@@ -211,13 +212,7 @@ export function AssetDetail({
                     .map(([label, value]) => (
                       <div key={label} className="contents">
                         <dt className="text-muted-foreground">{label}</dt>
-                        <dd className="line-clamp-2 break-words">
-                          {label === "Skeleton" && shown?.skeleton ? (
-                            <SkeletonLink skeleton={shown.skeleton} onClick={onSkeleton} />
-                          ) : (
-                            value
-                          )}
-                        </dd>
+                        <dd className="line-clamp-2 break-words">{value}</dd>
                       </div>
                     ))}
                 </dl>
@@ -227,6 +222,16 @@ export function AssetDetail({
                     <span className="truncate">{asset.path}</span>
                   </div>
                 </Tip>
+                {shown?.skeleton && (
+                  <LinkList
+                    key={asset.path + "animations"}
+                    title="Animations"
+                    titleTip="Show every mesh and animation on this skeleton, from any pack"
+                    onTitle={() => onSkeleton(shown.skeleton!)}
+                    items={shown.animations}
+                    onOpen={onOpen}
+                  />
+                )}
                 {shown && (
                   <LinkList
                     key={asset.path + "uses"}
@@ -298,10 +303,15 @@ const SHOWN_LINKS = 4;
 
 function LinkList({
   title,
+  titleTip,
+  onTitle,
   items,
   onOpen,
 }: {
   title: string;
+  /** Makes the title a button, for a list that has a page of its own. */
+  titleTip?: string;
+  onTitle?: () => void;
   items: Linked[];
   onOpen: (asset: Asset) => void;
 }) {
@@ -311,7 +321,19 @@ function LinkList({
   return (
     <section className="flex flex-col gap-1">
       <h3 className="text-xs text-muted-foreground">
-        {title} ({items.length})
+        {onTitle ? (
+          <Tip label={titleTip}>
+            <button
+              type="button"
+              className="underline-offset-4 hover:text-foreground hover:underline"
+              onClick={onTitle}
+            >
+              {title} ({items.length}) →
+            </button>
+          </Tip>
+        ) : (
+          `${title} (${items.length})`
+        )}
       </h3>
       <ul className="flex flex-col gap-0.5">
         {visible.map((item) => {
@@ -371,32 +393,6 @@ function MeshLink({
       >
         <Icon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate">{mesh.name}</span>
-      </button>
-    </Tip>
-  );
-}
-
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-
-function SkeletonLink({
-  skeleton,
-  onClick,
-}: {
-  skeleton: Skeleton;
-  onClick: (skeleton: string) => void;
-}) {
-  return (
-    <Tip label="Show every mesh and animation on this skeleton, from any pack">
-      <button
-        type="button"
-        className="text-left underline-offset-4 hover:underline"
-        onClick={() => onClick(skeleton.path)}
-      >
-        {skeleton.name}
-        <span className="text-muted-foreground">
-          {" "}
-          · {count(skeleton["skeletal-mesh"], "mesh")}, {count(skeleton.animation, "animation")}
-        </span>
       </button>
     </Tip>
   );
