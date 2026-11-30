@@ -154,10 +154,6 @@ export async function ingest(db, file, previewDir) {
     return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':'), media: stored };
   });
   await convertAll(previewDir, jobs);
-  // A sound cue has no audio of its own, so it plays the first sound wave it uses.
-  const audioByPackage = new Map(records.filter(row => row.media.some(m => m.role === 'audio')).map(row => [packageOf(row.path), row.media]));
-  const mediaOf = row => row.kind !== 'sound' || row.media.length ? row.media
-    : (packages?.[packageOf(row.path)]?.uses ?? []).map(used => audioByPackage.get(used)).find(Boolean) ?? [];
   return transaction(db, () => {
     db.prepare('DELETE FROM packages WHERE pack = ?').run(pack);
     db.prepare('DELETE FROM package_uses WHERE pack = ?').run(pack);
@@ -177,7 +173,7 @@ export async function ingest(db, file, previewDir) {
       embedder = CASE WHEN assets.previewKey = excluded.previewKey AND assets.kind = excluded.kind AND assets.name = excluded.name
         THEN assets.embedder END
       RETURNING *`);
-    for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey, JSON.stringify(mediaOf(row))));
+    for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey, JSON.stringify(row.media)));
     let removed = 0;
     for (const { id, path } of db.prepare('SELECT id, path FROM assets WHERE pack = ?').all(pack)) {
       if (seen.has(path)) continue;
@@ -261,7 +257,14 @@ export function describe(asset) {
   return { facts, text };
 }
 
-const columns = 'a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, a.caption, a.tags, a.analyzer';
+// A sound cue or blend space has no audio or motion of its own, so it plays the first sound or clip it uses.
+// Paths in a package sort between "<package>." and "<package>/", which keeps the lookup on the (pack, path) index.
+const media = `CASE WHEN a.media != '[]' OR a.kind NOT IN ('sound', 'animation') THEN a.media
+  ELSE coalesce((SELECT b.media FROM package_uses u JOIN assets b ON b.pack = u.pack
+    AND b.path > u.uses || '.' AND b.path < u.uses || '/'
+    WHERE u.pack = a.pack AND u.package = substr(a.path, 1, length(a.path) - length(a.name) - 1)
+      AND b.kind = a.kind AND b.media != '[]' ORDER BY u.uses LIMIT 1), '[]') END`;
+const columns = `a.pack, a.path, a.name, a.kind, a.source, a.previews, ${media} AS media, a.caption, a.tags, a.analyzer`;
 
 const embeddingText = asset => ({
   title: words(asset.name), text: asset.caption ? `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}` : 'none',
@@ -375,7 +378,7 @@ const MIN_SHARED_BONES = 0.5;
 // materials. An animation plays on a mesh from its pack that shares its skeleton, or on a candidate mesh (given as
 // "pack\npath") from any pack that has its bones: the chosen one when it is either, else the first.
 export function scene(db, pack, path, previewDir, { mesh: chosen = null, candidates = [] } = {}) {
-  const get = db.prepare('SELECT pack, path, name, kind, source, media, previews FROM assets WHERE pack = ? AND path = ?');
+  const get = db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, ${media} AS media, a.previews FROM assets a WHERE a.pack = ? AND a.path = ?`);
   const file = (row, role) => {
     const entry = row && JSON.parse(row.media).find(m => m.role === role);
     return entry ? join(previewDir, entry.file) : null;
