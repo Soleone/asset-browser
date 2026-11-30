@@ -165,7 +165,8 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   const texture = name => ({ path: `/Game/${name}.${name}`, name, kind: 'texture', media: [{ role: 'texture', file: `${name}.png` }] });
   const skeleton = "/Script/Engine.Skeleton'/Game/S_Ogre.S_Ogre'";
   await f.cli('ingest', f.writeManifest('Ogres', [
-    texture('T_Skin'), texture('T_Skin_N'),
+    // A pack that forbids exporting textures has only the thumbnail, which stands in for the full image.
+    texture('T_Skin'), { path: '/Game/T_Skin_N.T_Skin_N', name: 'T_Skin_N', kind: 'texture', previews: ['T_Skin_N.png'] },
     { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin', normal: '/Game/T_Skin.T_Skin' } } },
     { path: '/Game/MI_Skin.MI_Skin', name: 'MI_Skin', kind: 'material', metadata: { parent: '/Game/M_Skin.M_Skin', textureMaps: { normal: '/Game/T_Skin_N.T_Skin_N' } } },
     { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin', null] },
@@ -179,7 +180,10 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const scene = async (path, mesh = '', candidates = []) => (await fetch(new URL(`/api/scene?${new URLSearchParams([
     ['pack', 'Ogres'], ['path', path], ['mesh', mesh], ...candidates.map(c => ['candidate', c])])}`, url))).json();
-  const file = async name => (await f.cli('search', name)).results.find(a => a.name === name).media[0].file.replace(/.*\//, '/previews/');
+  const file = async name => {
+    const asset = (await f.cli('search', name)).results.find(a => a.name === name);
+    return (asset.media[0]?.file ?? asset.previews[0]).replace(/.*[\\/]/, '/previews/');
+  };
 
   const walk = await scene('/Game/A_Walk.A_Walk');
   assert.deepEqual(walk, {

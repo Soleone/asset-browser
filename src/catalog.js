@@ -373,16 +373,18 @@ const MIN_SHARED_BONES = 0.5;
 // materials. An animation plays on a mesh from its pack that shares its skeleton, or on a candidate mesh (given as
 // "pack\npath") from any pack that has its bones: the chosen one when it is either, else the first.
 export function scene(db, pack, path, previewDir, { mesh: chosen = null, candidates = [] } = {}) {
-  const get = db.prepare('SELECT pack, path, name, kind, source, media FROM assets WHERE pack = ? AND path = ?');
+  const get = db.prepare('SELECT pack, path, name, kind, source, media, previews FROM assets WHERE pack = ? AND path = ?');
   const file = (row, role) => {
     const entry = row && JSON.parse(row.media).find(m => m.role === role);
     return entry ? join(previewDir, entry.file) : null;
   };
+  // Some packs (Paragon) forbid exporting their textures, so the 256 px thumbnail Unreal drew stands in.
+  const image = row => file(row, 'texture') ?? (row && JSON.parse(row.previews)[0] ? join(previewDir, JSON.parse(row.previews)[0]) : null);
   const maps = (from, materialPath) => {
     const row = get.get(from, materialPath);
     if (!row) return {};
     const { parent, textureMaps = {} } = JSON.parse(row.source);
-    const own = Object.entries(textureMaps).map(([map, texture]) => [map, file(get.get(from, texture), 'texture')])
+    const own = Object.entries(textureMaps).map(([map, texture]) => [map, image(get.get(from, texture))])
       .filter(([, texture]) => texture);
     return { ...parent && maps(from, parent), ...Object.fromEntries(own) };
   };
