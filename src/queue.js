@@ -33,7 +33,10 @@ export function initQueue(db) {
     id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, engine TEXT NOT NULL,
     estimatedBytes INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'listed', workspace TEXT, error TEXT
   );
-  CREATE TABLE IF NOT EXISTS vision_pause (analyzer TEXT PRIMARY KEY, resetAt INTEGER, reason TEXT NOT NULL);`);
+  CREATE TABLE IF NOT EXISTS vision_pause (analyzer TEXT PRIMARY KEY, resetAt INTEGER, reason TEXT NOT NULL);
+  -- A pack's states: listing-only (not an Unreal asset pack), listed, staging (downloading and exporting into a workspace),
+  -- indexed (in the catalog, workspace still on disk) and imported (workspace removed). Catalogs before imported said evicted.
+  UPDATE fab_queue SET state = 'imported' WHERE state = 'evicted';`);
 }
 
 export function queueAdd(db, inventory) {
@@ -47,13 +50,15 @@ export function queueAdd(db, inventory) {
   });
   const add = db.prepare(`INSERT INTO fab_queue(id,title,url,engine,estimatedBytes,state,error) VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(id) DO NOTHING`);
-  const known = db.prepare('SELECT engine FROM fab_queue WHERE id = ?');
+  const known = db.prepare('SELECT engine, state FROM fab_queue WHERE id = ?');
+  // A pack that was waiting or already imported is exported again from the new build; one staging now finishes the old one.
+  const restage = db.prepare("UPDATE fab_queue SET engine = ?, state = 'listed' WHERE id = ? AND state IN ('listed', 'imported')");
   db.exec('BEGIN IMMEDIATE');
   try {
-    // A pack whose Fab build changed is only reported; queue-restage exports it again.
     const updated = entries.flatMap(([id, title, , engine]) => {
       const row = known.get(id);
-      return row && engine && row.engine !== engine ? [{ listingId: id, title, from: row.engine, to: engine }] : [];
+      if (!row || !engine || row.engine === engine) return [];
+      return [{ listingId: id, title, from: row.engine, to: engine, restaged: restage.run(engine, id).changes > 0 }];
     });
     const added = entries.reduce((n, entry) => n + add.run(...entry).changes, 0);
     db.exec('COMMIT');
@@ -66,7 +71,7 @@ export function queueAdd(db, inventory) {
 
 // Puts finished packs back in line, so the next queue-run downloads and exports them again with the current exporter.
 export function queueRestage(db, ids) {
-  const relist = db.prepare("UPDATE fab_queue SET state = 'listed' WHERE id = ? AND state = 'evicted'");
+  const relist = db.prepare("UPDATE fab_queue SET state = 'listed' WHERE id = ? AND state = 'imported'");
   const restaged = ids.reduce((n, id) => n + relist.run(id.toLowerCase()).changes, 0);
   return { restaged, unchanged: ids.length - restaged };
 }
@@ -84,7 +89,7 @@ export function queueStatus(db, analyzers) {
     analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE analyzer = ? AND caption <> ''").get(analyzer).n,
     pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
   const stageable = packs.filter(pack => pack.state !== 'listing-only');
-  const summary = { packs: stageable.length, indexed: stageable.filter(pack => pack.state === 'evicted').length,
+  const summary = { packs: stageable.length, imported: stageable.filter(pack => pack.state === 'imported').length,
     failed: stageable.filter(pack => pack.error).length, listingOnly: packs.length - stageable.length,
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
@@ -183,14 +188,14 @@ async function stagePack(db, row, options) {
   verifyRetained(db, options.previewDir, row.id);
   db.prepare("UPDATE fab_queue SET state = 'indexed', error = NULL WHERE id = ?").run(row.id);
   rmSync(workspace, { recursive: true, force: true });
-  db.prepare("UPDATE fab_queue SET state = 'evicted', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
+  db.prepare("UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
 }
 
 // Picks up to six unclaimed previews for one lane. Previews another configured analyzer already labeled are copied, and
 // channel maps are labeled locally, not sent again.
 function claimBatch(db, claimed) {
   const assets = db.prepare(`SELECT a.* FROM assets a JOIN fab_queue q ON q.id = a.pack
-    WHERE ${toLabel} AND q.state IN ('indexed','evicted') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
+    WHERE ${toLabel} AND q.state IN ('indexed','imported') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
     ORDER BY q.rowid, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
   const cached = db.prepare(`SELECT analyzer, caption, tags FROM assets WHERE kind = ? AND previewKey = ?
     AND analyzer IS NOT NULL LIMIT 1`);
@@ -272,7 +277,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const { stdout } = await exec(...workerCommand(options.worker, ['inventory', options.scratch, options.cache]), { signal, maxBuffer: 64 * 1024 * 1024 });
       const { added, updated } = queueAdd(db, JSON.parse(stdout));
       synced = { added, updated };
-      log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab (queue-restage exports them again)` : ''}`);
+      log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab and exported again` : ''}`);
     }
     const analyzers = visions.map(vision => vision.analyzer);
     const getPause = db.prepare('SELECT * FROM vision_pause WHERE analyzer = ?');
@@ -366,7 +371,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const inFlight = new Set();
       let failedInARow = 0;
       const queued = db.prepare(`SELECT count(DISTINCT a.pack) AS count FROM assets a JOIN fab_queue q ON q.id = a.pack
-        WHERE ${toLabel} AND q.state IN ('indexed','evicted')`);
+        WHERE ${toLabel} AND q.state IN ('indexed','imported')`);
       // Each slot runs its own scratch editor on its own MCP port, one pack at a time.
       const slot = async (editor, port) => {
         while (staging !== 'failed') {

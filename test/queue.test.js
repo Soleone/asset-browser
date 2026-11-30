@@ -146,7 +146,7 @@ test('recovers a completed export after interruption, evicts only scratch and se
   child.kill('SIGINT');
   assert.equal((await exit)[0], 1);
   const resumed = await f.invoke(f.runArgs);
-  assert.deepEqual(resumed.packs.map(({ state, analyzed }) => [state, analyzed]), [['evicted', 1], ['listing-only', 0]]);
+  assert.deepEqual(resumed.packs.map(({ state, analyzed }) => [state, analyzed]), [['imported', 1], ['listing-only', 0]]);
   assert.equal(resumed.packs[1].error, 'Complete project');
   assert.deepEqual(await readdir(f.scratch), []);
   assert.equal(await readFile(join(f.cache, 'keep'), 'utf8'), 'unrelated cache');
@@ -161,7 +161,7 @@ test('checkpoints completed batches and resumes automatically at the reported qu
   const f = await fixture(t);
   const paused = await f.invoke([...f.runArgs, '--no-wait'], { TEST_MESHES: '7', TEST_LIMIT: '2' });
   assert.equal(paused.lanes[codexAnalyzer], 'paused');
-  assert.equal(paused.packs[0].state, 'evicted');
+  assert.equal(paused.packs[0].state, 'imported');
   assert.equal(paused.packs[0].analyzed, 6);
   assert.ok(Number.isInteger(paused.vision[0].pause.resetAt));
   const resumed = await f.invoke(['queue-run']);
@@ -175,10 +175,10 @@ test('an unknown reset stops the lane for this run, the next run tries again, an
   const paused = await f.invoke([...f.runArgs, '--backlog', '2'], { TEST_LIMIT: '1', TEST_UNKNOWN: '1' });
   assert.equal(paused.vision[0].pause.resetAt, null);
   assert.equal(paused.staging, 'backlog-full');
-  assert.deepEqual(paused.packs.map(pack => pack.state), ['evicted', 'evicted', 'listed']);
+  assert.deepEqual(paused.packs.map(pack => pack.state), ['imported', 'imported', 'listed']);
   assert.equal((await readFile(f.log, 'utf8')).match(/vision /g).length, 1);
   const resumed = await f.invoke(f.runArgs);
-  assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['evicted', 1]));
+  assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['imported', 1]));
 });
 
 test('a restaged pack is exported again, keeps its labels and gains the dependency graph', async t => {
@@ -186,7 +186,7 @@ test('a restaged pack is exported again, keeps its labels and gains the dependen
   await f.invoke(f.runArgs);
   assert.deepEqual(await f.invoke(['queue-restage', listings[0].listingId, listings[1].listingId]), { restaged: 1, unchanged: 1 });
   const { packs } = await f.invoke(f.runArgs);
-  assert.deepEqual(packs.map(pack => [pack.state, pack.analyzed]), [['evicted', 1]]);
+  assert.deepEqual(packs.map(pack => [pack.state, pack.analyzed]), [['imported', 1]]);
   assert.deepEqual((await readFile(f.log, 'utf8')).trim().split('\n'), [`stage ${listings[0].listingId}`, 'vision 1', `stage ${listings[0].listingId}`]);
   const project = join(f.root, 'Game', 'Game.uproject');
   await mkdir(join(f.root, 'Game'));
@@ -198,7 +198,7 @@ test('a restaged pack is exported again, keeps its labels and gains the dependen
 test('a NoAI listing is staged and labeled like any other pack, keeping the flag as metadata', async t => {
   const f = await fixture(t, listings.slice(0, 2));
   const result = await f.invoke(f.runArgs, { TEST_NOAI: listings[0].listingId });
-  assert.deepEqual(result.packs.map(pack => [pack.state, pack.analyzed]), [['evicted', 1], ['evicted', 1]]);
+  assert.deepEqual(result.packs.map(pack => [pack.state, pack.analyzed]), [['imported', 1], ['imported', 1]]);
   const flags = async pack => (await f.invoke(['search', 'crate', '--pack', pack])).results.map(a => a.metadata.fabNoAI);
   assert.deepEqual(await flags(listings[0].listingId), [true]);
   assert.deepEqual(await flags(listings[1].listingId), [false]);
@@ -240,7 +240,7 @@ test('disk guard runs before launching the worker, and unsafe manifest previews 
   assert.equal(await readFile(outside, 'utf8'), 'unrelated cache');
 });
 
-test('import queues new packs from the Fab library, reports updated ones and goes on past a failed pack', async t => {
+test('import queues new packs from the Fab library, exports updated ones again and goes on past a failed pack', async t => {
   const f = await fixture(t);
   const inventory = join(f.root, 'library.json');
   await writeFile(inventory, JSON.stringify(listings));
@@ -248,22 +248,23 @@ test('import queues new packs from the Fab library, reports updated ones and goe
   await assert.rejects(f.invoke(importArgs, { TEST_INVENTORY: inventory, TEST_FAIL: listings[1].listingId }), error => {
     const result = JSON.parse(error.stdout);
     assert.deepEqual(result.synced, { added: 2, updated: [] });
-    assert.deepEqual(result.packs.map(pack => pack.state), ['evicted', 'staging', 'evicted']);
+    assert.deepEqual(result.packs.map(pack => pack.state), ['imported', 'staging', 'imported']);
     assert.equal(result.summary.failed, 1);
     return true;
   });
   await writeFile(inventory, JSON.stringify(listings.with(0, { ...listings[0], engineVersion: 'UE_5.9' })));
   const resumed = await f.invoke(importArgs, { TEST_INVENTORY: inventory });
-  assert.deepEqual(resumed.synced, { added: 0, updated: [{ listingId: listings[0].listingId, title: 'Clutter 1', from: 'UE_5.8', to: 'UE_5.9' }] });
-  assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['evicted', 1]));
-  assert.deepEqual(resumed.summary, { packs: 3, indexed: 3, failed: 0, listingOnly: 0, assets: 3, labeled: 3, toLabel: 0 });
+  assert.deepEqual(resumed.synced, { added: 0, updated: [{ listingId: listings[0].listingId, title: 'Clutter 1', from: 'UE_5.8', to: 'UE_5.9', restaged: true }] });
+  assert.equal((await readFile(f.log, 'utf8')).split(`stage ${listings[0].listingId}`).length - 1, 2);
+  assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['imported', 1]));
+  assert.deepEqual(resumed.summary, { packs: 3, imported: 3, failed: 0, listingOnly: 0, assets: 3, labeled: 3, toLabel: 0 });
   assert.deepEqual(await readdir(f.scratch), []);
 });
 
 test('a download whose editor is gone starts over in a fresh workspace', async t => {
   const f = await fixture(t);
   const { packs } = await f.invoke(f.runArgs, { TEST_START_OVER: '1' });
-  assert.equal(packs[0].state, 'evicted');
+  assert.equal(packs[0].state, 'imported');
   assert.equal((await readFile(f.log, 'utf8')).match(/stage /g).length, 2);
   assert.deepEqual((await readdir(f.scratch)).filter(name => name.startsWith('pack-')), []);
 });
@@ -315,7 +316,7 @@ test('a lane keeps the reserve and stops after its configured 5-hour windows', a
 test('two editors stage two packs at once, each with its own block of MCP ports', async t => {
   const f = await fixture(t, listings.slice(0, 2));
   const result = await f.invoke([...f.runArgs, '--editors', '2'], { TEST_STAGE_DELAY: '500' });
-  assert.deepEqual(result.packs.map(pack => pack.state), ['evicted', 'evicted']);
+  assert.deepEqual(result.packs.map(pack => pack.state), ['imported', 'imported']);
   const lines = (await readFile(f.log, 'utf8')).trim().split('\n').filter(line => /^(stage|done) /.test(line));
   assert.deepEqual(lines.slice(0, 2).map(line => line.split(' ')[0]), ['stage', 'stage'], 'both packs start before either finishes');
   const ports = (await readFile(f.log, 'utf8')).match(/^port \d+$/gm).sort();

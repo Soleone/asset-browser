@@ -57,7 +57,7 @@ the percent of the 5-hour and the weekly window left for other apps (the weekly 
 once (default 1), e.g. "limits": {"codex": {"windows": 2, "reserve": 10, "parallel": 3}}. "editors" (or --editors)
 is how many scratch editors stage packs at once, on MCP ports 8016 and up (default 1). The log is also appended to
 <db>.queue.log.
-Queue-restage puts evicted packs back in line, so queue-run exports them again with the current exporter.
+Queue-restage puts imported packs back in line, so queue-run exports them again with the current exporter.
 Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Render draws models, animations and textured materials from their exported files in a headless browser (Edge on
