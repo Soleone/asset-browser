@@ -52,7 +52,10 @@ function post(headers, body, timeout) {
       response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, text }));
       response.on('error', reject);
     });
-    req.on('error', reject);
+    req.on('error', error => {
+      if (error.name === 'AbortError') error.message = `The scratch editor did not answer within ${timeout < 60_000 ? `${timeout / 1000} seconds` : `${timeout / 60_000} minutes`}`;
+      reject(error);
+    });
     req.end(body);
   });
 }
@@ -267,6 +270,7 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
       progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
     }
     status('exporting');
+    // Large packs build meshes for longer than 20 minutes, more so while other editors share the GPU.
     const exportStarted = Date.now();
     if (!statSync(join(workspace, 'Content')).isDirectory()) throw new Error('Missing staged Content directory');
     const exported = await python(`${unpack}
@@ -283,7 +287,7 @@ tmp = p.with_suffix('.complete')
 tmp.write_text(json.dumps(data), encoding='utf-8')
 tmp.replace(p)
 result
-`, 20 * 60_000);
+`, 90 * 60_000);
     progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)}`);
   });
   renameSync(pending, manifest);

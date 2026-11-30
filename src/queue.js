@@ -190,7 +190,8 @@ async function stagePack(db, row, options) {
       checkSpace(options, 0);
       const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
         workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 2 * 3600_000,
+      // Room for the worker's 90 minute download and 90 minute export.
+      const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 4 * 3600_000,
         env: { ...process.env, ASSET_BROWSER_UNREAL_PORT: String(options.port) } });
       // The worker's progress lines, such as download speed and export time, join the import's log; its status lines
       // only update the live status.
