@@ -48,12 +48,13 @@ async function colorfulness(input) {
 // Unreal draws thumbnails while shaders still compile, with a grey stand-in material. Color alone can't tell that
 // from a stone wall, but a render from the exported textures can: a clearly colored render with a thumbnail a third
 // as colored or less means the thumbnail lost its material. Measured: a grey spider thumbnail 0.05 against its render
-// 0.20, a correct one 0.08 against 0.22, a dark barrel 0.02 against 0.02.
+// 0.20, a correct one 0.08 against 0.22, a dark barrel 0.02 against 0.02. Not for animations: Unreal shows those small on
+// a grey floor that sets their color (0.047 for every creature), so their render always wins.
 const missesMaterial = (thumbnail, render) => render >= 0.08 && thumbnail <= render / 3;
 
 // Renders every model, animation and textured material without a render yet, and adds the pictures to its media:
 // "render", one picture, and for an animation "poses", a sheet of six poses with how far it travels in meters.
-// The render is shown in place of Unreal's thumbnail when that has none or lost its material.
+// The render is shown in place of Unreal's thumbnail for animations and when that has none or lost its material.
 export async function renderAssets(db, previewDir, { pack, limit, executablePath, log }) {
   const server = await serve(db, previewDir, 0, null, null);
   const done = { rendered: 0, shown: 0, skipped: 0, failed: [] };
@@ -75,7 +76,7 @@ export async function renderAssets(db, previewDir, { pack, limit, executablePath
           };
           const entries = [await entry('render', shot.still), ...shot.poses ? [{ ...await entry('poses', shot.poses), travel: shot.travel }] : []];
           const thumbnail = JSON.parse(asset.previews)[0];
-          const shown = !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still));
+          const shown = asset.kind === 'animation' || !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still));
           if (saveRenders(db, asset, entries, shown)) done.rendered++;
           if (shown) done.shown++;
           if (done.rendered % 50 === 0) log?.(`rendered ${done.rendered}`);

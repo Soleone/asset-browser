@@ -229,14 +229,14 @@ test('renders models, animations and textured materials into pictures once',
     { path: '/Game/M_Bare.M_Bare', name: 'M_Bare', kind: 'material' },
     { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', previews: ['grey.png'],
       metadata: { Skeleton: skeleton, materialSlots: ['/Game/M_Skin.M_Skin'] }, media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
-    { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
+    { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', previews: ['red.png'], metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
   ]));
   assert.deepEqual(await f.cli('render'), { rendered: 3, shown: 2, skipped: 1, failed: [] }, 'a material without textures keeps its thumbnail');
   assert.deepEqual(await f.cli('render'), { rendered: 0, shown: 0, skipped: 1, failed: [] }, 'rendered assets are not drawn again');
   const shown = async name => (await f.cli('search', name)).results.find(a => a.name === name).previews.map(p => extname(p));
   assert.deepEqual(await shown('SK_Ogre'), ['.webp', '.png'], 'a grey thumbnail gives way to the colored render');
   assert.deepEqual(await shown('M_Skin'), ['.png'], 'a thumbnail with its material stays');
-  assert.deepEqual(await shown('A_Walk'), ['.webp'], 'an asset without a thumbnail shows the render');
+  assert.deepEqual(await shown('A_Walk'), ['.webp', '.png'], 'an animation shows the render, even over a colored thumbnail');
   const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'), { readOnly: true });
   t.after(() => db.close());
   const row = db.prepare("SELECT * FROM assets WHERE name = 'A_Walk'").get();
