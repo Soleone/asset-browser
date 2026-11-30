@@ -161,6 +161,32 @@ test('serve lists the sounds whose vectors lie closest, once a sound has one', a
   assert.equal(await similar('/Game/Door_Cue.Door_Cue'), null, 'a cue has no vector');
 });
 
+test('serve runs the import from the page, streams its state and log, and redoes a step', async t => {
+  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', join(f.dir, 'Door.wav')]);
+  await f.cli('ingest', f.writeManifest('Forest', [{ path: '/Game/Door.Door', name: 'Door', kind: 'sound', media: [{ role: 'audio', file: 'Door.wav' }] }]));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'),
+    ASSET_BROWSER_EMBEDDER: embedder, ASSET_BROWSER_AUDIO_WORKER: audioWorker, ASSET_BROWSER_CODEX_USAGE_URL: 'http://127.0.0.1:9/' } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const get = async path => (await fetch(new URL(path, url))).json();
+  const post = async (path, body) => (await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) })).json();
+  const before = await get('/api/import');
+  assert.deepEqual([before.job, before.canStage, before.steps.listen], [null, false, { missing: 1 }]);
+  const events = (await fetch(new URL('/api/import/events', url))).body.pipeThrough(new TextDecoderStream()).getReader();
+  assert.equal((await post('/api/import/start', { stage: false })).job.state, 'running');
+  let stream = '';
+  while (!/"state":"done"/.test(stream)) stream += (await events.read()).value;
+  events.cancel();
+  assert.match(stream, /event: log\ndata: "\d{4}-\d\d-\d\d asset-browser: \d\d:\d\d listen runs on 1 sounds/);
+  const after = await get('/api/import');
+  assert.equal(after.steps.listen.done, 1);
+  assert.ok(after.log.some(line => line.includes('listen runs on 1 sounds')), 'the log comes from the log file');
+  assert.equal((await post('/api/import/redo', { step: 'listen', pack: 'Forest' })).redone, 1);
+  assert.deepEqual((await get('/api/import')).steps.listen, { missing: 1 });
+});
+
 test('converts exported media into small web formats in the preview store', async t => {
   const f = fixture(t);
   await sharp({ create: { width: 2048, height: 1024, channels: 3, background: '#804020' } }).png().toFile(join(f.dir, 'T_Bark.png'));

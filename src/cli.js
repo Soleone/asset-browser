@@ -9,10 +9,10 @@ import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, p
 import { loadEmbedder } from './embeddings.js';
 import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
-import { initQueue, queueRestage, queueStatus, runQueue } from './queue.js';
+import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
 import { serve } from './server.js';
-import { redo, steps } from './steps.js';
+import { steps } from './steps.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
@@ -39,7 +39,8 @@ files, conflicts and blockers, and changes nothing. --apply downloads each pack 
 the files into the project's Content without overwriting, and removes the download.
 Projects lists the projects fetch can add to by name; the page offers the same list. Serve with --stage-worker,
 --scratch and --cache to add assets to a project from the page.
-Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
+Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents. Its Import
+runs the import with the settings file's lanes and limits, shows its progress and log, and redoes a step.
 Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
 Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe and audioModels
 (absolute paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
@@ -92,6 +93,8 @@ function readConfig(file) {
   }
   return config;
 }
+
+const visionsOf = lanes => [...new Set(lanes ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
 
 function integer(value, fallback, name, min, max) {
   if (value === undefined) return fallback;
@@ -151,27 +154,28 @@ async function main([command, ...args]) {
     const stage = values['stage-worker'] || values.scratch || values.cache;
     if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
     const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file };
-    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching);
+    initQueue(db);
+    // What import from the page runs with: the settings file's, as import without flags would.
+    const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib: 10,
+      executablePath: process.env.ASSET_BROWSER_CHROME,
+      stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
+    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing);
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
+    // An import started from the page stops first, so its editor closes and the catalog keeps a clean state.
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.imports.stop().finally(() => process.exit()));
     return;
   }
   try {
     let result;
     if (command === 'status' || command === 'import') {
       initQueue(db);
-      const visions = [...new Set(values.vision ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
+      const visions = visionsOf(values.vision);
       if (command === 'status') result = queueStatus(db, visions.map(vision => vision.analyzer), (await loadEmbedder()).id);
       if (command === 'import') {
         const stages = !values['no-stage'] && (values['stage-worker'] || values.scratch || values.cache);
         if (stages && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('import needs all of stageWorker, scratch and cache');
         if (values.pack && !values.redo) throw new Error('--pack picks what --redo does again');
-        const redone = {};
-        for (const step of new Set(values.redo)) {
-          if (step === 'stage') {
-            const ids = values.pack ? [values.pack] : db.prepare("SELECT id FROM fab_queue WHERE state = 'imported'").all().map(row => row.id);
-            redone.stage = queueRestage(db, ids).restaged;
-          } else redone[step] = redo(db, step, values.pack ?? null);
-        }
+        const redone = Object.fromEntries([...new Set(values.redo)].map(step => [step, redoStep(db, step, values.pack ?? null)]));
         const stop = new AbortController();
         const interrupt = () => stop.abort(new Error('Queue interrupted; persisted work can be resumed'));
         process.once('SIGINT', interrupt);

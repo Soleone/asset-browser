@@ -4,6 +4,7 @@ import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assetAt, describe, kinds, links, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
+import { importJob } from './importing.js';
 
 // The page is the web/ app, built by `npm run build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
@@ -37,7 +38,7 @@ function fetchPlan(db, previewDir, { project, list, pack, path }) {
   return planFetch(db, chosen, target.file);
 }
 
-async function route(db, previewDir, embedder, fetching, job, req, res) {
+async function route(db, previewDir, embedder, fetching, job, importing, req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
   // browser ask before a cross-site POST, which this server never allows.
@@ -106,17 +107,30 @@ async function route(db, previewDir, embedder, fetching, job, req, res) {
       error => Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() }));
     return sendJson(res, 200, { job: current });
   }
+  if (req.method === 'GET' && url.pathname === '/api/import') return sendJson(res, 200, await importing.overview());
+  if (req.method === 'GET' && url.pathname === '/api/import/events') return importing.follow(req, res);
+  if (req.method === 'POST' && url.pathname === '/api/import/start') return sendJson(res, 200, { job: importing.start(Boolean((await readJson(req)).stage)) });
+  if (req.method === 'POST' && url.pathname === '/api/import/stop') {
+    await importing.stop();
+    return sendJson(res, 200, { stopped: true });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/import/redo') {
+    const { step, pack } = await readJson(req);
+    return sendJson(res, 200, { redone: importing.redo(step, pack || null) });
+  }
   sendJson(res, 404, { error: 'Not found' });
 }
 
 // fetching holds the stage worker, scratch and cache directories that adding to a project from the page needs, and the
-// catalog file whose lock keeps it from starting a scratch editor while the import runs one.
-export function serve(db, previewDir, port, embedder, fetching) {
+// catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
+// the import runs with when started from the page.
+export function serve(db, previewDir, port, embedder, fetching, importing) {
   // The last add to a project; one runs at a time, since each can download a whole pack.
   const job = { current: null };
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, req, res)
+  const imports = importing && importJob(db, embedder, importing);
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, req, res)
     .catch(error => sendJson(res, 400, { error: error.message })));
   return new Promise((done, fail) => {
-    server.once('error', fail).listen(port, '127.0.0.1', () => done(server));
+    server.once('error', fail).listen(port, '127.0.0.1', () => done(Object.assign(server, { imports })));
   });
 }

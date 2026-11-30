@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { renderAssets } from './render.js';
 import { hearSounds } from './sounds.js';
-import { pending, stateOf, stepCounts } from './steps.js';
+import { pending, redo, stateOf, stepCounts } from './steps.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -69,6 +69,13 @@ export function queueAdd(db, inventory) {
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+// Does a step again for every asset, or one pack's; stage downloads and exports imported packs again.
+export function redoStep(db, step, pack = null) {
+  if (step !== 'stage') return redo(db, step, pack);
+  const ids = pack ? [pack] : db.prepare("SELECT id FROM fab_queue WHERE state = 'imported'").all().map(row => row.id);
+  return queueRestage(db, ids).restaged;
 }
 
 // Puts imported packs back in line, so import downloads and exports them again with the current exporter.
@@ -234,6 +241,8 @@ let logFile = null;
 // On a terminal the run keeps a live status block below its log, redrawn in place.
 let statusLines = null;
 let drawn = 0;
+// A run started from the page also hands each log line to it.
+let logListener = null;
 const erase = () => { if (drawn) process.stderr.write(`\x1b[${drawn}F\x1b[J`); drawn = 0; };
 const draw = () => {
   if (!statusLines) return;
@@ -249,6 +258,7 @@ const log = message => {
   console.error(line);
   draw();
   if (logFile) appendFileSync(logFile, `${new Date().toISOString().slice(0, 10)} ${line}\n`);
+  logListener?.(line);
 };
 const duration = ms => ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3600_000).toFixed(1)} hours`;
 const clock = time => new Date(time).toTimeString().slice(0, 5);
@@ -256,11 +266,12 @@ const clock = time => new Date(time).toTimeString().slice(0, 5);
 const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
 
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
-  noWait, retryVision, sync, editors = 1, executablePath, signal }) {
+  noWait, retryVision, sync, editors = 1, executablePath, signal, onLog, onStatus }) {
   const lock = editorLock(file);
   let pace;
   let ticker;
   logFile = `${file}.queue.log`;
+  logListener = onLog ?? null;
   try {
     const previewDir = `${file}.previews`;
     let options;
@@ -333,8 +344,9 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         if (windows) counts.quota[provider] = windows.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ');
       }
     };
-    if (process.stderr.isTTY) {
-      statusLines = () => {
+    // onStatus gets the same lines each second, for the page.
+    if (process.stderr.isTTY || onStatus) {
+      const status = () => {
         const now = Date.now();
         const lines = [];
         if (options) {
@@ -353,6 +365,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         }
         const perMinute = Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000));
         lines.push(`renders: ${rendered.rendered} this run${rendered.failed ? `, ${rendered.failed} failed` : ''}${rendering ? '' : ', done'}`);
+        lines.push(`sounds: ${heard.similar.heard} compared, ${heard.listen.heard} captioned this run${heard.similar.failed + heard.listen.failed ? `, ${heard.similar.failed + heard.listen.failed} failed` : ''}`);
         lines.push(`labels: ${labeledInRun} this run (${perMinute} a minute), ${claimed.size} being labeled, ${counts.waiting} to label`);
         for (const { analyzer, provider } of visions) {
           const state = lanes[analyzer];
@@ -362,11 +375,13 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         }
         return lines;
       };
+      if (process.stderr.isTTY) statusLines = status;
       let refreshed = Date.now();
       refresh();
       ticker = setInterval(() => {
         if (Date.now() - refreshed > 15_000) { refreshed = Date.now(); refresh(); }
         draw();
+        onStatus?.(status());
       }, 1000);
     }
     const stage = async () => {
@@ -547,6 +562,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     erase();
     statusLines = null;
     logFile = null;
+    logListener = null;
     lock.close();
   }
 }
