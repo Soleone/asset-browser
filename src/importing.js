@@ -1,5 +1,6 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { queueStatus, redoStep, runQueue } from './queue.js';
+import { packFailures } from './steps.js';
 import { usageWindows } from './usage.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -18,6 +19,20 @@ function logTail(file, lines = 200) {
   } finally { closeSync(fd); }
 }
 
+// The step results done so far, in all and per pack, and the packs imported, to tell what a run added.
+function progress(status) {
+  const done = steps => Object.values(steps).reduce((n, states) => n + (states.done ?? 0), 0);
+  const packs = [...status.packs.map(pack => [pack.listingId, pack]), ...status.folders.flatMap(folder => folder.packs.map(pack => [pack.pack, pack]))];
+  return { imported: status.summary.imported, steps: Object.fromEntries(Object.entries(status.steps).map(([step, states]) => [step, states.done ?? 0])),
+    packs: Object.fromEntries(packs.map(([id, pack]) => [id, done(pack.steps)])) };
+}
+
+// What changed since the baseline; a pack exported again during the run can lose done steps, which count as none gained.
+function gained(now, before) {
+  const diff = (a, b) => Object.fromEntries(Object.entries(a).map(([key, n]) => [key, Math.max(0, n - (b[key] ?? 0))]).filter(([, n]) => n));
+  return { imported: Math.max(0, now.imported - before.imported), steps: diff(now.steps, before.steps), packs: diff(now.packs, before.packs) };
+}
+
 // The import as the page runs it: one run at a time in the server's process, with settings like the command's. Pages
 // follow the run as server-sent events: its state and status lines each second, and each log line.
 export function importJob(db, embedder, settings) {
@@ -31,14 +46,16 @@ export function importJob(db, embedder, settings) {
   return {
     async overview() {
       const quota = Object.fromEntries(await Promise.all(providers.map(async provider => [provider, await usage(provider)])));
-      return { job: view(), canStage: Boolean(settings.stage), quota, log: logTail(`${settings.file}.queue.log`),
-        ...queueStatus(db, analyzers, embedder.id) };
+      const status = queueStatus(db, analyzers, embedder.id);
+      return { job: view(), canStage: Boolean(settings.stage), quota, log: logTail(`${settings.file}.queue.log`), ...status,
+        thisRun: run && gained(progress(status), run.baseline) };
     },
+    failures: pack => packFailures(db, pack, embedder.id),
     start(stage) {
       if (run?.state === 'running' || run?.state === 'stopping') throw new Error('The import is already running');
       if (stage && !settings.stage) throw new Error('Start serve with --stage-worker, --scratch and --cache to download packs from the page');
       const stop = new AbortController();
-      run = { state: 'running', stage, startedAt: Date.now(), status: [], stop };
+      run = { state: 'running', stage, startedAt: Date.now(), status: [], stop, baseline: progress(queueStatus(db, analyzers, embedder.id)) };
       const current = run;
       current.done = runQueue(db, settings.file, { ...settings, ...(stage && settings.stage), sync: stage, usage, signal: stop.signal,
         onLog: line => send('log', `${today()} ${line}`), onStatus: lines => { current.status = lines; send('job', view()); } })

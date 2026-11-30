@@ -113,6 +113,7 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
     return sendJson(res, 200, { job: current });
   }
   if (req.method === 'GET' && url.pathname === '/api/import') return sendJson(res, 200, await importing.overview());
+  if (req.method === 'GET' && url.pathname === '/api/import/failures') return sendJson(res, 200, { failures: importing.failures(url.searchParams.get('pack') ?? '') });
   if (req.method === 'GET' && url.pathname === '/api/import/events') return importing.follow(req, res);
   if (req.method === 'POST' && url.pathname === '/api/import/start') return sendJson(res, 200, { job: importing.start(Boolean((await readJson(req)).stage)) });
   if (req.method === 'POST' && url.pathname === '/api/import/stop') {

@@ -182,9 +182,14 @@ test('serve runs the import from the page, streams its state and log, and redoes
   assert.match(stream, /event: log\ndata: "\d{4}-\d\d-\d\d asset-browser: \d\d:\d\d listen runs on 1 sounds/);
   const after = await get('/api/import');
   assert.equal(after.steps.listen.done, 1);
+  assert.deepEqual([after.thisRun.steps.listen, after.thisRun.packs], [1, {}], 'what the run added, by step; Forest is no Fab or folder pack');
   assert.ok(after.log.some(line => line.includes('listen runs on 1 sounds')), 'the log comes from the log file');
   assert.equal((await post('/api/import/redo', { step: 'listen', pack: 'Forest' })).redone, 1);
   assert.deepEqual((await get('/api/import')).steps.listen, { missing: 1 });
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));
+  db.prepare("INSERT INTO asset_steps SELECT id, 'listen', (SELECT m.value ->> '$.file' FROM json_each(media) m WHERE m.value ->> '$.role' = 'audio'), 'af-next-captioner-v1', 'no audio' FROM assets WHERE name = 'Door'").run();
+  db.close();
+  assert.deepEqual((await get('/api/import/failures?pack=Forest')).failures, [{ step: 'listen', path: '/Game/Door.Door', name: 'Door', error: 'no audio' }]);
 });
 
 test('converts exported media into small web formats in the preview store', async t => {

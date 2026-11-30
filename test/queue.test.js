@@ -346,7 +346,7 @@ test('import brings in a folder of sounds and pictures, a pack per subfolder, an
   await assert.rejects(f.invoke(['folders', 'add', pack]), /overlaps/);
   const run = () => f.invoke(['import', '--no-stage'], audio);
   const first = await run();
-  assert.deepEqual(first.folders, { files: 3, toConvert: 3, converted: 3, failed: 0, done: true });
+  assert.deepEqual(first.scanned, { files: 3, toConvert: 3, converted: 3, failed: 0, done: true });
   assert.equal(first.heard.listen.heard, 2);
   const all = async () => (await f.invoke(['search', ''])).results;
   const assets = Object.fromEntries((await all()).map(asset => [asset.name, asset]));
@@ -358,13 +358,16 @@ test('import brings in a folder of sounds and pictures, a pack per subfolder, an
   assert.equal(assets.Leaf.caption, 'A wooden crate', 'a picture is labeled from itself');
   assert.match(assets.Leaf.text, /Resolution: 2048 × 1024/);
   assert.equal((await sharp(assets.Leaf.previews[0]).metadata()).width, 1024);
+  const [listed] = (await f.invoke(['status'])).folders;
+  assert.deepEqual(listed.packs.map(({ pack, title, assets, steps }) => [pack, title, assets, steps.listen]),
+    [[source, 'Downloads', 1, { done: 1 }], [`${source}/Forest Pack`, 'Forest Pack', 2, { done: 1, none: 1 }]], 'status counts each pack\'s steps');
 
   const second = await run();
-  assert.deepEqual([second.folders.converted, second.heard.listen.heard], [0, 0], 'unchanged files keep what they have');
+  assert.deepEqual([second.scanned.converted, second.heard.listen.heard], [0, 0], 'unchanged files keep what they have');
   await tone(join(pack, 'Doors', 'Door.wav'), 2);
   await rm(join(source, 'Loose.wav'));
   const third = await run();
-  assert.deepEqual([third.folders.converted, third.heard.listen.heard], [1, 1]);
+  assert.deepEqual([third.scanned.converted, third.heard.listen.heard], [1, 1]);
   assert.deepEqual((await all()).map(asset => asset.name).sort(), ['Door', 'Leaf']);
 
   assert.deepEqual((await f.invoke(['folders', 'remove', source])).folders, []);

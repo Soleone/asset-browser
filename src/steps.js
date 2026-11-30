@@ -49,11 +49,24 @@ export function initSteps(db) {
     WHERE EXISTS (SELECT 1 FROM json_each(a.media) WHERE value ->> '$.role' = 'render') AND ${steps.render.input} IS NOT NULL;`);
 }
 
-// How many assets are in each state, per step.
-export function stepCounts(db, embedder) {
-  return Object.fromEntries(Object.keys(steps).map(step => [step, Object.fromEntries(db.prepare(`SELECT
-    ${stateOf(step, step === 'embed' ? embedder : undefined)} AS state, count(*) AS n FROM assets a GROUP BY 1`).all()
-    .map(({ state, n }) => [state, n]))]));
+// How many of each pack's assets are in each state, per step, from one pass over the catalog.
+export function packStepCounts(db, embedder) {
+  const names = Object.keys(steps);
+  const counts = {};
+  for (const row of db.prepare(`SELECT pack, ${names.map(step => `"${step}"`).join(', ')}, count(*) AS n FROM (SELECT a.pack,
+    ${names.map(step => `${stateOf(step, step === 'embed' ? embedder : undefined)} AS "${step}"`).join(', ')} FROM assets a)
+    GROUP BY ${names.map((_, i) => i + 1).concat(names.length + 1).join(', ')}`).all()) {
+    const pack = counts[row.pack] ??= Object.fromEntries(names.map(step => [step, {}]));
+    for (const step of names) pack[step][row[step]] = (pack[step][row[step]] ?? 0) + row.n;
+  }
+  return counts;
+}
+
+// Each asset of a pack whose step failed, with the error.
+export function packFailures(db, pack, embedder) {
+  return Object.keys(steps).flatMap(step => db.prepare(`SELECT a.path, a.name, s.error FROM assets a JOIN asset_steps s
+    ON s.asset = a.id AND s.step = ? WHERE a.pack = ? AND ${stateOf(step, step === 'embed' ? embedder : undefined)} = 'failed'
+    ORDER BY a.name LIMIT 200`).all(step, pack).map(row => ({ step, ...row })));
 }
 
 // Records a result, or an error, for the input it was made from.

@@ -9,8 +9,8 @@ import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { renderAssets } from './render.js';
 import { hearSounds } from './sounds.js';
-import { scanFolders } from './folders.js';
-import { pending, redo, stateOf, stepCounts } from './steps.js';
+import { folders, scanFolders } from './folders.js';
+import { packStepCounts, pending, redo, stateOf } from './steps.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -100,13 +100,26 @@ export function queueStatus(db, analyzers, embedder) {
   const vision = analyzers.map(analyzer => ({ analyzer,
     analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE analyzer = ? AND caption <> ''").get(analyzer).n,
     pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
+  const byPack = packStepCounts(db, embedder);
+  for (const pack of packs) pack.steps = byPack[pack.listingId] ?? {};
+  const steps = {};
+  for (const counts of Object.values(byPack)) {
+    for (const [step, states] of Object.entries(counts)) {
+      for (const [state, n] of Object.entries(states)) (steps[step] ??= {})[state] = (steps[step][state] ?? 0) + n;
+    }
+  }
+  // A folder's packs are the folder itself, for its loose files, and its subfolders.
+  const sources = folders(db).map(folder => ({ ...folder, packs: Object.keys(byPack)
+    .filter(pack => pack === folder.path || pack.startsWith(`${folder.path}/`)).sort()
+    .map(pack => ({ pack, title: pack === folder.path ? pack.split(/[\\/]/).at(-1) : pack.slice(folder.path.length + 1),
+      assets: Object.values(byPack[pack].render).reduce((n, count) => n + count, 0), steps: byPack[pack] })) }));
   const stageable = packs.filter(pack => pack.state !== 'listing-only');
   const summary = { packs: stageable.length, imported: stageable.filter(pack => pack.state === 'imported').length,
     failed: stageable.filter(pack => pack.error).length, listingOnly: packs.length - stageable.length,
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
     toLabel: db.prepare(`SELECT count(*) AS n FROM assets a ${labelable}`).get().n };
-  return { summary, steps: stepCounts(db, embedder), vision, packs };
+  return { summary, steps, vision, packs, folders: sources };
 }
 
 function contained(root, path) {
@@ -570,7 +583,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const results = await Promise.allSettled([bringIn, render(), hear(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     await embedNew();
-    return { ...(synced && { synced }), staging, ...(scanned.files && { folders: scanned }), rendered, heard, lanes: vision, ...queueStatus(db, analyzers, embedder.id) };
+    return { ...(synced && { synced }), staging, ...(scanned.files && { scanned }), rendered, heard, lanes: vision, ...queueStatus(db, analyzers, embedder.id) };
   } finally {
     clearInterval(pace);
     clearInterval(ticker);
