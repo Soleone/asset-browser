@@ -1,62 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  type Catalog,
-  type Folder,
   type ImportJob,
   type ImportOverview,
-  changeFolders,
-  loadFolders,
   loadImport,
   redoImportStep,
   startImport,
   stopImport,
 } from "@/api";
-import { FilterSelect } from "@/FilterSelect";
+import { ImportPacks, Redo, STAGE_NAME, StepRow, count } from "@/ImportPacks";
 import { stepNames } from "@/Steps";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
 
-const ALL = "all";
-const STAGE = "stage";
-const count = (n = 0) => n.toLocaleString();
 const clock = (time: number) => new Date(time).toTimeString().slice(0, 5);
 const active = (job: ImportJob | null | undefined) =>
   job?.state === "running" || job?.state === "stopping";
+const duration = (ms: number) => {
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+};
 
 function jobText(job: ImportJob | null) {
   if (!job) return "Not running from this page.";
   if (job.state === "running")
-    return `Running since ${clock(job.startedAt)}${job.stage ? ", with downloads" : ""}.`;
+    return `Running since ${clock(job.startedAt)}${job.stage ? ", with downloads" : ""}, for ${duration(Date.now() - job.startedAt)}.`;
   if (job.state === "stopping") return "Stopping…";
   const at = clock(job.endedAt ?? job.startedAt);
-  if (job.state === "done") return `Finished at ${at}.`;
-  if (job.state === "stopped") return `Stopped at ${at}.`;
+  const took = duration((job.endedAt ?? job.startedAt) - job.startedAt);
+  if (job.state === "done") return `Finished at ${at}, after ${took}.`;
+  if (job.state === "stopped") return `Stopped at ${at}, after ${took}.`;
   return `Failed at ${at}: ${job.error}`;
 }
 
-/** Starts and stops the import, follows its status and log as it runs, and redoes a step. */
+/** Starts and stops the import, shows what this run added and every pack's status, and redoes a step. */
 export function ImportDialog({
   open,
   onOpenChange,
-  catalog,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  catalog: Catalog;
 }) {
   const [overview, setOverview] = useState<ImportOverview>();
   const [job, setJob] = useState<ImportJob | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const [stage, setStage] = useState(false);
-  const [pack, setPack] = useState(ALL);
-  const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [folderPath, setFolderPath] = useState("");
-  const [removing, setRemoving] = useState<string | null>(null);
   const lastState = useRef<string | undefined>(undefined);
   const logBox = useRef<HTMLDivElement>(null);
   const running = active(job);
@@ -75,15 +65,11 @@ export function ImportDialog({
   useEffect(() => {
     if (!open) return;
     void refresh();
-    loadFolders().then(
-      (found) => setFolders(found.folders),
-      (failed: Error) => setError(failed.message),
-    );
     const events = new EventSource("/api/import/events");
     events.addEventListener("job", (event) => {
       const next: ImportJob | null = JSON.parse(event.data);
-      // The counts change most when a run ends, so they load again then.
-      if (active({ state: lastState.current } as ImportJob) && !active(next)) void refresh();
+      // A run that starts or ends changes the counts at once, so they load again then.
+      if (active({ state: lastState.current } as ImportJob) !== active(next)) void refresh();
       lastState.current = next?.state;
       setJob(next);
     });
@@ -94,7 +80,7 @@ export function ImportDialog({
   }, [open, refresh]);
   useEffect(() => {
     if (!open || !running) return;
-    const id = setInterval(() => void refresh(), 30_000);
+    const id = setInterval(() => void refresh(), 15_000);
     return () => clearInterval(id);
   }, [open, running, refresh]);
   useEffect(() => {
@@ -109,67 +95,35 @@ export function ImportDialog({
       setError((failed as Error).message);
     }
   };
-  const redo = (step: string) =>
+  const redoAll = (step: string) => () =>
     act(async () => {
-      await redoImportStep(step, pack === ALL ? "" : pack);
-      setConfirming(null);
+      await redoImportStep(step, "");
       await refresh();
     });
 
-  const changeFolder = (change: { add: string } | { remove: string }) =>
-    act(async () => {
-      setFolders((await changeFolders(change)).folders);
-      setFolderPath("");
-      setRemoving(null);
-    });
-  // A folder's packs are the folder itself and its subfolders.
-  const folderAssets = (path: string) =>
-    catalog.packs
-      .filter((p) => p.pack === path || p.pack.startsWith(`${path}/`))
-      .reduce((sum, p) => sum + p.assets, 0);
-
   const packs = overview?.packs.filter((p) => p.state !== "listing-only") ?? [];
-  const failedPacks = packs.filter((p) => p.error);
-  const packItems = [
-    { value: ALL, label: "All packs" },
-    ...catalog.packs.map((p) => ({ value: p.pack, label: p.title })),
-  ];
-  const packTitle = packItems.find((item) => item.value === pack)?.label;
-  const rows: [string, string, Partial<Record<string, number>>][] = overview
+  const failedPacks = packs.filter((p) => p.error).length;
+  const notImported = packs.filter((p) => p.state !== "imported" && !p.error).length;
+  const totalOf = (states: Partial<Record<string, number>>) =>
+    Object.entries(states)
+      .filter(([state]) => state !== "none")
+      .reduce((n, [, k]) => n + (k ?? 0), 0);
+  const thisRun = overview?.thisRun;
+  const gains: [string, number][] = thisRun
     ? [
-        [
-          STAGE,
-          "Downloaded and exported (packs)",
-          {
-            done: overview.summary.imported,
-            missing: packs.filter((p) => p.state !== "imported" && !p.error).length,
-            failed: failedPacks.length,
-          },
-        ],
-        ...Object.entries(overview.steps).map(
-          ([step, counts]): [string, string, Partial<Record<string, number>>] => [
-            step,
-            stepNames[step] ?? step,
-            counts,
-          ],
-        ),
+        ...(thisRun.imported
+          ? [[`packs ${STAGE_NAME.toLowerCase()}`, thisRun.imported] as [string, number]]
+          : []),
+        ...Object.entries(thisRun.steps).map(([step, n]): [string, number] => [
+          stepNames[step] ?? step,
+          n,
+        ]),
       ]
     : [];
 
-  const confirmRow = rows.find(([step]) => step === confirming);
-  const redoScope = ([step, , counts]: (typeof rows)[number]) => {
-    if (pack !== ALL) return `for ${packTitle}`;
-    if (step === STAGE)
-      return `for all ${count(counts.done)} imported packs, downloading each again`;
-    const total = Object.entries(counts)
-      .filter(([state]) => state !== "none")
-      .reduce((sum, [, n]) => sum + (n ?? 0), 0);
-    return `for all ${count(total)} assets`;
-  };
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <AnchoredDialogContent className="sm:max-w-3xl">
+      <AnchoredDialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Import</DialogTitle>
           <DialogDescription>
@@ -203,130 +157,82 @@ export function ImportDialog({
         {overview?.canStage && !running && (
           <p className="text-sm text-muted-foreground">
             {stage
-              ? `Opens an Unreal editor to check your Fab library for new and updated packs, then downloads each pack not yet imported (${count(rows[0]?.[2].missing)} now) and exports its assets in scratch editors.`
+              ? `Opens an Unreal editor to check your Fab library for new and updated packs, then downloads each pack not yet imported (${count(notImported)} now) and exports its assets in scratch editors.`
               : "Opens no editor: only the packs already imported get their remaining steps."}
           </p>
         )}
         {error && <p className="text-destructive">{error}</p>}
-        {running && job && job.status.length > 0 && (
-          <pre className="overflow-x-auto rounded-md border p-2 text-xs">
-            {job.status.join("\n")}
-          </pre>
-        )}
-        <section className="flex flex-col gap-2 text-sm">
-          <h3 className="font-medium">Folders</h3>
-          <p className="text-muted-foreground">
-            Sounds and pictures from these folders come in with each Start, besides Fab. Each
-            subfolder is a pack. The files are only read, and only new or changed ones are
-            converted.
-          </p>
-          {folders.map((folder) => (
-            <div key={folder.path} className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 flex-1 break-all">
-                {folder.path}
-                <span className="text-muted-foreground">
-                  {" "}
-                  · {folder.found ? `${count(folderAssets(folder.path))} assets` : "not reachable"}
-                </span>
-              </span>
-              {removing === folder.path ? (
-                <>
-                  <span>Remove its assets from the catalog? The folder stays.</span>
-                  <Button size="sm" onClick={() => void changeFolder({ remove: folder.path })}>
-                    Remove
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>
-                    Cancel
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={running}
-                  onClick={() => setRemoving(folder.path)}
-                >
-                  Remove
-                </Button>
-              )}
-            </div>
-          ))}
-          <form
-            className="flex gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (folderPath.trim()) void changeFolder({ add: folderPath.trim() });
-            }}
-          >
-            <Input
-              placeholder="A folder of sounds or pictures, e.g. D:\Downloads\Audio"
-              value={folderPath}
-              onChange={(event) => setFolderPath(event.target.value)}
-            />
-            <Button type="submit">Add</Button>
-          </form>
-        </section>
-        {overview && (
-          <section className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-medium">Steps</h3>
-              <span className="flex items-center gap-2 text-sm text-muted-foreground">
-                Redo applies to
-                <FilterSelect items={packItems} value={pack} onChange={setPack} />
-              </span>
-            </div>
-            <table className="w-full text-sm tabular-nums">
-              <thead className="text-left text-muted-foreground">
-                <tr>
-                  <th className="font-normal">Step</th>
-                  <th className="text-right font-normal">Done</th>
-                  <th className="text-right font-normal">Not yet</th>
-                  <th className="text-right font-normal">To redo</th>
-                  <th className="text-right font-normal">Failed</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(([step, name, counts]) => (
-                  <tr key={step} className="border-t">
-                    <td className="py-1">{name}</td>
-                    <td className="text-right">{count(counts.done)}</td>
-                    <td className="text-right">{count(counts.missing)}</td>
-                    <td className="text-right">{count(counts.stale)}</td>
-                    <td className={`text-right ${counts.failed ? "text-destructive" : ""}`}>
-                      {count(counts.failed)}
-                    </td>
-                    <td className="py-1 text-right">
-                      <Button
-                        size="sm"
-                        variant={confirming === step ? "secondary" : "ghost"}
-                        disabled={running}
-                        onClick={() => setConfirming(step)}
-                      >
-                        Redo
-                      </Button>
-                    </td>
-                  </tr>
+        {job && thisRun && (
+          <section className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
+            <h3 className="font-medium">This run</h3>
+            {gains.length ? (
+              <div className="flex flex-wrap gap-x-8 gap-y-3">
+                {gains.map(([label, n]) => (
+                  <div key={label} className="flex flex-col">
+                    <span className="text-xl font-semibold text-success tabular-nums">
+                      +{count(n)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{label}</span>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-            {confirmRow && (
-              <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
-                <span>
-                  Redo “{confirmRow[1]}” {redoScope(confirmRow)}?
-                </span>
-                <Button size="sm" onClick={() => void redo(confirmRow[0])}>
-                  Redo
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-                  Cancel
-                </Button>
               </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {running ? "Nothing finished yet." : "Nothing new this run."}
+              </p>
+            )}
+            {running && job.status.length > 0 && (
+              <ul className="flex flex-col font-mono text-xs whitespace-pre-wrap text-muted-foreground">
+                {job.status.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
             )}
           </section>
         )}
         {overview && (
-          <section className="flex flex-col gap-1 text-sm">
+          <section className="flex min-w-0 flex-col gap-2">
+            <h3 className="font-medium">Steps</h3>
+            {packs.length > 0 && (
+              <StepRow
+                name={STAGE_NAME}
+                states={{
+                  done: overview.summary.imported,
+                  missing: notImported,
+                  failed: failedPacks,
+                }}
+                gained={thisRun?.imported}
+              >
+                <Redo
+                  what={`“${STAGE_NAME}” for all ${count(overview.summary.imported)} imported packs, downloading each again`}
+                  disabled={running}
+                  onRedo={redoAll("stage")}
+                />
+              </StepRow>
+            )}
+            {Object.entries(overview.steps)
+              .filter(([, states]) => totalOf(states))
+              .map(([step, states]) => (
+                <StepRow
+                  key={step}
+                  name={stepNames[step] ?? step}
+                  states={states}
+                  gained={thisRun?.steps[step]}
+                >
+                  <Redo
+                    what={`“${stepNames[step] ?? step}” for all ${count(totalOf(states))} assets`}
+                    disabled={running}
+                    onRedo={redoAll(step)}
+                  />
+                </StepRow>
+              ))}
+          </section>
+        )}
+        {overview && (
+          <ImportPacks overview={overview} running={running} act={act} onChanged={refresh} />
+        )}
+        {overview && (
+          <section className="flex min-w-0 flex-col gap-1 text-sm">
             <h3 className="font-medium">Vision quota</h3>
             {overview.vision.map(({ analyzer, pause }) => {
               const windows = overview.quota[analyzer.split(":")[0]];
@@ -353,21 +259,8 @@ export function ImportDialog({
             })}
           </section>
         )}
-        {overview && failedPacks.length > 0 && (
-          <section className="flex flex-col gap-1 text-sm">
-            <h3 className="font-medium">Packs that failed</h3>
-            <ul className="flex flex-col gap-1">
-              {failedPacks.map((p) => (
-                <li key={p.listingId}>
-                  {p.title}
-                  <p className="text-xs break-words text-muted-foreground">{p.error}</p>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <section className="flex flex-col gap-1">
-          <h3 className="font-medium">Log</h3>
+        <details className="flex flex-col gap-1">
+          <summary className="font-medium">Log</summary>
           <div
             ref={logBox}
             className="max-h-72 overflow-auto rounded-md border p-2 font-mono text-xs whitespace-pre-wrap"
@@ -376,7 +269,7 @@ export function ImportDialog({
               ? log.map((line, i) => <div key={i}>{line.replace(" asset-browser:", "")}</div>)
               : "Nothing logged yet."}
           </div>
-        </section>
+        </details>
       </AnchoredDialogContent>
     </Dialog>
   );

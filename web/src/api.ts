@@ -130,7 +130,6 @@ export type Projects = { projects: Project[]; canApply: boolean };
 /** found is false when the folder can't be reached, such as a network drive that is offline. */
 export type Folder = { path: string; found: boolean };
 
-export const loadFolders = () => api<{ folders: Folder[] }>("/api/folders");
 export const changeFolders = (change: { add: string } | { remove: string }) =>
   api<{ folders: Folder[] }>("/api/folders", change);
 
@@ -189,20 +188,37 @@ export type ImportOverview = {
   quota: Record<string, UsageWindow[] | null>;
   log: string[];
   summary: { packs: number; imported: number; failed: number; listingOnly: number };
-  steps: Record<string, Partial<Record<StepState, number>>>;
+  steps: StepCounts;
   vision: { analyzer: string; pause: { resetAt: number | null; reason: string } | null }[];
+  /** Fab packs; state is listing-only, listed (not downloaded), staging, indexed or imported. */
   packs: {
     listingId: string;
     title: string;
     state: string;
     error: string | null;
     assets: number;
+    steps: StepCounts;
   }[];
+  folders: (Folder & {
+    packs: { pack: string; title: string; assets: number; steps: StepCounts }[];
+  })[];
+  /** What the run started from this page has added: step results by step and by pack, and packs imported. */
+  thisRun: {
+    imported: number;
+    steps: Record<string, number>;
+    packs: Record<string, number>;
+  } | null;
 };
+
+/** How many assets are in each state, per step. */
+export type StepCounts = Record<string, Partial<Record<StepState, number>>>;
+export type StepFailure = { step: string; path: string; name: string; error: string };
 
 export const loadImport = () => api<ImportOverview>("/api/import");
 export const startImport = (stage: boolean) =>
   api<{ job: ImportJob }>("/api/import/start", { stage });
+export const loadFailures = (pack: string) =>
+  api<{ failures: StepFailure[] }>(`/api/import/failures?${new URLSearchParams({ pack })}`);
 export const stopImport = () => api<{ stopped: true }>("/api/import/stop", {});
 /** step is an import step or "stage", which downloads and exports packs again; pack limits it to one pack. */
 export const redoImportStep = (step: string, pack: string) =>

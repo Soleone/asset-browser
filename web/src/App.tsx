@@ -308,7 +308,7 @@ export function App() {
         <Button variant="outline" onClick={() => setImportOpen(true)}>
           Import
         </Button>
-        <ImportDialog open={importOpen} onOpenChange={setImportOpen} catalog={catalog} />
+        <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
         <ThemePicker />
       </header>
       {jobStatus && (
