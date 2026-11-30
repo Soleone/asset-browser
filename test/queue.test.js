@@ -99,12 +99,11 @@ if (calls === Number(process.env.TEST_CLAUDE_LIMIT)) {
 appendFileSync(process.env.TEST_LOG, 'claude ' + images.length + '\\n');
 console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map((_, i)=>({image:i+1,caption:'A wooden box',tags:['box']}))}}));
 `, { mode: 0o700 });
-  const env = { ...process.env, ASSET_BROWSER_CODEX: codex, ASSET_BROWSER_CLAUDE: claude, ASSET_BROWSER_EMBEDDER: embedder, TEST_LOG: log };
-  const runArgs = ['queue-run', '--stage-worker', stageWorker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
+  const env = { ...process.env, ASSET_BROWSER_CODEX: codex, ASSET_BROWSER_CLAUDE: claude, ASSET_BROWSER_EMBEDDER: embedder, TEST_LOG: log, TEST_INVENTORY: join(root, 'inventory.json') };
+  const runArgs = ['import', '--stage-worker', stageWorker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
   const argv = args => [cli, ...args, '--db', db];
   const invoke = async (args, extra = {}) => JSON.parse((await exec(process.execPath, argv(args), { env: { ...env, ...extra }})).stdout);
   const start = (args, extra = {}) => spawn(process.execPath, argv(args), { env: { ...env, ...extra }, stdio: 'ignore' });
-  await invoke(['queue-add', join(root, 'inventory.json')]);
   return { cache, db, invoke, log, root, runArgs, scratch, start };
 }
 
@@ -135,8 +134,8 @@ test('recovers a completed export after interruption, evicts only scratch and se
   t.after(() => child.kill());
   let exported = false;
   for (let i = 0; i < 100; i++) {
-    const { packs } = await f.invoke(['queue-status']);
-    const workspace = packs[0].workspace;
+    const { packs } = await f.invoke(['status']);
+    const workspace = packs[0]?.workspace;
     if (workspace && (await readdir(workspace)).includes('manifest.json')) { exported = true; break; }
     await sleep(25);
   }
@@ -164,18 +163,17 @@ test('checkpoints completed batches and resumes automatically at the reported qu
   assert.equal(paused.packs[0].state, 'imported');
   assert.equal(paused.packs[0].analyzed, 6);
   assert.ok(Number.isInteger(paused.vision[0].pause.resetAt));
-  const resumed = await f.invoke(['queue-run']);
+  const resumed = await f.invoke(['import']);
   assert.equal(resumed.vision[0].pause, null);
   assert.equal(resumed.packs[0].analyzed, 7);
   assert.deepEqual((await readFile(f.log, 'utf8')).trim().split('\n'), [`stage ${listings[0].listingId}`, 'vision 6', 'vision 1', 'vision 1']);
 });
 
-test('an unknown reset stops the lane for this run, the next run tries again, and staging stops at the backlog cap', async t => {
+test('an unknown reset stops the lane for this run and the next run tries again', async t => {
   const f = await fixture(t, listings);
-  const paused = await f.invoke([...f.runArgs, '--backlog', '2'], { TEST_LIMIT: '1', TEST_UNKNOWN: '1' });
+  const paused = await f.invoke(f.runArgs, { TEST_LIMIT: '1', TEST_UNKNOWN: '1' });
   assert.equal(paused.vision[0].pause.resetAt, null);
-  assert.equal(paused.staging, 'backlog-full');
-  assert.deepEqual(paused.packs.map(pack => pack.state), ['imported', 'imported', 'listed']);
+  assert.deepEqual(paused.packs.map(pack => pack.state), ['imported', 'imported', 'imported']);
   assert.equal((await readFile(f.log, 'utf8')).match(/vision /g).length, 1);
   const resumed = await f.invoke(f.runArgs);
   assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['imported', 1]));
@@ -184,8 +182,8 @@ test('an unknown reset stops the lane for this run, the next run tries again, an
 test('a restaged pack is exported again, keeps its labels and gains the dependency graph', async t => {
   const f = await fixture(t);
   await f.invoke(f.runArgs);
-  assert.deepEqual(await f.invoke(['queue-restage', listings[0].listingId, listings[1].listingId]), { restaged: 1, unchanged: 1 });
-  const { packs } = await f.invoke(f.runArgs);
+  const { redone, packs } = await f.invoke([...f.runArgs, '--redo', 'stage', '--pack', listings[0].listingId]);
+  assert.deepEqual(redone, { stage: 1 });
   assert.deepEqual(packs.map(pack => [pack.state, pack.analyzed]), [['imported', 1]]);
   assert.deepEqual((await readFile(f.log, 'utf8')).trim().split('\n'), [`stage ${listings[0].listingId}`, 'vision 1', `stage ${listings[0].listingId}`]);
   const project = join(f.root, 'Game', 'Game.uproject');
@@ -244,16 +242,15 @@ test('import queues new packs from the Fab library, exports updated ones again a
   const f = await fixture(t);
   const inventory = join(f.root, 'library.json');
   await writeFile(inventory, JSON.stringify(listings));
-  const importArgs = ['import', ...f.runArgs.slice(1)];
-  await assert.rejects(f.invoke(importArgs, { TEST_INVENTORY: inventory, TEST_FAIL: listings[1].listingId }), error => {
+  await assert.rejects(f.invoke(f.runArgs, { TEST_INVENTORY: inventory, TEST_FAIL: listings[1].listingId }), error => {
     const result = JSON.parse(error.stdout);
-    assert.deepEqual(result.synced, { added: 2, updated: [] });
+    assert.deepEqual(result.synced, { added: 3, updated: [] });
     assert.deepEqual(result.packs.map(pack => pack.state), ['imported', 'staging', 'imported']);
     assert.equal(result.summary.failed, 1);
     return true;
   });
   await writeFile(inventory, JSON.stringify(listings.with(0, { ...listings[0], engineVersion: 'UE_5.9' })));
-  const resumed = await f.invoke(importArgs, { TEST_INVENTORY: inventory });
+  const resumed = await f.invoke(f.runArgs, { TEST_INVENTORY: inventory });
   assert.deepEqual(resumed.synced, { added: 0, updated: [{ listingId: listings[0].listingId, title: 'Clutter 1', from: 'UE_5.8', to: 'UE_5.9', restaged: true }] });
   assert.equal((await readFile(f.log, 'utf8')).split(`stage ${listings[0].listingId}`).length - 1, 2);
   assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['imported', 1]));
@@ -302,13 +299,11 @@ test('a lane keeps the reserve and stops after its configured 5-hour windows', a
   // Three days before the weekly reset, 3/7 of the reserve is kept: 92% still labels. A full weekly window resets in days,
   // so at 97% the lane stops instead of waiting.
   weekly = 92;
-  await f.invoke(['queue-restage', listings[0].listingId]);
   await settings({ codex: { windows: 3, reserve: 10 } });
-  const weeklyOpen = await f.invoke(f.runArgs, { ...env, TEST_MESHES: '2' });
+  const weeklyOpen = await f.invoke([...f.runArgs, '--redo', 'stage'], { ...env, TEST_MESHES: '2' });
   assert.equal(weeklyOpen.packs[0].analyzed, 2);
   weekly = 97;
-  await f.invoke(['queue-restage', listings[0].listingId]);
-  const weeklyHeld = await f.invoke(f.runArgs, { ...env, TEST_MESHES: '3' });
+  const weeklyHeld = await f.invoke([...f.runArgs, '--redo', 'stage'], { ...env, TEST_MESHES: '3' });
   assert.equal(weeklyHeld.lanes[codexAnalyzer], 'paused');
   assert.match(weeklyHeld.vision[0].pause.reason, /at 97% of its weekly window, keeping 4%/);
 });

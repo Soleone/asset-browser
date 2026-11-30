@@ -7,7 +7,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
-import { pending, stateOf } from './steps.js';
+import { renderAssets } from './render.js';
+import { pending, stateOf, stepCounts } from './steps.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -69,14 +70,14 @@ export function queueAdd(db, inventory) {
   }
 }
 
-// Puts finished packs back in line, so the next queue-run downloads and exports them again with the current exporter.
+// Puts imported packs back in line, so import downloads and exports them again with the current exporter.
 export function queueRestage(db, ids) {
   const relist = db.prepare("UPDATE fab_queue SET state = 'listed' WHERE id = ? AND state = 'imported'");
   const restaged = ids.reduce((n, id) => n + relist.run(id.toLowerCase()).changes, 0);
   return { restaged, unchanged: ids.length - restaged };
 }
 
-export function queueStatus(db, analyzers) {
+export function queueStatus(db, analyzers, embedder) {
   const done = `${stateOf('label')} = 'done'`;
   const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
     q.state, q.workspace, q.error, count(a.id) AS assets,
@@ -94,7 +95,7 @@ export function queueStatus(db, analyzers) {
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
     toLabel: db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${toLabel}`).get().n };
-  return { summary, vision, packs };
+  return { summary, steps: stepCounts(db, embedder), vision, packs };
 }
 
 function contained(root, path) {
@@ -191,11 +192,12 @@ async function stagePack(db, row, options) {
   db.prepare("UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
 }
 
-// Picks up to six unclaimed previews for one lane. Previews another configured analyzer already labeled are copied, and
-// channel maps are labeled locally, not sent again.
-function claimBatch(db, claimed) {
+// Picks up to six unclaimed previews for one lane. Previews another analyzer already labeled are copied, and
+// channel maps are labeled locally, not sent again. While renders run, an asset waits for its render, which may become
+// the picture to label.
+function claimBatch(db, claimed, rendering) {
   const assets = db.prepare(`SELECT a.* FROM assets a JOIN fab_queue q ON q.id = a.pack
-    WHERE ${toLabel} AND q.state IN ('indexed','imported') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
+    WHERE ${toLabel} ${rendering ? `AND ${stateOf('render')} NOT IN ('missing', 'stale')` : ''} AND q.state IN ('indexed','imported') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
     ORDER BY q.rowid, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
   const cached = db.prepare(`SELECT analyzer, caption, tags FROM assets WHERE kind = ? AND previewKey = ?
     AND analyzer IS NOT NULL LIMIT 1`);
@@ -253,7 +255,7 @@ const clock = time => new Date(time).toTimeString().slice(0, 5);
 const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
 
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
-  backlog, noWait, retryVision, sync, editors = 1, signal }) {
+  noWait, retryVision, sync, editors = 1, executablePath, signal }) {
   const lock = editorLock(file);
   let pace;
   let ticker;
@@ -292,7 +294,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     // Previews a lane is labeling right now; lanes run in this process, so a restart releases them.
     const claimed = new Set();
     let stagingDone = !options;
-    let lanesRunning = visions.length;
+    let rendering = true;
+    const rendered = { rendered: 0, failed: 0 };
     let staging = options ? 'finished' : 'worker-not-configured';
     const vision = Object.fromEntries(analyzers.map(analyzer => [analyzer, 'finished']));
     // Every 10 minutes the log shows the labeling pace, the number to compare with staging's.
@@ -347,6 +350,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           }
         }
         const perMinute = Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000));
+        lines.push(`renders: ${rendered.rendered} this run${rendered.failed ? `, ${rendered.failed} failed` : ''}${rendering ? '' : ', done'}`);
         lines.push(`labels: ${labeledInRun} this run (${perMinute} a minute), ${claimed.size} being labeled, ${counts.waiting} to label`);
         for (const { analyzer, provider } of visions) {
           const state = lanes[analyzer];
@@ -370,20 +374,12 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const failed = [];
       const inFlight = new Set();
       let failedInARow = 0;
-      const queued = db.prepare(`SELECT count(DISTINCT a.pack) AS count FROM assets a JOIN fab_queue q ON q.id = a.pack
-        WHERE ${toLabel} AND q.state IN ('indexed','imported')`);
       // Each slot runs its own scratch editor on its own MCP port, one pack at a time.
       const slot = async (editor, port) => {
         while (staging !== 'failed') {
           signal.throwIfAborted();
           const row = next.get(JSON.stringify([...failed, ...inFlight]));
           if (!row) { slots.set(editor, { step: 'done' }); return; }
-          if (row.state === 'listed' && queued.get().count >= backlog) {
-            slots.set(editor, { step: 'waits for labeling to catch up' });
-            if (!lanesRunning) { staging = 'backlog-full'; return; }
-            await news();
-            continue;
-          }
           inFlight.add(row.id);
           try {
             log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
@@ -395,6 +391,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             stagedInRun++;
             announce();
             failedInARow = 0;
+            await embedNew();
           } catch (error) {
             signal.throwIfAborted();
             const message = String(error.stderr || error.message).split('\n').filter(line => !/^(status|progress): /.test(line))
@@ -461,11 +458,11 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             clearPause.run(analyzer);
             continue;
           }
-          const { reused, groups } = claimBatch(db, claimed);
+          const { reused, groups } = claimBatch(db, claimed, rendering);
           if (!groups.length) {
             if (reused) continue;
             // Another batch may fail and return its previews to the backlog.
-            if (stagingDone && !claimed.size) return;
+            if (stagingDone && !rendering && !claimed.size) return;
             await news();
             continue;
           }
@@ -498,12 +495,30 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         }
       };
       try { await Promise.all(Array.from({ length: parallel }, batches)); }
-      finally { lanesRunning--; state.done = true; announce(); }
+      finally { state.done = true; announce(); }
     };
-    const results = await Promise.allSettled([options ? stage() : Promise.resolve(), ...visions.map(lane)]);
+    // Draws what staging brings in, then once more after staging ends. A browser that won't start stops only the renders.
+    const render = async () => {
+      try {
+        while (true) {
+          const last = stagingDone;
+          const done = await renderAssets(db, previewDir, { executablePath, log, signal });
+          rendered.rendered += done.rendered;
+          rendered.failed += done.failed.length;
+          for (const { path, error } of done.failed) log(`render of ${path} failed: ${error}`);
+          announce();
+          if (last) return;
+          if (!done.rendered && !done.failed.length) await news();
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        log(`renders stop: ${error.message}`);
+      } finally { rendering = false; announce(); }
+    };
+    const results = await Promise.allSettled([options ? stage() : Promise.resolve(), render(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     await embedNew();
-    return { ...(synced && { synced }), staging, lanes: vision, ...queueStatus(db, analyzers) };
+    return { ...(synced && { synced }), staging, rendered, lanes: vision, ...queueStatus(db, analyzers, embedder.id) };
   } finally {
     clearInterval(pace);
     clearInterval(ticker);

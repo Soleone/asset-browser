@@ -42,6 +42,13 @@ export function initSteps(db) {
     WHERE EXISTS (SELECT 1 FROM json_each(a.media) WHERE value ->> '$.role' = 'render') AND ${steps.render.input} IS NOT NULL;`);
 }
 
+// How many assets are in each state, per step.
+export function stepCounts(db, embedder) {
+  return Object.fromEntries(Object.keys(steps).map(step => [step, Object.fromEntries(db.prepare(`SELECT
+    ${stateOf(step, step === 'embed' ? embedder : undefined)} AS state, count(*) AS n FROM assets a GROUP BY 1`).all()
+    .map(({ state, n }) => [state, n]))]));
+}
+
 // Records a result, or an error, for the input it was made from.
 export function record(db, step, { id, input }, producer, error = null) {
   db.prepare('INSERT OR REPLACE INTO asset_steps VALUES (?, ?, ?, ?, ?)').run(id, step, input, producer, error);

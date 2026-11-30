@@ -5,22 +5,20 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
-import { addPicks, coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
+import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
-import { initQueue, queueAdd, queueRestage, queueStatus, runQueue } from './queue.js';
+import { initQueue, queueRestage, queueStatus, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
-import { renderAssets } from './render.js';
 import { serve } from './server.js';
+import { redo, steps } from './steps.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
   asset-browser search <words> [--kind kind] [--pack pack] [--skeleton value] [--hide-composites] [--limit 30] [--offset 0] [--db path]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
-  asset-browser embed [--pack pack] [--limit n] [--db path]
-  asset-browser render [--pack pack] [--limit n] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
@@ -28,15 +26,11 @@ const help = `Usage:
                       [--apply --stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser config
   asset-browser unreal-exporter
-  asset-browser import [--stage-worker path --scratch dir --cache dir] [--vision codex:gpt-6-luna:medium ...] [--min-free-gib 10]
-                       [--editors 1] [--db path]
-  asset-browser queue-add <inventory.json> [--db path]
-  asset-browser queue-restage <listingId...> [--db path]
-  asset-browser queue-status [--vision codex:gpt-6-luna:medium ...] [--db path]
-  asset-browser queue-run [--stage-worker path --scratch dir --cache dir] [--vision codex:gpt-6-luna:medium ...]
-                          [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--editors 1] [--db path]
+  asset-browser import [--redo step ... [--pack listingId]] [--stage-worker path --scratch dir --cache dir]
+                       [--vision codex:gpt-6-luna:medium ...] [--min-free-gib 10] [--editors 1] [--no-wait] [--retry-vision] [--db path]
+  asset-browser status [--vision codex:gpt-6-luna:medium ...] [--db path]
 
-Search returns word matches first, then assets with a similar meaning once embed has run. Each result's text says
+Search returns word matches first, then assets with a similar meaning once import has embedded them. Each result's text says
 everything known about the asset; --hide-composites leaves out sound cues, blend spaces and montages, which only arrange sounds or clips already listed.
 --skeleton lists the meshes and animations on one skeleton, given as the Skeleton value in a result's metadata;
 with it, the words are optional.
@@ -49,19 +43,22 @@ Serve opens a local page to browse thumbnails and pick assets into named lists; 
 Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
 Config prints the settings file, which can hold db, port, stageWorker, scratch, cache and unrealExe (absolute
 paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
-Import reads the Fab library (a short editor window), queues packs it hasn't seen, then downloads, exports and
-labels until every pack is done. Stop it any time with Ctrl-C and run it again to go on; the editor closes with it, and
+Import does every step still missing: it reads the Fab library (a short editor window), queues packs it hasn't seen
+or that Fab updated, downloads and exports them, renders models, animations and materials from their exported files in a
+headless browser (Edge on Windows, else the Chromium in ASSET_BROWSER_CHROME), labels pictures and embeds the text for
+search by meaning. Without a stage worker it does the steps for what the catalog already holds. A step's result is
+redone when its input changes; --redo ${['stage', ...Object.keys(steps)].join(', ')} does it again for every asset, or one pack's
+with --pack (stage downloads the pack again). --no-wait stops a lane at a usage limit instead of waiting for the reset,
+and --retry-vision tries a stopped lane at once. Stop it any time with Ctrl-C and run it again to go on; the editor closes with it, and
 a pack that was downloading starts over. The settings file can hold "vision" (the lanes) and "limits" per provider:
 "windows", how many 5-hour windows a lane uses per run before it stops (unset: waits for every reset), "reserve",
 the percent of the 5-hour and the weekly window left for other apps (the weekly part shrinks as its reset nears), and "parallel", how many batches a lane sends at
 once (default 1), e.g. "limits": {"codex": {"windows": 2, "reserve": 10, "parallel": 3}}. "editors" (or --editors)
 is how many scratch editors stage packs at once, on MCP ports 8016 and up (default 1). The log is also appended to
 <db>.queue.log.
-Queue-restage puts imported packs back in line, so queue-run exports them again with the current exporter.
-Commands return JSON on stdout. Coverage counts ingested assets; queue-status includes listing-only packs.
+Status counts each pack's state and each step's done, missing, stale and failed assets; it includes listing-only packs.
+Commands return JSON on stdout. Coverage counts ingested assets.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
-Render draws models, animations and textured materials from their exported files in a headless browser (Edge on
-Windows, else the Chromium in ASSET_BROWSER_CHROME): a picture each, and for animations a sheet of six poses.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
 
@@ -109,18 +106,17 @@ async function main([command, ...args]) {
   }
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'hide-composites', 'limit', 'offset']],
-    ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['render', ['pack', 'limit']], ['unreal-exporter', []],
+    ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
-    ['queue-add', []], ['queue-restage', []], ['queue-status', ['vision']], ['config', []],
-    ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision', 'editors']],
-    ['import', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors']],
+    ['status', ['vision']], ['config', []],
+    ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
     options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision', 'apply', 'hide-composites'].includes(name) ? 'boolean' : 'string',
-      multiple: ['vision', 'add'].includes(name) }])) });
-  if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : ['search', 'queue-restage'].includes(command) ? !positionals.length && !values.skeleton
+      multiple: ['vision', 'add', 'redo'].includes(name) }])) });
+  if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.skeleton
     : command === 'projects' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
@@ -141,8 +137,7 @@ async function main([command, ...args]) {
     return;
   }
   if (values.kind && !kinds.includes(values.kind)) throw new Error(`Unknown kind: ${values.kind}`);
-  const limit = ['embed', 'render'].includes(command) ? integer(values.limit, -1, 'limit', 1, Number.MAX_SAFE_INTEGER)
-    : integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
+  const limit = integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
   const offset = integer(values.offset, 0, 'offset', 0, Number.MAX_SAFE_INTEGER);
   const model = values.model || process.env.ASSET_BROWSER_MODEL;
   if (command === 'analyze' && !model) throw new Error('Set --model or ASSET_BROWSER_MODEL to a served vision model');
@@ -159,28 +154,32 @@ async function main([command, ...args]) {
   }
   try {
     let result;
-    if (command.startsWith('queue-') || command === 'import') {
+    if (command === 'status' || command === 'import') {
       initQueue(db);
       const visions = [...new Set(values.vision ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
-      if (command === 'queue-add') result = queueAdd(db, JSON.parse(readFileSync(positionals[0], 'utf8')));
-      if (command === 'queue-restage') result = queueRestage(db, positionals);
-      if (command === 'queue-status') result = queueStatus(db, visions.map(vision => vision.analyzer));
+      if (command === 'status') result = queueStatus(db, visions.map(vision => vision.analyzer), (await loadEmbedder()).id);
       if (command === 'import') {
-        if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('import needs stageWorker, scratch and cache in the settings file or as flags');
-        // Staging never waits for labels here: downloads go on while a lane waits for its reset or has used its windows.
-        values.backlog = String(Number.MAX_SAFE_INTEGER);
-      }
-      if (command === 'queue-run' || command === 'import') {
+        const stages = values['stage-worker'] || values.scratch || values.cache;
+        if (stages && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('import needs all of stageWorker, scratch and cache');
+        if (values.pack && !values.redo) throw new Error('--pack picks what --redo does again');
+        const redone = {};
+        for (const step of new Set(values.redo)) {
+          if (step === 'stage') {
+            const ids = values.pack ? [values.pack] : db.prepare("SELECT id FROM fab_queue WHERE state = 'imported'").all().map(row => row.id);
+            redone.stage = queueRestage(db, ids).restaged;
+          } else redone[step] = redo(db, step, values.pack ?? null);
+        }
         const stop = new AbortController();
         const interrupt = () => stop.abort(new Error('Queue interrupted; persisted work can be resumed'));
         process.once('SIGINT', interrupt);
         process.once('SIGTERM', interrupt);
         try {
-          result = await runQueue(db, file, { visions, signal: stop.signal, limits: config.limits, usage: usageWindows(), sync: command === 'import',
+          result = await runQueue(db, file, { visions, signal: stop.signal, limits: config.limits, usage: usageWindows(), sync: Boolean(stages),
             editors: integer(values.editors, 1, 'editors', 1, 6),
             stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache,
             minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
-            backlog: integer(values.backlog, 3, 'backlog', 1, Number.MAX_SAFE_INTEGER), noWait: values['no-wait'], retryVision: values['retry-vision'] });
+            noWait: values['no-wait'], retryVision: values['retry-vision'], executablePath: process.env.ASSET_BROWSER_CHROME });
+          if (values.redo) result = { redone, ...result };
           if (result.summary.failed) process.exitCode = 1;
         } finally {
           process.off('SIGINT', interrupt);
@@ -214,9 +213,6 @@ async function main([command, ...args]) {
     }
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'search') result = { ...await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'], limit, offset }, previews, await loadEmbedder()), coverage: coverage(db, values) };
-    if (command === 'render') result = await renderAssets(db, previews, { pack: values.pack, limit,
-      executablePath: process.env.ASSET_BROWSER_CHROME, log: line => console.error(line) });
-    if (command === 'embed') result = await embedAssets(db, await loadEmbedder(), { pack: values.pack, limit });
     if (command === 'analyze') {
       const openaiUrl = values['openai-url'] || process.env.ASSET_BROWSER_OPENAI_URL;
       const protocol = openaiUrl ? 'openai' : 'ollama';

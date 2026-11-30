@@ -87,8 +87,7 @@ test('searches pack snapshots across sources and paginates direct and related ma
   await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));
   await f.cli('ingest', f.writeManifest('Market', [mesh('SM_FlowerPot'), mesh('SM_Apple')]));
   assert.equal((await f.cli('search', 'pots')).results.length, 2, 'related matches need embeddings');
-  assert.deepEqual(await f.cli('embed'), { embedder: 'fake:groups', selected: 5, embedded: 5 });
-  assert.equal((await f.cli('embed')).selected, 0);
+  assert.deepEqual((await f.cli('import')).steps.embed, { done: 5 });
   const page = await f.cli('search', 'pots', '--limit', '2');
   assert.deepEqual(page.results.map(a => a.name).sort(), ['SM_CookingPot', 'SM_FlowerPot']);
   assert.ok(page.results.every(a => a.match === 'direct'));
@@ -235,8 +234,10 @@ test('renders models, animations and textured materials into pictures once',
       metadata: { Skeleton: skeleton, materialSlots: ['/Game/M_Skin.M_Skin'] }, media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
     { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', previews: ['red.png'], metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
   ]));
-  assert.deepEqual(await f.cli('render'), { rendered: 3, shown: 2, skipped: 1, failed: [] }, 'a material without textures keeps its thumbnail');
-  assert.deepEqual(await f.cli('render'), { rendered: 0, shown: 0, skipped: 1, failed: [] }, 'rendered assets are not drawn again');
+  const first = await f.cli('import');
+  assert.deepEqual(first.rendered, { rendered: 3, failed: 0 }, 'a material without textures keeps its thumbnail');
+  assert.deepEqual(first.steps.render, { none: 1, done: 4 });
+  assert.deepEqual((await f.cli('import')).rendered, { rendered: 0, failed: 0 }, 'rendered assets are not drawn again');
   const shown = async name => (await f.cli('search', name)).results.find(a => a.name === name).previews.map(p => extname(p));
   assert.deepEqual(await shown('SK_Ogre'), ['.webp', '.png'], 'a grey thumbnail gives way to the colored render');
   assert.deepEqual(await shown('M_Skin'), ['.png'], 'a thumbnail with its material stays');

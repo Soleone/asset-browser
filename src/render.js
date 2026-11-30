@@ -56,44 +56,46 @@ const missesMaterial = (thumbnail, render) => render >= 0.08 && thumbnail <= ren
 // Renders every model, animation and textured material without a render yet, and adds the pictures to its media:
 // "render", one picture, and for an animation "poses", a sheet of six poses with how far it travels in meters.
 // The render is shown in place of Unreal's thumbnail for animations and when that has none or lost its material.
-export async function renderAssets(db, previewDir, { pack, limit, executablePath, log }) {
-  const server = await serve(db, previewDir, 0, null, null);
+export async function renderAssets(db, previewDir, { pack, limit, executablePath, log, signal }) {
   const done = { rendered: 0, shown: 0, skipped: 0, failed: [] };
+  const { version } = steps.render;
+  // The page and the browser open at the first asset that needs them, so a run with nothing to draw starts neither.
+  let server;
+  let renderer;
   try {
-    const renderer = await openRenderer(`http://127.0.0.1:${server.address().port}`, executablePath);
-    try {
-      const { version } = steps.render;
-      for (const asset of renderTargets(db, { pack, limit })) {
-        // A material whose textures weren't exported would draw as a plain sphere; its Unreal thumbnail is better.
-        if (asset.kind === 'material' && !Object.values(scene(db, asset.pack, asset.path, previewDir).materials).some(maps => Object.keys(maps).length)) {
-          done.skipped++;
-          record(db, 'render', asset, version);
-          continue;
-        }
-        try {
-          const shot = await renderer.render(asset);
-          if (shot.skipped) throw new Error(shot.skipped);
-          const entry = async (role, png) => {
-            const bytes = await sharp(png).webp({ quality: 90 }).toBuffer();
-            return { role, file: store(previewDir, bytes, '.webp'), bytes: bytes.length };
-          };
-          const entries = [await entry('render', shot.still), ...shot.poses ? [{ ...await entry('poses', shot.poses), travel: shot.travel }] : []];
-          const thumbnail = JSON.parse(asset.previews)[0];
-          const shown = asset.kind === 'animation' || !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still));
-          if (saveRenders(db, asset, entries, shown)) done.rendered++;
-          record(db, 'render', asset, version);
-          if (shown) done.shown++;
-          if (done.rendered % 50 === 0) log?.(`rendered ${done.rendered}`);
-        } catch (error) {
-          done.failed.push({ pack: asset.pack, path: asset.path, error: error.message });
-          record(db, 'render', asset, version, error.message);
-        }
+    for (const asset of renderTargets(db, { pack, limit })) {
+      signal?.throwIfAborted();
+      // A material whose textures weren't exported would draw as a plain sphere; its Unreal thumbnail is better.
+      if (asset.kind === 'material' && !Object.values(scene(db, asset.pack, asset.path, previewDir).materials).some(maps => Object.keys(maps).length)) {
+        done.skipped++;
+        record(db, 'render', asset, version);
+        continue;
       }
-    } finally {
-      await renderer.close();
+      server ??= await serve(db, previewDir, 0, null, null);
+      renderer ??= await openRenderer(`http://127.0.0.1:${server.address().port}`, executablePath);
+      try {
+        const shot = await renderer.render(asset);
+        if (shot.skipped) throw new Error(shot.skipped);
+        const entry = async (role, png) => {
+          const bytes = await sharp(png).webp({ quality: 90 }).toBuffer();
+          return { role, file: store(previewDir, bytes, '.webp'), bytes: bytes.length };
+        };
+        const entries = [await entry('render', shot.still), ...shot.poses ? [{ ...await entry('poses', shot.poses), travel: shot.travel }] : []];
+        const thumbnail = JSON.parse(asset.previews)[0];
+        const shown = asset.kind === 'animation' || !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still));
+        if (saveRenders(db, asset, entries, shown)) done.rendered++;
+        record(db, 'render', asset, version);
+        if (shown) done.shown++;
+        if (done.rendered % 50 === 0) log?.(`rendered ${done.rendered}`);
+      } catch (error) {
+        signal?.throwIfAborted();
+        done.failed.push({ pack: asset.pack, path: asset.path, error: error.message });
+        record(db, 'render', asset, version, error.message);
+      }
     }
   } finally {
-    server.close();
+    await renderer?.close();
+    server?.close();
   }
   return done;
 }
