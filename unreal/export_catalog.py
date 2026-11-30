@@ -187,6 +187,8 @@ async def export_catalog(pack, root, output_path, media=True):
     image_count = 0
     for start in range(0, len(preview_rows), 16):
         batch = preview_rows[start:start + 16]
+        # These are the thumbnails saved inside each package, not drawn here: a pack saved while its shaders compiled
+        # keeps a grey one. The render command draws replacements from the exported media.
         thumbnails = await call_tool(
             "EditorToolset.EditorAppToolset.GetAssetThumbnails", assetPaths=[row["path"] for row in batch]
         )
