@@ -11,7 +11,9 @@ import { promisify } from 'node:util';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
+import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
+import { labelInput } from '../src/labelers.js';
 
 const run = promisify(execFile);
 // Tests never read the settings file of whoever runs them.
@@ -217,17 +219,30 @@ test('renders models, animations and textured materials into pictures once',
   await writeGlb(join(f.dir, 'SK_Ogre.glb'), 'M_Skin');
   await writeRig(join(f.dir, 'A_Walk.glb'), ['pelvis', 'spine'], true);
   await sharp({ create: { width: 4, height: 4, channels: 3, background: '#a04020' } }).png().toFile(join(f.dir, 'T_Skin.png'));
+  // Thumbnails: one Unreal drew with its grey stand-in material, and one with the real material.
+  await sharp({ create: { width: 8, height: 8, channels: 3, background: '#808080' } }).png().toFile(join(f.dir, 'grey.png'));
+  await sharp({ create: { width: 8, height: 8, channels: 3, background: '#b03020' } }).png().toFile(join(f.dir, 'red.png'));
   const skeleton = "/Script/Engine.Skeleton'/Game/S_Ogre.S_Ogre'";
   await f.cli('ingest', f.writeManifest('Ogres', [
     { path: '/Game/T_Skin.T_Skin', name: 'T_Skin', kind: 'texture', media: [{ role: 'texture', file: 'T_Skin.png' }] },
-    { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin' } } },
+    { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', previews: ['red.png'], metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin' } } },
     { path: '/Game/M_Bare.M_Bare', name: 'M_Bare', kind: 'material' },
-    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton, materialSlots: ['/Game/M_Skin.M_Skin'] },
-      media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
+    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', previews: ['grey.png'],
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/M_Skin.M_Skin'] }, media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
     { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
   ]));
-  assert.deepEqual(await f.cli('render'), { rendered: 3, skipped: 1, failed: [] }, 'a material without textures keeps its thumbnail');
-  assert.deepEqual(await f.cli('render'), { rendered: 0, skipped: 1, failed: [] }, 'rendered assets are not drawn again');
+  assert.deepEqual(await f.cli('render'), { rendered: 3, shown: 2, skipped: 1, failed: [] }, 'a material without textures keeps its thumbnail');
+  assert.deepEqual(await f.cli('render'), { rendered: 0, shown: 0, skipped: 1, failed: [] }, 'rendered assets are not drawn again');
+  const shown = async name => (await f.cli('search', name)).results.find(a => a.name === name).previews.map(p => extname(p));
+  assert.deepEqual(await shown('SK_Ogre'), ['.webp', '.png'], 'a grey thumbnail gives way to the colored render');
+  assert.deepEqual(await shown('M_Skin'), ['.png'], 'a thumbnail with its material stays');
+  assert.deepEqual(await shown('A_Walk'), ['.webp'], 'an asset without a thumbnail shows the render');
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'), { readOnly: true });
+  t.after(() => db.close());
+  const row = db.prepare("SELECT * FROM assets WHERE name = 'A_Walk'").get();
+  const input = labelInput(row);
+  assert.deepEqual([input.image, row.previewKey], [JSON.parse(row.media)[2].file, JSON.parse(row.media)[2].file], 'labeled from its poses');
+  assert.match(input.subject, /^animation named "A_Walk", in place, shown as six poses .*describe the motion/);
   const [walk] = (await f.cli('search', 'A_Walk')).results;
   assert.deepEqual(walk.media.map(m => [m.role, extname(m.file)]), [['animation', '.glb'], ['render', '.webp'], ['poses', '.webp']]);
   assert.equal(typeof walk.media[2].travel, 'number');

@@ -19,8 +19,22 @@ const looks = {
   material: 'material shown on a preview shape; describe the surface, not the shape', decal: 'decal material; describe the surface marking',
   texture: 'texture image; describe what it depicts', vfx: 'visual effect',
 };
-const prompt = kinds => `Each attached image is the editor thumbnail of a different Unreal Engine asset: ${
-  kinds.map((kind, i) => `image ${i + 1} is a ${looks[kind]}`).join('; ')}. Use only the images, in order. Ignore editor backgrounds and labels. Return one entry per image with its 1-based number, a one-sentence visible description and 3 to 10 short search tags with justified object names and synonyms. Do not invent functions or parts. For unusable images, including normal, roughness or mask maps that show no recognizable subject, return an empty caption and tags.`;
+const prompt = subjects => `Each attached image shows a different Unreal Engine asset: ${
+  subjects.map((subject, i) => `image ${i + 1} is a ${subject}`).join('; ')}. Use only the images and what this says about them, in order. Ignore editor backgrounds and labels. Return one entry per image with its 1-based number, a one-sentence visible description and 3 to 10 short search tags with justified object names and synonyms. Do not invent functions or parts. For unusable images, including normal, roughness or mask maps that show no recognizable subject, return an empty caption and tags.`;
+
+// A clip whose poses drift less than this moves in place; measured in-place cycles drift up to 0.3 m.
+const IN_PLACE_METERS = 0.5;
+
+// What a labeler is sent for a catalog row: the picture it shows, and what that picture is. An animation rendered as a
+// sheet of poses is sent the sheet with its name, length and travel, so its label says what the motion is instead of
+// describing the character it plays on.
+export function labelInput(asset) {
+  const poses = asset.kind === 'animation' && JSON.parse(asset.media).find(entry => entry.role === 'poses');
+  if (!poses) return { image: JSON.parse(asset.previews)[0], subject: looks[asset.kind] };
+  const seconds = Number(JSON.parse(asset.source).SequenceLength);
+  return { image: poses.file, subject: `animation named "${asset.name}"${seconds ? `, ${seconds.toFixed(1)} s long` : ''}, ${
+    poses.travel >= IN_PLACE_METERS ? `moving ${poses.travel} m` : 'in place'}, shown as six poses in time order, left to right then top to bottom; describe the motion and name the kind of character in a word, not its look` };
+}
 
 export class UsageLimit extends Error {
   constructor(provider, resetAt) {
@@ -96,7 +110,7 @@ async function run(executable, args, { cwd, signal, provider }) {
 function codexLabeler({ model, effort, signal }) {
   const executable = process.env.ASSET_BROWSER_CODEX || 'codex';
   let signedIn = false;
-  return async (images, kinds) => {
+  return async (images, subjects) => {
     if (!signedIn) {
       const auth = await exec(executable, ['login', 'status'], { timeout: 15_000, signal });
       if (!/logged in using ChatGPT/i.test(`${auth.stdout}\n${auth.stderr}`)) throw new Error('Codex must be signed in with ChatGPT, not an API key');
@@ -108,7 +122,7 @@ function codexLabeler({ model, effort, signal }) {
         '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only',
         '--skip-git-repo-check', '--ephemeral', '--json', '-m', model, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
         // -i accepts comma-separated filenames, which is why only the batch's own names go here.
-        '--output-schema', 'schema.json', '-o', 'labels.json', '-i', filenames.join(','), '--', prompt(kinds)],
+        '--output-schema', 'schema.json', '-o', 'labels.json', '-i', filenames.join(','), '--', prompt(subjects)],
       { cwd, signal, provider: 'Codex' });
       return parseLabels('Codex', JSON.parse(await readFile(join(cwd, 'labels.json'), 'utf8')).labels, images.length);
     });
@@ -118,7 +132,7 @@ function codexLabeler({ model, effort, signal }) {
 function claudeLabeler({ model, effort, signal }) {
   const executable = process.env.ASSET_BROWSER_CLAUDE || 'claude';
   let signedIn = false;
-  return async (images, kinds) => {
+  return async (images, subjects) => {
     if (!signedIn) {
       const auth = JSON.parse((await exec(executable, ['auth', 'status'], { timeout: 15_000, signal })).stdout);
       if (auth.authMethod !== 'claude.ai') throw new Error('Claude Code must be signed in with a Claude subscription, not an API key');
@@ -129,7 +143,7 @@ function claudeLabeler({ model, effort, signal }) {
       const { stdout } = await run(executable, ['-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', 'Read',
         '--allowedTools', 'Read', '--permission-mode', 'dontAsk', '--no-session-persistence', '--model', model, '--effort', effort,
         '--output-format', 'json', '--json-schema', JSON.stringify(schema),
-        `Read ${filenames.join(', ')} in the current directory. ${prompt(kinds)}`], { cwd, signal, provider: 'Claude' });
+        `Read ${filenames.join(', ')} in the current directory. ${prompt(subjects)}`], { cwd, signal, provider: 'Claude' });
       const result = JSON.parse(stdout);
       if (result.is_error) throw usageLimit('Claude', { stdout }) ?? new Error(`Claude batch failed: ${String(result.result).slice(0, 300)}`);
       return parseLabels('Claude', result.structured_output?.labels, images.length);

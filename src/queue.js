@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
-import { UsageLimit, labeler } from './labelers.js';
+import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
@@ -471,7 +471,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           let retryIn = 0;
           state.busy++;
           try {
-            const labels = await label(groups.map(([asset]) => join(previewDir, JSON.parse(asset.previews)[0])), groups.map(([asset]) => asset.kind));
+            const inputs = groups.map(([asset]) => labelInput(asset));
+            const labels = await label(inputs.map(input => join(previewDir, input.image)), inputs.map(input => input.subject));
             const saved = saveAnalyses(db, analyzer, groups.flatMap((group, i) => group.map(asset => ({ asset, ...labels[i] }))));
             labeled += saved;
             labeledInRun += saved;

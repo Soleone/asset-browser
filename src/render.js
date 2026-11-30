@@ -1,4 +1,5 @@
 import { chromium } from 'playwright-core';
+import { join } from 'node:path';
 import sharp from 'sharp';
 import { renderTargets, saveRenders, scene, store } from './catalog.js';
 import { serve } from './server.js';
@@ -31,11 +32,31 @@ export async function openRenderer(site, executablePath) {
   };
 }
 
+// How colored an image's opaque pixels are, from 0 (grey) to 1, on a 32 px copy.
+async function colorfulness(input) {
+  const data = await sharp(input).resize(32, 32, { fit: 'fill' }).ensureAlpha().raw().toBuffer();
+  let sum = 0;
+  let pixels = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    sum += Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+    pixels++;
+  }
+  return pixels ? sum / pixels / 255 : 0;
+}
+
+// Unreal draws thumbnails while shaders still compile, with a grey stand-in material. Color alone can't tell that
+// from a stone wall, but a render from the exported textures can: a clearly colored render with a thumbnail a third
+// as colored or less means the thumbnail lost its material. Measured: a grey spider thumbnail 0.05 against its render
+// 0.20, a correct one 0.08 against 0.22, a dark barrel 0.02 against 0.02.
+const missesMaterial = (thumbnail, render) => render >= 0.08 && thumbnail <= render / 3;
+
 // Renders every model, animation and textured material without a render yet, and adds the pictures to its media:
 // "render", one picture, and for an animation "poses", a sheet of six poses with how far it travels in meters.
+// The render is shown in place of Unreal's thumbnail when that has none or lost its material.
 export async function renderAssets(db, previewDir, { pack, limit, executablePath, log }) {
   const server = await serve(db, previewDir, 0, null, null);
-  const done = { rendered: 0, skipped: 0, failed: [] };
+  const done = { rendered: 0, shown: 0, skipped: 0, failed: [] };
   try {
     const renderer = await openRenderer(`http://127.0.0.1:${server.address().port}`, executablePath);
     try {
@@ -53,7 +74,10 @@ export async function renderAssets(db, previewDir, { pack, limit, executablePath
             return { role, file: store(previewDir, bytes, '.webp'), bytes: bytes.length };
           };
           const entries = [await entry('render', shot.still), ...shot.poses ? [{ ...await entry('poses', shot.poses), travel: shot.travel }] : []];
-          if (saveRenders(db, asset, entries)) done.rendered++;
+          const thumbnail = JSON.parse(asset.previews)[0];
+          const shown = !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still));
+          if (saveRenders(db, asset, entries, shown)) done.rendered++;
+          if (shown) done.shown++;
           if (done.rendered % 50 === 0) log?.(`rendered ${done.rendered}`);
         } catch (error) {
           done.failed.push({ pack: asset.pack, path: asset.path, error: error.message });

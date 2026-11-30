@@ -204,16 +204,29 @@ export function saveAnalyses(db, analyzer, labels) {
 
 // Assets the render command draws: models, animations and materials, until they have a render.
 export function renderTargets(db, { pack = null, limit = -1 } = {}) {
-  return db.prepare(`SELECT id, pack, path, kind, media FROM assets WHERE (? IS NULL OR pack = ?)
+  return db.prepare(`SELECT id, pack, path, kind, previews, previewKey, media FROM assets WHERE (? IS NULL OR pack = ?)
     AND (kind = 'material' OR EXISTS (SELECT 1 FROM json_each(media) WHERE json_extract(value, '$.role') IN ('model', 'animation')))
     AND NOT EXISTS (SELECT 1 FROM json_each(media) WHERE json_extract(value, '$.role') = 'render')
     ORDER BY pack, path LIMIT ?`).all(pack, pack, limit);
 }
 
-// Adds renders to an asset's media, unless an ingest replaced its media since it was read.
-export function saveRenders(db, asset, entries) {
-  return db.prepare('UPDATE assets SET media = ? WHERE id = ? AND media = ?')
-    .run(JSON.stringify([...JSON.parse(asset.media), ...entries]), asset.id, asset.media).changes > 0;
+// Adds renders to an asset's media, unless an ingest replaced its media since it was read. shown puts the render
+// before Unreal's thumbnail, for the grid and the labelers. An animation is labeled from its poses, so the label input
+// (previewKey) changes and the asset is labeled again; so is one whose shown picture changed.
+export function saveRenders(db, asset, entries, shown) {
+  const previews = JSON.parse(asset.previews);
+  if (shown) previews.unshift(entries[0].file);
+  const poses = entries.find(entry => entry.role === 'poses');
+  const previewKey = poses && asset.kind === 'animation' ? poses.file : previews.join(':');
+  return transaction(db, () => {
+    const row = db.prepare(`UPDATE assets SET media = ?, previews = ?, previewKey = ?,
+      caption = CASE WHEN previewKey = ?3 THEN caption ELSE '' END, tags = CASE WHEN previewKey = ?3 THEN tags ELSE '[]' END,
+      analyzer = CASE WHEN previewKey = ?3 THEN analyzer END, embedder = CASE WHEN previewKey = ?3 THEN embedder END
+      WHERE id = ? AND media = ? RETURNING *`)
+      .get(JSON.stringify([...JSON.parse(asset.media), ...entries]), JSON.stringify(previews), previewKey, asset.id, asset.media);
+    if (row) refreshSearch(db, row);
+    return Boolean(row);
+  });
 }
 
 export function saveAnalysis(db, asset, analyzer, label) {

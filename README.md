@@ -30,6 +30,8 @@ Related matches need `embed`, which stores a vector per asset from its name, cap
 
 `render` draws each model, animation and textured material from its exported files with the page's own 3D viewer in a headless browser (Edge on Windows, otherwise the Chromium named by `ASSET_BROWSER_CHROME`), with no Unreal and no download. Each gets a 512 px picture with a transparent background, and each animation also a sheet of six poses spread over its clip, with how far it travels on the ground. They are added to the asset's `media` as `render` and `poses`. It draws only assets without a render, so it can run again after more packs are imported; a re-ingested pack is drawn again.
 
+Unreal sometimes draws a thumbnail while shaders still compile, so the asset shows in its grey stand-in material. When the render is clearly colored and the thumbnail is a third as colorful or less (or there is no thumbnail), the render goes first in `previews`, so the page and the labelers use it. Animations are labeled from their sheet of poses with their name, length and whether they move or stay in place, so the label describes the motion rather than the character. Either change gives the asset a new label input, so the vision lanes label it again on their next run.
+
 Each manifest is a **complete snapshot for one pack key**; re-importing that key removes missing rows. Use distinct keys for different packs or partial exports. Preview files are copied into the catalog's content-addressed cache. Keep a separate project for staging packs, and migrate only selected assets into your game.
 
 ### Settings
