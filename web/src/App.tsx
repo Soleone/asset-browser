@@ -1,16 +1,4 @@
-import {
-  Blend,
-  Box,
-  Check,
-  Copy,
-  FolderPlus,
-  Layers,
-  LayoutGrid,
-  List,
-  Star,
-  Workflow,
-  X,
-} from "lucide-react";
+import { Check, Copy, FolderPlus, LayoutGrid, List, Rotate3d, Star, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Asset,
@@ -27,10 +15,11 @@ import {
   setPick,
 } from "@/api";
 import { AssetDetail } from "@/AssetDetail";
+import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Thumb } from "@/Thumb";
+import { IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -342,24 +331,20 @@ export function App() {
           </label>
         )}
         <div className="ml-auto flex gap-1">
-          <Button
+          <IconButton
+            label="Grid"
             variant={view === "grid" ? "secondary" : "ghost"}
-            size="icon"
-            aria-label="Grid"
-            title="Grid"
             onClick={() => chooseView("grid")}
           >
             <LayoutGrid />
-          </Button>
-          <Button
+          </IconButton>
+          <IconButton
+            label="List"
             variant={view === "list" ? "secondary" : "ghost"}
-            size="icon"
-            aria-label="List"
-            title="List"
             onClick={() => chooseView("list")}
           >
             <List />
-          </Button>
+          </IconButton>
         </div>
       </div>
       <main
@@ -388,17 +373,21 @@ export function App() {
               className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2 pr-28" : ""}`}
             >
               <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
-                <ClassIcon asset={asset} />
+                <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />
                 {has3d(asset) && (
-                  <Box aria-label="3D preview" className="size-5 rounded bg-background/80 p-0.5" />
+                  <Tip label="3D preview">
+                    <span className="size-5 rounded bg-background/80 p-0.5">
+                      <Rotate3d aria-label="3D preview" className="size-full" />
+                    </span>
+                  </Tip>
                 )}
               </span>
               {view === "grid" ? (
                 <>
                   <Thumb asset={asset} />
-                  <div className="truncate px-2 pt-1.5 text-sm" title={asset.name}>
-                    {asset.name}
-                  </div>
+                  <Tip label={asset.name}>
+                    <div className="truncate px-2 pt-1.5 text-sm">{asset.name}</div>
+                  </Tip>
                   <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
                     {asset.match === "related" ? "Related · " : ""}
                     {packTitle(asset.pack)}
@@ -415,13 +404,10 @@ export function App() {
                       {asset.caption || "Not analyzed yet."}
                     </span>
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1 text-xs text-muted-foreground">
-                    <Badge variant="outline">{asset.kind.replace("-", " ")}</Badge>
-                    <span>
-                      {asset.match === "related" ? "Related · " : ""}
-                      {packTitle(asset.pack)}
-                    </span>
-                  </div>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {asset.match === "related" ? "Related · " : ""}
+                    {packTitle(asset.pack)}
+                  </span>
                 </>
               )}
             </button>
@@ -489,28 +475,6 @@ export function App() {
 const has3d = (asset: Asset) =>
   asset.media.some((entry) => entry.role === "model" || entry.role === "animation");
 
-// Composites, which only arrange other assets, get a corner icon so they stand apart from the clips they use.
-// The search filter hides the same classes (composites in src/catalog.js).
-const classIcons: Record<string, [typeof Box, string]> = {
-  SoundCue: [Workflow, "Sound cue: plays other sounds"],
-  MetaSoundSource: [Workflow, "MetaSound: a sound graph"],
-  BlendSpace: [Blend, "Blend space: blends other animations"],
-  BlendSpace1D: [Blend, "Blend space: blends other animations"],
-  AnimMontage: [Layers, "Montage: built from other animations"],
-  AnimComposite: [Layers, "Composite: built from other animations"],
-};
-
-function ClassIcon({ asset }: { asset: Asset }) {
-  const entry = classIcons[asset.metadata.unrealClass as string];
-  if (!entry) return null;
-  const [Icon, label] = entry;
-  return (
-    <span title={label} className="rounded bg-background/80 p-0.5">
-      <Icon aria-label={label} className="size-4" />
-    </span>
-  );
-}
-
 // Icon buttons that show while hovering a card, so common actions need no detour through the details.
 // The star stays visible while the asset is in the active list.
 function CardActions({
@@ -537,34 +501,37 @@ function CardActions({
   const action = "rounded bg-background/80 p-0.5 hover:bg-background";
   return (
     <span className={`absolute z-10 flex gap-1 ${className}`}>
-      <button
-        type="button"
-        aria-label="Copy path"
-        title={copied ? "Copied" : "Copy path"}
-        className={`${action} ${hover}`}
-        onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true))}
-        onMouseLeave={() => setCopied(false)}
-      >
-        {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-      </button>
-      <button
-        type="button"
-        aria-label={`Add to ${project || "a project"}`}
-        title={`Add to ${project || "a project"}…`}
-        className={`${action} ${hover}`}
-        onClick={onAddToProject}
-      >
-        <FolderPlus className="size-4" />
-      </button>
-      <button
-        type="button"
-        aria-label={pickLabel}
-        title={pickLabel}
-        className={`${action} ${picked ? "" : hover}`}
-        onClick={onTogglePick}
-      >
-        <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
-      </button>
+      <Tip label={copied ? "Copied" : "Copy path"}>
+        <button
+          type="button"
+          aria-label="Copy path"
+          className={`${action} ${hover}`}
+          onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true))}
+          onMouseLeave={() => setCopied(false)}
+        >
+          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+        </button>
+      </Tip>
+      <Tip label={`Add to ${project || "a project"}…`}>
+        <button
+          type="button"
+          aria-label={`Add to ${project || "a project"}`}
+          className={`${action} ${hover}`}
+          onClick={onAddToProject}
+        >
+          <FolderPlus className="size-4" />
+        </button>
+      </Tip>
+      <Tip label={pickLabel}>
+        <button
+          type="button"
+          aria-label={pickLabel}
+          className={`${action} ${picked ? "" : hover}`}
+          onClick={onTogglePick}
+        >
+          <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
+        </button>
+      </Tip>
     </span>
   );
 }
