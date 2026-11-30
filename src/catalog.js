@@ -438,8 +438,9 @@ export function links(db, pack, path, previewDir) {
   const packageName = packageOf(path);
   const { skeleton, kind } = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS skeleton, kind FROM assets WHERE pack = ? AND path = ?`)
     .get(pack, path) ?? {};
-  const mesh = kind === 'animation' && skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'skeletal-mesh'
-    AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%' ORDER BY pack != ?, pack, path LIMIT 1`).get(skeleton, pack) : null;
+  const fitting = kind === 'animation' && skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'skeletal-mesh'
+    AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%' ORDER BY pack != ?, pack`).all(skeleton, pack) : [];
+  const [mesh = null] = byDefault(db, fitting.filter(row => row.pack === fitting[0]?.pack));
   return {
     mesh: mesh ? present(previewDir, mesh) : null,
     skeleton: skeleton ?? null,
@@ -491,6 +492,32 @@ function gltfNodes(file) {
 // A mesh from another pack can play an animation when it has at least half the bones the animation moves.
 const MIN_SHARED_BONES = 0.5;
 
+// Packs ship Epic's grey mannequin to demo their animations; it is a stand-in for the pack's own character.
+const standIn = /mannequin|manny|quinn/i;
+
+// Meshes in the order an animation picks them by default: the pack's own character before a stand-in, a textured mesh
+// before a plain one, a hero before its skins (named after it, about as large), the largest (a full character before
+// its parts), then by path.
+function byDefault(db, meshes) {
+  const get = db.prepare('SELECT source FROM assets WHERE pack = ? AND path = ?');
+  const textured = (pack, material) => {
+    const row = get.get(pack, material);
+    if (!row) return false;
+    const { parent, textureMaps = {} } = JSON.parse(row.source);
+    return Object.keys(textureMaps).length > 0 || (parent ? textured(pack, parent) : false);
+  };
+  const ranked = meshes.map(mesh => {
+    const { materialSlots = [], Triangles = 0 } = JSON.parse(mesh.source);
+    return { mesh, standIn: standIn.test(mesh.name), plain: !materialSlots.some(slot => slot && textured(mesh.pack, slot)), size: Number(Triangles) || 0 };
+  });
+  for (const entry of ranked) {
+    entry.skin = ranked.some(base => entry.mesh.name.startsWith(`${base.mesh.name}_`) && entry.size < base.size * 1.5);
+  }
+  return ranked.sort((a, b) => a.standIn - b.standIn || a.plain - b.plain || a.skin - b.skin || b.size - a.size
+    || a.mesh.path.localeCompare(b.mesh.path))
+    .map(({ mesh }) => mesh);
+}
+
 // What the viewer draws: the model or animation, and each material slot's textures by map, inherited from parent
 // materials. An animation plays on a mesh from its pack that shares its skeleton, or on a candidate mesh (given as
 // "pack\npath") from any pack that has its bones: the chosen one when it is either, else the first.
@@ -514,9 +541,9 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
   if (!asset) throw new Error(`No asset ${path} in pack ${pack}`);
   const animation = asset.kind === 'animation' ? file(asset, 'animation') : null;
   const { Skeleton } = JSON.parse(asset.source);
-  const own = !animation || !Skeleton ? [] : db.prepare(`SELECT pack, path, name, source, media FROM assets
-    WHERE pack = ? AND kind = 'skeletal-mesh' AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%'
-    ORDER BY path`).all(pack, Skeleton);
+  const own = !animation || !Skeleton ? [] : byDefault(db, db.prepare(`SELECT pack, path, name, source, media FROM assets
+    WHERE pack = ? AND kind = 'skeletal-mesh' AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%'`)
+    .all(pack, Skeleton));
   const key = row => `${row.pack}\n${row.path}`;
   const fits = row => {
     const { animated } = gltfNodes(animation);

@@ -248,12 +248,21 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     texture('T_Skin'), { path: '/Game/T_Skin_N.T_Skin_N', name: 'T_Skin_N', kind: 'texture', previews: ['T_Skin_N.png'] },
     { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin', normal: '/Game/T_Skin.T_Skin' } } },
     { path: '/Game/MI_Skin.MI_Skin', name: 'MI_Skin', kind: 'material', metadata: { parent: '/Game/M_Skin.M_Skin', textureMaps: { normal: '/Game/T_Skin_N.T_Skin_N' } } },
-    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin', null] },
-      media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
+    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh',
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin', null], Triangles: 1000 }, media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
     { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
     { path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton },
       media: [{ role: 'model', file: 'SK_Chief.glb' }] },
     { path: '/Game/BS_Walk.BS_Walk', name: 'BS_Walk', kind: 'animation', metadata: { unrealClass: 'BlendSpace', Skeleton: skeleton } },
+    // First by path, but a part, a skin, a mesh without textures and a demo mannequin don't play animations by default.
+    { path: '/Game/Arms/SK_Arms.SK_Arms', name: 'SK_Arms', kind: 'skeletal-mesh',
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'], Triangles: 100 }, media: [{ role: 'model', file: 'SK_Chief.glb' }] },
+    { path: '/Game/Frost/SK_Ogre_Frost.SK_Ogre_Frost', name: 'SK_Ogre_Frost', kind: 'skeletal-mesh',
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'], Triangles: 1100 }, media: [{ role: 'model', file: 'SK_Chief.glb' }] },
+    { path: '/Game/Base/SK_Ogre_Base.SK_Ogre_Base', name: 'SK_Ogre_Base', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton },
+      media: [{ role: 'model', file: 'SK_Chief.glb' }] },
+    { path: '/Game/Demo/SK_Mannequin.SK_Mannequin', name: 'SK_Mannequin', kind: 'skeletal-mesh',
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'] }, media: [{ role: 'model', file: 'SK_Chief.glb' }] },
   ], { '/Game/BS_Walk': { uses: ['/Game/A_Walk'], bytes: 1 }, '/Game/A_Walk': { uses: [], bytes: 1 } }));
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
@@ -271,7 +280,12 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     animation: await file('A_Walk'),
     materials: { MI_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin_N') } },
     mesh: { pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' },
-    meshes: [{ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' }, { pack: 'Ogres', path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief' }],
+    meshes: [{ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' },
+      { pack: 'Ogres', path: '/Game/Arms/SK_Arms.SK_Arms', name: 'SK_Arms' },
+      { pack: 'Ogres', path: '/Game/Frost/SK_Ogre_Frost.SK_Ogre_Frost', name: 'SK_Ogre_Frost' },
+      { pack: 'Ogres', path: '/Game/Base/SK_Ogre_Base.SK_Ogre_Base', name: 'SK_Ogre_Base' },
+      { pack: 'Ogres', path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief' },
+      { pack: 'Ogres', path: '/Game/Demo/SK_Mannequin.SK_Mannequin', name: 'SK_Mannequin' }],
   });
   assert.deepEqual(await scene('/Game/BS_Walk.BS_Walk'), walk, 'a blend space plays the clip it uses');
   const links = await (await fetch(new URL(`/api/links?${new URLSearchParams({ pack: 'Ogres', path: '/Game/A_Walk.A_Walk' })}`, url))).json();
@@ -280,12 +294,12 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   assert.equal(links.mesh.path, '/Game/SK_Ogre.SK_Ogre', 'an animation links to the mesh it plays on');
   const opened = await (await fetch(new URL(`/api/asset?${new URLSearchParams({ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre' })}`, url))).json();
   assert.deepEqual([opened.name, opened.facts[0]], ['SK_Ogre', ['Kind', 'skeletal mesh']], 'a link opens an asset by pack and path');
-  assert.deepEqual((await f.cli('search', '--skeleton', skeleton)).results.map(a => a.name).sort(), ['A_Walk', 'BS_Walk', 'SK_Ogre', 'SK_Ogre_Chief']);
+  assert.deepEqual((await f.cli('search', '--skeleton', skeleton)).results.map(a => a.name).sort(), ['A_Walk', 'BS_Walk', 'SK_Arms', 'SK_Mannequin', 'SK_Ogre', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Ogre_Frost']);
   const chief = await scene('/Game/A_Walk.A_Walk', 'Ogres\n/Game/SK_Ogre_Chief.SK_Ogre_Chief');
   assert.deepEqual([chief.mesh.name, chief.model], ['SK_Ogre_Chief', await file('SK_Ogre_Chief')], 'the chosen mesh plays it');
   const human = await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human',
     ['Humans\n/Game/SK_Human.SK_Human', 'Humans\n/Game/SK_Crate.SK_Crate']);
-  assert.deepEqual(human.meshes.map(m => m.name), ['SK_Ogre', 'SK_Ogre_Chief', 'SK_Human'], 'a candidate with the bones joins, one without does not');
+  assert.deepEqual(human.meshes.map(m => m.name), ['SK_Ogre', 'SK_Arms', 'SK_Ogre_Frost', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Mannequin', 'SK_Human'], 'a candidate with the bones joins, one without does not');
   assert.deepEqual([human.mesh.name, human.model], ['SK_Human', await file('SK_Human')]);
   assert.deepEqual((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a mesh from another pack plays only as a candidate');
   assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
