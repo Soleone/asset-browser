@@ -228,7 +228,7 @@ const LOOPS_FOREVER = 10000;
 // An object path, bare or as an asset registry tag such as /Script/Engine.Skeleton'/Game/S.S', reads as its name.
 const objectName = value => typeof value === 'string' && value.startsWith('/')
   ? value.replace(/'$/, '').split('/').at(-1).split('.').at(-1) : value;
-const factLabels = { unrealClass: 'Unreal class', sizeCm: 'Size', durationSeconds: 'Length', SequenceLength: 'Length',
+const factLabels = { unrealClass: 'Type', sizeCm: 'Size', durationSeconds: 'Length', SequenceLength: 'Length',
   sampleRate: 'Sample rate', lods: 'LODs', collisionShapes: 'Collision shapes', materialSlots: 'Materials',
   textureMaps: 'Textures', parent: 'Parent material', width: 'Resolution', srgb: 'sRGB', fabUrl: 'Fab page',
   fabNoAI: 'Fab NoAI', fabEngineVersion: 'Made for', unrealVersion: 'Exported with' };

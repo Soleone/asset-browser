@@ -141,7 +141,7 @@ test('converts exported media into small web formats in the preview store', asyn
   assert.equal(readFileSync(media.Hit.file).subarray(0, 4).toString(), 'OggS');
   const [cue] = (await f.cli('search', 'Hit_Cue')).results;
   assert.deepEqual(cue.media, [media.Hit], 'a cue plays the wave it uses');
-  assert.equal(cue.text, 'Name: Hit_Cue\nPath: /Game/Hit_Cue.Hit_Cue\nCaption: not analyzed yet\nKind: sound\nPack: Forest\nUnreal class: SoundCue\nLength: loops');
+  assert.equal(cue.text, 'Name: Hit_Cue\nPath: /Game/Hit_Cue.Hit_Cue\nCaption: not analyzed yet\nKind: sound\nPack: Forest\nType: SoundCue\nLength: loops');
   assert.deepEqual((await f.cli('search', 'hit', '--hide-composites')).results.map(a => a.name), ['Hit'], 'hiding composites leaves each sound and clip once');
   await MeshoptDecoder.ready;
   const model = await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder }).read(media.SM_Log.file);
