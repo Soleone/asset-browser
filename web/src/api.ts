@@ -88,6 +88,12 @@ export const loadLinks = (asset: Asset) =>
     `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
   );
 
+/** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */
+export const loadSimilar = (asset: Asset) =>
+  api<{ sounds: Asset[] | null }>(
+    `/api/similar?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
+  );
+
 export const loadAsset = (pack: string, path: string) =>
   api<Asset>(`/api/asset?${new URLSearchParams({ pack, path })}`);
 

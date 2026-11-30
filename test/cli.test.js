@@ -139,6 +139,22 @@ test('import captions sounds and gives them a vector once, and again when the au
   assert.deepEqual((await f.cli('import')).heard.listen, { heard: 1, failed: 0 });
 });
 
+test('serve lists the sounds whose vectors lie closest, once a sound has one', async t => {
+  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  const sounds = [['Door', 1], ['Bell', 2], ['Gong', 9]];
+  for (const [name, seconds] of sounds) await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=duration=${seconds}`, join(f.dir, `${name}.wav`)]);
+  await f.cli('ingest', f.writeManifest('Forest', [...sounds.map(([name]) => ({ path: `/Game/${name}.${name}`, name, kind: 'sound', media: [{ role: 'audio', file: `${name}.wav` }] })),
+    { path: '/Game/Door_Cue.Door_Cue', name: 'Door_Cue', kind: 'sound' }]));
+  await f.cli('import');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const similar = async path => (await (await fetch(new URL(`/api/similar?${new URLSearchParams({ pack: 'Forest', path })}`, url))).json()).sounds;
+  assert.deepEqual((await similar('/Game/Door.Door')).map(a => a.name), ['Bell', 'Gong']);
+  assert.match((await similar('/Game/Door.Door'))[0].media[0].file, /^\/previews\//);
+  assert.equal(await similar('/Game/Door_Cue.Door_Cue'), null, 'a cue has no vector');
+});
+
 test('converts exported media into small web formats in the preview store', async t => {
   const f = fixture(t);
   await sharp({ create: { width: 2048, height: 1024, channels: 3, background: '#804020' } }).png().toFile(join(f.dir, 'T_Bark.png'));

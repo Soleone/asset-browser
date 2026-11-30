@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { type Asset, type Linked, loadLinks } from "@/api";
+import { type Asset, type Linked, loadLinks, loadSimilar } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
@@ -231,6 +231,9 @@ export function AssetDetail({
                     onOpen={onOpen}
                   />
                 )}
+                {media(asset, "audio") && (
+                  <SimilarSounds key={asset.pack + asset.path} asset={asset} onOpen={onOpen} />
+                )}
                 {shown && (
                   <LinkList
                     key={asset.path + "uses"}
@@ -365,6 +368,24 @@ function LinkList({
       )}
     </section>
   );
+}
+
+// Asked for, not loaded with every sound, since it compares against every sound in the catalog.
+function SimilarSounds({ asset, onOpen }: { asset: Asset; onOpen: (asset: Asset) => void }) {
+  const [sounds, setSounds] = useState<Asset[] | null | undefined>(undefined);
+  if (sounds === undefined)
+    return (
+      <button
+        type="button"
+        className="self-start text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        onClick={() => void loadSimilar(asset).then((found) => setSounds(found.sounds))}
+      >
+        Find similar sounds
+      </button>
+    );
+  if (sounds === null)
+    return <p className="text-xs text-muted-foreground">Similar sounds show once the import has heard this one.</p>;
+  return <LinkList title="Similar sounds" items={sounds} onOpen={onOpen} />;
 }
 
 function MeshLink({ mesh, onOpen }: { mesh: Asset; onOpen: (asset: Asset) => void }) {

@@ -425,6 +425,22 @@ export function links(db, pack, path, previewDir) {
   };
 }
 
+// The sounds whose CLAP vectors lie closest to this sound's, from any pack; null when it has none yet. The vectors are
+// normalized, so the dot product is the cosine. shortcut: reads every vector per call (about 40 MB for 10k sounds), keep
+// them in memory if this gets slow.
+export function similar(db, pack, path, previewDir, limit = 12) {
+  const floats = blob => new Float32Array(blob.slice().buffer);
+  const own = db.prepare('SELECT soundVector FROM assets WHERE pack = ? AND path = ?').get(pack, path)?.soundVector;
+  if (!own) return null;
+  const target = floats(own);
+  const nearest = db.prepare('SELECT pack, path, soundVector FROM assets WHERE soundVector IS NOT NULL').all()
+    .filter(row => !(row.pack === pack && row.path === path))
+    .map(row => ({ ...row, score: floats(row.soundVector).reduce((sum, value, i) => sum + value * target[i], 0) }))
+    .sort((a, b) => b.score - a.score).slice(0, limit);
+  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`);
+  return nearest.map(row => present(previewDir, get.get(row.pack, row.path)));
+}
+
 // Names of the nodes a glTF file has and of those its first animation moves, read from its JSON chunk alone.
 // Stored files never change, so each is read once. shortcut: unbounded cache, fine for a session's worth of files.
 const nodeNames = new Map();

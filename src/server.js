@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assetAt, describe, kinds, links, packs, pickLists, picks, scene, search, setPick } from './catalog.js';
+import { assetAt, describe, kinds, links, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 
 // The page is the web/ app, built by `npm run build`.
@@ -71,6 +71,10 @@ async function route(db, previewDir, embedder, fetching, job, req, res) {
     const found = links(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
     const page = item => item.kind ? forPage(item) : item;
     return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), animations: found.animations.map(forPage), uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/similar') {
+    const found = similar(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    return sendJson(res, 200, { sounds: found && found.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/scene') {
     const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir,
