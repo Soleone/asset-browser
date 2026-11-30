@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Catalog,
+  type Folder,
   type ImportJob,
   type ImportOverview,
+  changeFolders,
+  loadFolders,
   loadImport,
   redoImportStep,
   startImport,
@@ -12,6 +15,7 @@ import { FilterSelect } from "@/FilterSelect";
 import { stepNames } from "@/Steps";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
 
@@ -50,6 +54,9 @@ export function ImportDialog({
   const [pack, setPack] = useState(ALL);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [folderPath, setFolderPath] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
   const lastState = useRef<string | undefined>(undefined);
   const logBox = useRef<HTMLDivElement>(null);
   const running = active(job);
@@ -68,6 +75,10 @@ export function ImportDialog({
   useEffect(() => {
     if (!open) return;
     void refresh();
+    loadFolders().then(
+      (found) => setFolders(found.folders),
+      (failed: Error) => setError(failed.message),
+    );
     const events = new EventSource("/api/import/events");
     events.addEventListener("job", (event) => {
       const next: ImportJob | null = JSON.parse(event.data);
@@ -104,6 +115,18 @@ export function ImportDialog({
       setConfirming(null);
       await refresh();
     });
+
+  const changeFolder = (change: { add: string } | { remove: string }) =>
+    act(async () => {
+      setFolders((await changeFolders(change)).folders);
+      setFolderPath("");
+      setRemoving(null);
+    });
+  // A folder's packs are the folder itself and its subfolders.
+  const folderAssets = (path: string) =>
+    catalog.packs
+      .filter((p) => p.pack === path || p.pack.startsWith(`${path}/`))
+      .reduce((sum, p) => sum + p.assets, 0);
 
   const packs = overview?.packs.filter((p) => p.state !== "listing-only") ?? [];
   const failedPacks = packs.filter((p) => p.error);
@@ -190,6 +213,59 @@ export function ImportDialog({
             {job.status.join("\n")}
           </pre>
         )}
+        <section className="flex flex-col gap-2 text-sm">
+          <h3 className="font-medium">Folders</h3>
+          <p className="text-muted-foreground">
+            Sounds and pictures from these folders come in with each Start, besides Fab. Each
+            subfolder is a pack. The files are only read, and only new or changed ones are
+            converted.
+          </p>
+          {folders.map((folder) => (
+            <div key={folder.path} className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 break-all">
+                {folder.path}
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {folder.found ? `${count(folderAssets(folder.path))} assets` : "not reachable"}
+                </span>
+              </span>
+              {removing === folder.path ? (
+                <>
+                  <span>Remove its assets from the catalog? The folder stays.</span>
+                  <Button size="sm" onClick={() => void changeFolder({ remove: folder.path })}>
+                    Remove
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={running}
+                  onClick={() => setRemoving(folder.path)}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+          ))}
+          <form
+            className="flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (folderPath.trim()) void changeFolder({ add: folderPath.trim() });
+            }}
+          >
+            <Input
+              placeholder="A folder of sounds or pictures, e.g. D:\Downloads\Audio"
+              value={folderPath}
+              onChange={(event) => setFolderPath(event.target.value)}
+            />
+            <Button type="submit">Add</Button>
+          </form>
+        </section>
         {overview && (
           <section className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">

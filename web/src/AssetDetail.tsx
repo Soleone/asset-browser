@@ -92,6 +92,7 @@ export function AssetDetail({
     [prev, next],
   );
   const shown = links && asset && links.path === asset.path ? links : null;
+  const file = typeof asset?.metadata.file === "string" ? asset.metadata.file : undefined;
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const length = fact("Length");
   const fab = fact("Fab page");
@@ -135,17 +136,20 @@ export function AssetDetail({
                 <IconButton label={pickLabel} onClick={() => onTogglePick(asset)}>
                   <Star className={picked ? "fill-primary text-primary" : ""} />
                 </IconButton>
+                {/* An asset from a folder source is a file to use as is, not an Unreal asset to fetch. */}
+                {!file && (
+                  <IconButton
+                    label={`Add to ${project || "a project"}…`}
+                    onClick={() => onAddToProject(asset)}
+                  >
+                    <FolderPlus />
+                  </IconButton>
+                )}
                 <IconButton
-                  label={`Add to ${project || "a project"}…`}
-                  onClick={() => onAddToProject(asset)}
+                  label={copied === (file ?? asset.path) ? "Copied" : "Copy path"}
+                  onClick={() => void copy(file ?? asset.path)}
                 >
-                  <FolderPlus />
-                </IconButton>
-                <IconButton
-                  label={copied === asset.path ? "Copied" : "Copy path"}
-                  onClick={() => void copy(asset.path)}
-                >
-                  {copied === asset.path ? <Check /> : <Copy />}
+                  {copied === (file ?? asset.path) ? <Check /> : <Copy />}
                 </IconButton>
                 <IconButton
                   label={
@@ -386,7 +390,11 @@ function SimilarSounds({ asset, onOpen }: { asset: Asset; onOpen: (asset: Asset)
       </button>
     );
   if (sounds === null)
-    return <p className="text-xs text-muted-foreground">Similar sounds show once the import has heard this one.</p>;
+    return (
+      <p className="text-xs text-muted-foreground">
+        Similar sounds show once the import has heard this one.
+      </p>
+    );
   return <LinkList title="Similar sounds" items={sounds} onOpen={onOpen} />;
 }
 

@@ -127,6 +127,13 @@ type Project = { name: string; file: string; engine: string | null };
 /** canApply: serve was started with what adding needs (stage worker, scratch and cache). */
 export type Projects = { projects: Project[]; canApply: boolean };
 
+/** found is false when the folder can't be reached, such as a network drive that is offline. */
+export type Folder = { path: string; found: boolean };
+
+export const loadFolders = () => api<{ folders: Folder[] }>("/api/folders");
+export const changeFolders = (change: { add: string } | { remove: string }) =>
+  api<{ folders: Folder[] }>("/api/folders", change);
+
 export const loadProjects = () => api<Projects>("/api/projects");
 export const changeProjects = (change: { add: string } | { remove: string }) =>
   api<Projects>("/api/projects", change);
