@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { renderAssets } from './render.js';
 import { hearSounds } from './sounds.js';
+import { scanFolders } from './folders.js';
 import { pending, redo, stateOf, stepCounts } from './steps.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
@@ -19,6 +20,8 @@ const gib = 1024 ** 3;
 // The worker's exit code for a workspace it can't finish, such as a download whose editor was closed.
 const startOver = 75;
 const toLabel = pending('label');
+// A Fab pack's assets are labeled once it is in the catalog; assets from a folder source have no queue entry.
+const labelable = `LEFT JOIN fab_queue q ON q.id = a.pack WHERE (q.id IS NULL OR q.state IN ('indexed','imported')) AND ${toLabel}`;
 // Normal, mask and other linear textures look alike to a vision model; Unreal's own settings say what they are.
 const channelMap = 'local:channel-map';
 function channelMapLabel({ kind, source }) {
@@ -102,7 +105,7 @@ export function queueStatus(db, analyzers, embedder) {
     failed: stageable.filter(pack => pack.error).length, listingOnly: packs.length - stageable.length,
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
-    toLabel: db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${toLabel}`).get().n };
+    toLabel: db.prepare(`SELECT count(*) AS n FROM assets a ${labelable}`).get().n };
   return { summary, steps: stepCounts(db, embedder), vision, packs };
 }
 
@@ -204,9 +207,9 @@ async function stagePack(db, row, options) {
 // channel maps are labeled locally, not sent again. While renders run, an asset waits for its render, which may become
 // the picture to label.
 function claimBatch(db, claimed, rendering) {
-  const assets = db.prepare(`SELECT a.* FROM assets a JOIN fab_queue q ON q.id = a.pack
-    WHERE ${toLabel} ${rendering ? `AND ${stateOf('render')} NOT IN ('missing', 'stale')` : ''} AND q.state IN ('indexed','imported') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
-    ORDER BY q.rowid, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
+  const assets = db.prepare(`SELECT a.* FROM assets a ${labelable}
+    ${rendering ? `AND ${stateOf('render')} NOT IN ('missing', 'stale')` : ''} AND a.previewKey NOT IN (SELECT value FROM json_each(?))
+    ORDER BY q.rowid IS NULL, q.rowid, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
   const cached = db.prepare(`SELECT analyzer, caption, tags FROM assets WHERE kind = ? AND previewKey = ?
     AND analyzer IS NOT NULL LIMIT 1`);
   const groups = new Map();
@@ -305,16 +308,18 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const embedNew = () => embedding ??= embedAssets(db, embedder).finally(() => { embedding = null; });
     // Previews a lane is labeling right now; lanes run in this process, so a restart releases them.
     const claimed = new Set();
-    let stagingDone = !options;
+    // Staging and the folder scan bring in assets; lanes wait for more until both end.
+    let stagingDone = false;
     let rendering = true;
     const rendered = { rendered: 0, failed: 0 };
     const heard = { similar: { heard: 0, failed: 0 }, listen: { heard: 0, failed: 0 } };
+    const scanned = { files: 0, toConvert: 0, converted: 0, failed: 0, done: false };
     let staging = options ? 'finished' : 'worker-not-configured';
     const vision = Object.fromEntries(analyzers.map(analyzer => [analyzer, 'finished']));
     // Every 10 minutes the log shows the labeling pace, the number to compare with staging's.
     let labeled = 0;
     let labeledInRun = 0;
-    const waiting = db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${toLabel}`);
+    const waiting = db.prepare(`SELECT count(*) AS n FROM assets a ${labelable}`);
     const providers = [...new Set(visions.map(vision => vision.provider))];
     pace = setInterval(async () => {
       const count = labeled;
@@ -363,6 +368,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             lines.push(`  editor ${editor}  ${pack.title ? `${pack.title}: ${pack.step}${pack.assets ? ` ${pack.assets} assets` : ''} (${minutes(now - pack.started)})` : pack.step}`);
           }
         }
+        if (scanned.toConvert && !scanned.done) lines.push(`folders: ${scanned.converted} of ${scanned.toConvert} files converted${scanned.failed ? `, ${scanned.failed} left out` : ''}`);
         const perMinute = Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000));
         lines.push(`renders: ${rendered.rendered} this run${rendered.failed ? `, ${rendered.failed} failed` : ''}${rendering ? '' : ', done'}`);
         lines.push(`sounds: ${heard.similar.heard} compared, ${heard.listen.heard} captioned this run${heard.similar.failed + heard.listen.failed ? `, ${heard.similar.failed + heard.listen.failed} failed` : ''}`);
@@ -428,9 +434,17 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const firstPort = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
       for (let i = 1; i <= editors; i++) slots.set(i, { step: 'idle' });
       // Each editor gets its own block of ten MCP ports, so a port Windows still holds after a close is skipped.
-      try { await Promise.all(Array.from({ length: editors }, (_, i) => slot(i + 1, firstPort + i * 10))); }
-      finally { stagingDone = true; announce(); }
+      await Promise.all(Array.from({ length: editors }, (_, i) => slot(i + 1, firstPort + i * 10)));
     };
+    const scan = async () => {
+      try { await scanFolders(db, previewDir, { log, signal, onSaved: announce, found: scanned }); }
+      catch (error) {
+        signal.throwIfAborted();
+        log(`folders stop: ${error.message}`);
+      } finally { scanned.done = true; }
+      if (scanned.files) log(`folders: ${scanned.files} files, ${scanned.converted} converted${scanned.failed ? `, ${scanned.failed} left out` : ''}`);
+    };
+    const bringIn = Promise.all([options ? stage() : null, scan()]).finally(() => { stagingDone = true; announce(); });
     const lane = async spec => {
       const { analyzer, provider } = spec;
       const { windows = Infinity, reserve, parallel = 1 } = limits[provider] ?? {};
@@ -525,7 +539,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           for (const { path, error } of done.failed) log(`render of ${path} failed: ${error}`);
           announce();
           if (last) return;
-          if (!done.rendered && !done.failed.length) await news();
+          // Staging may have ended during the pass; then the next pass is the last, without waiting.
+          if (!stagingDone && !done.rendered && !done.failed.length) await news();
         }
       } catch (error) {
         signal.throwIfAborted();
@@ -545,17 +560,17 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             any ||= done.heard + done.failed > 0;
           }
           if (last) return;
-          if (!any) await news();
+          if (!stagingDone && !any) await news();
         }
       } catch (error) {
         signal.throwIfAborted();
         log(`sounds stop: ${error.message}`);
       }
     };
-    const results = await Promise.allSettled([options ? stage() : Promise.resolve(), render(), hear(), ...visions.map(lane)]);
+    const results = await Promise.allSettled([bringIn, render(), hear(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     await embedNew();
-    return { ...(synced && { synced }), staging, rendered, heard, lanes: vision, ...queueStatus(db, analyzers, embedder.id) };
+    return { ...(synced && { synced }), staging, ...(scanned.files && { folders: scanned }), rendered, heard, lanes: vision, ...queueStatus(db, analyzers, embedder.id) };
   } finally {
     clearInterval(pace);
     clearInterval(ticker);

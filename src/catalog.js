@@ -44,6 +44,9 @@ export function openCatalog(file) {
       name TEXT PRIMARY KEY,
       file TEXT NOT NULL UNIQUE
     );
+    CREATE TABLE IF NOT EXISTS folders (
+      path TEXT PRIMARY KEY
+    );
     CREATE TABLE IF NOT EXISTS packages (
       pack TEXT NOT NULL,
       package TEXT NOT NULL,
@@ -162,12 +165,21 @@ export async function ingest(db, file, previewDir) {
     return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':'), media: stored };
   });
   await convertAll(previewDir, jobs);
+  const removed = saveAssets(db, pack, records, { packages: graph });
+  return { pack, indexed: records.length, removed, withPreviews: records.filter(row => row.previewKey).length, packages: graph.length,
+    mediaBytes: jobs.reduce((sum, job) => sum + job.entry.bytes, 0) };
+}
+
+// Saves a pack's assets, each { path, name, kind, source, previews, previewKey, media } with source and previews as JSON.
+// packages, as [name, { uses, bytes }] pairs, replaces the pack's. prune removes the pack's other assets, and returns
+// how many it removed.
+export function saveAssets(db, pack, records, { packages = [], prune = true } = {}) {
   return transaction(db, () => {
     db.prepare('DELETE FROM packages WHERE pack = ?').run(pack);
     db.prepare('DELETE FROM package_uses WHERE pack = ?').run(pack);
     const addPackage = db.prepare('INSERT INTO packages(pack, package, bytes) VALUES (?, ?, ?)');
     const addUse = db.prepare('INSERT OR IGNORE INTO package_uses(pack, package, uses) VALUES (?, ?, ?)');
-    for (const [name, { uses, bytes }] of graph) {
+    for (const [name, { uses, bytes }] of packages) {
       addPackage.run(pack, name, bytes);
       for (const used of uses) addUse.run(pack, name, used);
     }
@@ -182,6 +194,8 @@ export async function ingest(db, file, previewDir) {
         THEN assets.embedder END
       RETURNING *`);
     for (const row of records) refreshSearch(db, upsert.get(pack, row.path, row.name, row.kind, row.source, row.previews, row.previewKey, JSON.stringify(row.media)));
+    if (!prune) return 0;
+    const seen = new Set(records.map(row => row.path));
     let removed = 0;
     for (const { id, path } of db.prepare('SELECT id, path FROM assets WHERE pack = ?').all(pack)) {
       if (seen.has(path)) continue;
@@ -190,8 +204,7 @@ export async function ingest(db, file, previewDir) {
       db.prepare('DELETE FROM assets WHERE id = ?').run(id);
       removed++;
     }
-    return { pack, indexed: records.length, removed, withPreviews: records.filter(row => row.previewKey).length, packages: graph.length,
-      mediaBytes: jobs.reduce((sum, job) => sum + job.entry.bytes, 0) };
+    return removed;
   });
 }
 
@@ -275,8 +288,10 @@ const present = (previewDir, { source, previews, media, tags, steps, direct, ...
   return { ...asset, text: describe(asset).text };
 };
 
-// A pack without a Fab title, such as a free download, is named by its folder under /Game.
-const packTitle = (pack, path, fabTitle) => fabTitle ?? (path.split('/').length > 3 ? words(path.split('/')[2]) : pack);
+// A pack without a Fab title, such as a free download, is named by its folder under /Game. A pack from a folder source
+// is that folder, so it is named like it.
+const packTitle = (pack, path, fabTitle) => fabTitle ?? (/[\\/]/.test(pack) ? pack.split(/[\\/]/).at(-1)
+  : path.split('/').length > 3 ? words(path.split('/')[2]) : pack);
 
 // Unreal reports a sound that loops forever as 10000 seconds long.
 const LOOPS_FOREVER = 10000;
@@ -288,7 +303,8 @@ const factLabels = { unrealClass: 'Type', sizeCm: 'Size', durationSeconds: 'Leng
   textureMaps: 'Textures', parent: 'Parent material', width: 'Resolution', srgb: 'sRGB', fabUrl: 'Fab page',
   fabNoAI: 'Fab NoAI', fabEngineVersion: 'Made for', unrealVersion: 'Exported with' };
 // The pack line names the listing, Skeleton repeats skeleton and Resolution includes the height.
-const unlisted = new Set(['fabListingId', 'fabTitle', 'skeleton', 'height']);
+// stamp only tells a folder scan whether a file changed.
+const unlisted = new Set(['fabListingId', 'fabTitle', 'skeleton', 'height', 'stamp']);
 const factValue = (key, value, metadata) => {
   if (key === 'sizeCm') return `${value.map(n => Math.round(n)).join(' × ')} cm`;
   if (key === 'durationSeconds' || key === 'SequenceLength') return Number(value) >= LOOPS_FOREVER ? 'loops' : `${Number(value).toFixed(1)} s`;

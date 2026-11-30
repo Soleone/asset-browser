@@ -1,0 +1,128 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { basename, extname, join, relative, resolve, sep } from 'node:path';
+import { promisify } from 'node:util';
+import sharp from 'sharp';
+import { saveAssets, store } from './catalog.js';
+import { convertMedia } from './media.js';
+import { nativePath } from './windows.js';
+
+const exec = promisify(execFile);
+const kinds = { '.wav': 'sound', '.mp3': 'sound', '.ogg': 'sound', '.opus': 'sound', '.flac': 'sound', '.m4a': 'sound',
+  '.aif': 'sound', '.aiff': 'sound', '.png': 'texture', '.jpg': 'texture', '.jpeg': 'texture', '.webp': 'texture' };
+// Each subfolder of a source is a pack, as in a folder of downloaded packs; files beside them form a pack of the source.
+const LOOSE = '';
+
+// Folders of sounds and pictures from outside Fab, listed by hand like projects. A path is stored as the side that added
+// it wrote it, and pack ids build on it, so a WSL and a Windows run of one catalog agree on them.
+export const folders = db => db.prepare('SELECT path FROM folders ORDER BY path COLLATE NOCASE').all()
+  .map(({ path }) => ({ path, found: existsSync(nativePath(path)) }));
+
+export function addFolder(db, input) {
+  const path = resolve(nativePath(input));
+  if (!existsSync(path) || !statSync(path).isDirectory()) throw new Error(`No folder at ${path}`);
+  const overlap = folders(db).find(listed => {
+    const other = resolve(nativePath(listed.path));
+    return [relative(other, path), relative(path, other)].some(part => !part.startsWith('..') && !/^([a-z]:|\/)/i.test(part));
+  });
+  if (overlap) throw new Error(`${path} overlaps ${overlap.path}, which is already listed`);
+  db.prepare('INSERT INTO folders(path) VALUES (?)').run(path);
+  return folders(db);
+}
+
+// Removes the folder from the list and its assets from the catalog; the folder itself is never touched.
+export function removeFolder(db, path) {
+  for (const pack of packsOf(db, path)) saveAssets(db, pack, []);
+  db.prepare('DELETE FROM folders WHERE path = ?').run(path);
+  return folders(db);
+}
+
+const packId = (folder, name) => name === LOOSE ? folder : `${folder}/${name}`;
+const packsOf = (db, folder) => db.prepare('SELECT DISTINCT pack FROM assets WHERE pack = ?1 OR substr(pack, 1, length(?1) + 1) = ?1 || \'/\'')
+  .all(folder).map(row => row.pack);
+
+async function probe(kind, file) {
+  if (kind === 'texture') {
+    const { width, height } = await sharp(file, { limitInputPixels: false }).metadata();
+    return { width, height };
+  }
+  const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
+  return Number.isFinite(parseFloat(stdout)) ? { durationSeconds: Math.round(parseFloat(stdout) * 10) / 10 } : {};
+}
+
+// Makes an asset from a file: Opus audio, or a 1024 px WebP that is also its picture.
+async function convert(previewDir, kind, file, stamp) {
+  const role = kind === 'sound' ? 'audio' : 'texture';
+  const { extension, bytes } = await convertMedia(role, file);
+  const stored = store(previewDir, bytes, extension);
+  const previews = kind === 'texture' ? [stored] : [];
+  return { kind, source: JSON.stringify({ file, stamp, ...await probe(kind, file) }), previews: JSON.stringify(previews),
+    previewKey: previews.join(':'), media: [{ role, file: stored, bytes: bytes.length }] };
+}
+
+// Brings each listed folder's sounds and pictures into the catalog. A file whose size and time are unchanged keeps
+// what it has; others are converted, four at a time, and saved every 50 so a stopped scan keeps its work. A folder that
+// can't be reached (a network drive offline) keeps its assets; a file that won't convert is left out and logged.
+// found counts as it goes, for a live status: files seen, how many need converting, converted and left out.
+export async function scanFolders(db, previewDir, { log, signal, onSaved, found = { files: 0, toConvert: 0, converted: 0, failed: 0 } }) {
+  for (const { path: folder } of folders(db)) {
+    const root = nativePath(folder);
+    if (!existsSync(root)) { log(`folder ${folder} is not reachable; its assets stay as they are`); continue; }
+    const byPack = Map.groupBy(readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile() && kinds[extname(entry.name).toLowerCase()])
+      .map(entry => relative(root, join(entry.parentPath, entry.name)).split(sep)), parts => parts.length > 1 ? parts[0] : LOOSE);
+    for (const gone of packsOf(db, folder).filter(pack => ![...byPack.keys()].some(name => packId(folder, name) === pack))) {
+      log(`${gone} is gone from its folder; removed ${saveAssets(db, gone, [])} assets`);
+    }
+    for (const [name, files] of byPack) {
+      signal.throwIfAborted();
+      const pack = packId(folder, name);
+      const known = new Map(db.prepare('SELECT path, kind, source, previews, previewKey, media FROM assets WHERE pack = ?').all(pack)
+        .map(row => [row.path, { ...row, media: JSON.parse(row.media) }]));
+      const records = [];
+      const todo = [];
+      for (const parts of files) {
+        const path = (name === LOOSE ? parts : parts.slice(1)).join('/');
+        const file = join(root, ...parts);
+        const { size, mtimeMs } = statSync(file);
+        const stamp = `${size}:${Math.round(mtimeMs)}`;
+        const kept = known.get(path);
+        const named = { path, name: basename(path, extname(path)) };
+        if (kept && JSON.parse(kept.source).stamp === stamp) records.push({ ...kept, ...named });
+        else todo.push({ ...named, file, stamp, kind: kinds[extname(file).toLowerCase()] });
+      }
+      found.files += files.length;
+      found.toConvert += todo.length;
+      if (todo.length) log(`${pack}: converting ${todo.length} new or changed files of ${files.length}`);
+      let batch = [];
+      const flush = () => {
+        if (!batch.length) return;
+        saveAssets(db, pack, batch, { prune: false });
+        batch = [];
+        onSaved?.();
+      };
+      const worker = async () => {
+        for (let job; (job = todo.shift());) {
+          signal.throwIfAborted();
+          try {
+            const record = { path: job.path, name: job.name, ...await convert(previewDir, job.kind, job.file, job.stamp) };
+            records.push(record);
+            batch.push(record);
+            found.converted++;
+            if (batch.length >= 50) flush();
+          } catch (error) {
+            signal.throwIfAborted();
+            found.failed++;
+            log(`${job.file} left out: ${String(error.stderr || error.message).trim().split('\n').at(-1)}`);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: 4 }, worker));
+      flush();
+      const removed = saveAssets(db, pack, records);
+      if (removed) log(`${pack}: removed ${removed} assets whose files are gone`);
+      onSaved?.();
+    }
+  }
+  return found;
+}

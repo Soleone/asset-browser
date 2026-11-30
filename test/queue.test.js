@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import sharp from 'sharp';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -328,4 +329,45 @@ test('a lane with parallel set sends that many batches at once and labels each t
   const lines = (await readFile(f.log, 'utf8')).trim().split('\n').filter(line => !line.startsWith('stage '));
   assert.deepEqual(lines.slice(0, 3), ['started', 'started', 'started']);
   assert.equal(lines.filter(line => line.startsWith('vision ')).reduce((n, line) => n + Number(line.split(' ')[1]), 0), 18);
+});
+
+test('import brings in a folder of sounds and pictures, a pack per subfolder, and later only what changed', async t => {
+  const f = await fixture(t, []);
+  const audio = { ASSET_BROWSER_AUDIO_WORKER: fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url)) };
+  const source = join(f.root, 'Downloads');
+  const pack = join(source, 'Forest Pack');
+  await mkdir(join(pack, 'Doors'), { recursive: true });
+  const tone = (file, seconds) => exec('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=duration=${seconds}`, file]);
+  await tone(join(pack, 'Doors', 'Door.wav'), 1);
+  await tone(join(source, 'Loose.wav'), 1);
+  await sharp({ create: { width: 2048, height: 1024, channels: 3, background: '#3a5' } }).png().toFile(join(pack, 'Leaf.png'));
+  await writeFile(join(pack, 'readme.txt'), 'not an asset');
+  assert.deepEqual((await f.invoke(['folders', 'add', source])).folders, [{ path: source, found: true }]);
+  await assert.rejects(f.invoke(['folders', 'add', pack]), /overlaps/);
+  const run = () => f.invoke(['import', '--no-stage'], audio);
+  const first = await run();
+  assert.deepEqual(first.folders, { files: 3, toConvert: 3, converted: 3, failed: 0, done: true });
+  assert.equal(first.heard.listen.heard, 2);
+  const all = async () => (await f.invoke(['search', ''])).results;
+  const assets = Object.fromEntries((await all()).map(asset => [asset.name, asset]));
+  assert.deepEqual(Object.keys(assets).sort(), ['Door', 'Leaf', 'Loose']);
+  assert.deepEqual([assets.Door.pack, assets.Door.path, assets.Loose.pack], [`${source}/Forest Pack`, 'Doors/Door.wav', source]);
+  assert.match(assets.Door.text, /Pack: Forest Pack/);
+  assert.match(assets.Door.text, /Length: 1\.0 s/);
+  assert.equal(assets.Door.caption, 'A wooden door creaks open.');
+  assert.equal(assets.Leaf.caption, 'A wooden crate', 'a picture is labeled from itself');
+  assert.match(assets.Leaf.text, /Resolution: 2048 × 1024/);
+  assert.equal((await sharp(assets.Leaf.previews[0]).metadata()).width, 1024);
+
+  const second = await run();
+  assert.deepEqual([second.folders.converted, second.heard.listen.heard], [0, 0], 'unchanged files keep what they have');
+  await tone(join(pack, 'Doors', 'Door.wav'), 2);
+  await rm(join(source, 'Loose.wav'));
+  const third = await run();
+  assert.deepEqual([third.folders.converted, third.heard.listen.heard], [1, 1]);
+  assert.deepEqual((await all()).map(asset => asset.name).sort(), ['Door', 'Leaf']);
+
+  assert.deepEqual((await f.invoke(['folders', 'remove', source])).folders, []);
+  assert.deepEqual(await all(), []);
+  assert.ok((await readdir(pack)).includes('Leaf.png'), 'the folder itself is never touched');
 });

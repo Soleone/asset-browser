@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
 import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
+import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
@@ -22,6 +23,7 @@ const help = `Usage:
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
+  asset-browser folders [add path | remove path] [--db path]
   asset-browser fetch (--list name | --path /Game/... --pack pack) --project (name | path/Game.uproject)
                       [--apply --stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser config
@@ -39,12 +41,15 @@ files, conflicts and blockers, and changes nothing. --apply downloads each pack 
 the files into the project's Content without overwriting, and removes the download.
 Projects lists the projects fetch can add to by name; the page offers the same list. Serve with --stage-worker,
 --scratch and --cache to add assets to a project from the page.
+Folders lists the folders of sounds and pictures from outside Fab that import brings in; the page's Import offers the
+same list. Each subfolder is a pack. Files are only read: import converts new and changed ones into the catalog's
+previews, then captions, labels and embeds them like Fab assets. Remove takes the folder's assets out of the catalog.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents. Its Import
 runs the import with the settings file's lanes and limits, shows its progress and log, and redoes a step.
 Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
 Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe and audioModels
 (absolute paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
-Import does every step still missing: it reads the Fab library (a short editor window), queues packs it hasn't seen
+Import does every step still missing: it reads the Fab library (a short editor window), brings in the listed folders, queues packs it hasn't seen
 or that Fab updated, downloads and exports them, renders models, animations and materials from their exported files in a
 headless browser (Edge on Windows, else the Chromium in ASSET_BROWSER_CHROME), labels pictures, captions sounds and finds
 sounds that sound alike (with the models in the audioModels folder, see audio/README.md) and embeds the text for search
@@ -112,7 +117,7 @@ async function main([command, ...args]) {
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'hide-composites', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['status', ['vision']], ['config', []],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
   ]);
@@ -122,7 +127,7 @@ async function main([command, ...args]) {
     options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'hide-composites'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'redo'].includes(name) }])) });
   if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.skeleton
-    : command === 'projects' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
+    : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
@@ -217,6 +222,10 @@ async function main([command, ...args]) {
     if (command === 'projects') {
       const [action, value] = positionals;
       result = { projects: action === 'add' ? addProject(db, value) : action === 'remove' ? removeProject(db, value) : projects(db) };
+    }
+    if (command === 'folders') {
+      const [action, value] = positionals;
+      result = { folders: action === 'add' ? addFolder(db, value) : action === 'remove' ? removeFolder(db, value) : folders(db) };
     }
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'search') result = { ...await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'], limit, offset }, previews, await loadEmbedder()), coverage: coverage(db, values) };

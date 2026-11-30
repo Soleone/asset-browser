@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assetAt, describe, kinds, links, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
+import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
 
@@ -92,6 +93,10 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
     const change = req.method === 'POST' ? await readJson(req) : {};
     const listed = change.add ? addProject(db, change.add) : change.remove ? removeProject(db, change.remove) : projects(db);
     return sendJson(res, 200, { projects: listed, canApply: Boolean(fetching) });
+  }
+  if (url.pathname === '/api/folders') {
+    const change = req.method === 'POST' ? await readJson(req) : {};
+    return sendJson(res, 200, { folders: change.add ? addFolder(db, change.add) : change.remove ? removeFolder(db, change.remove) : folders(db) });
   }
   if (req.method === 'POST' && url.pathname === '/api/fetch/plan') return sendJson(res, 200, fetchPlan(db, previewDir, await readJson(req)));
   if (req.method === 'GET' && url.pathname === '/api/fetch') return sendJson(res, 200, { job: job.current });
