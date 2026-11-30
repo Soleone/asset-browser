@@ -201,7 +201,7 @@ export function AssetDetail({
                     ))}
                 </dl>
                 <Tip label={asset.path}>
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <div className="flex max-w-full items-center gap-1.5 self-start text-xs text-muted-foreground">
                     <Folder className="size-3.5 shrink-0" />
                     <span className="truncate">{asset.path}</span>
                   </div>
