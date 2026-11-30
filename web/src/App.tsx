@@ -1,4 +1,4 @@
-import { Blend, Box, Layers, LayoutGrid, List, Workflow, X } from "lucide-react";
+import { Blend, Box, Layers, LayoutGrid, List, Star, Workflow, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Asset,
@@ -55,6 +55,7 @@ export function App() {
   );
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
+  const [openedFrom, setOpenedFrom] = useState<DOMRect | null>(null);
   const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
   const [project, setProject] = useState<string>(localStorage.project ?? "");
   const [managing, setManaging] = useState(false);
@@ -182,7 +183,8 @@ export function App() {
     localStorage.autoplay = on ? "on" : "off";
     setAutoplay(on);
   };
-  const soundOptions = query.kind === "sound" || page.results.some((asset) => asset.kind === "sound");
+  const soundOptions =
+    query.kind === "sound" || page.results.some((asset) => asset.kind === "sound");
   // Shown while sounds or animations can be listed, and while composites are hidden so they can come back.
   const compositeOption =
     soundOptions ||
@@ -359,64 +361,75 @@ export function App() {
         }
       >
         {page.results.map((asset) => (
-          <button
-            key={assetKey(asset)}
-            type="button"
-            onClick={() => setOpen(asset)}
-            onMouseEnter={() => {
-              const audio = asset.media.find((entry) => entry.role === "audio");
-              if (!audio || !autoplay) return;
-              hoverSound.current = new Audio(audio.file);
-              // The browser blocks sound until the page's first click; hovering then stays silent.
-              hoverSound.current.play().catch(() => {});
-            }}
-            onMouseLeave={() => hoverSound.current?.pause()}
-            className={`relative overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2" : ""} ${picked.has(assetKey(asset)) ? "border-primary" : ""}`}
-          >
-            <ClassIcon asset={asset} />
-            {has3d(asset) && (
-              <Box
-                aria-label="3D preview"
-                className="absolute top-1.5 right-1.5 size-5 rounded bg-background/80 p-0.5"
-              />
-            )}
-            {view === "grid" ? (
-              <>
-                <Thumb asset={asset} />
-                <div className="truncate px-2 pt-1.5 text-sm" title={asset.name}>
-                  {asset.name}
-                </div>
-                <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
-                  {asset.match === "related" ? "Related · " : ""}
-                  {packTitle(asset.pack)}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="w-16 shrink-0 overflow-hidden rounded-md">
+          <div key={assetKey(asset)} className="group relative">
+            <button
+              type="button"
+              onClick={(event) => {
+                setOpenedFrom(event.currentTarget.getBoundingClientRect());
+                setOpen(asset);
+              }}
+              onMouseEnter={() => {
+                const audio = asset.media.find((entry) => entry.role === "audio");
+                if (!audio || !autoplay) return;
+                hoverSound.current = new Audio(audio.file);
+                // The browser blocks sound until the page's first click; hovering then stays silent.
+                hoverSound.current.play().catch(() => {});
+              }}
+              onMouseLeave={() => hoverSound.current?.pause()}
+              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2 pr-12" : ""}`}
+            >
+              <ClassIcon asset={asset} />
+              {has3d(asset) && (
+                <Box
+                  aria-label="3D preview"
+                  className={`absolute top-1.5 size-5 rounded bg-background/80 p-0.5 ${view === "grid" ? "right-8" : "right-1.5"}`}
+                />
+              )}
+              {view === "grid" ? (
+                <>
                   <Thumb asset={asset} />
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="font-medium break-all">{asset.name}</span>
-                  <span className="line-clamp-2 text-sm text-muted-foreground">
-                    {asset.caption || "Not analyzed yet."}
-                  </span>
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-1 text-xs text-muted-foreground">
-                  <Badge variant="outline">{asset.kind.replace("-", " ")}</Badge>
-                  <span>
+                  <div className="truncate px-2 pt-1.5 text-sm" title={asset.name}>
+                    {asset.name}
+                  </div>
+                  <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
                     {asset.match === "related" ? "Related · " : ""}
                     {packTitle(asset.pack)}
-                  </span>
-                </div>
-              </>
-            )}
-          </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="w-16 shrink-0 overflow-hidden rounded-md">
+                    <Thumb asset={asset} />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="font-medium break-all">{asset.name}</span>
+                    <span className="line-clamp-2 text-sm text-muted-foreground">
+                      {asset.caption || "Not analyzed yet."}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1 text-xs text-muted-foreground">
+                    <Badge variant="outline">{asset.kind.replace("-", " ")}</Badge>
+                    <span>
+                      {asset.match === "related" ? "Related · " : ""}
+                      {packTitle(asset.pack)}
+                    </span>
+                  </div>
+                </>
+              )}
+            </button>
+            <PickStar
+              on={picked.has(assetKey(asset))}
+              list={list}
+              className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-3 -translate-y-1/2"}
+              onToggle={() => void togglePick(asset)}
+            />
+          </div>
         ))}
       </main>
       <div ref={more} />
       <AssetDetail
         asset={open}
+        from={openedFrom}
         packTitle={packTitle}
         list={list}
         picked={open !== null && picked.has(assetKey(open))}
@@ -482,6 +495,32 @@ function ClassIcon({ asset }: { asset: Asset }) {
     <span title={label} className="absolute top-1.5 left-1.5 z-10 rounded bg-background/80 p-0.5">
       <Icon aria-label={label} className="size-4" />
     </span>
+  );
+}
+
+// Filled while the asset is in the active list; an empty star shows on hover so adding needs no detour.
+function PickStar({
+  on,
+  list,
+  className,
+  onToggle,
+}: {
+  on: boolean;
+  list: string;
+  className: string;
+  onToggle: () => void;
+}) {
+  const label = on ? `Remove from "${list}"` : `Add to "${list}"`;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onToggle}
+      className={`absolute z-10 rounded bg-background/80 p-0.5 ${className} ${on ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"}`}
+    >
+      <Star className={`size-4 ${on ? "fill-primary text-primary" : ""}`} />
+    </button>
   );
 }
 

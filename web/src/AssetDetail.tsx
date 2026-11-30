@@ -4,13 +4,8 @@ import { type Asset, type Linked, loadLinks } from "@/api";
 import { Thumb } from "@/Thumb";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { GrowingDialogContent } from "@/components/variants/dialog";
 import { SoundView } from "@/viewers/SoundView";
 import { TextureView } from "@/viewers/TextureView";
 
@@ -18,6 +13,8 @@ const ModelView = lazy(() => import("@/viewers/ModelView"));
 
 type Props = {
   asset: Asset | null;
+  /** Where the card that opened the asset sits on screen, so the popup grows out of it. */
+  from: DOMRect | null;
   packTitle: (pack: string) => string;
   list: string;
   picked: boolean;
@@ -35,6 +32,7 @@ type Props = {
 
 export function AssetDetail({
   asset,
+  from,
   packTitle,
   list,
   picked,
@@ -70,9 +68,10 @@ export function AssetDetail({
   );
   const shown = links && asset && links.path === asset.path ? links : null;
   return (
-    <Sheet open={asset !== null} onOpenChange={(open) => open || onClose()}>
-      <SheetContent
-        className="overflow-y-auto"
+    <Dialog open={asset !== null} onOpenChange={(open) => open || onClose()}>
+      <GrowingDialogContent
+        from={from}
+        className="sm:max-w-5xl"
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" && prev) onOpen(prev);
           if (event.key === "ArrowRight" && next) onOpen(next);
@@ -80,11 +79,13 @@ export function AssetDetail({
       >
         {asset && (
           <>
-            <SheetHeader>
-              <SheetTitle className="break-all">{asset.name}</SheetTitle>
-              <SheetDescription>
-                {asset.kind.replace("-", " ")} · {packTitle(asset.pack)}
-              </SheetDescription>
+            <div className="flex items-start gap-3 pr-8">
+              <DialogHeader className="min-w-0 flex-1">
+                <DialogTitle className="break-all">{asset.name}</DialogTitle>
+                <DialogDescription>
+                  {asset.kind.replace("-", " ")} · {packTitle(asset.pack)}
+                </DialogDescription>
+              </DialogHeader>
               <div className="flex gap-1">
                 <Button
                   variant="outline"
@@ -107,96 +108,100 @@ export function AssetDetail({
                   <ChevronRight />
                 </Button>
               </div>
-            </SheetHeader>
-            <div className="flex flex-col gap-4 px-4 pb-6">
-              <Preview asset={asset} neighbours={neighbours} />
-              {asset.media.length === 0 && asset.kind !== "material" && (
-                <p className="text-xs text-muted-foreground">
-                  Only a thumbnail so far: this pack was cataloged before 3D models, full textures
-                  and sounds were saved. Staging the pack again adds them.
-                </p>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant={picked ? "secondary" : "default"}
-                  onClick={() => onTogglePick(asset)}
-                >
-                  {picked ? `Remove from "${list}"` : `Add to "${list}"`}
-                </Button>
-                <Button variant="outline" onClick={() => void copy(asset.path)}>
-                  {copied === asset.path ? "Copied" : "Copy path"}
-                </Button>
-                <Button variant="outline" onClick={() => onAddToProject(asset)}>
-                  Add to {project || "a project"}…
-                </Button>
+            </div>
+            <div className="grid gap-6 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <div className="flex flex-col gap-4">
+                <Preview asset={asset} neighbours={neighbours} />
+                {asset.media.length === 0 && asset.kind !== "material" && (
+                  <p className="text-xs text-muted-foreground">
+                    Only a thumbnail so far: this pack was cataloged before 3D models, full textures
+                    and sounds were saved. Staging the pack again adds them.
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant={picked ? "secondary" : "default"}
+                    onClick={() => onTogglePick(asset)}
+                  >
+                    {picked ? `Remove from "${list}"` : `Add to "${list}"`}
+                  </Button>
+                  <Button variant="outline" onClick={() => void copy(asset.path)}>
+                    {copied === asset.path ? "Copied" : "Copy path"}
+                  </Button>
+                  <Button variant="outline" onClick={() => onAddToProject(asset)}>
+                    Add to {project || "a project"}…
+                  </Button>
+                </div>
               </div>
-              <section className="flex flex-col gap-2 text-sm">
-                <h3 className="font-medium">What the AI saw</h3>
-                <p className={asset.caption ? "" : "text-muted-foreground"}>
-                  {asset.caption || "Not analyzed yet."}
-                </p>
-                {asset.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {asset.tags.map((tag) => (
-                      <Badge
-                        key={tag}
-                        variant="outline"
-                        render={<button type="button" onClick={() => onTag(tag)} />}
-                      >
-                        {tag}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-                {asset.analyzer && (
-                  <p className="text-xs text-muted-foreground">Labeled by {asset.analyzer}</p>
-                )}
-              </section>
-              <section className="flex flex-col gap-2 text-sm">
-                <h3 className="font-medium">Details</h3>
-                <code className="rounded-md bg-muted p-2 text-xs break-all">{asset.path}</code>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                  {asset.facts.map(([label, value]) => (
-                    <div key={label} className="contents">
-                      <dt className="text-muted-foreground">{label}</dt>
-                      <dd className="break-all">
-                        {value.startsWith("https://") ? (
-                          <a
-                            className="text-primary underline-offset-4 hover:underline"
-                            href={value}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            Open on Fab
-                          </a>
-                        ) : (
-                          value
-                        )}
-                      </dd>
+              <div className="flex flex-col gap-4">
+                <section className="flex flex-col gap-2 text-sm">
+                  <h3 className="font-medium">What the AI saw</h3>
+                  <p className={asset.caption ? "" : "text-muted-foreground"}>
+                    {asset.caption || "Not analyzed yet."}
+                  </p>
+                  {asset.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {asset.tags.map((tag) => (
+                        <Badge
+                          key={tag}
+                          variant="outline"
+                          render={<button type="button" onClick={() => onTag(tag)} />}
+                        >
+                          {tag}
+                        </Badge>
+                      ))}
                     </div>
-                  ))}
-                </dl>
-              </section>
-              {shown && <LinkList title="Uses" items={shown.uses} onOpen={onOpen} />}
-              {shown && <LinkList title="Used by" items={shown.usedBy} onOpen={onOpen} />}
-              <details className="text-sm">
-                <summary className="font-medium">As text for agents</summary>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  The same text comes with each result of asset-browser search, and search matches
-                  its words.
-                </p>
-                <pre className="mt-2 rounded-md bg-muted p-2 text-xs whitespace-pre-wrap break-all">
-                  {asset.text}
-                </pre>
-                <Button variant="outline" className="mt-2" onClick={() => void copy(asset.text)}>
-                  {copied === asset.text ? "Copied" : "Copy text"}
-                </Button>
-              </details>
+                  )}
+                  {asset.analyzer && (
+                    <p className="text-xs text-muted-foreground">Labeled by {asset.analyzer}</p>
+                  )}
+                </section>
+                <section className="flex flex-col gap-2 text-sm">
+                  <h3 className="font-medium">Details</h3>
+                  <code className="rounded-md bg-muted p-2 text-xs break-all">{asset.path}</code>
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                    {asset.facts.map(([label, value]) => (
+                      <div key={label} className="contents">
+                        <dt className="text-muted-foreground">{label}</dt>
+                        <dd className="break-all">
+                          {value.startsWith("https://") ? (
+                            <a
+                              className="text-primary underline-offset-4 hover:underline"
+                              href={value}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open on Fab
+                            </a>
+                          ) : (
+                            value
+                          )}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+                {shown && <LinkList title="Uses" items={shown.uses} onOpen={onOpen} />}
+                {shown && <LinkList title="Used by" items={shown.usedBy} onOpen={onOpen} />}
+                <details className="text-sm">
+                  <summary className="font-medium">As text for agents</summary>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    The same text comes with each result of asset-browser search, and search matches
+                    its words.
+                  </p>
+                  <pre className="mt-2 rounded-md bg-muted p-2 text-xs whitespace-pre-wrap break-all">
+                    {asset.text}
+                  </pre>
+                  <Button variant="outline" className="mt-2" onClick={() => void copy(asset.text)}>
+                    {copied === asset.text ? "Copied" : "Copy text"}
+                  </Button>
+                </details>
+              </div>
             </div>
           </>
         )}
-      </SheetContent>
-    </Sheet>
+      </GrowingDialogContent>
+    </Dialog>
   );
 }
 
