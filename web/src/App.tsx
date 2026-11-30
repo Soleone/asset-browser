@@ -1,4 +1,4 @@
-import { Box, LayoutGrid, List, X } from "lucide-react";
+import { Blend, Box, Layers, LayoutGrid, List, Workflow, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Asset,
@@ -361,6 +361,7 @@ export function App() {
             onMouseLeave={() => hoverSound.current?.pause()}
             className={`relative overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2" : ""} ${picked.has(assetKey(asset)) ? "border-primary" : ""}`}
           >
+            <ClassIcon asset={asset} />
             {has3d(asset) && (
               <Box
                 aria-label="3D preview"
@@ -449,6 +450,27 @@ export function App() {
 
 const has3d = (asset: Asset) =>
   asset.media.some((entry) => entry.role === "model" || entry.role === "animation");
+
+// Assets that only arrange other assets (a cue, a blend) get a corner icon so they stand apart from the clips they use.
+const classIcons: Record<string, [typeof Box, string]> = {
+  SoundCue: [Workflow, "Sound cue: plays other sounds"],
+  MetaSoundSource: [Workflow, "MetaSound: a sound graph"],
+  BlendSpace: [Blend, "Blend space: blends other animations"],
+  BlendSpace1D: [Blend, "Blend space: blends other animations"],
+  AnimMontage: [Layers, "Montage: built from other animations"],
+  AnimComposite: [Layers, "Composite: built from other animations"],
+};
+
+function ClassIcon({ asset }: { asset: Asset }) {
+  const entry = classIcons[asset.metadata.unrealClass as string];
+  if (!entry) return null;
+  const [Icon, label] = entry;
+  return (
+    <span title={label} className="absolute top-1.5 left-1.5 z-10 rounded bg-background/80 p-0.5">
+      <Icon aria-label={label} className="size-4" />
+    </span>
+  );
+}
 
 type Item = { value: string; label: string };
 
