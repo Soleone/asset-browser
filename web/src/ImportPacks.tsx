@@ -21,14 +21,15 @@ export const STAGE_NAME = "Downloaded and exported";
 
 type States = Partial<Record<StepState, number>>;
 type Act = (action: () => Promise<unknown>) => Promise<void>;
-type Status = "working" | "failed" | "waiting" | "done";
+type Status = "working" | "downloading" | "failed" | "waiting" | "done";
 const statusNames: Record<Status, string> = {
   working: "In progress",
+  downloading: "Downloading or exporting",
   failed: "Failed",
   waiting: "Not downloaded",
   done: "Done",
 };
-const order: Status[] = ["working", "failed", "waiting", "done"];
+const order: Status[] = ["working", "downloading", "failed", "waiting", "done"];
 
 type Pack = {
   id: string;
@@ -45,19 +46,19 @@ const applicable = (states: States) =>
     .reduce((n, [, k]) => n + (k ?? 0), 0);
 const sum = (steps: StepCounts, state: StepState) =>
   Object.values(steps).reduce((n, states) => n + (states[state] ?? 0), 0);
+const left = (pack: Pack) => sum(pack.steps, "missing") + sum(pack.steps, "stale");
 
 function statusOf(pack: Pack): Status {
   if (pack.fab?.error || sum(pack.steps, "failed")) return "failed";
   if (pack.fab?.state === "listed") return "waiting";
-  if (pack.fab && pack.fab.state !== "imported") return "working";
-  return sum(pack.steps, "missing") + sum(pack.steps, "stale") ? "working" : "done";
+  if (pack.fab && pack.fab.state !== "imported") return "downloading";
+  return left(pack) ? "working" : "done";
 }
 
 function statusText(pack: Pack, status: Status) {
   if (status === "failed")
     return pack.fab?.error ? "Import failed" : `${count(sum(pack.steps, "failed"))} failed`;
-  if (status === "working" && pack.fab && pack.fab.state !== "imported")
-    return "Downloading or exporting";
+  if (status === "working") return `${count(left(pack))} steps left`;
   return statusNames[status];
 }
 
@@ -257,6 +258,8 @@ export function ImportPacks({
       .sort(
         (a, b) =>
           order.indexOf(a.status) - order.indexOf(b.status) ||
+          // The import works on the pack with the fewest steps left first, so the list shows them in that order.
+          (a.status === "working" ? left(a.pack) - left(b.pack) : 0) ||
           a.pack.title.localeCompare(b.pack.title),
       ),
   }));

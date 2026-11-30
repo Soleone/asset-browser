@@ -19,18 +19,21 @@ function logTail(file, lines = 200) {
   } finally { closeSync(fd); }
 }
 
-// The step results done so far, in all and per pack, and the packs imported, to tell what a run added.
+// The step results done so far, in all and per pack, the packs imported and the packs with nothing left, to tell what a run added.
 function progress(status) {
   const done = steps => Object.values(steps).reduce((n, states) => n + (states.done ?? 0), 0);
+  const left = steps => Object.values(steps).reduce((n, states) => n + (states.missing ?? 0) + (states.stale ?? 0), 0);
   const packs = [...status.packs.map(pack => [pack.listingId, pack]), ...status.folders.flatMap(folder => folder.packs.map(pack => [pack.pack, pack]))];
   return { imported: status.summary.imported, steps: Object.fromEntries(Object.entries(status.steps).map(([step, states]) => [step, states.done ?? 0])),
-    packs: Object.fromEntries(packs.map(([id, pack]) => [id, done(pack.steps)])) };
+    packs: Object.fromEntries(packs.map(([id, pack]) => [id, done(pack.steps)])),
+    finished: new Set(packs.filter(([, pack]) => (pack.state ?? 'imported') === 'imported' && !left(pack.steps)).map(([id]) => id)) };
 }
 
 // What changed since the baseline; a pack exported again during the run can lose done steps, which count as none gained.
 function gained(now, before) {
   const diff = (a, b) => Object.fromEntries(Object.entries(a).map(([key, n]) => [key, Math.max(0, n - (b[key] ?? 0))]).filter(([, n]) => n));
-  return { imported: Math.max(0, now.imported - before.imported), steps: diff(now.steps, before.steps), packs: diff(now.packs, before.packs) };
+  return { imported: Math.max(0, now.imported - before.imported), steps: diff(now.steps, before.steps), packs: diff(now.packs, before.packs),
+    finished: [...now.finished].filter(id => !before.finished.has(id)).length };
 }
 
 // The import as the page runs it: one run at a time in the server's process, with settings like the command's. Pages

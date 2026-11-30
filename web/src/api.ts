@@ -207,6 +207,8 @@ export type ImportOverview = {
     imported: number;
     steps: Record<string, number>;
     packs: Record<string, number>;
+    /** Packs that had steps left when the run started and now have none. */
+    finished: number;
   } | null;
 };
 

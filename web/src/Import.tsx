@@ -111,6 +111,7 @@ export function ImportDialog({
   const thisRun = overview?.thisRun;
   const gains: [string, number][] = thisRun
     ? [
+        ...(thisRun.finished ? [["packs finished", thisRun.finished] as [string, number]] : []),
         ...(thisRun.imported
           ? [[`packs ${STAGE_NAME.toLowerCase()}`, thisRun.imported] as [string, number]]
           : []),
