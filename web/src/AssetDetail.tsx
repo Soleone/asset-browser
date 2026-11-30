@@ -19,6 +19,7 @@ import { Clipped, IconButton, Tip } from "@/Tip";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { GrowingDialogContent } from "@/components/variants/dialog";
+import { StepList } from "@/Steps";
 import { SoundView } from "@/viewers/SoundView";
 import { TextureView } from "@/viewers/TextureView";
 
@@ -250,6 +251,7 @@ export function AssetDetail({
                     onOpen={onOpen}
                   />
                 )}
+                <StepList asset={asset} />
                 <p className="mt-auto text-xs text-muted-foreground">
                   {asset.analyzer && (
                     <Tip label={`Labeled by ${asset.analyzer}`}>

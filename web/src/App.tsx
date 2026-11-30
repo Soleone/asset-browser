@@ -18,6 +18,7 @@ import {
 import { AssetDetail } from "@/AssetDetail";
 import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
+import { StepDot } from "@/Steps";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
@@ -409,6 +410,7 @@ export function App() {
                   <Thumb asset={asset} />
                   <Clipped text={asset.name} className="block px-2 pt-1.5 text-sm" />
                   <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
+                    <StepDot asset={asset} className="mr-1.5" />
                     {asset.match === "related" ? "Related · " : ""}
                     {packTitle(asset.pack)}
                   </div>
@@ -425,6 +427,7 @@ export function App() {
                     </span>
                   </div>
                   <span className="shrink-0 text-xs text-muted-foreground">
+                    <StepDot asset={asset} className="mr-1.5" />
                     {asset.match === "related" ? "Related · " : ""}
                     {packTitle(asset.pack)}
                   </span>

@@ -132,10 +132,16 @@ test('import captions sounds and gives them a vector once, and again when the au
   assert.deepEqual(first.heard, { similar: { heard: 1, failed: 0 }, listen: { heard: 1, failed: 0 } });
   assert.deepEqual([first.steps.listen, first.steps.similar], [{ none: 1, done: 1 }, { none: 1, done: 1 }], 'a cue has no audio of its own');
   assert.deepEqual((await f.cli('search', 'creaks')).results.map(a => [a.name, a.caption]), [['Door', 'A wooden door creaks open.']]);
+  const states = async () => Object.fromEntries((await f.cli('search', '')).results.map(a => [a.name, Object.fromEntries(Object.entries(a.steps).map(([step, s]) => [step, s.state]))]));
+  assert.deepEqual(await states(), {
+    Door: { render: 'none', label: 'none', embed: 'done', similar: 'done', listen: 'done' },
+    Door_Cue: { render: 'none', label: 'none', embed: 'done', similar: 'none', listen: 'none' },
+  }, 'each result says which steps apply to it and how far they got');
   const again = await f.cli('import', '--no-stage', '--stage-worker', '/nowhere', '--scratch', '/nowhere', '--cache', '/nowhere');
   assert.equal(again.staging, 'worker-not-configured', '--no-stage opens no editor even with stage settings');
   assert.equal(again.heard.listen.heard, 0);
   await ingest(2);
+  assert.equal((await states()).Door.listen, 'stale');
   assert.deepEqual((await f.cli('import')).heard.listen, { heard: 1, failed: 0 });
 });
 

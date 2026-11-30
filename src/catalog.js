@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { convertMedia, roles } from './media.js';
-import { initSteps, inputOf, pending, record, steps } from './steps.js';
+import { initSteps, inputOf, pending, record, stateOf, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
@@ -267,9 +267,9 @@ export function coverage(db, { pack = null, kind = null } = {}) {
     .all(pack, pack, kind, kind);
 }
 
-const present = (previewDir, { source, previews, media, tags, direct, ...row }) => {
+const present = (previewDir, { source, previews, media, tags, steps, direct, ...row }) => {
   const asset = { ...row, ...(direct === undefined ? {} : { match: direct ? 'direct' : 'related' }),
-    tags: JSON.parse(tags), metadata: JSON.parse(source),
+    tags: JSON.parse(tags), steps: JSON.parse(steps), metadata: JSON.parse(source),
     previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
     media: JSON.parse(media).map(entry => ({ ...entry, file: join(previewDir, entry.file) })) };
   return { ...asset, text: describe(asset).text };
@@ -319,7 +319,12 @@ const media = `CASE WHEN a.media != '[]' OR a.kind NOT IN ('sound', 'animation')
     AND b.path > u.uses || '.' AND b.path < u.uses || '/'
     WHERE u.pack = a.pack AND u.package = substr(a.path, 1, length(a.path) - length(a.name) - 1)
       AND b.kind = a.kind AND b.media != '[]' ORDER BY u.uses LIMIT 1), '[]') END`;
-const columns = `a.pack, a.path, a.name, a.kind, a.source, a.previews, ${media} AS media, a.caption, a.tags, a.analyzer`;
+// Each step's state, and its error when it ran and failed. embed ignores which embedder made the vector here, since
+// the page has none to compare with.
+const stepStates = `json_object(${Object.keys(steps).map(step => `'${step}', json_object('state', ${stateOf(step)},
+  'error', (SELECT error FROM asset_steps WHERE asset = a.id AND step = '${step}'))`).join(', ')})`;
+const columns = `a.pack, a.path, a.name, a.kind, a.source, a.previews, ${media} AS media, a.caption, a.tags, a.analyzer,
+  ${stepStates} AS steps`;
 
 const embeddingText = asset => ({
   title: words(asset.name), text: asset.caption ? `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}` : 'none',

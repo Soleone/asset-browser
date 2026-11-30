@@ -18,7 +18,12 @@ export type Asset = {
   /** Everything known about the asset as label and value, and as the text agents read in CLI search results. */
   facts: [string, string][];
   text: string;
+  /** How far each import step got; error is set when it ran and failed. */
+  steps: Record<string, { state: StepState; error: string | null }>;
 };
+
+/** none: the step doesn't apply to the asset; stale: it ran on an older input or version, so it runs again. */
+export type StepState = "none" | "missing" | "stale" | "failed" | "done";
 
 type MeshRef = { pack: string; path: string; name: string };
 
