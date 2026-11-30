@@ -79,10 +79,14 @@ export const searchAssets = (query: {
 /** The skeleton an animation or skeletal mesh is on, with how many of each use it across packs. */
 export type Skeleton = { path: string; name: string; "skeletal-mesh": number; animation: number };
 
+/** mesh: for an animation, the skeletal mesh it plays on by default. */
 export const loadLinks = (asset: Asset) =>
-  api<{ uses: Linked[]; usedBy: Linked[]; skeleton: Skeleton | null }>(
+  api<{ uses: Linked[]; usedBy: Linked[]; skeleton: Skeleton | null; mesh: Asset | null }>(
     `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
   );
+
+export const loadAsset = (pack: string, path: string) =>
+  api<Asset>(`/api/asset?${new URLSearchParams({ pack, path })}`);
 
 // Kept per URL, so stepping back to an asset, or to one loaded ahead, reuses the same scene.
 const scenes = new Map<string, Promise<Scene>>();

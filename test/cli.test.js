@@ -202,6 +202,9 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   assert.deepEqual(await scene('/Game/BS_Walk.BS_Walk'), walk, 'a blend space plays the clip it uses');
   const links = await (await fetch(new URL(`/api/links?${new URLSearchParams({ pack: 'Ogres', path: '/Game/A_Walk.A_Walk' })}`, url))).json();
   assert.deepEqual(links.skeleton, { path: skeleton, name: 'S_Ogre', 'skeletal-mesh': 2, animation: 2 });
+  assert.equal(links.mesh.path, '/Game/SK_Ogre.SK_Ogre', 'an animation links to the mesh it plays on');
+  const opened = await (await fetch(new URL(`/api/asset?${new URLSearchParams({ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre' })}`, url))).json();
+  assert.deepEqual([opened.name, opened.facts[0]], ['SK_Ogre', ['Kind', 'skeletal mesh']], 'a link opens an asset by pack and path');
   assert.deepEqual((await f.cli('search', '--skeleton', skeleton)).results.map(a => a.name).sort(), ['A_Walk', 'BS_Walk', 'SK_Ogre', 'SK_Ogre_Chief']);
   const chief = await scene('/Game/A_Walk.A_Walk', 'Ogres\n/Game/SK_Ogre_Chief.SK_Ogre_Chief');
   assert.deepEqual([chief.mesh.name, chief.model], ['SK_Ogre_Chief', await file('SK_Ogre_Chief')], 'the chosen mesh plays it');

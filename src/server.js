@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, kinds, links, packs, pickLists, picks, scene, search, setPick } from './catalog.js';
+import { assetAt, describe, kinds, links, packs, pickLists, picks, scene, search, setPick } from './catalog.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 
 // The page is the web/ app, built by `npm run build`.
@@ -64,10 +64,13 @@ async function route(db, previewDir, embedder, fetching, job, req, res) {
       composites: q.get('composites') !== 'hidden', limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) });
   }
+  if (req.method === 'GET' && url.pathname === '/api/asset') {
+    return sendJson(res, 200, forPage(assetAt(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir)));
+  }
   if (req.method === 'GET' && url.pathname === '/api/links') {
     const found = links(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
     const page = item => item.kind ? forPage(item) : item;
-    return sendJson(res, 200, { ...found, uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
+    return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
   }
   if (req.method === 'GET' && url.pathname === '/api/scene') {
     const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir,

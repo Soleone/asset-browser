@@ -365,7 +365,14 @@ export async function search(db, query, { pack = null, kind = null, skeleton = n
   return { results, nextOffset: ids.length > offset + limit ? offset + limit : null };
 }
 
+export function assetAt(db, pack, path, previewDir) {
+  const row = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`).get(pack, path);
+  if (!row) throw new Error(`No asset ${path} in pack ${pack}`);
+  return present(previewDir, row);
+}
+
 // Packages that are not catalog assets (skeletons, material functions) come back as { path, name } only.
+// mesh is the skeletal mesh an animation plays on by default, as in scene(): its own pack's first, else any pack's.
 export function links(db, pack, path, previewDir) {
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`);
   const resolve = packageName => {
@@ -373,8 +380,12 @@ export function links(db, pack, path, previewDir) {
     return row ? present(previewDir, row) : { path: packageName, name: leaf(packageName) };
   };
   const packageName = packageOf(path);
-  const skeleton = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS path FROM assets WHERE pack = ? AND path = ?`).get(pack, path)?.path;
+  const { skeleton, kind } = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS skeleton, kind FROM assets WHERE pack = ? AND path = ?`)
+    .get(pack, path) ?? {};
+  const mesh = kind === 'animation' && skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'skeletal-mesh'
+    AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%' ORDER BY pack != ?, pack, path LIMIT 1`).get(skeleton, pack) : null;
   return {
+    mesh: mesh ? present(previewDir, mesh) : null,
     // Meshes and animations on the same skeleton, in any pack, for the page to jump between them.
     skeleton: skeleton ? { path: skeleton, name: objectName(skeleton), ...Object.fromEntries(['skeletal-mesh', 'animation'].map(kind => [kind,
       db.prepare(`SELECT count(*) AS n FROM assets WHERE json_extract(source, '$.Skeleton') = ? AND kind = ?`).get(skeleton, kind).n])) } : null,

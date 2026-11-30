@@ -8,6 +8,7 @@ import {
   type Projects,
   assetKey,
   loadCatalog,
+  loadAsset,
   loadFetchJob,
   loadPicks,
   loadProjects,
@@ -141,12 +142,23 @@ export function App() {
     return () => clearInterval(id);
   }, [job?.state]);
   useEffect(() => {
-    const p = new URLSearchParams(
-      Object.entries({ ...query, list, only: showPicks ? "1" : "" }).filter(([, v]) => v),
-    );
-    history.replaceState(null, "", `?${p}`);
     void load();
-  }, [load, query, list, showPicks]);
+  }, [load]);
+  // The open asset is in the URL as its pack and path, so a copied URL opens it again.
+  useEffect(() => {
+    const asset = open ? open.pack + open.path : "";
+    const p = new URLSearchParams(
+      Object.entries({ ...query, list, only: showPicks ? "1" : "", asset }).filter(([, v]) => v),
+    );
+    history.replaceState(null, "", `?${p}`.replaceAll("%2F", "/"));
+  }, [query, list, showPicks, open]);
+  useEffect(() => {
+    const linked = params.get("asset");
+    if (!linked) return;
+    const split = linked.indexOf("/");
+    // An asset since removed from the catalog opens nothing.
+    loadAsset(linked.slice(0, split), linked.slice(split)).then(setOpen, () => {});
+  }, []);
   useEffect(() => {
     const id = setTimeout(() => setQuery((q) => (q.q === typed ? q : { ...q, q: typed })), 200);
     return () => clearTimeout(id);

@@ -75,6 +75,7 @@ export function AssetDetail({
     uses: Linked[];
     usedBy: Linked[];
     skeleton: Skeleton | null;
+    mesh: Asset | null;
   } | null>(null);
   useEffect(() => {
     if (!asset) return;
@@ -197,6 +198,14 @@ export function AssetDetail({
                   </div>
                 )}
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                  {shown?.mesh && (
+                    <>
+                      <dt className="text-muted-foreground">Mesh</dt>
+                      <dd className="min-w-0">
+                        <MeshLink mesh={shown.mesh} packTitle={packTitle} onOpen={onOpen} />
+                      </dd>
+                    </>
+                  )}
                   {asset.facts
                     .filter(([label]) => !placed.has(label))
                     .map(([label, value]) => (
@@ -340,6 +349,30 @@ function LinkList({
         </button>
       )}
     </section>
+  );
+}
+
+function MeshLink({
+  mesh,
+  packTitle,
+  onOpen,
+}: {
+  mesh: Asset;
+  packTitle: (pack: string) => string;
+  onOpen: (asset: Asset) => void;
+}) {
+  const [Icon] = kindOf(mesh);
+  return (
+    <Tip label={`Open the mesh this animation plays on, from ${packTitle(mesh.pack)}`}>
+      <button
+        type="button"
+        className="flex max-w-full items-center gap-1.5 text-left underline-offset-4 hover:underline"
+        onClick={() => onOpen(mesh)}
+      >
+        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate">{mesh.name}</span>
+      </button>
+    </Tip>
   );
 }
 
