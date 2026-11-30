@@ -103,11 +103,11 @@ export function AssetDetail({
             <div className="flex items-center gap-3">
               <KindIcon asset={asset} className="size-10 shrink-0 rounded-lg bg-muted p-2.5" />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <Tip label={asset.name}>
-                  <DialogTitle>
-                    <span className="block truncate">{asset.name}</span>
-                  </DialogTitle>
-                </Tip>
+                <DialogTitle>
+                  <Tip label={asset.name}>
+                    <span className="inline-block max-w-full truncate align-top">{asset.name}</span>
+                  </Tip>
+                </DialogTitle>
                 <DialogDescription>
                   <span className="block truncate">
                     {packTitle(asset.pack)}
