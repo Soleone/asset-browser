@@ -231,7 +231,17 @@ export function App() {
   return (
     <div className="flex min-h-svh flex-col">
       <header className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-background p-3">
-        <span className="font-heading font-medium">Asset Browser</span>
+        <button
+          type="button"
+          className="font-heading font-medium"
+          onClick={() => {
+            setOpen(null);
+            setTyped("");
+            filter({ q: "", kind: "", pack: "", composites: "" });
+          }}
+        >
+          Asset Browser
+        </button>
         <Input
           ref={search}
           type="search"
