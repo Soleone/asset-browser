@@ -1,4 +1,16 @@
-import { Blend, Box, Layers, LayoutGrid, List, Star, Workflow, X } from "lucide-react";
+import {
+  Blend,
+  Box,
+  Check,
+  Copy,
+  FolderPlus,
+  Layers,
+  LayoutGrid,
+  List,
+  Star,
+  Workflow,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Asset,
@@ -21,7 +33,15 @@ import { ThemePicker } from "@/components/soleone/theme-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { AnchoredDialogContent } from "@/components/variants/dialog";
 import {
   Select,
   SelectContent,
@@ -49,7 +69,7 @@ export function App() {
   const [typed, setTyped] = useState(query.q);
   const [list, setList] = useState(params.get("list") || localStorage.list || "picks");
   const [naming, setNaming] = useState(false);
-  const [showPicks, setShowPicks] = useState(false);
+  const [showPicks, setShowPicks] = useState(params.get("only") === "1");
   const [page, setPage] = useState<{ results: Asset[]; nextOffset: number | null; error?: string }>(
     { results: [], nextOffset: null },
   );
@@ -130,10 +150,12 @@ export function App() {
     return () => clearInterval(id);
   }, [job?.state]);
   useEffect(() => {
-    const p = new URLSearchParams(Object.entries({ ...query, list }).filter(([, v]) => v));
+    const p = new URLSearchParams(
+      Object.entries({ ...query, list, only: showPicks ? "1" : "" }).filter(([, v]) => v),
+    );
     history.replaceState(null, "", `?${p}`);
     void load();
-  }, [load, query, list]);
+  }, [load, query, list, showPicks]);
   useEffect(() => {
     const id = setTimeout(() => setQuery((q) => (q.q === typed ? q : { ...q, q: typed })), 200);
     return () => clearTimeout(id);
@@ -266,25 +288,12 @@ export function App() {
           value={query.pack || ALL}
           onChange={(pack) => filter({ pack: pack === ALL ? "" : pack })}
         />
-        {naming ? (
-          <Input
-            autoFocus
-            className="w-40"
-            placeholder="New list name"
-            onBlur={() => setNaming(false)}
-            onKeyDown={(event) => {
-              const name = event.currentTarget.value.trim();
-              if (event.key === "Enter" && name) chooseList(name);
-              if (event.key === "Escape") setNaming(false);
-            }}
-          />
-        ) : (
-          <FilterSelect
-            items={listItems}
-            value={list}
-            onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
-          />
-        )}
+        <FilterSelect
+          items={listItems}
+          value={list}
+          onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
+        />
+        <NewListDialog open={naming} onOpenChange={setNaming} onCreate={chooseList} />
         <Button
           variant={showPicks ? "secondary" : "outline"}
           onClick={() => setShowPicks((s) => !s)}
@@ -376,15 +385,14 @@ export function App() {
                 hoverSound.current.play().catch(() => {});
               }}
               onMouseLeave={() => hoverSound.current?.pause()}
-              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2 pr-12" : ""}`}
+              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2 pr-28" : ""}`}
             >
-              <ClassIcon asset={asset} />
-              {has3d(asset) && (
-                <Box
-                  aria-label="3D preview"
-                  className={`absolute top-1.5 size-5 rounded bg-background/80 p-0.5 ${view === "grid" ? "right-8" : "right-1.5"}`}
-                />
-              )}
+              <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
+                <ClassIcon asset={asset} />
+                {has3d(asset) && (
+                  <Box aria-label="3D preview" className="size-5 rounded bg-background/80 p-0.5" />
+                )}
+              </span>
               {view === "grid" ? (
                 <>
                   <Thumb asset={asset} />
@@ -417,11 +425,16 @@ export function App() {
                 </>
               )}
             </button>
-            <PickStar
-              on={picked.has(assetKey(asset))}
+            <CardActions
+              picked={picked.has(assetKey(asset))}
               list={list}
-              className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-3 -translate-y-1/2"}
-              onToggle={() => void togglePick(asset)}
+              project={project}
+              path={asset.path}
+              className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-2 -translate-y-1/2"}
+              onTogglePick={() => void togglePick(asset)}
+              onAddToProject={() =>
+                addToProject({ pack: asset.pack, path: asset.path }, asset.name)
+              }
             />
           </div>
         ))}
@@ -492,35 +505,104 @@ function ClassIcon({ asset }: { asset: Asset }) {
   if (!entry) return null;
   const [Icon, label] = entry;
   return (
-    <span title={label} className="absolute top-1.5 left-1.5 z-10 rounded bg-background/80 p-0.5">
+    <span title={label} className="rounded bg-background/80 p-0.5">
       <Icon aria-label={label} className="size-4" />
     </span>
   );
 }
 
-// Filled while the asset is in the active list; an empty star shows on hover so adding needs no detour.
-function PickStar({
-  on,
+// Icon buttons that show while hovering a card, so common actions need no detour through the details.
+// The star stays visible while the asset is in the active list.
+function CardActions({
+  picked,
   list,
+  project,
+  path,
   className,
-  onToggle,
+  onTogglePick,
+  onAddToProject,
 }: {
-  on: boolean;
+  picked: boolean;
   list: string;
+  project: string;
+  path: string;
   className: string;
-  onToggle: () => void;
+  onTogglePick: () => void;
+  onAddToProject: () => void;
 }) {
-  const label = on ? `Remove from "${list}"` : `Add to "${list}"`;
+  const [copied, setCopied] = useState(false);
+  const hover =
+    "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
+  const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
+  const action = "rounded bg-background/80 p-0.5 hover:bg-background";
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onToggle}
-      className={`absolute z-10 rounded bg-background/80 p-0.5 ${className} ${on ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"}`}
-    >
-      <Star className={`size-4 ${on ? "fill-primary text-primary" : ""}`} />
-    </button>
+    <span className={`absolute z-10 flex gap-1 ${className}`}>
+      <button
+        type="button"
+        aria-label="Copy path"
+        title={copied ? "Copied" : "Copy path"}
+        className={`${action} ${hover}`}
+        onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true))}
+        onMouseLeave={() => setCopied(false)}
+      >
+        {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+      </button>
+      <button
+        type="button"
+        aria-label={`Add to ${project || "a project"}`}
+        title={`Add to ${project || "a project"}…`}
+        className={`${action} ${hover}`}
+        onClick={onAddToProject}
+      >
+        <FolderPlus className="size-4" />
+      </button>
+      <button
+        type="button"
+        aria-label={pickLabel}
+        title={pickLabel}
+        className={`${action} ${picked ? "" : hover}`}
+        onClick={onTogglePick}
+      >
+        <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
+      </button>
+    </span>
+  );
+}
+
+function NewListDialog({
+  open,
+  onOpenChange,
+  onCreate,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreate: (name: string) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <AnchoredDialogContent className="sm:max-w-sm">
+        <form
+          className="contents"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = (new FormData(event.currentTarget).get("name") as string).trim();
+            if (name) onCreate(name);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>New list</DialogTitle>
+            <DialogDescription>
+              It becomes the active list, and stars on the cards add to it. Agents read it with
+              asset-browser picks.
+            </DialogDescription>
+          </DialogHeader>
+          <Input name="name" autoFocus placeholder="List name" autoComplete="off" />
+          <DialogFooter>
+            <Button type="submit">Create</Button>
+          </DialogFooter>
+        </form>
+      </AnchoredDialogContent>
+    </Dialog>
   );
 }
 

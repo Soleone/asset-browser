@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
-import { coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
+import { addPicks, coverage, defaultDb, embedAssets, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
@@ -20,7 +20,7 @@ const help = `Usage:
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser embed [--pack pack] [--limit n] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
-  asset-browser picks [list] [--db path]
+  asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser fetch (--list name | --path /Game/... --pack pack) --project (name | path/Game.uproject)
                       [--apply --stage-worker path --scratch dir --cache dir] [--db path]
@@ -42,6 +42,7 @@ the files into the project's Content without overwriting, and removes the downlo
 Projects lists the projects fetch can add to by name; the page offers the same list. Serve with --stage-worker,
 --scratch and --cache to add assets to a project from the page.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
+Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
 Config prints the settings file, which can hold db, port, stageWorker, scratch, cache and unrealExe (absolute
 paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
 Import reads the Fab library (a short editor window), queues packs it hasn't seen, then downloads, exports and
@@ -103,7 +104,7 @@ async function main([command, ...args]) {
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'hide-composites', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', []], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['queue-add', []], ['queue-restage', []], ['queue-status', ['vision']], ['config', []],
     ['queue-run', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'backlog', 'no-wait', 'retry-vision', 'editors']],
     ['import', ['stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors']],
@@ -112,7 +113,7 @@ async function main([command, ...args]) {
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
     options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision', 'apply', 'hide-composites'].includes(name) ? 'boolean' : 'string',
-      multiple: name === 'vision' }])) });
+      multiple: ['vision', 'add'].includes(name) }])) });
   if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : ['search', 'queue-restage'].includes(command) ? !positionals.length
     : command === 'projects' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : positionals.length > (command === 'picks' ? 1 : 0)) {
@@ -194,7 +195,13 @@ async function main([command, ...args]) {
       }
     }
     if (command === 'ingest') result = await ingest(db, resolve(positionals[0]), previews);
-    if (command === 'picks') result = positionals.length ? { list: positionals[0], results: picks(db, positionals[0], previews) } : { lists: pickLists(db) };
+    if (command === 'picks') {
+      const [list] = positionals;
+      if (values.add && !list) throw new Error('picks --add needs a list name');
+      const added = values.add ? addPicks(db, list, values.add, values.pack) : undefined;
+      const url = values.add ? `http://127.0.0.1:${config.port ?? 4317}/?${new URLSearchParams({ list, only: '1' })}` : undefined;
+      result = list ? { list, added, url, results: picks(db, list, previews) } : { lists: pickLists(db) };
+    }
     if (command === 'projects') {
       const [action, value] = positionals;
       result = { projects: action === 'add' ? addProject(db, value) : action === 'remove' ? removeProject(db, value) : projects(db) };

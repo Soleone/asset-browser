@@ -437,6 +437,16 @@ export function picks(db, list, previewDir) {
     WHERE p.list = ? ORDER BY a.pack, a.path`).all(list).map(row => present(previewDir, row));
 }
 
+// For agents: picks assets by path, with pack needed only when the path is in more than one pack.
+export function addPicks(db, list, paths, pack = null) {
+  const find = db.prepare('SELECT pack FROM assets WHERE path = ? AND (? IS NULL OR pack = ?)');
+  return transaction(db, () => paths.filter(path => {
+    const found = find.all(path, pack, pack);
+    if (found.length !== 1) throw new Error(found.length ? `${path} is in ${found.length} packs, so name one with --pack` : `Unknown asset: ${path}`);
+    return setPick(db, { list, pack: found[0].pack, path, picked: true });
+  }).length);
+}
+
 export function setPick(db, { list, pack, path, picked }) {
   if (!nonempty(list) || typeof picked !== 'boolean') throw new Error('Expected { list, pack, path, picked: boolean }');
   if (!picked) return db.prepare('DELETE FROM picks WHERE list = ? AND pack = ? AND path = ?').run(list, pack, path).changes > 0;

@@ -400,4 +400,6 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   const picked = await f.cli('picks', 'tavern');
   assert.deepEqual(picked.results.map(a => a.path), [browse.results[0].path]);
   assert.equal(picked.results[0].previews[0], join(f.dir, 'catalog.sqlite.previews', `${browse.results[0].previews[0].split('/').pop()}`));
+  const shared = await f.cli('picks', 'for-review', '--add', browse.results[0].path, '--add', browse.results[1].path);
+  assert.deepEqual([shared.added, shared.results.length, shared.url], [2, 2, 'http://127.0.0.1:4317/?list=for-review&only=1'], 'an agent makes a list and gets a link to it');
 });
