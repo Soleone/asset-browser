@@ -8,6 +8,7 @@ import {
   useTexture,
 } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
+import { Bone as BoneIcon, Clapperboard, Grid3x3, Ruler } from "lucide-react";
 import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Bone,
@@ -25,14 +26,9 @@ import {
 } from "three";
 import { type Asset, type Scene, assetKey, loadScene } from "@/api";
 import { Thumb } from "@/Thumb";
-import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { IconButton } from "@/Tip";
+import { OverlaySelectTrigger } from "@/components/variants/select";
+import { Select, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
 
 type Materials = Record<string, MeshStandardMaterial>;
 
@@ -87,100 +83,105 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
   const url = shown?.model ?? shown?.animation;
   const meshes = pending?.meshes ?? [];
   return (
-    <div className="flex flex-col gap-2">
-      <div className="relative">
-        <Canvas
-          className={`aspect-square w-full rounded-lg bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
-          camera={{ fov: 35 }}
-          // The popup grows in with a scale transform; layout sizes ignore it, so the canvas isn't sized mid-animation.
-          resize={{ offsetSize: true }}
-        >
-          {pending && (
-            <Suspense fallback={null}>
-              <Loaded scene={pending} onLoaded={setShown} />
-            </Suspense>
-          )}
-          {ahead.map((scene, i) => (
-            <Suspense key={i} fallback={null}>
-              <Loaded scene={scene} />
-            </Suspense>
-          ))}
-          {shown && (
-            <Suspense fallback={null}>
-              <Fit refit={`${url}|${shown.animation}|${person}`}>
-                <WithMaterials scene={shown}>
-                  {(materials) =>
-                    sphere ? (
-                      <mesh material={Object.values(materials)[0]}>
-                        <sphereGeometry args={[0.5, 64, 32]} />
-                      </mesh>
-                    ) : (
-                      url && (
-                        <Model
-                          url={url}
-                          clipUrl={shown.animation ?? url}
-                          materials={materials}
-                          wireframe={wireframe}
-                          person={person}
-                        />
-                      )
-                    )
-                  }
-                </WithMaterials>
-              </Fit>
-            </Suspense>
-          )}
-          <directionalLight position={[3, 6, 4]} intensity={1.5} />
-          {/* A local studio instead of a downloaded HDR, so metals have something to reflect offline. */}
-          <Environment resolution={256}>
-            <Lightformer intensity={2} position={[0, 5, -9]} scale={[10, 10, 1]} />
-            <Lightformer
-              intensity={1.5}
-              position={[-6, 2, 2]}
-              rotation-y={Math.PI / 2}
-              scale={[20, 4, 1]}
-            />
-            <Lightformer
-              intensity={1.5}
-              position={[6, 2, 2]}
-              rotation-y={-Math.PI / 2}
-              scale={[20, 4, 1]}
-            />
-            <Lightformer
-              intensity={1}
-              position={[0, 2, 8]}
-              rotation-y={Math.PI}
-              scale={[10, 4, 1]}
-            />
-          </Environment>
-          <OrbitControls makeDefault />
-        </Canvas>
-        {/* Until the first model loads, or for a material without textures, the thumbnail stands in. */}
-        {(!shown || (bare && shown === pending)) && (
-          <div className="absolute inset-0 overflow-hidden rounded-lg">
-            <Thumb asset={asset} />
-          </div>
+    <div className="relative">
+      <Canvas
+        className={`aspect-square w-full rounded-lg bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
+        camera={{ fov: 35 }}
+        // The popup grows in with a scale transform; layout sizes ignore it, so the canvas isn't sized mid-animation.
+        resize={{ offsetSize: true }}
+      >
+        {pending && (
+          <Suspense fallback={null}>
+            <Loaded scene={pending} onLoaded={setShown} />
+          </Suspense>
         )}
-      </div>
+        {ahead.map((scene, i) => (
+          <Suspense key={i} fallback={null}>
+            <Loaded scene={scene} />
+          </Suspense>
+        ))}
+        {shown && (
+          <Suspense fallback={null}>
+            <Fit refit={`${url}|${shown.animation}|${person}`}>
+              <WithMaterials scene={shown}>
+                {(materials) =>
+                  sphere ? (
+                    <mesh material={Object.values(materials)[0]}>
+                      <sphereGeometry args={[0.5, 64, 32]} />
+                    </mesh>
+                  ) : (
+                    url && (
+                      <Model
+                        url={url}
+                        clipUrl={shown.animation ?? url}
+                        materials={materials}
+                        wireframe={wireframe}
+                        person={person}
+                      />
+                    )
+                  )
+                }
+              </WithMaterials>
+            </Fit>
+          </Suspense>
+        )}
+        <directionalLight position={[3, 6, 4]} intensity={1.5} />
+        {/* A local studio instead of a downloaded HDR, so metals have something to reflect offline. */}
+        <Environment resolution={256}>
+          <Lightformer intensity={2} position={[0, 5, -9]} scale={[10, 10, 1]} />
+          <Lightformer
+            intensity={1.5}
+            position={[-6, 2, 2]}
+            rotation-y={Math.PI / 2}
+            scale={[20, 4, 1]}
+          />
+          <Lightformer
+            intensity={1.5}
+            position={[6, 2, 2]}
+            rotation-y={-Math.PI / 2}
+            scale={[20, 4, 1]}
+          />
+          <Lightformer intensity={1} position={[0, 2, 8]} rotation-y={Math.PI} scale={[10, 4, 1]} />
+        </Environment>
+        <OrbitControls makeDefault />
+      </Canvas>
+      {/* Until the first model loads, or for a material without textures, the thumbnail stands in. */}
+      {(!shown || (bare && shown === pending)) && (
+        <div className="absolute inset-0 overflow-hidden rounded-lg">
+          <Thumb asset={asset} />
+        </div>
+      )}
       {!sphere && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant={wireframe ? "secondary" : "outline"}
+        <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg bg-background/80 p-0.5 backdrop-blur">
+          <IconButton
+            label="Wireframe"
+            size="icon-sm"
+            variant={wireframe ? "secondary" : "ghost"}
             onClick={() => setWireframe((w) => !w)}
           >
-            Wireframe
-          </Button>
-          <Button variant={person ? "secondary" : "outline"} onClick={() => setPerson((p) => !p)}>
-            Person for scale
-          </Button>
+            <Grid3x3 />
+          </IconButton>
+          <IconButton
+            label="Person for scale"
+            size="icon-sm"
+            variant={person ? "secondary" : "ghost"}
+            onClick={() => setPerson((p) => !p)}
+          >
+            <Ruler />
+          </IconButton>
           {asset.kind === "skeletal-mesh" && (
-            <Button
-              variant={candidate ? "secondary" : "outline"}
-              title="Offer this mesh to animations from other packs that share its bones"
+            <IconButton
+              label={
+                candidate
+                  ? "Animation candidate: animations from other packs that share its bones play on it"
+                  : "Make it an animation candidate, so animations from other packs that share its bones play on it"
+              }
+              size="icon-sm"
+              variant={candidate ? "secondary" : "ghost"}
               onClick={toggleCandidate}
             >
-              {candidate ? "Animation candidate ✓" : "Animation candidate"}
-            </Button>
+              <Clapperboard />
+            </IconButton>
           )}
         </div>
       )}
@@ -190,29 +191,34 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
           value={assetKey(pending.mesh)}
           onValueChange={(mesh) => mesh && choose(mesh)}
         >
-          <SelectTrigger className="w-full" disabled={meshes.length < 2}>
+          <OverlaySelectTrigger
+            size="sm"
+            className="absolute bottom-2 left-2 max-w-[calc(100%-1rem)]"
+          >
+            <BoneIcon />
             <SelectValue />
-          </SelectTrigger>
+          </OverlaySelectTrigger>
           <SelectContent>
             {meshes.map((m) => (
               <SelectItem key={assetKey(m)} value={assetKey(m)}>
                 {label(m, asset)}
               </SelectItem>
             ))}
+            {!candidates.length && (
+              <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">
+                Mark skeletal meshes from any pack as animation candidates to play animations on
+                them.
+              </p>
+            )}
           </SelectContent>
         </Select>
-      )}
-      {pending?.mesh && !candidates.length && (
-        <p className="text-xs text-muted-foreground">
-          Mark skeletal meshes from any pack as animation candidates to play animations on them.
-        </p>
       )}
     </div>
   );
 }
 
 const label = (mesh: { pack: string; name: string }, asset: Asset) =>
-  `Shown on ${mesh.name}${mesh.pack === asset.pack ? "" : " (other pack)"}`;
+  `On ${mesh.name}${mesh.pack === asset.pack ? "" : " (other pack)"}`;
 
 // Loads what a scene draws through the same cached loaders the model uses, so drawing it later doesn't wait.
 function Loaded({ scene, onLoaded }: { scene: Scene; onLoaded?: (scene: Scene) => void }) {

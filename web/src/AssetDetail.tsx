@@ -1,10 +1,23 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  Bot,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  File,
+  Folder,
+  FolderPlus,
+  Info,
+  Star,
+  X,
+} from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { type Asset, type Linked, loadLinks } from "@/api";
+import { KindIcon, kindOf } from "@/KindIcon";
 import { Thumb } from "@/Thumb";
+import { IconButton, Tip } from "@/Tip";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { GrowingDialogContent } from "@/components/variants/dialog";
 import { SoundView } from "@/viewers/SoundView";
 import { TextureView } from "@/viewers/TextureView";
@@ -30,6 +43,9 @@ type Props = {
   onClose: () => void;
 };
 
+// Facts the header, the badge and the footer already show.
+const placed = new Set(["Kind", "Pack", "Length", "Fab page", "Fab NoAI"]);
+
 export function AssetDetail({
   asset,
   from,
@@ -45,7 +61,7 @@ export function AssetDetail({
   next,
   onClose,
 }: Props) {
-  // Which of the asset's path or text was copied last, so the button says so.
+  // Which of the asset's path or text was copied last, so its button says so.
   const [copied, setCopied] = useState<string | null>(null);
   const copy = async (value: string) => {
     await navigator.clipboard.writeText(value);
@@ -67,11 +83,16 @@ export function AssetDetail({
     [prev, next],
   );
   const shown = links && asset && links.path === asset.path ? links : null;
+  const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
+  const length = fact("Length");
+  const fab = fact("Fab page");
+  const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
   return (
     <Dialog open={asset !== null} onOpenChange={(open) => open || onClose()}>
       <GrowingDialogContent
         from={from}
-        className="sm:max-w-5xl"
+        showCloseButton={false}
+        className="sm:max-w-4xl"
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" && prev) onOpen(prev);
           if (event.key === "ArrowRight" && next) onOpen(next);
@@ -79,124 +100,147 @@ export function AssetDetail({
       >
         {asset && (
           <>
-            <div className="flex items-start gap-3 pr-8">
-              <DialogHeader className="min-w-0 flex-1">
-                <DialogTitle className="break-all">{asset.name}</DialogTitle>
+            <div className="flex items-center gap-3">
+              <KindIcon asset={asset} className="size-10 shrink-0 rounded-lg bg-muted p-2.5" />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <Tip label={asset.name}>
+                  <DialogTitle>
+                    <span className="block truncate">{asset.name}</span>
+                  </DialogTitle>
+                </Tip>
                 <DialogDescription>
-                  {asset.kind.replace("-", " ")} · {packTitle(asset.pack)}
+                  <span className="block truncate">
+                    {packTitle(asset.pack)}
+                    {length && ` · ${length}`}
+                  </span>
                 </DialogDescription>
-              </DialogHeader>
-              <div className="flex gap-1">
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="Previous asset"
-                  title="Previous asset (←)"
+              </div>
+              {fact("Fab NoAI") === "yes" && (
+                <Tip label="The seller opted out of AI training on Fab">
+                  <Badge variant="outline">NoAI</Badge>
+                </Tip>
+              )}
+              <div className="flex shrink-0 items-center gap-0.5">
+                <IconButton label={pickLabel} onClick={() => onTogglePick(asset)}>
+                  <Star className={picked ? "fill-primary text-primary" : ""} />
+                </IconButton>
+                <IconButton
+                  label={`Add to ${project || "a project"}…`}
+                  onClick={() => onAddToProject(asset)}
+                >
+                  <FolderPlus />
+                </IconButton>
+                <IconButton
+                  label={copied === asset.path ? "Copied" : "Copy path"}
+                  onClick={() => void copy(asset.path)}
+                >
+                  {copied === asset.path ? <Check /> : <Copy />}
+                </IconButton>
+                <IconButton
+                  label={
+                    copied === asset.text
+                      ? "Copied"
+                      : "Copy as text for agents, the same text search returns"
+                  }
+                  onClick={() => void copy(asset.text)}
+                >
+                  {copied === asset.text ? <Check /> : <Bot />}
+                </IconButton>
+                <span className="mx-1 h-5 w-px bg-border" />
+                <IconButton
+                  label="Previous (←)"
                   disabled={!prev}
                   onClick={() => prev && onOpen(prev)}
                 >
                   <ChevronLeft />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="Next asset"
-                  title="Next asset (→)"
-                  disabled={!next}
-                  onClick={() => next && onOpen(next)}
-                >
+                </IconButton>
+                <IconButton label="Next (→)" disabled={!next} onClick={() => next && onOpen(next)}>
                   <ChevronRight />
-                </Button>
+                </IconButton>
+                <IconButton label="Close" onClick={onClose}>
+                  <X />
+                </IconButton>
               </div>
             </div>
-            <div className="grid gap-6 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <div className="flex flex-col gap-4">
+            <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
+              <div className="relative">
                 <Preview asset={asset} neighbours={neighbours} />
                 {asset.media.length === 0 && asset.kind !== "material" && (
-                  <p className="text-xs text-muted-foreground">
-                    Only a thumbnail so far: this pack was cataloged before 3D models, full textures
-                    and sounds were saved. Staging the pack again adds them.
-                  </p>
+                  <Tip label="Only a thumbnail so far: this pack was cataloged before 3D models, full textures and sounds were saved. Staging the pack again adds them.">
+                    <span className="absolute bottom-2 left-2 rounded-md bg-background/80 p-1">
+                      <Info aria-label="Only a thumbnail" className="size-4" />
+                    </span>
+                  </Tip>
                 )}
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant={picked ? "secondary" : "default"}
-                    onClick={() => onTogglePick(asset)}
-                  >
-                    {picked ? `Remove from "${list}"` : `Add to "${list}"`}
-                  </Button>
-                  <Button variant="outline" onClick={() => void copy(asset.path)}>
-                    {copied === asset.path ? "Copied" : "Copy path"}
-                  </Button>
-                  <Button variant="outline" onClick={() => onAddToProject(asset)}>
-                    Add to {project || "a project"}…
-                  </Button>
-                </div>
               </div>
-              <div className="flex flex-col gap-4">
-                <section className="flex flex-col gap-2 text-sm">
-                  <h3 className="font-medium">What the AI saw</h3>
-                  <p className={asset.caption ? "" : "text-muted-foreground"}>
-                    {asset.caption || "Not analyzed yet."}
-                  </p>
-                  {asset.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {asset.tags.map((tag) => (
-                        <Badge
-                          key={tag}
-                          variant="outline"
-                          render={<button type="button" onClick={() => onTag(tag)} />}
-                        >
-                          {tag}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                  {asset.analyzer && (
-                    <p className="text-xs text-muted-foreground">Labeled by {asset.analyzer}</p>
-                  )}
-                </section>
-                <section className="flex flex-col gap-2 text-sm">
-                  <h3 className="font-medium">Details</h3>
-                  <code className="rounded-md bg-muted p-2 text-xs break-all">{asset.path}</code>
-                  <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                    {asset.facts.map(([label, value]) => (
+              <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                <p className={asset.caption ? "" : "text-muted-foreground"}>
+                  {asset.caption || "Not analyzed yet."}
+                </p>
+                {asset.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {asset.tags.map((tag) => (
+                      <Badge
+                        key={tag}
+                        variant="outline"
+                        render={<button type="button" onClick={() => onTag(tag)} />}
+                      >
+                        {tag}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                  {asset.facts
+                    .filter(([label]) => !placed.has(label))
+                    .map(([label, value]) => (
                       <div key={label} className="contents">
                         <dt className="text-muted-foreground">{label}</dt>
-                        <dd className="break-all">
-                          {value.startsWith("https://") ? (
-                            <a
-                              className="text-primary underline-offset-4 hover:underline"
-                              href={value}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              Open on Fab
-                            </a>
-                          ) : (
-                            value
-                          )}
-                        </dd>
+                        <dd className="line-clamp-2 break-words">{value}</dd>
                       </div>
                     ))}
-                  </dl>
-                </section>
-                {shown && <LinkList title="Uses" items={shown.uses} onOpen={onOpen} />}
-                {shown && <LinkList title="Used by" items={shown.usedBy} onOpen={onOpen} />}
-                <details className="text-sm">
-                  <summary className="font-medium">As text for agents</summary>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    The same text comes with each result of asset-browser search, and search matches
-                    its words.
-                  </p>
-                  <pre className="mt-2 rounded-md bg-muted p-2 text-xs whitespace-pre-wrap break-all">
-                    {asset.text}
-                  </pre>
-                  <Button variant="outline" className="mt-2" onClick={() => void copy(asset.text)}>
-                    {copied === asset.text ? "Copied" : "Copy text"}
-                  </Button>
-                </details>
-              </div>
+                </dl>
+                <Tip label={asset.path}>
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Folder className="size-3.5 shrink-0" />
+                    <span className="truncate">{asset.path}</span>
+                  </div>
+                </Tip>
+                {shown && (
+                  <LinkList
+                    key={asset.path + "uses"}
+                    title="Uses"
+                    items={shown.uses}
+                    onOpen={onOpen}
+                  />
+                )}
+                {shown && (
+                  <LinkList
+                    key={asset.path + "usedBy"}
+                    title="Used by"
+                    items={shown.usedBy}
+                    onOpen={onOpen}
+                  />
+                )}
+                <p className="mt-auto text-xs text-muted-foreground">
+                  {asset.analyzer && (
+                    <Tip label={`Labeled by ${asset.analyzer}`}>
+                      <span>Described by AI</span>
+                    </Tip>
+                  )}
+                  {asset.analyzer && fab && " · "}
+                  {fab && (
+                    <a
+                      className="underline-offset-4 hover:text-foreground hover:underline"
+                      href={fab}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open on Fab ↗
+                    </a>
+                  )}
+                </p>
+              </aside>
             </div>
           </>
         )}
@@ -228,6 +272,9 @@ function Preview({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
   );
 }
 
+// Long lists show their first few, so the popup never scrolls until asked.
+const SHOWN_LINKS = 4;
+
 function LinkList({
   title,
   items,
@@ -237,30 +284,49 @@ function LinkList({
   items: Linked[];
   onOpen: (asset: Asset) => void;
 }) {
+  const [all, setAll] = useState(false);
   if (!items.length) return null;
+  const visible = all ? items : items.slice(0, SHOWN_LINKS);
   return (
-    <section className="flex flex-col gap-1 text-sm">
-      <h3 className="font-medium">
+    <section className="flex flex-col gap-1">
+      <h3 className="text-xs text-muted-foreground">
         {title} ({items.length})
       </h3>
-      <ul className="flex flex-col">
-        {items.map((item) => (
-          <li key={item.path} className="truncate" title={item.path}>
-            {item.kind ? (
-              <button
-                type="button"
-                className="text-primary underline-offset-4 hover:underline"
-                onClick={() => onOpen(item)}
-              >
-                {item.name}
-              </button>
-            ) : (
-              <span className="text-muted-foreground">{item.name}</span>
-            )}
-            {item.kind && <span className="text-muted-foreground"> · {item.kind}</span>}
-          </li>
-        ))}
+      <ul className="flex flex-col gap-0.5">
+        {visible.map((item) => {
+          const [Icon, kind] = item.kind ? kindOf(item) : [File, "Not in the catalog"];
+          return (
+            <li key={item.path} className="min-w-0">
+              <Tip label={`${kind}: ${item.path}`}>
+                {item.kind ? (
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-1.5 text-left hover:underline"
+                    onClick={() => onOpen(item)}
+                  >
+                    <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{item.name}</span>
+                  </button>
+                ) : (
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <Icon className="size-3.5 shrink-0" />
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                )}
+              </Tip>
+            </li>
+          );
+        })}
       </ul>
+      {items.length > SHOWN_LINKS && !all && (
+        <button
+          type="button"
+          className="self-start text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setAll(true)}
+        >
+          +{items.length - SHOWN_LINKS} more
+        </button>
+      )}
     </section>
   );
 }
