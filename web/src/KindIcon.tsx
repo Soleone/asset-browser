@@ -40,13 +40,13 @@ const composites: Record<string, [LucideIcon, string]> = {
 export const kindOf = (asset: Asset): [LucideIcon, string] =>
   composites[asset.metadata.unrealClass as string] ?? kinds[asset.kind] ?? [Box, asset.kind];
 
-export function KindIcon({ asset, className }: { asset: Asset; className: string }) {
+/** tip: name the kind in a tooltip, left off where icons repeat down a list. */
+export function KindIcon({ asset, className, tip = false }: { asset: Asset; className: string; tip?: boolean }) {
   const [Icon, label] = kindOf(asset);
-  return (
-    <Tip label={label}>
-      <span className={className}>
-        <Icon aria-label={label} className="size-full" />
-      </span>
-    </Tip>
+  const icon = (
+    <span className={className}>
+      <Icon aria-label={label} className="size-full" />
+    </span>
   );
+  return tip ? <Tip label={label}>{icon}</Tip> : icon;
 }

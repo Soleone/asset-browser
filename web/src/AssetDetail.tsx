@@ -11,11 +11,11 @@ import {
   Star,
   X,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { type Asset, type Linked, loadLinks } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { Thumb } from "@/Thumb";
-import { IconButton, Tip } from "@/Tip";
+import { Clipped, IconButton, Tip } from "@/Tip";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { GrowingDialogContent } from "@/components/variants/dialog";
@@ -94,12 +94,16 @@ export function AssetDetail({
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const length = fact("Length");
   const fab = fact("Fab page");
+  const popup = useRef<HTMLDivElement>(null);
   const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
   return (
     <Dialog open={asset !== null} onOpenChange={(open) => open || onClose()}>
       <GrowingDialogContent
         from={from}
         showCloseButton={false}
+        ref={popup}
+        // Focusing the first button by mouse would pop its tooltip on every open; the keyboard still gets it.
+        initialFocus={(type) => type === "keyboard" || popup.current}
         className="sm:max-w-4xl"
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" && prev) onOpen(prev);
@@ -109,12 +113,10 @@ export function AssetDetail({
         {asset && (
           <>
             <div className="flex items-center gap-3">
-              <KindIcon asset={asset} className="size-10 shrink-0 rounded-lg bg-muted p-2.5" />
+              <KindIcon asset={asset} tip className="size-10 shrink-0 rounded-lg bg-muted p-2.5" />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <DialogTitle>
-                  <Tip label={asset.name}>
-                    <span className="inline-block max-w-full truncate align-top">{asset.name}</span>
-                  </Tip>
+                  <Clipped text={asset.name} className="inline-block max-w-full align-top" />
                 </DialogTitle>
                 <DialogDescription>
                   <span className="block truncate">
@@ -203,7 +205,7 @@ export function AssetDetail({
                     <>
                       <dt className="text-muted-foreground">Mesh</dt>
                       <dd className="min-w-0">
-                        <MeshLink mesh={shown.mesh} packTitle={packTitle} onOpen={onOpen} />
+                        <MeshLink mesh={shown.mesh} onOpen={onOpen} />
                       </dd>
                     </>
                   )}
@@ -216,17 +218,14 @@ export function AssetDetail({
                       </div>
                     ))}
                 </dl>
-                <Tip label={asset.path}>
-                  <div className="flex max-w-full items-center gap-1.5 self-start text-xs text-muted-foreground">
-                    <Folder className="size-3.5 shrink-0" />
-                    <span className="truncate">{asset.path}</span>
-                  </div>
-                </Tip>
+                <div className="flex max-w-full items-center gap-1.5 self-start text-xs text-muted-foreground">
+                  <Folder className="size-3.5 shrink-0" />
+                  <Clipped text={asset.path} />
+                </div>
                 {shown?.skeleton && (
                   <LinkList
                     key={asset.path + "animations"}
                     title="Animations"
-                    titleTip="Show every mesh and animation on this skeleton, from any pack"
                     onTitle={() => onSkeleton(shown.skeleton!)}
                     items={shown.animations}
                     onOpen={onOpen}
@@ -303,14 +302,12 @@ const SHOWN_LINKS = 4;
 
 function LinkList({
   title,
-  titleTip,
   onTitle,
   items,
   onOpen,
 }: {
   title: string;
   /** Makes the title a button, for a list that has a page of its own. */
-  titleTip?: string;
   onTitle?: () => void;
   items: Linked[];
   onOpen: (asset: Asset) => void;
@@ -322,41 +319,37 @@ function LinkList({
     <section className="flex flex-col gap-1">
       <h3 className="text-xs text-muted-foreground">
         {onTitle ? (
-          <Tip label={titleTip}>
-            <button
-              type="button"
-              className="underline-offset-4 hover:text-foreground hover:underline"
-              onClick={onTitle}
-            >
-              {title} ({items.length}) →
-            </button>
-          </Tip>
+          <button
+            type="button"
+            className="underline-offset-4 hover:text-foreground hover:underline"
+            onClick={onTitle}
+          >
+            {title} ({items.length}) →
+          </button>
         ) : (
           `${title} (${items.length})`
         )}
       </h3>
       <ul className="flex flex-col gap-0.5">
         {visible.map((item) => {
-          const [Icon, kind] = item.kind ? kindOf(item) : [File, "Not in the catalog"];
+          const Icon = item.kind ? kindOf(item)[0] : File;
           return (
             <li key={item.path} className="min-w-0">
-              <Tip label={`${kind}: ${item.path}`}>
-                {item.kind ? (
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-1.5 text-left hover:underline"
-                    onClick={() => onOpen(item)}
-                  >
-                    <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{item.name}</span>
-                  </button>
-                ) : (
-                  <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <Icon className="size-3.5 shrink-0" />
-                    <span className="truncate">{item.name}</span>
-                  </span>
-                )}
-              </Tip>
+              {item.kind ? (
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-1.5 text-left hover:underline"
+                  onClick={() => onOpen(item)}
+                >
+                  <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <Clipped text={item.name} />
+                </button>
+              ) : (
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Icon className="size-3.5 shrink-0" />
+                  <Clipped text={item.name} />
+                </span>
+              )}
             </li>
           );
         })}
@@ -374,26 +367,16 @@ function LinkList({
   );
 }
 
-function MeshLink({
-  mesh,
-  packTitle,
-  onOpen,
-}: {
-  mesh: Asset;
-  packTitle: (pack: string) => string;
-  onOpen: (asset: Asset) => void;
-}) {
+function MeshLink({ mesh, onOpen }: { mesh: Asset; onOpen: (asset: Asset) => void }) {
   const [Icon] = kindOf(mesh);
   return (
-    <Tip label={`Open the mesh this animation plays on, from ${packTitle(mesh.pack)}`}>
-      <button
-        type="button"
-        className="flex max-w-full items-center gap-1.5 text-left underline-offset-4 hover:underline"
-        onClick={() => onOpen(mesh)}
-      >
-        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate">{mesh.name}</span>
-      </button>
-    </Tip>
+    <button
+      type="button"
+      className="flex max-w-full items-center gap-1.5 text-left underline-offset-4 hover:underline"
+      onClick={() => onOpen(mesh)}
+    >
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+      <Clipped text={mesh.name} />
+    </button>
   );
 }

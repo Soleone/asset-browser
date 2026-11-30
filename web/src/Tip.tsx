@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactElement, ReactNode } from "react";
+import { type ComponentProps, type ReactElement, type ReactNode, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/soleone/tooltip/tooltip";
 
@@ -8,6 +8,19 @@ export function Tip({ label, children }: { label: ReactNode; children: ReactElem
     <Tooltip>
       <TooltipTrigger render={children} />
       <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Text cut off with an ellipsis, with a tooltip holding all of it only while it is cut off. */
+export function Clipped({ text, className = "" }: { text: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  const cut = () => ref.current !== null && ref.current.scrollWidth > ref.current.clientWidth;
+  return (
+    <Tooltip open={open} onOpenChange={(next) => setOpen(next && cut())}>
+      <TooltipTrigger render={<span ref={ref} className={`truncate ${className}`} />}>{text}</TooltipTrigger>
+      <TooltipContent>{text}</TooltipContent>
     </Tooltip>
   );
 }

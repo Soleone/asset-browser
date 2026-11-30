@@ -19,7 +19,7 @@ import { AssetDetail } from "@/AssetDetail";
 import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Thumb } from "@/Thumb";
-import { IconButton, Tip } from "@/Tip";
+import { Clipped, IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -399,19 +399,15 @@ export function App() {
               <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
                 <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />
                 {has3d(asset) && (
-                  <Tip label="3D preview">
-                    <span className="size-5 rounded bg-background/80 p-0.5">
-                      <Rotate3d aria-label="3D preview" className="size-full" />
-                    </span>
-                  </Tip>
+                  <span className="size-5 rounded bg-background/80 p-0.5">
+                    <Rotate3d aria-label="3D preview" className="size-full" />
+                  </span>
                 )}
               </span>
               {view === "grid" ? (
                 <>
                   <Thumb asset={asset} />
-                  <Tip label={asset.name}>
-                    <div className="truncate px-2 pt-1.5 text-sm">{asset.name}</div>
-                  </Tip>
+                  <Clipped text={asset.name} className="block px-2 pt-1.5 text-sm" />
                   <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
                     {asset.match === "related" ? "Related · " : ""}
                     {packTitle(asset.pack)}
