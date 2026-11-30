@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { convertMedia, roles } from './media.js';
-import { initSteps, inputOf, pending, record } from './steps.js';
+import { initSteps, inputOf, pending, record, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
@@ -67,6 +67,9 @@ export function openCatalog(file) {
   }
   if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'media')) {
     db.exec("ALTER TABLE assets ADD COLUMN media TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'soundVector')) {
+    db.exec('ALTER TABLE assets ADD COLUMN soundVector BLOB');
   }
   // A short fingerprint of several values, for step inputs such as the text an embedding was made from.
   db.function('digest', { deterministic: true, varargs: true }, (...values) => createHash('sha1').update(values.join('\0')).digest('hex'));
@@ -209,6 +212,26 @@ export function saveAnalyses(db, analyzer, labels) {
 }
 
 // Assets the render command draws: models, animations and materials, until they have a render.
+// A sound's caption comes from its audio, so a new caption replaces any tags and makes it searchable by that text.
+export function saveSoundCaption(db, asset, producer, caption) {
+  return transaction(db, () => {
+    const row = db.prepare(`UPDATE assets SET caption = ?, tags = '[]', analyzer = ?, embedding = NULL, embedder = NULL
+      WHERE id = ? AND media = ? RETURNING *`).get(caption, producer, asset.id, asset.media);
+    if (!row) return false;
+    refreshSearch(db, row);
+    record(db, 'listen', asset, producer);
+    return true;
+  });
+}
+
+export function saveSoundVector(db, asset, vector) {
+  return transaction(db, () => {
+    if (!db.prepare('UPDATE assets SET soundVector = ? WHERE id = ? AND media = ?').run(new Uint8Array(vector.buffer), asset.id, asset.media).changes) return false;
+    record(db, 'similar', asset, steps.similar.version);
+    return true;
+  });
+}
+
 export function renderTargets(db, { pack = null, limit = -1 } = {}) {
   return db.prepare(`SELECT id, pack, path, kind, previews, previewKey, media, ${inputOf('render')} FROM assets a
     WHERE (? IS NULL OR pack = ?) AND ${pending('render')} ORDER BY pack, path LIMIT ?`).all(pack, pack, limit);

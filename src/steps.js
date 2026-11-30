@@ -7,6 +7,9 @@
 //   failed   it ran on this input and failed; redo runs it again
 //   done
 // A changed file or an improved step (a new version) redoes only that work.
+// A sound's own audio (cues and other composites have none); its file name is the hash of the audio.
+const audio = `(SELECT m.value ->> '$.file' FROM json_each(a.media) m WHERE m.value ->> '$.role' = 'audio')`;
+
 export const steps = {
   // Materials have no file of their own and render from their textures, so only a new version renders them again.
   render: { version: 'render-v1', input: `CASE WHEN a.kind = 'material' THEN a.path ELSE (SELECT group_concat(m.value ->> '$.file', ':')
@@ -15,6 +18,10 @@ export const steps = {
   label: { input: "nullif(a.previewKey, '')" },
   // The embedder's id is the version, given where vectors are made.
   embed: { input: 'digest(a.name, a.caption, a.tags)' },
+  // A CLAP2 vector of the audio, to find sounds that sound alike.
+  similar: { version: 'clap2-large-audioxl-s1B', input: audio },
+  // An Audio Flamingo Next caption of the audio, which becomes the sound's caption.
+  listen: { version: 'af-next-captioner-v1', input: audio },
 };
 
 const quote = value => `'${value.replaceAll("'", "''")}'`;

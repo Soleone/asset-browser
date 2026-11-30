@@ -20,6 +20,7 @@ const run = promisify(execFile);
 process.env.XDG_CONFIG_HOME = join(tmpdir(), 'asset-browser-tests-no-config');
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
+const audioWorker = fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url));
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmioAAAAASUVORK5CYII=', 'base64');
 const mesh = (name, previews = []) => ({ path: `/Game/Props/${name}.${name}`, name, kind: 'static-mesh', previews });
 
@@ -115,6 +116,27 @@ test('matches word prefixes and quoted phrases, and ranks assets with images, th
   assert.deepEqual((await f.cli('search', 'dinner')).results.map(a => a.name), ['SM_Dinnerware', 'SM_Bowl', 'MI_Dinnerset', 'T_Rim']);
   assert.deepEqual((await f.cli('search', '"dinner"')).results, [], 'a phrase matches whole words only');
   assert.deepEqual((await f.cli('search', '"dinnerware pack"', 'bow')).results.map(a => a.name), ['SM_Bowl']);
+});
+
+test('import captions sounds and gives them a vector once, and again when the audio changes', async t => {
+  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  const ingest = async seconds => {
+    await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=duration=${seconds}`, join(f.dir, 'Door.wav')]);
+    await f.cli('ingest', f.writeManifest('Forest', [
+      { path: '/Game/Door.Door', name: 'Door', kind: 'sound', media: [{ role: 'audio', file: 'Door.wav' }] },
+      { path: '/Game/Door_Cue.Door_Cue', name: 'Door_Cue', kind: 'sound' },
+    ]));
+  };
+  await ingest(1);
+  const first = await f.cli('import');
+  assert.deepEqual(first.heard, { similar: { heard: 1, failed: 0 }, listen: { heard: 1, failed: 0 } });
+  assert.deepEqual([first.steps.listen, first.steps.similar], [{ none: 1, done: 1 }, { none: 1, done: 1 }], 'a cue has no audio of its own');
+  assert.deepEqual((await f.cli('search', 'creaks')).results.map(a => [a.name, a.caption]), [['Door', 'A wooden door creaks open.']]);
+  const again = await f.cli('import', '--no-stage', '--stage-worker', '/nowhere', '--scratch', '/nowhere', '--cache', '/nowhere');
+  assert.equal(again.staging, 'worker-not-configured', '--no-stage opens no editor even with stage settings');
+  assert.equal(again.heard.listen.heard, 0);
+  await ingest(2);
+  assert.deepEqual((await f.cli('import')).heard.listen, { heard: 1, failed: 0 });
 });
 
 test('converts exported media into small web formats in the preview store', async t => {

@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { renderAssets } from './render.js';
+import { hearSounds } from './sounds.js';
 import { pending, stateOf, stepCounts } from './steps.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
@@ -296,6 +297,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     let stagingDone = !options;
     let rendering = true;
     const rendered = { rendered: 0, failed: 0 };
+    const heard = { similar: { heard: 0, failed: 0 }, listen: { heard: 0, failed: 0 } };
     let staging = options ? 'finished' : 'worker-not-configured';
     const vision = Object.fromEntries(analyzers.map(analyzer => [analyzer, 'finished']));
     // Every 10 minutes the log shows the labeling pace, the number to compare with staging's.
@@ -515,10 +517,30 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         log(`renders stop: ${error.message}`);
       } finally { rendering = false; announce(); }
     };
-    const results = await Promise.allSettled([options ? stage() : Promise.resolve(), render(), ...visions.map(lane)]);
+    // Vectors first, since they take a minute where captions take hours. Each step starts its model again for what a pack brought.
+    const hear = async () => {
+      try {
+        while (true) {
+          const last = stagingDone;
+          let any = false;
+          for (const step of ['similar', 'listen']) {
+            const done = await hearSounds(db, previewDir, step, { log, signal });
+            heard[step].heard += done.heard;
+            heard[step].failed += done.failed;
+            any ||= done.heard + done.failed > 0;
+          }
+          if (last) return;
+          if (!any) await news();
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        log(`sounds stop: ${error.message}`);
+      }
+    };
+    const results = await Promise.allSettled([options ? stage() : Promise.resolve(), render(), hear(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     await embedNew();
-    return { ...(synced && { synced }), staging, rendered, lanes: vision, ...queueStatus(db, analyzers, embedder.id) };
+    return { ...(synced && { synced }), staging, rendered, heard, lanes: vision, ...queueStatus(db, analyzers, embedder.id) };
   } finally {
     clearInterval(pace);
     clearInterval(ticker);

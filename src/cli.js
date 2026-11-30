@@ -26,7 +26,7 @@ const help = `Usage:
                       [--apply --stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser config
   asset-browser unreal-exporter
-  asset-browser import [--redo step ... [--pack listingId]] [--stage-worker path --scratch dir --cache dir]
+  asset-browser import [--redo step ... [--pack listingId]] [--no-stage | --stage-worker path --scratch dir --cache dir]
                        [--vision codex:gpt-6-luna:medium ...] [--min-free-gib 10] [--editors 1] [--no-wait] [--retry-vision] [--db path]
   asset-browser status [--vision codex:gpt-6-luna:medium ...] [--db path]
 
@@ -41,12 +41,14 @@ Projects lists the projects fetch can add to by name; the page offers the same l
 --scratch and --cache to add assets to a project from the page.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents.
 Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
-Config prints the settings file, which can hold db, port, stageWorker, scratch, cache and unrealExe (absolute
-paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
+Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe and audioModels
+(absolute paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
 Import does every step still missing: it reads the Fab library (a short editor window), queues packs it hasn't seen
 or that Fab updated, downloads and exports them, renders models, animations and materials from their exported files in a
-headless browser (Edge on Windows, else the Chromium in ASSET_BROWSER_CHROME), labels pictures and embeds the text for
-search by meaning. Without a stage worker it does the steps for what the catalog already holds. A step's result is
+headless browser (Edge on Windows, else the Chromium in ASSET_BROWSER_CHROME), labels pictures, captions sounds and finds
+sounds that sound alike (with the models in the audioModels folder, see audio/README.md) and embeds the text for search
+by meaning. Without a stage worker, or with --no-stage, it opens no editor and does the steps for
+what the catalog already holds. A step's result is
 redone when its input changes; --redo ${['stage', ...Object.keys(steps)].join(', ')} does it again for every asset, or one pack's
 with --pack (stage downloads the pack again). --no-wait stops a lane at a usage limit instead of waiting for the reset,
 and --retry-vision tries a stopped lane at once. Stop it any time with Ctrl-C and run it again to go on; the editor closes with it, and
@@ -64,7 +66,7 @@ Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL f
 
 // Settings that would otherwise be typed on every run, by the flag each one fills in.
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'asset-browser', 'config.json');
-const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null,
+const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null, audioModels: null,
   vision: 'vision', limits: null, editors: 'editors' };
 
 function readConfig(file) {
@@ -109,12 +111,12 @@ async function main([command, ...args]) {
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['status', ['vision']], ['config', []],
-    ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-wait', 'retry-vision']],
+    ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision', 'apply', 'hide-composites'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'hide-composites'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'redo'].includes(name) }])) });
   if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.skeleton
     : command === 'projects' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
@@ -127,6 +129,7 @@ async function main([command, ...args]) {
     return;
   }
   if (config.unrealExe) process.env.ASSET_BROWSER_UNREAL_EXE ??= config.unrealExe;
+  if (config.audioModels) process.env.ASSET_BROWSER_AUDIO_MODELS ??= config.audioModels;
   for (const [key, flag] of Object.entries(settingFlags)) {
     if (options.includes(flag) && values[flag] === undefined && config[key] !== undefined && !(flag === 'db' && process.env.ASSET_BROWSER_DB)) {
       values[flag] = flag === 'vision' ? config[key] : String(config[key]);
@@ -159,7 +162,7 @@ async function main([command, ...args]) {
       const visions = [...new Set(values.vision ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
       if (command === 'status') result = queueStatus(db, visions.map(vision => vision.analyzer), (await loadEmbedder()).id);
       if (command === 'import') {
-        const stages = values['stage-worker'] || values.scratch || values.cache;
+        const stages = !values['no-stage'] && (values['stage-worker'] || values.scratch || values.cache);
         if (stages && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('import needs all of stageWorker, scratch and cache');
         if (values.pack && !values.redo) throw new Error('--pack picks what --redo does again');
         const redone = {};
@@ -176,7 +179,7 @@ async function main([command, ...args]) {
         try {
           result = await runQueue(db, file, { visions, signal: stop.signal, limits: config.limits, usage: usageWindows(), sync: Boolean(stages),
             editors: integer(values.editors, 1, 'editors', 1, 6),
-            stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache,
+            ...(stages && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache }),
             minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
             noWait: values['no-wait'], retryVision: values['retry-vision'], executablePath: process.env.ASSET_BROWSER_CHROME });
           if (values.redo) result = { redone, ...result };
