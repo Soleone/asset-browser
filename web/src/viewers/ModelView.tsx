@@ -92,6 +92,8 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
         <Canvas
           className={`aspect-square w-full rounded-lg bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
           camera={{ fov: 35 }}
+          // The popup grows in with a scale transform; layout sizes ignore it, so the canvas isn't sized mid-animation.
+          resize={{ offsetSize: true }}
         >
           {pending && (
             <Suspense fallback={null}>
