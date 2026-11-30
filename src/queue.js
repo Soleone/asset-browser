@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
+import { pending, stateOf } from './steps.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -15,11 +16,9 @@ const exec = promisify(execFile);
 const gib = 1024 ** 3;
 // The worker's exit code for a workspace it can't finish, such as a download whose editor was closed.
 const startOver = 75;
-// Bound to doneBy(analyzers): an asset any of them labeled is done.
-const pending = "previewKey <> '' AND (analyzer IS NULL OR analyzer NOT IN (SELECT value FROM json_each(?)))";
+const toLabel = pending('label');
 // Normal, mask and other linear textures look alike to a vision model; Unreal's own settings say what they are.
 const channelMap = 'local:channel-map';
-const doneBy = analyzers => JSON.stringify([...analyzers, channelMap]);
 function channelMapLabel({ kind, source }) {
   const { srgb, compression } = JSON.parse(source);
   if (kind !== 'texture' || srgb !== false) return null;
@@ -73,15 +72,14 @@ export function queueRestage(db, ids) {
 }
 
 export function queueStatus(db, analyzers) {
-  const list = doneBy(analyzers);
-  const done = 'a.analyzer IN (SELECT value FROM json_each(?))';
+  const done = `${stateOf('label')} = 'done'`;
   const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
     q.state, q.workspace, q.error, count(a.id) AS assets,
     count(a.id) FILTER (WHERE a.previewKey <> '') AS withPreviews,
     coalesce(sum((SELECT sum(m.value ->> 'bytes') FROM json_each(a.media) m)), 0) AS mediaBytes,
     count(a.id) FILTER (WHERE ${done} AND a.caption <> '') AS analyzed,
     count(a.id) FILTER (WHERE ${done} AND a.caption = '') AS unusable
-    FROM fab_queue q LEFT JOIN assets a ON a.pack = q.id GROUP BY q.id ORDER BY q.rowid`).all(list, list);
+    FROM fab_queue q LEFT JOIN assets a ON a.pack = q.id GROUP BY q.id ORDER BY q.rowid`).all();
   const vision = analyzers.map(analyzer => ({ analyzer,
     analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE analyzer = ? AND caption <> ''").get(analyzer).n,
     pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
@@ -90,7 +88,7 @@ export function queueStatus(db, analyzers) {
     failed: stageable.filter(pack => pack.error).length, listingOnly: packs.length - stageable.length,
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
-    toLabel: db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${pending}`).get(list).n };
+    toLabel: db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${toLabel}`).get().n };
   return { summary, vision, packs };
 }
 
@@ -190,18 +188,17 @@ async function stagePack(db, row, options) {
 
 // Picks up to six unclaimed previews for one lane. Previews another configured analyzer already labeled are copied, and
 // channel maps are labeled locally, not sent again.
-function claimBatch(db, analyzers, claimed) {
-  const list = doneBy(analyzers);
+function claimBatch(db, claimed) {
   const assets = db.prepare(`SELECT a.* FROM assets a JOIN fab_queue q ON q.id = a.pack
-    WHERE ${pending} AND q.state IN ('indexed','evicted') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
-    ORDER BY q.rowid, a.path LIMIT 6`).all(list, JSON.stringify([...claimed]));
+    WHERE ${toLabel} AND q.state IN ('indexed','evicted') AND a.previewKey NOT IN (SELECT value FROM json_each(?))
+    ORDER BY q.rowid, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
   const cached = db.prepare(`SELECT analyzer, caption, tags FROM assets WHERE kind = ? AND previewKey = ?
-    AND analyzer IN (SELECT value FROM json_each(?)) LIMIT 1`);
+    AND analyzer IS NOT NULL LIMIT 1`);
   const groups = new Map();
   for (const asset of assets) {
     const local = channelMapLabel(asset);
     if (local) { saveAnalyses(db, channelMap, [{ asset, ...local }]); continue; }
-    const prior = cached.get(asset.kind, asset.previewKey, list);
+    const prior = cached.get(asset.kind, asset.previewKey);
     if (prior) saveAnalyses(db, prior.analyzer, [{ asset, caption: prior.caption, tags: JSON.parse(prior.tags) }]);
     else if (!groups.has(asset.previewKey)) groups.set(asset.previewKey, [asset]);
     else groups.get(asset.previewKey).push(asset);
@@ -278,7 +275,6 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab (queue-restage exports them again)` : ''}`);
     }
     const analyzers = visions.map(vision => vision.analyzer);
-    const list = doneBy(analyzers);
     const getPause = db.prepare('SELECT * FROM vision_pause WHERE analyzer = ?');
     const clearPause = db.prepare('DELETE FROM vision_pause WHERE analyzer = ?');
     // A pause without a reset time stopped its lane for that run; a new run tries again.
@@ -297,7 +293,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     // Every 10 minutes the log shows the labeling pace, the number to compare with staging's.
     let labeled = 0;
     let labeledInRun = 0;
-    const toLabel = db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${pending}`);
+    const waiting = db.prepare(`SELECT count(*) AS n FROM assets a JOIN fab_queue q ON q.id = a.pack WHERE ${toLabel}`);
     const providers = [...new Set(visions.map(vision => vision.provider))];
     pace = setInterval(async () => {
       const count = labeled;
@@ -306,7 +302,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         const windows = await usage?.(provider);
         return windows && `${provider} ${windows.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ')}`;
       }));
-      log(`labeled ${count} assets in the last 10 minutes, ${toLabel.get(list).n} waiting${quota.filter(Boolean).map(text => `; ${text}`).join('')}`);
+      log(`labeled ${count} assets in the last 10 minutes, ${waiting.get().n} waiting${quota.filter(Boolean).map(text => `; ${text}`).join('')}`);
     }, 600_000);
     const left = db.prepare("SELECT count(*) AS n FROM fab_queue WHERE state IN ('listed','staging','indexed')");
     // Idle lanes and editors wait for news instead of querying the catalog in a loop, which on /mnt/d starved the import:
@@ -319,9 +315,9 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     let stagedInRun = 0;
     const slots = new Map();
     const lanes = Object.fromEntries(analyzers.map(analyzer => [analyzer, { busy: 0, until: null, done: false }]));
-    const counts = { waiting: toLabel.get(list).n, quota: {} };
+    const counts = { waiting: waiting.get().n, quota: {} };
     const refresh = async () => {
-      counts.waiting = toLabel.get(list).n;
+      counts.waiting = waiting.get().n;
       for (const provider of providers) {
         const windows = await usage?.(provider);
         if (windows) counts.quota[provider] = windows.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ');
@@ -370,14 +366,14 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const inFlight = new Set();
       let failedInARow = 0;
       const queued = db.prepare(`SELECT count(DISTINCT a.pack) AS count FROM assets a JOIN fab_queue q ON q.id = a.pack
-        WHERE ${pending} AND q.state IN ('indexed','evicted')`);
+        WHERE ${toLabel} AND q.state IN ('indexed','evicted')`);
       // Each slot runs its own scratch editor on its own MCP port, one pack at a time.
       const slot = async (editor, port) => {
         while (staging !== 'failed') {
           signal.throwIfAborted();
           const row = next.get(JSON.stringify([...failed, ...inFlight]));
           if (!row) { slots.set(editor, { step: 'done' }); return; }
-          if (row.state === 'listed' && queued.get(list).count >= backlog) {
+          if (row.state === 'listed' && queued.get().count >= backlog) {
             slots.set(editor, { step: 'waits for labeling to catch up' });
             if (!lanesRunning) { staging = 'backlog-full'; return; }
             await news();
@@ -460,7 +456,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             clearPause.run(analyzer);
             continue;
           }
-          const { reused, groups } = claimBatch(db, analyzers, claimed);
+          const { reused, groups } = claimBatch(db, claimed);
           if (!groups.length) {
             if (reused) continue;
             // Another batch may fail and return its previews to the backlog.

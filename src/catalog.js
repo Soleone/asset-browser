@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { convertMedia, roles } from './media.js';
+import { initSteps, inputOf, pending, record } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
@@ -67,6 +68,9 @@ export function openCatalog(file) {
   if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'media')) {
     db.exec("ALTER TABLE assets ADD COLUMN media TEXT NOT NULL DEFAULT '[]'");
   }
+  // A short fingerprint of several values, for step inputs such as the text an embedding was made from.
+  db.function('digest', { deterministic: true, varargs: true }, (...values) => createHash('sha1').update(values.join('\0')).digest('hex'));
+  initSteps(db);
   return db;
 }
 
@@ -179,6 +183,7 @@ export async function ingest(db, file, previewDir) {
     for (const { id, path } of db.prepare('SELECT id, path FROM assets WHERE pack = ?').all(pack)) {
       if (seen.has(path)) continue;
       db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(id);
+      db.prepare('DELETE FROM asset_steps WHERE asset = ?').run(id);
       db.prepare('DELETE FROM assets WHERE id = ?').run(id);
       removed++;
     }
@@ -196,6 +201,7 @@ export function saveAnalyses(db, analyzer, labels) {
       const row = update.get(analyzer, caption, JSON.stringify(tags), asset.id, asset.pack, asset.path, asset.kind, asset.previewKey);
       if (!row) continue;
       refreshSearch(db, row);
+      record(db, 'label', { id: row.id, input: row.previewKey }, analyzer);
       saved++;
     }
     return saved;
@@ -204,10 +210,8 @@ export function saveAnalyses(db, analyzer, labels) {
 
 // Assets the render command draws: models, animations and materials, until they have a render.
 export function renderTargets(db, { pack = null, limit = -1 } = {}) {
-  return db.prepare(`SELECT id, pack, path, kind, previews, previewKey, media FROM assets WHERE (? IS NULL OR pack = ?)
-    AND (kind = 'material' OR EXISTS (SELECT 1 FROM json_each(media) WHERE json_extract(value, '$.role') IN ('model', 'animation')))
-    AND NOT EXISTS (SELECT 1 FROM json_each(media) WHERE json_extract(value, '$.role') = 'render')
-    ORDER BY pack, path LIMIT ?`).all(pack, pack, limit);
+  return db.prepare(`SELECT id, pack, path, kind, previews, previewKey, media, ${inputOf('render')} FROM assets a
+    WHERE (? IS NULL OR pack = ?) AND ${pending('render')} ORDER BY pack, path LIMIT ?`).all(pack, pack, limit);
 }
 
 // Adds renders to an asset's media, unless an ingest replaced its media since it was read. shown puts the render
@@ -300,16 +304,19 @@ const embeddingText = asset => ({
 
 // Embeds assets whose name, caption or tags changed since their last embedding.
 export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}) {
-  const rows = db.prepare(`SELECT id, name, caption, tags FROM assets WHERE embedder IS NOT ? AND (? IS NULL OR pack = ?)
-    ORDER BY id LIMIT ?`).all(embedder.id, pack, pack, limit);
+  const rows = db.prepare(`SELECT id, name, caption, tags, ${inputOf('embed')} FROM assets a
+    WHERE ${pending('embed', embedder.id)} AND (? IS NULL OR pack = ?) ORDER BY id LIMIT ?`).all(pack, pack, limit);
   const save = db.prepare(`UPDATE assets SET embedding = ?, embedder = ? WHERE id = ? AND name = ? AND caption = ? AND tags = ?`);
   let embedded = 0;
   for (let i = 0; i < rows.length; i += 64) {
     const batch = rows.slice(i, i + 64);
     const vectors = await embedder.embedDocuments(batch.map(embeddingText));
-    embedded += transaction(db, () => batch.reduce((n, row, j) =>
-      n + save.run(new Uint8Array(vectors[j].buffer, vectors[j].byteOffset, vectors[j].byteLength), embedder.id,
-        row.id, row.name, row.caption, row.tags).changes, 0));
+    embedded += transaction(db, () => batch.reduce((n, row, j) => {
+      const changed = save.run(new Uint8Array(vectors[j].buffer, vectors[j].byteOffset, vectors[j].byteLength), embedder.id,
+        row.id, row.name, row.caption, row.tags).changes;
+      if (changed) record(db, 'embed', row, embedder.id);
+      return n + changed;
+    }, 0));
   }
   return { embedder: embedder.id, selected: rows.length, embedded };
 }

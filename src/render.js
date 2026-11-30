@@ -2,6 +2,7 @@ import { chromium } from 'playwright-core';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { renderTargets, saveRenders, scene, store } from './catalog.js';
+import { record, steps } from './steps.js';
 import { serve } from './server.js';
 
 // Draws previews from the exported models and textures with the web app's own viewer code in a headless browser
@@ -61,10 +62,12 @@ export async function renderAssets(db, previewDir, { pack, limit, executablePath
   try {
     const renderer = await openRenderer(`http://127.0.0.1:${server.address().port}`, executablePath);
     try {
+      const { version } = steps.render;
       for (const asset of renderTargets(db, { pack, limit })) {
         // A material whose textures weren't exported would draw as a plain sphere; its Unreal thumbnail is better.
         if (asset.kind === 'material' && !Object.values(scene(db, asset.pack, asset.path, previewDir).materials).some(maps => Object.keys(maps).length)) {
           done.skipped++;
+          record(db, 'render', asset, version);
           continue;
         }
         try {
@@ -78,10 +81,12 @@ export async function renderAssets(db, previewDir, { pack, limit, executablePath
           const thumbnail = JSON.parse(asset.previews)[0];
           const shown = asset.kind === 'animation' || !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still));
           if (saveRenders(db, asset, entries, shown)) done.rendered++;
+          record(db, 'render', asset, version);
           if (shown) done.shown++;
           if (done.rendered % 50 === 0) log?.(`rendered ${done.rendered}`);
         } catch (error) {
           done.failed.push({ pack: asset.pack, path: asset.path, error: error.message });
+          record(db, 'render', asset, version, error.message);
         }
       }
     } finally {
