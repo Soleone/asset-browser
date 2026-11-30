@@ -7,7 +7,7 @@ import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
 
-// The page is the web/ app, built by `npm run build`.
+// The page is the web/ app, built by `pnpm build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
 const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg' };
@@ -53,7 +53,7 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
   }
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(503, { 'Content-Type': 'text/plain' });
-    return res.end('The Asset Browser page is not built. Run npm run build in the asset-browser checkout.');
+    return res.end('The Asset Browser page is not built. Run pnpm build in the asset-browser checkout.');
   }
   if (req.method === 'GET' && preview) {
     res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });

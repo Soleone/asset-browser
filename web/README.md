@@ -7,4 +7,4 @@ asset-browser serve --db /path/to/catalog.sqlite   # API on :4317
 vp dev                                             # this page with hot reload, proxied to :4317
 ```
 
-`npm run build` at the repo root builds `dist/` for the CLI to serve.
+`pnpm build` at the repo root builds `dist/` for the CLI to serve.

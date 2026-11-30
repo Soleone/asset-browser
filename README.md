@@ -7,8 +7,9 @@ A local asset search CLI for people and agents. Catalog Unreal packs in one SQLi
 Requires Node.js 24 or later. From this checkout:
 
 ```sh
-npm run build    # the web page, needs pnpm
-npm install -g .
+pnpm install
+pnpm build       # the web page
+pnpm add -g .
 asset-browser --help
 ```
 
@@ -181,9 +182,9 @@ Claude runs headless in safe, restricted mode with only the Read tool, in a dire
 ## Development
 
 ```sh
-npm test
-npm run build
-npm pack --dry-run
+pnpm test
+pnpm build
+pnpm pack --dry-run
 ```
 
 The page is a kit `web` app in [web/](web/README.md) (Vite+, React, shadcn and the `@soleone` theme kit); `serve` only exposes a JSON API to it.

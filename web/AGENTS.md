@@ -1,6 +1,6 @@
 # Asset Browser web page
 
-The page `asset-browser serve` opens to browse a local asset catalog and build pick lists. It only talks to the JSON API in `../src/server.js`; the catalog, search and labeling live in the CLI at the repo root. `vp dev` proxies `/api` and `/previews` to a running `asset-browser serve` on port 4317, and `npm run build` at the repo root builds `dist/`, which the CLI serves.
+The page `asset-browser serve` opens to browse a local asset catalog and build pick lists. It only talks to the JSON API in `../src/server.js`; the catalog, search and labeling live in the CLI at the repo root. `vp dev` proxies `/api` and `/previews` to a running `asset-browser serve` on port 4317, and `pnpm build` at the repo root builds `dist/`, which the CLI serves.
 
 ## Where things are
 
