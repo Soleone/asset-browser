@@ -113,13 +113,13 @@ function closeProject(info, pid) {
 }
 
 // An open editor keeps the port on its command line. A new one takes the first free port of the ten, since Windows can
-// keep a just-closed editor's port busy for minutes and the new editor then never answers.
-function editorPort(pid) {
+// keep a just-closed editor's port busy for minutes and the new editor then never answers. After a few short packs in a
+// row all ten can be busy for a while, so it waits for one rather than fail the pack (three failures stop all downloads).
+async function editorPort(pid) {
   if (pid) return Number(powershell(`(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`).match(/-ModelContextProtocolPort=(\d+)/)[1]);
-  const free = Number(powershell(`$busy=@(Get-NetTCPConnection -LocalPort (${port}..${port + 9}) -ErrorAction SilentlyContinue | ForEach-Object LocalPort);
-    ${port}..${port + 9} | Where-Object { $busy -notcontains $_ } | Select-Object -First 1`));
-  if (!free) throw new Error(`MCP ports ${port} to ${port + 9} are all in use`);
-  return free;
+  return poll(() => Number(powershell(`$busy=@(Get-NetTCPConnection -LocalPort (${port}..${port + 9}) -ErrorAction SilentlyContinue | ForEach-Object LocalPort);
+    ${port}..${port + 9} | Where-Object { $busy -notcontains $_ } | Select-Object -First 1`)), 15 * 60_000,
+    `MCP ports ${port} to ${port + 9} stayed in use for 15 minutes`);
 }
 
 async function withProject(info, cache, run) {
@@ -135,7 +135,7 @@ async function withProject(info, cache, run) {
   status('starting the editor');
   const started = Date.now();
   let pid = running(info);
-  const editor = editorPort(pid);
+  const editor = await editorPort(pid);
   url = `http://127.0.0.1:${editor}/mcp`;
   if (!pid) {
     pid = Number(powershell(`$env:TMP=${quote(cacheWin)}; $env:TEMP=$env:TMP;
