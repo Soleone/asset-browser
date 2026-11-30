@@ -15,7 +15,7 @@ import { serve } from './server.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
-  asset-browser search <words> [--kind kind] [--pack pack] [--hide-composites] [--limit 30] [--offset 0] [--db path]
+  asset-browser search <words> [--kind kind] [--pack pack] [--skeleton value] [--hide-composites] [--limit 30] [--offset 0] [--db path]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser embed [--pack pack] [--limit n] [--db path]
@@ -36,6 +36,8 @@ const help = `Usage:
 
 Search returns word matches first, then assets with a similar meaning once embed has run. Each result's text says
 everything known about the asset; --hide-composites leaves out sound cues, blend spaces and montages, which only arrange sounds or clips already listed.
+--skeleton lists the meshes and animations on one skeleton, given as the Skeleton value in a result's metadata;
+with it, the words are optional.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
 the files into the project's Content without overwriting, and removes the download.
@@ -102,7 +104,7 @@ async function main([command, ...args]) {
     return;
   }
   const commandOptions = new Map([
-    ['ingest', []], ['search', ['kind', 'pack', 'hide-composites', 'limit', 'offset']],
+    ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'hide-composites', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['queue-add', []], ['queue-restage', []], ['queue-status', ['vision']], ['config', []],
@@ -114,7 +116,7 @@ async function main([command, ...args]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
     options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision', 'apply', 'hide-composites'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add'].includes(name) }])) });
-  if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : ['search', 'queue-restage'].includes(command) ? !positionals.length
+  if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : ['search', 'queue-restage'].includes(command) ? !positionals.length && !values.skeleton
     : command === 'projects' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);

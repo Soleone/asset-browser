@@ -63,6 +63,7 @@ export const searchAssets = (query: {
   q: string;
   kind: string;
   pack: string;
+  skeleton: string;
   composites: string;
   offset: number;
 }) =>
@@ -70,8 +71,11 @@ export const searchAssets = (query: {
     `/api/search?${new URLSearchParams({ ...query, offset: String(query.offset) })}`,
   );
 
+/** The skeleton an animation or skeletal mesh is on, with how many of each use it across packs. */
+export type Skeleton = { path: string; name: string; "skeletal-mesh": number; animation: number };
+
 export const loadLinks = (asset: Asset) =>
-  api<{ uses: Linked[]; usedBy: Linked[] }>(
+  api<{ uses: Linked[]; usedBy: Linked[]; skeleton: Skeleton | null }>(
     `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
   );
 

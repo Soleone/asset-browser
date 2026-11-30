@@ -60,14 +60,14 @@ async function route(db, previewDir, embedder, fetching, job, req, res) {
   if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db) });
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
-    const result = await search(db, q.get('q') ?? '', { pack: q.get('pack') || null, kind: q.get('kind') || null,
+    const result = await search(db, q.get('q') ?? '', { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null,
       composites: q.get('composites') !== 'hidden', limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/links') {
     const found = links(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
     const page = item => item.kind ? forPage(item) : item;
-    return sendJson(res, 200, { uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
+    return sendJson(res, 200, { ...found, uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
   }
   if (req.method === 'GET' && url.pathname === '/api/scene') {
     const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir,

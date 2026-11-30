@@ -32,6 +32,7 @@ export function openCatalog(file) {
       UNIQUE(pack, path)
     );
     CREATE INDEX IF NOT EXISTS asset_analysis_cache ON assets(kind, previewKey, analyzer);
+    CREATE INDEX IF NOT EXISTS asset_skeleton ON assets(json_extract(source, '$.Skeleton'));
     CREATE TABLE IF NOT EXISTS picks (
       list TEXT NOT NULL,
       pack TEXT NOT NULL,
@@ -290,7 +291,7 @@ export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}
 // only arranges sounds or clips that are listed on their own, so hiding composites leaves each one once.
 // The web page marks the same classes with an icon (classIcons in web/src/App.tsx).
 const composites = ['SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite'];
-const filtered = `(? IS NULL OR a.pack = ?) AND (? IS NULL OR a.kind = ?)
+const filtered = `(? IS NULL OR a.pack = ?) AND (? IS NULL OR a.kind = ?) AND (? IS NULL OR json_extract(a.source, '$.Skeleton') = ?)
   AND (? OR ifnull(json_extract(a.source, '$.unrealClass'), '') NOT IN (${composites.map(c => `'${c}'`).join(', ')}))`;
 
 // shortcut: scans every stored vector per query; fine to ~100k assets, then add a vector index.
@@ -309,11 +310,12 @@ async function related(db, embedder, query, filters, direct) {
 // Word matches come first as "direct", then assets with a similar meaning as "related". Words match by prefix, and
 // assets with images lead, then hits in name, caption or tags outrank hits only in metadata such as the pack title.
 // A "quoted phrase" matches only those words in that order as written, and brings no related matches.
-export async function search(db, query, { pack = null, kind = null, composites = true, limit, offset }, previewDir, embedder) {
+// skeleton takes a Skeleton value as stored, so one path shared by several packs finds them all.
+export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, limit, offset }, previewDir, embedder) {
   const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filters = [pack, pack, kind, kind, Number(composites)];
+  const filters = [pack, pack, kind, kind, skeleton, skeleton, Number(composites)];
   if (!terms.length && !phrases.length) {
     if (query.trim()) throw new Error('Search needs at least one word');
     const rows = db.prepare(`SELECT ${columns} FROM assets a WHERE ${filtered}
@@ -344,7 +346,11 @@ export function links(db, pack, path, previewDir) {
     return row ? present(previewDir, row) : { path: packageName, name: leaf(packageName) };
   };
   const packageName = packageOf(path);
+  const skeleton = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS path FROM assets WHERE pack = ? AND path = ?`).get(pack, path)?.path;
   return {
+    // Meshes and animations on the same skeleton, in any pack, for the page to jump between them.
+    skeleton: skeleton ? { path: skeleton, name: objectName(skeleton), ...Object.fromEntries(['skeletal-mesh', 'animation'].map(kind => [kind,
+      db.prepare(`SELECT count(*) AS n FROM assets WHERE json_extract(source, '$.Skeleton') = ? AND kind = ?`).get(skeleton, kind).n])) } : null,
     uses: db.prepare('SELECT uses AS p FROM package_uses WHERE pack = ? AND package = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
     usedBy: db.prepare('SELECT package AS p FROM package_uses WHERE pack = ? AND uses = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
   };

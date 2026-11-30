@@ -1,4 +1,4 @@
-import { Check, Copy, FolderPlus, LayoutGrid, List, Rotate3d, Star, X } from "lucide-react";
+import { Bone, Check, Copy, FolderPlus, LayoutGrid, List, Rotate3d, Star, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Asset,
@@ -20,6 +20,7 @@ import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Thumb } from "@/Thumb";
 import { IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -51,6 +52,7 @@ export function App() {
     q: params.get("q") ?? "",
     kind: params.get("kind") ?? "",
     pack: params.get("pack") ?? "",
+    skeleton: params.get("skeleton") ?? "",
     composites: params.get("composites") ?? "",
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
@@ -250,7 +252,7 @@ export function App() {
           onClick={() => {
             setOpen(null);
             setTyped("");
-            filter({ q: "", kind: "", pack: "", composites: "" });
+            filter({ q: "", kind: "", pack: "", skeleton: "", composites: "" });
           }}
         >
           Asset Browser
@@ -310,6 +312,16 @@ export function App() {
       )}
       <div className="flex flex-wrap items-center gap-4 px-4 pt-3 text-sm">
         <p className="text-muted-foreground">{status}</p>
+        {query.skeleton && (
+          <Badge
+            variant="secondary"
+            render={<button type="button" onClick={() => filter({ skeleton: "" })} />}
+          >
+            <Bone />
+            On {skeletonName(query.skeleton)}
+            <X />
+          </Badge>
+        )}
         {showPicks && page.results.length > 0 && (
           <Button variant="outline" onClick={() => addToProject({ list }, `list "${list}"`)}>
             Add list to {project || "a project"}…
@@ -435,6 +447,11 @@ export function App() {
         onTogglePick={togglePick}
         project={project}
         onAddToProject={(asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name)}
+        onSkeleton={(skeleton) => {
+          setOpen(null);
+          setTyped("");
+          filter({ q: "", kind: "", pack: "", skeleton });
+        }}
         onTag={(tag) => {
           setOpen(null);
           setTyped(tag);
@@ -471,6 +488,9 @@ export function App() {
     </div>
   );
 }
+
+// A Skeleton value reads "/Script/Engine.Skeleton'/Game/Hero/Hero_Skeleton.Hero_Skeleton'".
+const skeletonName = (value: string) => value.replace(/'$/, "").split(".").at(-1);
 
 const has3d = (asset: Asset) =>
   asset.media.some((entry) => entry.role === "model" || entry.role === "animation");

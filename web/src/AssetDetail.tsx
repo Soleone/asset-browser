@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { type Asset, type Linked, loadLinks } from "@/api";
+import { type Asset, type Linked, type Skeleton, loadLinks } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { Thumb } from "@/Thumb";
 import { IconButton, Tip } from "@/Tip";
@@ -36,6 +36,8 @@ type Props = {
   project: string;
   onAddToProject: (asset: Asset) => void;
   onTag: (tag: string) => void;
+  /** Lists everything on a skeleton, given as its stored Skeleton value. */
+  onSkeleton: (skeleton: string) => void;
   onOpen: (asset: Asset) => void;
   /** The assets before and after this one in the results: null at either end, or for an asset opened from a link. */
   prev: Asset | null;
@@ -56,6 +58,7 @@ export function AssetDetail({
   project,
   onAddToProject,
   onTag,
+  onSkeleton,
   onOpen,
   prev,
   next,
@@ -67,9 +70,12 @@ export function AssetDetail({
     await navigator.clipboard.writeText(value);
     setCopied(value);
   };
-  const [links, setLinks] = useState<{ path: string; uses: Linked[]; usedBy: Linked[] } | null>(
-    null,
-  );
+  const [links, setLinks] = useState<{
+    path: string;
+    uses: Linked[];
+    usedBy: Linked[];
+    skeleton: Skeleton | null;
+  } | null>(null);
   useEffect(() => {
     if (!asset) return;
     let current = true;
@@ -196,7 +202,13 @@ export function AssetDetail({
                     .map(([label, value]) => (
                       <div key={label} className="contents">
                         <dt className="text-muted-foreground">{label}</dt>
-                        <dd className="line-clamp-2 break-words">{value}</dd>
+                        <dd className="line-clamp-2 break-words">
+                          {label === "Skeleton" && shown?.skeleton ? (
+                            <SkeletonLink skeleton={shown.skeleton} onClick={onSkeleton} />
+                          ) : (
+                            value
+                          )}
+                        </dd>
                       </div>
                     ))}
                 </dl>
@@ -328,5 +340,31 @@ function LinkList({
         </button>
       )}
     </section>
+  );
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function SkeletonLink({
+  skeleton,
+  onClick,
+}: {
+  skeleton: Skeleton;
+  onClick: (skeleton: string) => void;
+}) {
+  return (
+    <Tip label="Show every mesh and animation on this skeleton, from any pack">
+      <button
+        type="button"
+        className="text-left underline-offset-4 hover:underline"
+        onClick={() => onClick(skeleton.path)}
+      >
+        {skeleton.name}
+        <span className="text-muted-foreground">
+          {" "}
+          · {count(skeleton["skeletal-mesh"], "mesh")}, {count(skeleton.animation, "animation")}
+        </span>
+      </button>
+    </Tip>
   );
 }
