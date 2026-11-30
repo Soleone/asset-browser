@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assetAt, describe, kinds, links, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
+import { addList, assetAt, describe, kinds, links, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
@@ -87,6 +87,10 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
   }
   if (req.method === 'GET' && url.pathname === '/api/picks') {
     return sendJson(res, 200, { lists: pickLists(db), results: picks(db, url.searchParams.get('list') ?? '', previewDir).map(forPage) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/lists') {
+    addList(db, (await readJson(req)).list);
+    return sendJson(res, 200, { lists: pickLists(db) });
   }
   if (req.method === 'POST' && url.pathname === '/api/picks') return sendJson(res, 200, { changed: setPick(db, await readJson(req)) });
   if (url.pathname === '/api/projects') {

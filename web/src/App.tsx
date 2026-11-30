@@ -7,6 +7,7 @@ import {
   type FetchTarget,
   type Projects,
   assetKey,
+  createList,
   loadCatalog,
   loadAsset,
   loadFetchJob,
@@ -180,6 +181,11 @@ export function App() {
     setList(name);
     setNaming(false);
   };
+  const makeList = async (name: string) => {
+    const { lists } = await createList(name);
+    setCatalog((c) => ({ ...c, lists }));
+    chooseList(name);
+  };
   const togglePick = async (asset: Asset) => {
     await setPick(list, asset, !picked.has(assetKey(asset)));
     if (showPicks) await load();
@@ -293,7 +299,7 @@ export function App() {
           value={list}
           onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
         />
-        <NewListDialog open={naming} onOpenChange={setNaming} onCreate={chooseList} />
+        <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
         <Button
           variant={showPicks ? "secondary" : "outline"}
           onClick={() => setShowPicks((s) => !s)}

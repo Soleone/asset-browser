@@ -40,6 +40,9 @@ export function openCatalog(file) {
       path TEXT NOT NULL,
       PRIMARY KEY(list, pack, path)
     );
+    CREATE TABLE IF NOT EXISTS lists (
+      list TEXT PRIMARY KEY
+    );
     CREATE TABLE IF NOT EXISTS projects (
       name TEXT PRIMARY KEY,
       file TEXT NOT NULL UNIQUE
@@ -540,8 +543,15 @@ export function packs(db) {
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 
+// A list is kept once it is made, also while it has no picks.
 export function pickLists(db) {
-  return db.prepare('SELECT list, count(*) AS assets FROM picks GROUP BY list ORDER BY list').all();
+  return db.prepare(`SELECT list, count(p.path) AS assets FROM (SELECT list FROM lists UNION SELECT list FROM picks)
+    LEFT JOIN picks p USING (list) GROUP BY list ORDER BY list`).all();
+}
+
+export function addList(db, list) {
+  if (!nonempty(list)) throw new Error('Expected a list name');
+  db.prepare('INSERT OR IGNORE INTO lists(list) VALUES (?)').run(list.trim());
 }
 
 export function picks(db, list, previewDir) {

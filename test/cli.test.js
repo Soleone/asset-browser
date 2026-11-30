@@ -523,7 +523,9 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   const pick = body => fetch(new URL('/api/picks', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   assert.equal((await pick({ list: 'tavern', pack: 'Dungeon', path: browse.results[0].path, picked: true })).status, 200);
   assert.equal((await pick({ list: 'tavern', pack: 'Dungeon', path: '/Game/Missing', picked: true })).status, 400);
-  assert.deepEqual((await f.cli('picks')).lists, [{ list: 'tavern', assets: 1 }]);
+  const made = await fetch(new URL('/api/lists', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ list: 'empty' }) });
+  assert.deepEqual((await made.json()).lists, [{ list: 'empty', assets: 0 }, { list: 'tavern', assets: 1 }], 'a new list is kept before it has picks');
+  assert.deepEqual((await f.cli('picks')).lists, [{ list: 'empty', assets: 0 }, { list: 'tavern', assets: 1 }]);
   const picked = await f.cli('picks', 'tavern');
   assert.deepEqual(picked.results.map(a => a.path), [browse.results[0].path]);
   assert.equal(picked.results[0].previews[0], join(f.dir, 'catalog.sqlite.previews', `${browse.results[0].previews[0].split('/').pop()}`));

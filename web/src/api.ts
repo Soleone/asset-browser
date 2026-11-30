@@ -224,5 +224,7 @@ export const stopImport = () => api<{ stopped: true }>("/api/import/stop", {});
 export const redoImportStep = (step: string, pack: string) =>
   api<{ redone: number }>("/api/import/redo", { step, pack });
 
+export const createList = (list: string) => api<{ lists: PickList[] }>("/api/lists", { list });
+
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });
