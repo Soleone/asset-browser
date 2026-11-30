@@ -168,7 +168,7 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     texture('T_Skin'), texture('T_Skin_N'),
     { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin', normal: '/Game/T_Skin.T_Skin' } } },
     { path: '/Game/MI_Skin.MI_Skin', name: 'MI_Skin', kind: 'material', metadata: { parent: '/Game/M_Skin.M_Skin', textureMaps: { normal: '/Game/T_Skin_N.T_Skin_N' } } },
-    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'] },
+    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin', null] },
       media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
     { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
     { path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton },

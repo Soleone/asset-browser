@@ -403,7 +403,7 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
     .filter(row => row?.kind === 'skeletal-mesh' && file(row, 'model') && !own.some(m => key(m) === key(row)) && fits(row));
   const meshes = [...own, ...others];
   const mesh = asset.kind !== 'animation' ? asset : meshes.find(m => key(m) === chosen) ?? meshes[0];
-  const slots = asset.kind === 'material' ? [path] : mesh ? JSON.parse(mesh.source).materialSlots ?? [] : [];
+  const slots = asset.kind === 'material' ? [path] : mesh ? (JSON.parse(mesh.source).materialSlots ?? []).filter(Boolean) : [];
   const named = row => row && { pack: row.pack, path: row.path, name: row.name };
   return {
     model: file(mesh, 'model'),
