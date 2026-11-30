@@ -61,7 +61,7 @@ async function route(db, previewDir, embedder, fetching, job, req, res) {
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
     const result = await search(db, q.get('q') ?? '', { pack: q.get('pack') || null, kind: q.get('kind') || null,
-      cues: q.get('cues') !== 'hidden', limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
+      composites: q.get('composites') !== 'hidden', limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/links') {

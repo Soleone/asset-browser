@@ -283,10 +283,12 @@ export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}
   return { embedder: embedder.id, selected: rows.length, embedded };
 }
 
-// Pack, kind and whether sound cues show, bound in that order. A cue plays the sound wave it uses, so hiding cues
-// leaves each sound once.
+// Pack, kind and whether composites show, bound in that order. A composite (a sound cue, a blend space, a montage)
+// only arranges sounds or clips that are listed on their own, so hiding composites leaves each one once.
+// The web page marks the same classes with an icon (classIcons in web/src/App.tsx).
+const composites = ['SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite'];
 const filtered = `(? IS NULL OR a.pack = ?) AND (? IS NULL OR a.kind = ?)
-  AND (? OR json_extract(a.source, '$.unrealClass') IS NOT 'SoundCue')`;
+  AND (? OR ifnull(json_extract(a.source, '$.unrealClass'), '') NOT IN (${composites.map(c => `'${c}'`).join(', ')}))`;
 
 // shortcut: scans every stored vector per query; fine to ~100k assets, then add a vector index.
 async function related(db, embedder, query, filters, direct) {
@@ -304,11 +306,11 @@ async function related(db, embedder, query, filters, direct) {
 // Word matches come first as "direct", then assets with a similar meaning as "related". Words match by prefix, and
 // assets with images lead, then hits in name, caption or tags outrank hits only in metadata such as the pack title.
 // A "quoted phrase" matches only those words in that order as written, and brings no related matches.
-export async function search(db, query, { pack = null, kind = null, cues = true, limit, offset }, previewDir, embedder) {
+export async function search(db, query, { pack = null, kind = null, composites = true, limit, offset }, previewDir, embedder) {
   const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filters = [pack, pack, kind, kind, Number(cues)];
+  const filters = [pack, pack, kind, kind, Number(composites)];
   if (!terms.length && !phrases.length) {
     if (query.trim()) throw new Error('Search needs at least one word');
     const rows = db.prepare(`SELECT ${columns} FROM assets a WHERE ${filtered}

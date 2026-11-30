@@ -15,7 +15,7 @@ import { serve } from './server.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
-  asset-browser search <words> [--kind kind] [--pack pack] [--hide-cues] [--limit 30] [--offset 0] [--db path]
+  asset-browser search <words> [--kind kind] [--pack pack] [--hide-composites] [--limit 30] [--offset 0] [--db path]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser embed [--pack pack] [--limit n] [--db path]
@@ -35,7 +35,7 @@ const help = `Usage:
                           [--min-free-gib 10] [--backlog 3] [--no-wait] [--retry-vision] [--editors 1] [--db path]
 
 Search returns word matches first, then assets with a similar meaning once embed has run. Each result's text says
-everything known about the asset; --hide-cues leaves out sound cues, which play a sound wave already listed.
+everything known about the asset; --hide-composites leaves out sound cues, blend spaces and montages, which only arrange sounds or clips already listed.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
 the files into the project's Content without overwriting, and removes the download.
@@ -101,7 +101,7 @@ async function main([command, ...args]) {
     return;
   }
   const commandOptions = new Map([
-    ['ingest', []], ['search', ['kind', 'pack', 'hide-cues', 'limit', 'offset']],
+    ['ingest', []], ['search', ['kind', 'pack', 'hide-composites', 'limit', 'offset']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['embed', ['pack', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', []], ['projects', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['queue-add', []], ['queue-restage', []], ['queue-status', ['vision']], ['config', []],
@@ -111,7 +111,7 @@ async function main([command, ...args]) {
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision', 'apply', 'hide-cues'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['no-wait', 'retry-vision', 'apply', 'hide-composites'].includes(name) ? 'boolean' : 'string',
       multiple: name === 'vision' }])) });
   if (['ingest', 'queue-add'].includes(command) ? positionals.length !== 1 : ['search', 'queue-restage'].includes(command) ? !positionals.length
     : command === 'projects' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
@@ -200,7 +200,7 @@ async function main([command, ...args]) {
       result = { projects: action === 'add' ? addProject(db, value) : action === 'remove' ? removeProject(db, value) : projects(db) };
     }
     if (command === 'coverage') result = { packs: coverage(db, values) };
-    if (command === 'search') result = { ...await search(db, positionals.join(' '), { ...values, cues: !values['hide-cues'], limit, offset }, previews, await loadEmbedder()), coverage: coverage(db, values) };
+    if (command === 'search') result = { ...await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'], limit, offset }, previews, await loadEmbedder()), coverage: coverage(db, values) };
     if (command === 'embed') result = await embedAssets(db, await loadEmbedder(), { pack: values.pack, limit });
     if (command === 'analyze') {
       const openaiUrl = values['openai-url'] || process.env.ASSET_BROWSER_OPENAI_URL;

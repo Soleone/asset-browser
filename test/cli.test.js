@@ -128,6 +128,7 @@ test('converts exported media into small web formats in the preview store', asyn
     { path: '/Game/T_Bark_ORM.T_Bark_ORM', name: 'T_Bark_ORM', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark_ORM.png' }] },
     { path: '/Game/Hit.Hit', name: 'Hit', kind: 'sound', media: [{ role: 'audio', file: 'Hit.wav' }] },
     { path: '/Game/Hit_Cue.Hit_Cue', name: 'Hit_Cue', kind: 'sound', metadata: { unrealClass: 'SoundCue', durationSeconds: 10000 } },
+    { path: '/Game/Hit_Blend.Hit_Blend', name: 'Hit_Blend', kind: 'animation', metadata: { unrealClass: 'BlendSpace' } },
   ], { '/Game/Hit_Cue': { uses: ['/Game/Hit'], bytes: 1 }, '/Game/Hit': { uses: [], bytes: 1 } }));
   const found = await Promise.all(['SM_Log', 'T_Bark', 'T_Bark_ORM', 'Hit'].map(name => f.cli('search', name)));
   const media = Object.fromEntries(found.map(({ results: [a] }) => [a.name, a.media[0]]));
@@ -141,7 +142,7 @@ test('converts exported media into small web formats in the preview store', asyn
   const [cue] = (await f.cli('search', 'Hit_Cue')).results;
   assert.deepEqual(cue.media, [media.Hit], 'a cue plays the wave it uses');
   assert.equal(cue.text, 'Name: Hit_Cue\nPath: /Game/Hit_Cue.Hit_Cue\nCaption: not analyzed yet\nKind: sound\nPack: Forest\nUnreal class: SoundCue\nLength: loops');
-  assert.deepEqual((await f.cli('search', 'hit', '--hide-cues')).results.map(a => a.name), ['Hit'], 'hiding cues leaves each sound once');
+  assert.deepEqual((await f.cli('search', 'hit', '--hide-composites')).results.map(a => a.name), ['Hit'], 'hiding composites leaves each sound and clip once');
   await MeshoptDecoder.ready;
   const model = await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder }).read(media.SM_Log.file);
   assert.deepEqual([model.getRoot().listTextures().length, model.getRoot().listMaterials().map(m => m.getName())], [0, ['MI_Bark']]);

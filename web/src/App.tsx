@@ -42,7 +42,7 @@ export function App() {
     q: params.get("q") ?? "",
     kind: params.get("kind") ?? "",
     pack: params.get("pack") ?? "",
-    cues: params.get("cues") ?? "",
+    composites: params.get("composites") ?? "",
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
@@ -182,11 +182,13 @@ export function App() {
     localStorage.autoplay = on ? "on" : "off";
     setAutoplay(on);
   };
-  // Shown while sounds can be listed, and while cues are hidden so they can come back.
-  const soundOptions =
-    query.kind === "sound" ||
-    Boolean(query.cues) ||
-    page.results.some((asset) => asset.kind === "sound");
+  const soundOptions = query.kind === "sound" || page.results.some((asset) => asset.kind === "sound");
+  // Shown while sounds or animations can be listed, and while composites are hidden so they can come back.
+  const compositeOption =
+    soundOptions ||
+    Boolean(query.composites) ||
+    query.kind === "animation" ||
+    page.results.some((asset) => asset.kind === "animation");
 
   const listNames = [...new Set([list, ...catalog.lists.map((l) => l.list)])].sort((a, b) =>
     a.localeCompare(b),
@@ -304,19 +306,19 @@ export function App() {
           </Button>
         )}
         {soundOptions && (
-          <>
-            <label className="flex items-center gap-2">
-              <Checkbox checked={autoplay} onCheckedChange={toggleAutoplay} />
-              Auto-play sounds
-            </label>
-            <label className="flex items-center gap-2">
-              <Checkbox
-                checked={!query.cues}
-                onCheckedChange={(on) => filter({ cues: on ? "" : "hidden" })}
-              />
-              Sound cues
-            </label>
-          </>
+          <label className="flex items-center gap-2">
+            <Checkbox checked={autoplay} onCheckedChange={toggleAutoplay} />
+            Auto-play sounds
+          </label>
+        )}
+        {compositeOption && (
+          <label className="flex items-center gap-2">
+            <Checkbox
+              checked={!query.composites}
+              onCheckedChange={(on) => filter({ composites: on ? "" : "hidden" })}
+            />
+            Cues, blends and montages
+          </label>
         )}
         <div className="ml-auto flex gap-1">
           <Button
@@ -451,7 +453,8 @@ export function App() {
 const has3d = (asset: Asset) =>
   asset.media.some((entry) => entry.role === "model" || entry.role === "animation");
 
-// Assets that only arrange other assets (a cue, a blend) get a corner icon so they stand apart from the clips they use.
+// Composites, which only arrange other assets, get a corner icon so they stand apart from the clips they use.
+// The search filter hides the same classes (composites in src/catalog.js).
 const classIcons: Record<string, [typeof Box, string]> = {
   SoundCue: [Workflow, "Sound cue: plays other sounds"],
   MetaSoundSource: [Workflow, "MetaSound: a sound graph"],
