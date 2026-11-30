@@ -162,7 +162,7 @@ export function ImportDialog({
           {overview?.canStage && !running && (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={stage} onCheckedChange={setStage} />
-              Download new and updated packs from Fab
+              Download packs from Fab
             </label>
           )}
           {running ? (
@@ -177,6 +177,13 @@ export function ImportDialog({
             <Button onClick={() => void act(() => startImport(stage))}>Start</Button>
           )}
         </div>
+        {overview?.canStage && !running && (
+          <p className="text-sm text-muted-foreground">
+            {stage
+              ? `Opens an Unreal editor to check your Fab library for new and updated packs, then downloads each pack not yet imported (${count(rows[0]?.[2].missing)} now) and exports its assets in scratch editors.`
+              : "Opens no editor: only the packs already imported get their remaining steps."}
+          </p>
+        )}
         {error && <p className="text-destructive">{error}</p>}
         {running && job && job.status.length > 0 && (
           <pre className="overflow-x-auto rounded-md border p-2 text-xs">
