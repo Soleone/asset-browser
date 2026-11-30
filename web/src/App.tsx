@@ -67,7 +67,7 @@ export function App() {
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
   const [typed, setTyped] = useState(query.q);
-  const [list, setList] = useState(params.get("list") || localStorage.list || "picks");
+  const [list, setList] = useState(params.get("list") || localStorage.list || "favorites");
   const [naming, setNaming] = useState(false);
   const [showPicks, setShowPicks] = useState(params.get("only") === "1");
   const [page, setPage] = useState<{ results: Asset[]; nextOffset: number | null; error?: string }>(
