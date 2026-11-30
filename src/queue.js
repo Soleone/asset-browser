@@ -216,13 +216,13 @@ async function stagePack(db, row, options) {
   db.prepare("UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
 }
 
-// Picks up to six unclaimed previews for one lane. Previews another analyzer already labeled are copied, and
+// Picks up to six unclaimed previews for one lane, from the pack with the fewest left, so packs finish one by one. Previews another analyzer already labeled are copied, and
 // channel maps are labeled locally, not sent again. While renders run, an asset waits for its render, which may become
 // the picture to label.
 function claimBatch(db, claimed, rendering) {
   const assets = db.prepare(`SELECT a.* FROM assets a ${labelable}
     ${rendering ? `AND ${stateOf('render')} NOT IN ('missing', 'stale')` : ''} AND a.previewKey NOT IN (SELECT value FROM json_each(?))
-    ORDER BY q.rowid IS NULL, q.rowid, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
+    ORDER BY count(*) OVER (PARTITION BY a.pack), a.pack, a.path LIMIT 6`).all(JSON.stringify([...claimed]));
   const cached = db.prepare(`SELECT analyzer, caption, tags FROM assets WHERE kind = ? AND previewKey = ?
     AND analyzer IS NOT NULL LIMIT 1`);
   const groups = new Map();

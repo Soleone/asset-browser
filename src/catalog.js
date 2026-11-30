@@ -248,9 +248,11 @@ export function saveSoundVector(db, asset, vector) {
   });
 }
 
+// The pack with the fewest left goes first, so packs finish one by one.
 export function renderTargets(db, { pack = null, limit = -1 } = {}) {
   return db.prepare(`SELECT id, pack, path, kind, previews, previewKey, media, ${inputOf('render')} FROM assets a
-    WHERE (? IS NULL OR pack = ?) AND ${pending('render')} ORDER BY pack, path LIMIT ?`).all(pack, pack, limit);
+    WHERE (? IS NULL OR pack = ?) AND ${pending('render')}
+    ORDER BY count(*) OVER (PARTITION BY pack), pack, path LIMIT ?`).all(pack, pack, limit);
 }
 
 // Adds renders to an asset's media, unless an ingest replaced its media since it was read. shown puts the render
