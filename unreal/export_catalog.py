@@ -169,7 +169,10 @@ async def export_catalog(pack, root, output_path, media=True):
         # so all of them load first and the editor gets time to finish building before any export.
         for asset in found:
             if str(asset.asset_class_path.asset_name) == "AnimSequence":
-                asset.get_asset()
+                try:
+                    asset.get_asset()
+                except Exception:
+                    pass  # an animation that doesn't load (no skeleton) records its error when its own export tries it
         for _ in range(20):
             await asyncio.sleep(0.5)
     for asset in found:
