@@ -42,9 +42,20 @@ const sceneOf = (asset: Asset) =>
   asset.kind === "animation"
     ? loadScene(asset, localStorage.getItem(LAST_MESH), readCandidates())
     : loadScene(asset, null, []);
+// A slot's baked material is a small glTF ("material"); a slot without one has its textures by map.
 export const textureUrls = (scene: Scene) => [
-  ...new Set(Object.values(scene.materials).flatMap((maps) => Object.values(maps))),
+  ...new Set(
+    Object.values(scene.materials).flatMap(({ material, ...maps }) => Object.values(maps)),
+  ),
 ];
+const bakedUrls = (scene: Scene) => [
+  ...new Set(
+    Object.values(scene.materials).flatMap(({ material }) => (material ? [material] : [])),
+  ),
+];
+// A material with neither has nothing to draw.
+export const plain = (scene: Scene) =>
+  !Object.values(scene.materials).some((maps) => Object.keys(maps).length);
 
 // The 3D viewer and three.js load only when a panel shows a model, an animation or a material. It stays mounted while
 // stepping through assets and keeps showing the last model until the next one has loaded, and loads the neighbours
@@ -80,7 +91,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
     setCandidates(next);
   };
   const sphere = shown !== null && !shown.model && !shown.animation;
-  const bare = sphere && !textureUrls(shown).length;
+  const bare = sphere && plain(shown);
   const url = shown?.model ?? shown?.animation;
   const meshes = pending?.meshes ?? [];
   return (
@@ -234,7 +245,9 @@ const label = (mesh: { pack: string; name: string }, asset: Asset) =>
 function Loaded({ scene, onLoaded }: { scene: Scene; onLoaded?: (scene: Scene) => void }) {
   useTexture(textureUrls(scene));
   useEffect(() => onLoaded?.(scene), [scene, onLoaded]);
-  return [scene.model, scene.animation].map((url) => url && <Gltf key={url} url={url} />);
+  return [scene.model, scene.animation, ...bakedUrls(scene)].map(
+    (url) => url && <Gltf key={url} url={url} />,
+  );
 }
 
 function Gltf({ url }: { url: string }) {
@@ -294,12 +307,20 @@ export function WithMaterials({
 }) {
   const urls = useMemo(() => textureUrls(scene), [scene]);
   const textures = useTexture(urls);
+  const bakes = useMemo(() => bakedUrls(scene), [scene]);
+  const baked = useGLTF(bakes, false, true);
   const materials = useMemo(() => {
     const byUrl = new Map(urls.map((url, i) => [url, textures[i]]));
-    return Object.fromEntries(
-      Object.entries(scene.materials).map(([name, maps]) => [name, standard(maps, byUrl)]),
+    const bakedByUrl = new Map(
+      bakes.map((url, i) => [url, Object.values(baked[i].materials)[0] as MeshStandardMaterial]),
     );
-  }, [scene, urls, textures]);
+    return Object.fromEntries(
+      Object.entries(scene.materials).map(([name, maps]) => [
+        name,
+        (maps.material && bakedByUrl.get(maps.material)) || standard(maps, byUrl),
+      ]),
+    );
+  }, [scene, urls, textures, bakes, baked]);
   return children(materials);
 }
 

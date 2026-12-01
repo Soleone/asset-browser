@@ -16,7 +16,7 @@ import {
   WithMaterials,
   bareSkeleton,
   dress,
-  textureUrls,
+  plain,
 } from "@/viewers/ModelView";
 
 // What the render page hands the driver (src/render.js), as PNGs with a transparent background: one picture, and for
@@ -43,8 +43,7 @@ export function Render({ pack, path }: { pack: string; path: string }) {
     void loadScene({ pack, path }, null, []).then(
       (found) => {
         const sphere = !found.model && !found.animation;
-        if (sphere && !textureUrls(found).length)
-          window.rendered = { skipped: "a material without textures" };
+        if (sphere && plain(found)) window.rendered = { skipped: "a material without textures" };
         else setScene(found);
       },
       (error: Error) => (window.rendered = { skipped: error.message }),

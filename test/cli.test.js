@@ -28,7 +28,8 @@ const mesh = (name, previews = []) => ({ path: `/Game/Props/${name}.${name}`, na
 async function writeGlb(file, materialName) {
   const doc = new Document();
   const buffer = doc.createBuffer();
-  const image = doc.createTexture('T_Baked').setImage(tinyPng).setMimeType('image/png');
+  const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#804020' } }).png().toBuffer();
+  const image = doc.createTexture('T_Baked').setImage(png).setMimeType('image/png');
   const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer);
   const uv = doc.createAccessor().setType('VEC2').setArray(new Float32Array([0, 0, 1, 0, 0, 1])).setBuffer(buffer);
   const triangle = doc.createMesh().addPrimitive(doc.createPrimitive().setAttribute('POSITION', position).setAttribute('TEXCOORD_0', uv)
@@ -200,18 +201,20 @@ test('converts exported media into small web formats in the preview store', asyn
   await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 200, g: 100, b: 50, alpha: 0 } } }).png()
     .toFile(join(f.dir, 'T_Bark_ORM.png'));
   await writeGlb(join(f.dir, 'SM_Log.glb'), 'MI_Bark');
+  await writeGlb(join(f.dir, 'MI_Bark.glb'), 'MI_Bark');
   const ingested = await f.cli('ingest', f.writeManifest('Forest', [
     { ...mesh('SM_Log'), media: [{ role: 'model', file: 'SM_Log.glb' }] },
+    { path: '/Game/MI_Bark.MI_Bark', name: 'MI_Bark', kind: 'material', media: [{ role: 'material', file: 'MI_Bark.glb' }] },
     { path: '/Game/T_Bark.T_Bark', name: 'T_Bark', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark.png' }] },
     { path: '/Game/T_Bark_ORM.T_Bark_ORM', name: 'T_Bark_ORM', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark_ORM.png' }] },
     { path: '/Game/Hit.Hit', name: 'Hit', kind: 'sound', media: [{ role: 'audio', file: 'Hit.wav' }] },
     { path: '/Game/Hit_Cue.Hit_Cue', name: 'Hit_Cue', kind: 'sound', metadata: { unrealClass: 'SoundCue', durationSeconds: 10000 } },
     { path: '/Game/Hit_Blend.Hit_Blend', name: 'Hit_Blend', kind: 'animation', metadata: { unrealClass: 'BlendSpace' } },
   ], { '/Game/Hit_Cue': { uses: ['/Game/Hit'], bytes: 1 }, '/Game/Hit': { uses: [], bytes: 1 } }));
-  const found = await Promise.all(['SM_Log', 'T_Bark', 'T_Bark_ORM', 'Hit'].map(name => f.cli('search', name)));
+  const found = await Promise.all(['SM_Log', 'MI_Bark', 'T_Bark', 'T_Bark_ORM', 'Hit'].map(name => f.cli('search', name)));
   const media = Object.fromEntries(found.map(({ results: [a] }) => [a.name, a.media[0]]));
   assert.deepEqual(Object.values(media).map(m => [m.role, extname(m.file)]).sort(),
-    [['audio', '.ogg'], ['model', '.glb'], ['texture', '.webp'], ['texture', '.webp']]);
+    [['audio', '.ogg'], ['material', '.glb'], ['model', '.glb'], ['texture', '.webp'], ['texture', '.webp']]);
   assert.equal(ingested.mediaBytes, Object.values(media).reduce((sum, m) => sum + m.bytes, 0));
   assert.deepEqual(await sharp(media.T_Bark.file).metadata().then(m => [m.width, m.height, m.format]), [1024, 512, 'webp']);
   const orm = (await sharp(media.T_Bark_ORM.file).raw().toBuffer()).subarray(0, 3);
@@ -225,12 +228,15 @@ test('converts exported media into small web formats in the preview store', asyn
   const model = await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder }).read(media.SM_Log.file);
   assert.deepEqual([model.getRoot().listTextures().length, model.getRoot().listMaterials().map(m => m.getName())], [0, ['MI_Bark']]);
   assert.ok(model.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute('TEXCOORD_0'), 'UVs stay for the viewer to bind textures');
+  const baked = await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder }).read(media.MI_Bark.file);
+  assert.deepEqual(baked.getRoot().listTextures().map(texture => texture.getMimeType()), ['image/webp'], 'a baked material keeps its textures, as WebP');
 });
 
 test('tells the viewer which mesh an animation plays on and which textures fill each material slot', async t => {
   const f = fixture(t);
   await writeGlb(join(f.dir, 'SK_Ogre.glb'), 'MI_Skin');
   await writeGlb(join(f.dir, 'SK_Chief.glb'), 'MI_Chief');
+  await writeGlb(join(f.dir, 'MI_Baked.glb'), 'MI_Baked');
   await writeRig(join(f.dir, 'A_Walk.glb'), ['pelvis', 'spine'], true);
   await writeRig(join(f.dir, 'SK_Human.glb'), ['pelvis', 'spine']);
   await writeRig(join(f.dir, 'SK_Crate.glb'), ['lid']);
@@ -248,6 +254,8 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     texture('T_Skin'), { path: '/Game/T_Skin_N.T_Skin_N', name: 'T_Skin_N', kind: 'texture', previews: ['T_Skin_N.png'] },
     { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin', normal: '/Game/T_Skin.T_Skin' } } },
     { path: '/Game/MI_Skin.MI_Skin', name: 'MI_Skin', kind: 'material', metadata: { parent: '/Game/M_Skin.M_Skin', textureMaps: { normal: '/Game/T_Skin_N.T_Skin_N' } } },
+    { path: '/Game/MI_Baked.MI_Baked', name: 'MI_Baked', kind: 'material', metadata: { parent: '/Game/M_Skin.M_Skin', textureMaps: { normal: '/Game/T_Skin_N.T_Skin_N' } },
+      media: [{ role: 'material', file: 'MI_Baked.glb' }] },
     { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh',
       metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin', null], Triangles: 1000 }, media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
     { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
@@ -303,6 +311,7 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   assert.deepEqual([human.mesh.name, human.model], ['SK_Human', await file('SK_Human')]);
   assert.deepEqual((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a mesh from another pack plays only as a candidate');
   assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
+  assert.deepEqual((await scene('/Game/MI_Baked.MI_Baked')).materials, { MI_Baked: { material: await file('MI_Baked') } }, 'a baked material replaces its texture maps');
 });
 
 test('renders models, animations and textured materials into pictures once',

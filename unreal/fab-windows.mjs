@@ -144,10 +144,11 @@ async function withProject(info, cache, run) {
   let pid = running(info);
   const editor = await editorPort(pid);
   url = `http://127.0.0.1:${editor}/mcp`;
+  // -NoTextureStreaming: baking a material whose textures are still streaming in crashes the editor (an IsValid assert).
   if (!pid) {
     pid = Number(powershell(`$env:TMP=${quote(cacheWin)}; $env:TEMP=$env:TMP;
       $p=Start-Process -FilePath ${quote(windows(engine))} -ArgumentList @(${quote(`"${file}"`)},'-ModelContextProtocolPort=${editor}',
-      '-nosplash','-NoSourceControl','-NoLiveCoding','-NoSound','-NoRestoreOpenAssetTabs') -PassThru; $p.Id`));
+      '-nosplash','-NoSourceControl','-NoLiveCoding','-NoSound','-NoRestoreOpenAssetTabs','-NoTextureStreaming') -PassThru; $p.Id`));
     if (!pid) throw new Error('Unreal Editor did not return a Windows PID');
   }
   // Stopping the import closes the editor too, so no window or download stays behind; a later run starts that pack again.
@@ -306,7 +307,16 @@ async function main(args) {
   if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65526 || (port <= 8000 && port + 9 >= 8000)) {
     throw new Error('Set ASSET_BROWSER_UNREAL_EXE to Windows UnrealEditor.exe (its /mnt path under WSL); use a dedicated scratch MCP port (default 8016)');
   }
-  if (args[0] !== 'inventory') return stage(JSON.parse(args[0]));
+  if (args[0] !== 'inventory') {
+    // A crash can come from Unreal still building data it then has cached, so a fresh editor gets one more try; the
+    // download is kept, so only the export runs again.
+    try { return await stage(JSON.parse(args[0])); }
+    catch (error) {
+      if (!error.message.startsWith('Unreal crashed')) throw error;
+      progress('Unreal crashed, so the export runs again in a new editor');
+      return stage(JSON.parse(args[0]));
+    }
+  }
   const [, scratch, cache, ...ids] = args;
   if (!scratch || !cache) throw new Error('Usage: fab-windows.mjs inventory <scratch-directory> <private-cache-directory> [listing-id ...]');
   mkdirSync(scratch, { recursive: true });

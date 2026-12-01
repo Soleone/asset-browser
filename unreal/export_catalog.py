@@ -27,9 +27,11 @@ CLASS_KINDS = {
     "MetaSoundSource": "sound",
 }
 
-# Material baking crashes in UE 5.9 (MaterialBaking IsValid assert), so models export without baked materials
-# and each material records which of its textures fill the base color, normal and ORM slots.
-TEXTURE_ROLES = (("normal", ("normal", "_n")), ("orm", ("orm",)), ("baseColor", ("albedo", "basecolor", "base color", "diffuse", "color", "_d")))
+# Each material is baked once into a small glTF (on Unreal's preview sphere) that the viewer dresses meshes with, so models
+# export without materials. textureMaps is the fallback for a material that doesn't bake: which of its textures, by name,
+# fill the base color, normal and ORM slots.
+TEXTURE_ROLES = (("normal", ("normal", "_n")), ("orm", ("orm",)),
+                 ("baseColor", ("albedo", "basecolor", "base color", "diffuse", "color", "_d", "_diff", "_bc", "_alb", "_col")))
 
 
 def texture_role(parameter, texture):
@@ -42,9 +44,13 @@ def texture_role(parameter, texture):
     return None
 
 
-def gltf_options(**values):
+def gltf_options(bake=unreal.GLTFMaterialBakeMode.DISABLED, **values):
     options = unreal.GLTFExportOptions()
-    options.set_editor_property("bake_material_inputs", unreal.GLTFMaterialBakeMode.DISABLED)
+    options.set_editor_property("bake_material_inputs", bake)
+    # Unreal sizes a bake like the material's largest texture; 4K bakes take seconds and tens of MB, and the viewer shows 1024.
+    size = unreal.GLTFMaterialBakeSize()
+    size.x, size.y, size.auto_detect = 1024, 1024, False
+    options.set_editor_property("default_material_bake_size", size)
     options.set_editor_property("use_mesh_quantization", True)
     for key, value in values.items():
         options.set_editor_property(key, value)
@@ -115,6 +121,9 @@ def export_media(asset, kind, base):
     if kind == "animation" and isinstance(asset, unreal.AnimSequence):
         unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(export_preview_mesh=False), set())
         return "animation", ".glb"
+    if kind == "material":
+        unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(bake=unreal.GLTFMaterialBakeMode.SIMPLE), set())
+        return "material", ".glb"
     if kind == "texture" and isinstance(asset, unreal.Texture2D):
         # No forced exporter: Unreal then picks one that supports the texture's format and fails cleanly for float
         # (HDR) textures, where forcing the PNG exporter crashes the editor.
@@ -141,7 +150,16 @@ async def export_catalog(pack, root, output_path, media=True):
     preview_rows = []
     packages = {}
     errors = 0
-    for asset in registry.get_assets_by_path(root, recursive=True, include_only_on_disk_assets=True) or []:
+    found = registry.get_assets_by_path(root, recursive=True, include_only_on_disk_assets=True) or []
+    if media:
+        # Exporting animations whose compressed data Unreal is still building crashes it (a null read) about once in 150,
+        # so all of them load first and the editor gets time to finish building before any export.
+        for asset in found:
+            if str(asset.asset_class_path.asset_name) == "AnimSequence":
+                asset.get_asset()
+        for _ in range(20):
+            await asyncio.sleep(0.5)
+    for asset in found:
         package = str(asset.package_name)
         if package not in packages:
             # Fetch copies a picked asset with every /Game package it needs, so record the whole graph, not just catalog rows.

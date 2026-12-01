@@ -499,12 +499,12 @@ const standIn = /mannequin|manny|quinn/i;
 // before a plain one, a hero before its skins (named after it, about as large), the largest (a full character before
 // its parts), then by path.
 function byDefault(db, meshes) {
-  const get = db.prepare('SELECT source FROM assets WHERE pack = ? AND path = ?');
+  const get = db.prepare('SELECT source, media FROM assets WHERE pack = ? AND path = ?');
   const textured = (pack, material) => {
     const row = get.get(pack, material);
     if (!row) return false;
     const { parent, textureMaps = {} } = JSON.parse(row.source);
-    return Object.keys(textureMaps).length > 0 || (parent ? textured(pack, parent) : false);
+    return row.media.includes('"material"') || Object.keys(textureMaps).length > 0 || (parent ? textured(pack, parent) : false);
   };
   const ranked = meshes.map(mesh => {
     const { materialSlots = [], Triangles = 0 } = JSON.parse(mesh.source);
@@ -518,9 +518,10 @@ function byDefault(db, meshes) {
     .map(({ mesh }) => mesh);
 }
 
-// What the viewer draws: the model or animation, and each material slot's textures by map, inherited from parent
-// materials. An animation plays on a mesh from its pack that shares its skeleton, or on a candidate mesh (given as
-// "pack\npath") from any pack that has its bones: the chosen one when it is either, else the first.
+// What the viewer draws: the model or animation, and for each material slot its baked material ("material"), or else
+// its textures by map, inherited from parent materials. An animation plays on a mesh from its pack that shares its
+// skeleton, or on a candidate mesh (given as "pack\npath") from any pack that has its bones: the chosen one when it is
+// either, else the first.
 export function scene(db, pack, path, previewDir, { mesh: chosen = null, candidates = [] } = {}) {
   const get = db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, ${media} AS media, a.previews FROM assets a WHERE a.pack = ? AND a.path = ?`);
   const file = (row, role) => {
@@ -532,6 +533,8 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
   const maps = (from, materialPath) => {
     const row = get.get(from, materialPath);
     if (!row) return {};
+    const baked = file(row, 'material');
+    if (baked) return { material: baked };
     const { parent, textureMaps = {} } = JSON.parse(row.source);
     const own = Object.entries(textureMaps).map(([map, texture]) => [map, image(get.get(from, texture))])
       .filter(([, texture]) => texture);

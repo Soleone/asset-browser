@@ -27,7 +27,7 @@ export type StepState = "none" | "missing" | "stale" | "failed" | "done";
 
 type MeshRef = { pack: string; path: string; name: string };
 
-/** Texture URLs by map ("baseColor", "normal", "orm") for each material slot name. */
+/** For each material slot name: its baked material ("material", a glTF), or else texture URLs by map ("baseColor", "normal", "orm"). */
 export type Scene = {
   model: string | null;
   animation: string | null;
