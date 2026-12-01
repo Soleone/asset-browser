@@ -204,6 +204,8 @@ export type ImportOverview = {
     error: string | null;
     assets: number;
     steps: StepCounts;
+    /** Where a pack being downloaded and exported is; exported and total once its export has finished an asset. */
+    stage?: StageProgress;
   }[];
   folders: (Folder & {
     packs: { pack: string; title: string; assets: number; steps: StepCounts }[];
@@ -216,6 +218,12 @@ export type ImportOverview = {
     /** Packs that had steps left when the run started and now have none. */
     finished: number;
   } | null;
+};
+
+export type StageProgress = {
+  step: "downloading" | "exporting" | "importing";
+  exported?: number;
+  total?: number;
 };
 
 /** How many assets are in each state, per step. */

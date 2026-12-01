@@ -92,6 +92,17 @@ export function queueRestage(db, ids) {
   return { restaged, unchanged: ids.length - restaged };
 }
 
+// How far a pack being staged has come, from the files the worker leaves in its workspace as it goes.
+function stageProgress(workspace) {
+  const at = name => join(nativePath(workspace), name);
+  if (existsSync(at('manifest.json'))) return { step: 'importing' };
+  if (!existsSync(at('download-complete'))) return { step: 'downloading' };
+  // export_catalog's journal: a line per finished asset, each with the pack's total; the last may be cut off mid-write.
+  const journal = existsSync(at('exported-done.jsonl')) ? readFileSync(at('exported-done.jsonl'), 'utf8') : '';
+  const total = Number(/"total": (\d+)/.exec(journal)?.[1]);
+  return total ? { step: 'exporting', exported: journal.split('\n').length - 1, total } : { step: 'exporting' };
+}
+
 export function queueStatus(db, analyzers, embedder) {
   const done = `${stateOf('label')} = 'done'`;
   const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
@@ -105,7 +116,10 @@ export function queueStatus(db, analyzers, embedder) {
     analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE analyzer = ? AND caption <> ''").get(analyzer).n,
     pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
   const byPack = packStepCounts(db, embedder);
-  for (const pack of packs) pack.steps = byPack[pack.listingId] ?? {};
+  for (const pack of packs) {
+    pack.steps = byPack[pack.listingId] ?? {};
+    if (pack.state === 'staging' && pack.workspace) pack.stage = stageProgress(pack.workspace);
+  }
   const steps = {};
   for (const counts of Object.values(byPack)) {
     for (const [step, states] of Object.entries(counts)) {

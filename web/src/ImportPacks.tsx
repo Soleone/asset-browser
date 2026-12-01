@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   type ImportOverview,
+  type StageProgress,
   type StepCounts,
   type StepFailure,
   type StepState,
@@ -36,7 +37,7 @@ type Pack = {
   title: string;
   assets: number;
   steps: StepCounts;
-  fab?: { state: string; error: string | null };
+  fab?: { state: string; error: string | null; stage?: StageProgress };
 };
 
 // Every state but none counts: a step that doesn't apply to an asset isn't work left.
@@ -55,7 +56,13 @@ function statusOf(pack: Pack): Status {
   return left(pack) ? "working" : "done";
 }
 
+function stageText({ step, exported, total }: StageProgress) {
+  if (step === "exporting" && total) return `Exporting ${count(exported)} of ${count(total)}`;
+  return { downloading: "Downloading", exporting: "Exporting", importing: "Importing" }[step];
+}
+
 function statusText(pack: Pack, status: Status) {
+  if (status === "downloading" && pack.fab?.stage) return stageText(pack.fab.stage);
   if (pack.fab?.state === "unavailable") return "Gone from Fab";
   if (pack.fab?.state === "crashed") return "Crashes Unreal";
   if (status === "failed")
@@ -152,6 +159,7 @@ function PackDetail({
       await onChanged();
     });
   const steps = Object.entries(pack.steps).filter(([, states]) => applicable(states));
+  const stage = pack.fab?.stage;
   return (
     <div className="flex flex-col gap-1 py-2 pr-2 pl-8">
       {pack.fab?.error && <p className="text-xs break-words text-destructive">{pack.fab.error}</p>}
@@ -165,6 +173,14 @@ function PackDetail({
           />
         </div>
       )}
+      {stage?.total ? (
+        <StepRow
+          name="Exported"
+          states={{ done: stage.exported, missing: stage.total - (stage.exported ?? 0) }}
+        />
+      ) : (
+        stage && <p className="text-sm text-muted-foreground">{stageText(stage)}…</p>
+      )}
       {steps.map(([step, states]) => (
         <StepRow key={step} name={stepNames[step] ?? step} states={states}>
           <Redo
@@ -174,7 +190,7 @@ function PackDetail({
           />
         </StepRow>
       ))}
-      {!steps.length && !pack.fab?.error && (
+      {!steps.length && !stage && !pack.fab?.error && (
         <p className="text-sm text-muted-foreground">No assets yet.</p>
       )}
       {failures.length > 0 && (
@@ -225,7 +241,7 @@ export function ImportPacks({
       title: p.title,
       assets: p.assets,
       steps: p.steps,
-      fab: { state: p.state, error: p.error },
+      fab: { state: p.state, error: p.error, stage: p.stage },
     }));
   const groups = [
     ...(fab.length
