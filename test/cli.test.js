@@ -315,6 +315,7 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   assert.deepEqual((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a mesh from another pack plays only as a candidate');
   assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
   assert.deepEqual((await scene('/Game/MI_Baked.MI_Baked')).materials, { MI_Baked: { material: await file('MI_Baked') } }, 'a baked material replaces its texture maps');
+  assert.deepEqual(await (await fetch(new URL('/api/mannequin', url))).json(), { model: await file('SK_Mannequin') }, 'the mannequin stands in for a person');
 });
 
 test('renders models, animations and textured materials into pictures once',

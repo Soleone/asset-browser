@@ -120,6 +120,11 @@ export const loadScene = (
   return scene;
 };
 
+let mannequin: Promise<string | null> | undefined;
+/** Epic's mannequin model from any pack, null when no pack has one. */
+export const loadMannequin = () =>
+  (mannequin ??= api<{ model: string | null }>("/api/mannequin").then((r) => r.model));
+
 export const loadPicks = (list: string) =>
   api<{ lists: PickList[]; results: Asset[] }>(`/api/picks?${new URLSearchParams({ list })}`);
 

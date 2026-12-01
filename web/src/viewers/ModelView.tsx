@@ -9,7 +9,7 @@ import {
 } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Bone as BoneIcon, Clapperboard, Grid3x3, Ruler } from "lucide-react";
-import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, Suspense, use, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Bone,
   Box3,
@@ -20,12 +20,14 @@ import {
   type PerspectiveCamera,
   SRGBColorSpace,
   SkeletonHelper,
+  type SkinnedMesh,
   Sphere,
   type Texture,
   Vector2,
   Vector3,
 } from "three";
-import { type Asset, type Scene, assetKey, loadScene } from "@/api";
+import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { type Asset, type Scene, assetKey, loadMannequin, loadScene } from "@/api";
 import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
 import { OverlaySelectTrigger } from "@/components/variants/select";
@@ -68,6 +70,8 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
   const [candidates, setCandidates] = useState(readCandidates);
   const [wireframe, setWireframe] = useState(false);
   const [person, setPerson] = useState(false);
+  // The mannequin's model once it has loaded; until then, or when no pack has one, a capsule stands in.
+  const [mannequin, setMannequin] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
     void sceneOf(asset).then((scene) => current && setPending(scene));
@@ -112,9 +116,14 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
             <Loaded scene={scene} />
           </Suspense>
         ))}
+        {person && (
+          <Suspense fallback={null}>
+            <LoadMannequin onLoaded={setMannequin} />
+          </Suspense>
+        )}
         {shown && (
           <Suspense fallback={null}>
-            <Fit refit={`${url}|${shown.animation}|${person}`}>
+            <Fit refit={`${url}|${shown.animation}|${person}|${mannequin}`}>
               <WithMaterials scene={shown}>
                 {(materials) =>
                   sphere ? (
@@ -129,6 +138,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
                         materials={materials}
                         wireframe={wireframe}
                         person={person}
+                        mannequin={mannequin}
                       />
                     )
                   )
@@ -250,9 +260,15 @@ function Loaded({ scene, onLoaded }: { scene: Scene; onLoaded?: (scene: Scene) =
   );
 }
 
-function Gltf({ url }: { url: string }) {
+function Gltf({ url, onLoaded }: { url: string; onLoaded?: (url: string) => void }) {
   useGLTF(url, false, true);
+  useEffect(() => onLoaded?.(url), [url, onLoaded]);
   return null;
+}
+
+function LoadMannequin({ onLoaded }: { onLoaded: (url: string) => void }) {
+  const url = use(loadMannequin());
+  return url && <Gltf url={url} onLoaded={onLoaded} />;
 }
 
 // Frames what was drawn once it has been posed. Precise bounds apply the skeleton, which compressed skinned meshes need:
@@ -363,6 +379,32 @@ export function bareSkeleton(scene: Object3D) {
 }
 
 const PERSON_HEIGHT = 1.8;
+const mannequinMaterial = new MeshStandardMaterial({ color: "#9a9a9a", roughness: 0.6 });
+
+// Stands the mannequin, scaled to a person's height, on the model's floor next to it.
+function Mannequin({ url, beside }: { url: string; beside: Box3 }) {
+  const { scene } = useGLTF(url, false, true);
+  const figure = useMemo(() => {
+    // A copy, since the mannequin may also be the model shown.
+    const figure = cloneSkinned(scene);
+    figure.traverse((object) => {
+      if ((object as Mesh).isMesh) (object as Mesh).material = mannequinMaterial;
+    });
+    // Precise bounds read the bone matrices, which are only filled when drawn.
+    figure.updateMatrixWorld(true);
+    figure.traverse((object) => (object as SkinnedMesh).skeleton?.update());
+    const box = new Box3().setFromObject(figure, true);
+    const scale = PERSON_HEIGHT / (box.max.y - box.min.y);
+    figure.scale.setScalar(scale);
+    figure.position.set(
+      beside.max.x + 0.2 - box.min.x * scale,
+      beside.min.y - box.min.y * scale,
+      -((box.min.z + box.max.z) / 2) * scale,
+    );
+    return figure;
+  }, [scene, beside]);
+  return <primitive object={figure} />;
+}
 
 function Model({
   url,
@@ -370,12 +412,14 @@ function Model({
   materials,
   wireframe,
   person,
+  mannequin,
 }: {
   url: string;
   clipUrl: string;
   materials: Materials;
   wireframe: boolean;
   person: boolean;
+  mannequin: string | null;
 }) {
   const { scene } = useGLTF(url, false, true);
   // An animation plays on its mesh; without one, clipUrl is url itself and the clip plays on the bare skeleton.
@@ -399,7 +443,8 @@ function Model({
     <>
       <primitive object={scene} />
       {helper && <primitive object={helper} />}
-      {bounds && (
+      {bounds && mannequin && <Mannequin url={mannequin} beside={bounds} />}
+      {bounds && !mannequin && (
         <mesh position={[bounds.max.x + 0.4, bounds.min.y + PERSON_HEIGHT / 2, 0]}>
           <capsuleGeometry args={[0.22, PERSON_HEIGHT - 0.44]} />
           <meshStandardMaterial transparent opacity={0.35} />

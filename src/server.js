@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addList, assetAt, describe, kinds, links, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
+import { addList, assetAt, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
@@ -85,6 +85,7 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
       [name, Object.fromEntries(Object.entries(maps).map(([map, file]) => [map, pageUrl(file)]))]));
     return sendJson(res, 200, { ...found, model: pageUrl(found.model), animation: pageUrl(found.animation), materials });
   }
+  if (req.method === 'GET' && url.pathname === '/api/mannequin') return sendJson(res, 200, { model: pageUrl(mannequin(db, previewDir)) });
   if (req.method === 'GET' && url.pathname === '/api/picks') {
     return sendJson(res, 200, { lists: pickLists(db), results: picks(db, url.searchParams.get('list') ?? '', previewDir).map(forPage) });
   }

@@ -581,6 +581,16 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
   };
 }
 
+// The figure the viewer stands next to a model for scale: Epic's mannequin from any pack, Manny before Quinn, the full
+// mesh before its variants (SKM_Manny before SKM_Manny_Simple).
+export function mannequin(db, previewDir) {
+  const row = db.prepare(`SELECT media FROM assets WHERE kind = 'skeletal-mesh' AND media LIKE '%"model"%'
+    AND (name LIKE '%manny%' OR name LIKE '%quinn%' OR name LIKE '%mannequin%')
+    ORDER BY name NOT LIKE '%manny%', length(name), name LIMIT 1`).get();
+  const model = row && JSON.parse(row.media).find(m => m.role === 'model');
+  return model ? join(previewDir, model.file) : null;
+}
+
 export function packs(db) {
   return db.prepare(`SELECT pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets,
     count(*) FILTER (WHERE media != '[]') AS withMedia FROM assets GROUP BY pack`).all()
