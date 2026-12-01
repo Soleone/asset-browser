@@ -100,6 +100,9 @@ test('searches pack snapshots across sources and paginates direct and related ma
 
   await assert.rejects(f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Duplicate'), mesh('SM_Duplicate')])), /Duplicate asset path/);
   assert.equal((await f.cli('search', 'pots', '--pack', 'Dungeon')).results.length, 2);
+  assert.deepEqual((await f.cli('search', 'pots', '--pack=-Dungeon')).results.map(a => a.name), ['SM_FlowerPot']);
+  assert.equal((await f.cli('search', 'pots', '--pack', 'Dungeon,Market')).results.length, 3);
+  assert.equal((await f.cli('search', 'pots', '--kind=-sound')).results.length, 3);
   assert.equal((await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Brick')]))).removed, 2);
   assert.deepEqual((await f.cli('search', 'pots')).results.map(a => a.pack), ['Market']);
 });

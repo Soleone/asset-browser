@@ -19,6 +19,7 @@ import {
 import { AssetDetail } from "@/AssetDetail";
 import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
+import { FilterChecklist } from "@/FilterChecklist";
 import { FilterSelect } from "@/FilterSelect";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
@@ -39,7 +40,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
 
-const ALL = "all";
 const NEW_LIST = "new-list";
 const NO_PROJECT = "no-project";
 const MANAGE_PROJECTS = "manage-projects";
@@ -226,17 +226,11 @@ export function App() {
     a.localeCompare(b),
   );
   const counts = Object.fromEntries(catalog.lists.map((l) => [l.list, l.assets]));
-  const kindItems = [
-    { value: ALL, label: "All kinds" },
-    ...catalog.kinds.map((k) => ({ value: k, label: k })),
-  ];
-  const packItems = [
-    { value: ALL, label: "All packs" },
-    ...catalog.packs.map((p) => ({
-      value: p.pack,
-      label: `${p.title} (${p.assets})${p.withMedia ? "" : " · thumbnails only"}`,
-    })),
-  ];
+  const kindItems = catalog.kinds.map((k) => ({ value: k, label: k }));
+  const packItems = catalog.packs.map((p) => ({
+    value: p.pack,
+    label: `${p.title} (${p.assets})${p.withMedia ? "" : " · thumbnails only"}`,
+  }));
   const listItems = [
     ...listNames.map((name) => ({ value: name, label: `List: ${name} (${counts[name] ?? 0})` })),
     { value: NEW_LIST, label: "New list…" },
@@ -290,15 +284,17 @@ export function App() {
           value={query.in || DEFAULT_IN}
           onChange={(fields) => filter({ in: fields === DEFAULT_IN ? "" : fields })}
         />
-        <FilterSelect
+        <FilterChecklist
+          noun="kinds"
           items={kindItems}
-          value={query.kind || ALL}
-          onChange={(kind) => filter({ kind: kind === ALL ? "" : kind })}
+          value={query.kind}
+          onChange={(kind) => filter({ kind })}
         />
-        <FilterSelect
+        <FilterChecklist
+          noun="packs"
           items={packItems}
-          value={query.pack || ALL}
-          onChange={(pack) => filter({ pack: pack === ALL ? "" : pack })}
+          value={query.pack}
+          onChange={(pack) => filter({ pack })}
         />
         <FilterSelect
           items={listItems}

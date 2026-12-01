@@ -17,7 +17,7 @@ import { steps } from './steps.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
-  asset-browser search <words> [--kind kind] [--pack pack] [--skeleton value] [--hide-composites] [--limit 30] [--offset 0] [--db path]
+  asset-browser search <words> [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites] [--limit 30] [--offset 0] [--db path]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
@@ -66,6 +66,7 @@ is how many scratch editors stage packs at once, on MCP ports 8016 and up (defau
 <db>.queue.log.
 Status counts each pack's state and each step's done, missing, stale and failed assets; it includes listing-only packs.
 Commands return JSON on stdout. Coverage counts ingested assets.
+Search --pack and --kind take a comma-separated list, or one to leave out after a dash, e.g. --pack=-Forest,Market.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
@@ -147,7 +148,8 @@ async function main([command, ...args]) {
     console.log(JSON.stringify({ script: fileURLToPath(new URL('../unreal/export_catalog.py', import.meta.url)) }));
     return;
   }
-  if (values.kind && !kinds.includes(values.kind)) throw new Error(`Unknown kind: ${values.kind}`);
+  const unknownKind = values.kind?.replace(/^-/, '').split(',').find(kind => !kinds.includes(kind));
+  if (unknownKind) throw new Error(`Unknown kind: ${unknownKind}`);
   const limit = integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
   const offset = integer(values.offset, 0, 'offset', 0, Number.MAX_SAFE_INTEGER);
   const model = values.model || process.env.ASSET_BROWSER_MODEL;

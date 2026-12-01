@@ -374,7 +374,7 @@ export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}
 // only arranges sounds or clips that are listed on their own, so hiding composites leaves each one once.
 // The web page marks the same classes with an icon (classIcons in web/src/App.tsx).
 const composites = ['SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite'];
-const filtered = `(? IS NULL OR a.pack = ?) AND (? IS NULL OR a.kind = ?) AND (? IS NULL OR json_extract(a.source, '$.Skeleton') = ?)
+const filtered = `(? IS NULL OR (a.pack IN (SELECT value FROM json_each(?))) = ?) AND (? IS NULL OR (a.kind IN (SELECT value FROM json_each(?))) = ?) AND (? IS NULL OR json_extract(a.source, '$.Skeleton') = ?)
   AND (? OR ifnull(json_extract(a.source, '$.unrealClass'), '') NOT IN (${composites.map(c => `'${c}'`).join(', ')}))`;
 
 const textFields = ['name', 'source', 'caption', 'tags'];
@@ -399,11 +399,18 @@ async function related(db, embedder, query, filters, direct) {
 // fields picks where words are looked for: the index columns name, source, caption and tags, and "meaning" for related
 // matches; leaving "meaning" out leaves out related matches.
 // skeleton takes a Skeleton value as stored, so one path shared by several packs finds them all.
+// pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
+// shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
 export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, fields = searchFields, limit, offset }, previewDir, embedder) {
   const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filters = [pack, pack, kind, kind, skeleton, skeleton, Number(composites)];
+  const choice = list => {
+    if (!list) return [null, null, null];
+    const values = JSON.stringify(list.replace(/^-/, '').split(','));
+    return [values, values, Number(!list.startsWith('-'))];
+  };
+  const filters = [...choice(pack), ...choice(kind), skeleton, skeleton, Number(composites)];
   if (!terms.length && !phrases.length) {
     if (query.trim()) throw new Error('Search needs at least one word');
     const rows = db.prepare(`SELECT ${columns} FROM assets a WHERE ${filtered}
