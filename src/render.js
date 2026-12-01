@@ -56,7 +56,7 @@ const missesMaterial = (thumbnail, render) => render >= 0.08 && thumbnail <= ren
 // Renders every model, animation and textured material without a render yet, and adds the pictures to its media:
 // "render", one picture, and for an animation "poses", a sheet of six poses with how far it travels in meters.
 // The render is shown in place of Unreal's thumbnail for animations and when that has none or lost its material.
-export async function renderAssets(db, previewDir, { pack, limit, executablePath, log, signal }) {
+export async function renderAssets(db, previewDir, { pack, limit, executablePath, log, signal, onRendered }) {
   const done = { rendered: 0, shown: 0, skipped: 0, failed: [] };
   const { version } = steps.render;
   // The page and the browser open at the first asset that needs them, so a run with nothing to draw starts neither.
@@ -83,7 +83,10 @@ export async function renderAssets(db, previewDir, { pack, limit, executablePath
         const entries = [await entry('render', shot.still), ...shot.poses ? [{ ...await entry('poses', shot.poses), travel: shot.travel }] : []];
         const thumbnail = JSON.parse(asset.previews)[0];
         const shown = asset.kind === 'animation' || !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still));
-        if (saveRenders(db, asset, entries, shown)) done.rendered++;
+        if (saveRenders(db, asset, entries, shown)) {
+          done.rendered++;
+          onRendered?.();
+        }
         record(db, 'render', asset, version);
         if (shown) done.shown++;
         if (done.rendered % 50 === 0) log?.(`rendered ${done.rendered}`);

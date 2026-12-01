@@ -57,6 +57,7 @@ function statusOf(pack: Pack): Status {
 
 function statusText(pack: Pack, status: Status) {
   if (pack.fab?.state === "unavailable") return "Gone from Fab";
+  if (pack.fab?.state === "crashed") return "Crashes Unreal";
   if (status === "failed")
     return pack.fab?.error ? "Import failed" : `${count(sum(pack.steps, "failed"))} failed`;
   if (status === "working") return `${count(left(pack))} steps left`;
@@ -154,7 +155,7 @@ function PackDetail({
   return (
     <div className="flex flex-col gap-1 py-2 pr-2 pl-8">
       {pack.fab?.error && <p className="text-xs break-words text-destructive">{pack.fab.error}</p>}
-      {pack.fab?.state === "imported" && (
+      {(pack.fab?.state === "imported" || pack.fab?.state === "crashed") && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span>{STAGE_NAME}</span>
           <Redo

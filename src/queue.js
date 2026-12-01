@@ -83,9 +83,11 @@ export function redoStep(db, step, pack = null) {
   return queueRestage(db, ids).restaged;
 }
 
-// Puts imported packs back in line, so import downloads and exports them again with the current exporter.
+// Puts imported packs back in line, so import downloads and exports them again with the current exporter. A pack that
+// crashed Unreal tries its export again, from the download it kept.
 export function queueRestage(db, ids) {
-  const relist = db.prepare("UPDATE fab_queue SET state = 'listed' WHERE id = ? AND state = 'imported'");
+  const relist = db.prepare(`UPDATE fab_queue SET state = CASE state WHEN 'crashed' THEN 'staging' ELSE 'listed' END, error = NULL
+    WHERE id = ? AND state IN ('imported', 'crashed')`);
   const restaged = ids.reduce((n, id) => n + relist.run(id.toLowerCase()).changes, 0);
   return { restaged, unchanged: ids.length - restaged };
 }
@@ -117,7 +119,7 @@ export function queueStatus(db, analyzers, embedder) {
       assets: Object.values(byPack[pack].render).reduce((n, count) => n + count, 0), steps: byPack[pack] })) }));
   const stageable = packs.filter(pack => pack.state !== 'listing-only');
   const summary = { packs: stageable.length, imported: stageable.filter(pack => pack.state === 'imported').length,
-    failed: stageable.filter(pack => pack.error && pack.state !== 'unavailable').length, listingOnly: packs.length - stageable.length,
+    failed: stageable.filter(pack => pack.error && !['unavailable', 'crashed'].includes(pack.state)).length, listingOnly: packs.length - stageable.length,
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
     toLabel: db.prepare(`SELECT count(*) AS n FROM assets a ${labelable}`).get().n };
@@ -178,7 +180,8 @@ function verifyRetained(db, previewDir, listingId) {
   }
 }
 
-async function stagePack(db, row, options) {
+// Downloads and exports a pack in a scratch editor, unless an earlier run did; resolves the workspace to import from.
+async function exportPack(db, row, options) {
   let workspace = row.workspace && nativePath(row.workspace);
   if (!workspace) {
     checkSpace(options, row.estimatedBytes);
@@ -206,9 +209,17 @@ async function stagePack(db, row, options) {
         if (error.code !== startOver) throw error;
         rmSync(workspace, { recursive: true, force: true });
         db.prepare("UPDATE fab_queue SET state = 'listed', workspace = NULL WHERE id = ?").run(row.id);
-        return stagePack(db, { ...row, state: 'listed', workspace: null }, options);
+        return exportPack(db, { ...row, state: 'listed', workspace: null }, options);
       }
     }
+  }
+  return workspace;
+}
+
+// Brings an exported pack into the catalog and frees its workspace. It needs no editor, so the editor's slot goes on
+// with the next pack meanwhile.
+async function importPack(db, row, workspace, options) {
+  if (row.state !== 'indexed') {
     const importStarted = Date.now();
     await importStage(db, options.previewDir, row, workspace, options.onStatus);
     log(`imported ${row.title} in ${minutes(Date.now() - importStarted)}`);
@@ -255,6 +266,7 @@ export function editorLock(file) {
 }
 
 const minutes = ms => `${Math.floor(ms / 60_000)}m${String(Math.round(ms / 1000) % 60).padStart(2, '0')}s`;
+const packLine = (pack, now) => `${pack.title}: ${pack.step}${pack.assets ? ` ${pack.assets} assets` : ''} (${minutes(now - pack.started)})`;
 // A run also appends its log next to the catalog, so a night's numbers can be read the next day.
 let logFile = null;
 // On a terminal the run keeps a live status block below its log, redrawn in place.
@@ -356,6 +368,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const runStarted = Date.now();
     let stagedInRun = 0;
     const slots = new Map();
+    // Packs an editor has exported, on their way into the catalog.
+    const importing = new Set();
     const lanes = Object.fromEntries(analyzers.map(analyzer => [analyzer, { busy: 0, until: null, done: false }]));
     const counts = { waiting: waiting.get().n, quota: {} };
     const refresh = async () => {
@@ -374,15 +388,16 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           const packsLeft = left.get().n;
           const eta = stagedInRun && packsLeft ? `, about ${duration((now - runStarted) / stagedInRun * packsLeft)} to go` : '';
           lines.push(`packs: ${stagedInRun} staged this run, ${packsLeft} left${eta}`);
-          const packs = [...slots.values()].filter(pack => pack.title);
+          const packs = [...slots.values(), ...importing].filter(pack => pack.title);
           const steps = Object.entries(Object.groupBy(packs, pack => pack.step.split(/[ ,]/)[0])).map(([step, group]) => {
             const assets = group.reduce((sum, pack) => sum + (pack.assets ?? 0), 0);
             return `${group.length} ${step}${assets ? ` (${assets} assets)` : ''}`;
           });
           if (steps.length) lines.push(`  ${steps.join(', ')}`);
           for (const [editor, pack] of slots) {
-            lines.push(`  editor ${editor}  ${pack.title ? `${pack.title}: ${pack.step}${pack.assets ? ` ${pack.assets} assets` : ''} (${minutes(now - pack.started)})` : pack.step}`);
+            lines.push(`  editor ${editor}  ${pack.title ? packLine(pack, now) : pack.step}`);
           }
+          for (const pack of importing) lines.push(`  import    ${packLine(pack, now)}`);
         }
         if (scanned.toConvert && !scanned.done) lines.push(`folders: ${scanned.converted} of ${scanned.toConvert} files converted${scanned.failed ? `, ${scanned.failed} left out` : ''}`);
         const perMinute = Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000));
@@ -413,6 +428,30 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const failed = [];
       const inFlight = new Set();
       let stoppedSlots = 0;
+      // Imports run beside the slots; the stage ends once the last is in.
+      const imports = [];
+      const messageOf = error => String(error.stderr || error.message).split('\n').filter(line => !/^(status|progress): /.test(line))
+        .join('\n').trim().slice(0, 500);
+      const fail = (row, message) => {
+        failed.push(row.id);
+        db.prepare('UPDATE fab_queue SET error = ? WHERE id = ?').run(message, row.id);
+        log(`${row.title} failed: ${message}`);
+      };
+      const importOne = async (row, workspace, pack) => {
+        importing.add(pack);
+        try {
+          await importPack(db, row, workspace, { ...options, onStatus: (step, assets) => Object.assign(pack, { step, assets }) });
+          log(`staged ${row.title} in ${minutes(Date.now() - pack.started)}`);
+          stagedInRun++;
+          announce();
+          await embedNew();
+        } catch (error) {
+          if (!signal.aborted) fail(row, messageOf(error));
+        } finally {
+          importing.delete(pack);
+          inFlight.delete(row.id);
+        }
+      };
       // Each slot runs its own scratch editor on its own MCP port, one pack at a time.
       const slot = async (editor, port) => {
         // Several failures in a row point at this slot's editor, the disk or the login rather than one pack.
@@ -422,33 +461,33 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           const row = next.get(JSON.stringify([...failed, ...inFlight]));
           if (!row) { slots.set(editor, { step: 'done' }); return; }
           inFlight.add(row.id);
+          log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
+          const pack = { title: row.title, step: 'starting', started: Date.now() };
+          slots.set(editor, pack);
+          let workspace;
           try {
-            log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
-            const started = Date.now();
-            const pack = { title: row.title, step: 'starting', started };
-            slots.set(editor, pack);
-            await stagePack(db, row, { ...options, port, onStatus: (step, assets) => Object.assign(pack, { step, assets }) });
-            log(`staged ${row.title} in ${minutes(Date.now() - started)}`);
-            stagedInRun++;
-            announce();
-            failedInARow = 0;
-            await embedNew();
+            workspace = await exportPack(db, row, { ...options, port, onStatus: (step, assets) => Object.assign(pack, { step, assets }) });
           } catch (error) {
+            inFlight.delete(row.id);
             signal.throwIfAborted();
-            const message = String(error.stderr || error.message).split('\n').filter(line => !/^(status|progress): /.test(line))
-              .join('\n').trim().slice(0, 500);
+            const message = messageOf(error);
+            const leaveOut = state => db.prepare('UPDATE fab_queue SET state = ?, error = ? WHERE id = ?').run(state, message, row.id);
             // Fab says this for a delisted pack, and for every pack when the account lacks the agents API, so only once
             // another pack downloaded is it the pack, which then isn't tried again.
             if (stagedInRun && message.includes('Fab has no such listing')) {
-              db.prepare("UPDATE fab_queue SET state = 'unavailable', error = ? WHERE id = ?").run(message, row.id);
+              leaveOut('unavailable');
               log(`${row.title} is no longer on Fab, so it is left out`);
-              continue;
+            } else if (message.includes('Unreal crashed')) {
+              leaveOut('crashed');
+              log(`${row.title} crashed Unreal, so it is left out until it is redone`);
+            } else {
+              fail(row, message);
+              failedInARow++;
             }
-            failed.push(row.id);
-            db.prepare('UPDATE fab_queue SET error = ? WHERE id = ?').run(message, row.id);
-            log(`${row.title} failed: ${message}`);
-            failedInARow++;
-          } finally { inFlight.delete(row.id); }
+            continue;
+          }
+          failedInARow = 0;
+          imports.push(importOne(row, workspace, { ...pack, step: 'importing' }));
         }
         slots.set(editor, { step: 'stopped after three failures in a row' });
         log(`editor ${editor} stops after three failures in a row`);
@@ -461,6 +500,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       for (let i = 1; i <= editors; i++) slots.set(i, { step: 'idle' });
       // Each editor gets its own block of ten MCP ports, so a port Windows still holds after a close is skipped.
       await Promise.all(Array.from({ length: editors }, (_, i) => slot(i + 1, firstPort + i * 10)));
+      await Promise.all(imports);
     };
     const scan = async () => {
       try { await scanFolders(db, previewDir, { log, signal, onSaved: announce, found: scanned }); }
@@ -561,8 +601,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           const last = stagingDone;
           // A render the busy GPU let time out gets one more try once the editors have closed.
           if (last) db.prepare("DELETE FROM asset_steps WHERE step = 'render' AND error LIKE '%Timeout %ms exceeded%'").run();
-          const done = await renderAssets(db, previewDir, { executablePath, log, signal });
-          rendered.rendered += done.rendered;
+          const done = await renderAssets(db, previewDir, { executablePath, log, signal, onRendered: () => rendered.rendered++ });
           rendered.failed += done.failed.length;
           for (const { path, error } of done.failed) log(`render of ${path} failed: ${error}`);
           announce();

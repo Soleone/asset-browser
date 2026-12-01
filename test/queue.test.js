@@ -51,6 +51,7 @@ if (process.env.TEST_STAGE_DELAY) {
 }
 if (process.env.TEST_FAIL === listingId) process.exit(1);
 if (process.env.TEST_GONE === listingId) { console.error('Fab has no such listing, or this account does not have the agents API enabled'); process.exit(1); }
+if (process.env.TEST_CRASH === listingId) { console.error('fab-windows: Unreal crashed on this pack'); process.exit(1); }
 if (process.env.TEST_START_OVER && !existsSync('../started-once')) { writeFileSync('../started-once', ''); process.exit(75); }
 const count = Number(process.env.TEST_MESHES || 1);
 const assets = Array.from({length:count}, (_, i) => {
@@ -268,6 +269,21 @@ test('a pack gone from Fab is left out once another pack downloaded, without cou
   assert.deepEqual(result.packs.map(pack => pack.state), ['imported', 'unavailable', 'imported']);
   await f.invoke(f.runArgs, { TEST_INVENTORY: inventory });
   assert.equal((await readFile(f.log, 'utf8')).split(`stage ${listings[1].listingId}`).length - 1, 1, 'not tried again');
+});
+
+test('a pack that crashes Unreal is left out until it is redone, without counting as a failure in a row', async t => {
+  const f = await fixture(t);
+  const inventory = join(f.root, 'library.json');
+  await writeFile(inventory, JSON.stringify(listings));
+  const result = await f.invoke(f.runArgs, { TEST_INVENTORY: inventory, TEST_CRASH: listings[0].listingId });
+  assert.deepEqual(result.packs.map(pack => pack.state), ['crashed', 'imported', 'imported']);
+  await f.invoke(f.runArgs, { TEST_INVENTORY: inventory });
+  const tries = () => readFile(f.log, 'utf8').then(text => text.split(`stage ${listings[0].listingId}`).length - 1);
+  assert.equal(await tries(), 1, 'not tried again');
+  const redone = await f.invoke([...f.runArgs, '--redo', 'stage', '--pack', listings[0].listingId], { TEST_INVENTORY: inventory });
+  assert.deepEqual(redone.redone, { stage: 1 });
+  assert.equal(redone.packs[0].state, 'imported');
+  assert.equal(await tries(), 2);
 });
 
 test('a download whose editor is gone starts over in a fresh workspace', async t => {

@@ -190,7 +190,7 @@ export type ImportOverview = {
   summary: { packs: number; imported: number; failed: number; listingOnly: number };
   steps: StepCounts;
   vision: { analyzer: string; pause: { resetAt: number | null; reason: string } | null }[];
-  /** Fab packs; state is listing-only, listed (not downloaded), staging, indexed, imported or unavailable (gone from Fab). */
+  /** Fab packs; state is listing-only, listed (not downloaded), staging, indexed, imported, unavailable (gone from Fab) or crashed (crashed Unreal on export; redo tries again). */
   packs: {
     listingId: string;
     title: string;

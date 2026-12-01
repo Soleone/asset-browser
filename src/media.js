@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { Logger, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { meshopt, prune } from '@gltf-transform/functions';
@@ -39,11 +40,61 @@ async function texture(input) {
   return sharp(...color).joinChannel(...alpha).webp({ quality: 85, exact: true }).toBuffer();
 }
 
-// Turns an exported preview file into what the page shows: compressed models, 1024 px WebP textures and Opus audio.
-export async function convertMedia(role, input) {
+async function convert(role, input) {
   if (role === 'model' || role === 'animation') return model(input);
   if (role === 'texture') return { extension: '.webp', bytes: await texture(input) };
   const { stdout } = await exec('ffmpeg', ['-v', 'error', '-i', input, '-c:a', 'libopus', '-b:a', '96k', '-f', 'ogg', '-'],
     { encoding: 'buffer', maxBuffer: 1 << 30 });
   return { extension: '.ogg', bytes: stdout };
+}
+
+// Compressing a large pack's models takes minutes of CPU, which on the main thread stalled renders, labels and the
+// status for as long, so conversions run in a few worker threads shared by every import and folder scan.
+const threads = 4;
+const idle = [];
+const queued = [];
+let started = 0;
+
+if (!isMainThread && workerData === 'convert-media') {
+  parentPort.on('message', async ({ role, input }) => {
+    try { parentPort.postMessage(await convert(role, input)); }
+    catch (error) { parentPort.postMessage({ error: error.message }); }
+  });
+}
+
+async function thread() {
+  if (idle.length) return idle.pop();
+  if (started < threads) {
+    started++;
+    return new Worker(new URL(import.meta.url), { workerData: 'convert-media' });
+  }
+  return new Promise(resolve => queued.push(resolve));
+}
+
+// Turns an exported preview file into what the page shows: compressed models, 1024 px WebP textures and Opus audio.
+export async function convertMedia(role, input) {
+  const worker = await thread();
+  worker.ref();
+  let crashed = false;
+  try {
+    return await new Promise((resolve, reject) => {
+      const fail = error => { crashed = true; reject(error); };
+      worker.once('error', fail);
+      worker.once('message', ({ error, extension, bytes }) => {
+        worker.off('error', fail);
+        if (error) reject(new Error(error));
+        else resolve({ extension, bytes: Buffer.from(bytes) });
+      });
+      worker.postMessage({ role, input });
+    });
+  } finally {
+    if (crashed) started--;
+    else {
+      // An idle thread doesn't keep a finished CLI command running.
+      worker.unref();
+      const next = queued.shift();
+      if (next) next(worker);
+      else idle.push(worker);
+    }
+  }
 }

@@ -107,7 +107,11 @@ function running({ file }) {
 // A modal dialog blocks a normal close and left editors open for hours, so a scratch editor that doesn't close is
 // stopped: it holds nothing worth saving.
 function closeProject(info, pid) {
-  if (!pid || running(info) !== pid) return;
+  if (!pid) return;
+  // After a crash the editor's crash reporter waits behind a dialog for someone to send or close it.
+  powershell(`Get-CimInstance Win32_Process -Filter "Name='CrashReportClientEditor.exe'" | Where-Object { $_.CommandLine -match '-MONITOR=${pid}\\b' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`);
+  if (running(info) !== pid) return;
   powershell(`$p=Get-Process -Id ${pid}; if(-not ($p.CloseMainWindow() -and $p.WaitForExit(35000))){
     Stop-Process -Id ${pid} -Force; if(-not $p.WaitForExit(15000)){throw 'Scratch editor did not exit'}}`);
 }
@@ -134,6 +138,9 @@ async function withProject(info, cache, run) {
   if (!existsSync(config)) writeFileSync(config, `[/Script/Fab.FabSettings]\nCacheDirectoryPath=(Path="${cacheWin.replaceAll('\\', '/')}")\n`, { flag: 'wx' });
   status('starting the editor');
   const started = Date.now();
+  const crashes = join(directory, 'Saved', 'Crashes');
+  const crashCount = () => existsSync(crashes) ? readdirSync(crashes).length : 0;
+  const crashesBefore = crashCount();
   let pid = running(info);
   const editor = await editorPort(pid);
   url = `http://127.0.0.1:${editor}/mcp`;
@@ -161,6 +168,8 @@ async function withProject(info, cache, run) {
     return result;
   } catch (error) {
     try { closeProject(info, pid); } catch { console.error(`Scratch editor PID ${pid} did not close; workspace kept`); }
+    // The queue leaves such a pack out until it is redone, since it would most likely crash the editor again.
+    if (crashCount() > crashesBefore) throw new Error(`Unreal crashed on this pack; its crash report is in ${windows(crashes)}`);
     throw error;
   } finally {
     process.off('SIGINT', stop).off('SIGTERM', stop);
