@@ -223,7 +223,7 @@ test('two vision lanes share the backlog, and one keeps labeling while the other
 
 test('disk guard runs before launching the worker, and unsafe manifest previews prevent eviction', async t => {
   const f = await fixture(t);
-  const lowDisk = f.runArgs.with(f.runArgs.length - 1, '100000');
+  const lowDisk = [...f.runArgs.with(f.runArgs.length - 1, '100000'), '--no-wait'];
   await assert.rejects(f.invoke(lowDisk), error => {
     assert.match(JSON.parse(error.stdout).packs[0].error, /Not enough free space/);
     return true;

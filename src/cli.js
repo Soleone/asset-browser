@@ -56,7 +56,7 @@ sounds that sound alike (with the models in the audioModels folder, see audio/RE
 by meaning. Without a stage worker, or with --no-stage, it opens no editor and does the steps for
 what the catalog already holds. A step's result is
 redone when its input changes; --redo ${['stage', ...Object.keys(steps)].join(', ')} does it again for every asset, or one pack's
-with --pack (stage downloads the pack again). --no-wait stops a lane at a usage limit instead of waiting for the reset,
+with --pack (stage downloads the pack again). --no-wait stops a lane at a usage limit instead of waiting for the reset, and fails a pack when the disk is full instead of waiting for space,
 and --retry-vision tries a stopped lane at once. Stop it any time with Ctrl-C and run it again to go on; the editor closes with it, and
 a pack that was downloading starts over. The settings file can hold "vision" (the lanes) and "limits" per provider:
 "windows", how many 5-hour windows a lane uses per run before it stops (unset: waits for every reset), "reserve",

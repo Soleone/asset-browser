@@ -145,13 +145,16 @@ function contained(root, path) {
   return part !== '..' && !part.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(part);
 }
 
+// A full disk isn't the pack's or the editor's fault, so the editor waits for space instead of failing packs.
+class NoSpace extends Error {}
+
 function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
   const required = Math.max(minFree, estimatedBytes);
   const shared = statSync(scratch).dev === statSync(cache).dev;
   for (const path of shared ? [scratch] : [scratch, cache]) {
     const { bavail, bsize } = statfsSync(path, { bigint: true });
     const budget = BigInt(required) * (shared ? 2n : 1n);
-    if (bavail * bsize < budget) throw new Error(`Not enough free space at ${path}; need ${Number(budget) / gib} GiB`);
+    if (bavail * bsize < budget) throw new NoSpace(`Not enough free space at ${path}; need ${Number(budget) / gib} GiB`);
   }
 }
 
@@ -485,6 +488,12 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             inFlight.delete(row.id);
             signal.throwIfAborted();
             const message = messageOf(error);
+            if (error instanceof NoSpace && !noWait) {
+              slots.set(editor, { step: `waiting for space: ${message}` });
+              log(`editor ${editor} waits 10 minutes: ${message}`);
+              await sleep(10 * 60_000, undefined, { signal });
+              continue;
+            }
             const leaveOut = state => db.prepare('UPDATE fab_queue SET state = ?, error = ? WHERE id = ?').run(state, message, row.id);
             // Fab says this for a delisted pack, and for every pack when the account lacks the agents API, so only once
             // another pack downloaded is it the pack, which then isn't tried again.
