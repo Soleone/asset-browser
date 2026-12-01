@@ -50,6 +50,7 @@ if (process.env.TEST_STAGE_DELAY) {
   appendFileSync(process.env.TEST_LOG, 'done ' + listingId + '\\n');
 }
 if (process.env.TEST_FAIL === listingId) process.exit(1);
+if (process.env.TEST_GONE === listingId) { console.error('Fab has no such listing, or this account does not have the agents API enabled'); process.exit(1); }
 if (process.env.TEST_START_OVER && !existsSync('../started-once')) { writeFileSync('../started-once', ''); process.exit(75); }
 const count = Number(process.env.TEST_MESHES || 1);
 const assets = Array.from({length:count}, (_, i) => {
@@ -257,6 +258,16 @@ test('import queues new packs from the Fab library, exports updated ones again a
   assert.deepEqual(resumed.packs.map(pack => [pack.state, pack.analyzed]), Array(3).fill(['imported', 1]));
   assert.deepEqual(resumed.summary, { packs: 3, imported: 3, failed: 0, listingOnly: 0, assets: 3, labeled: 3, toLabel: 0 });
   assert.deepEqual(await readdir(f.scratch), []);
+});
+
+test('a pack gone from Fab is left out once another pack downloaded, without counting as a failure', async t => {
+  const f = await fixture(t);
+  const inventory = join(f.root, 'library.json');
+  await writeFile(inventory, JSON.stringify(listings));
+  const result = await f.invoke(f.runArgs, { TEST_INVENTORY: inventory, TEST_GONE: listings[1].listingId });
+  assert.deepEqual(result.packs.map(pack => pack.state), ['imported', 'unavailable', 'imported']);
+  await f.invoke(f.runArgs, { TEST_INVENTORY: inventory });
+  assert.equal((await readFile(f.log, 'utf8')).split(`stage ${listings[1].listingId}`).length - 1, 1, 'not tried again');
 });
 
 test('a download whose editor is gone starts over in a fresh workspace', async t => {

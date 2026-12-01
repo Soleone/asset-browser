@@ -56,6 +56,7 @@ function statusOf(pack: Pack): Status {
 }
 
 function statusText(pack: Pack, status: Status) {
+  if (pack.fab?.state === "unavailable") return "Gone from Fab";
   if (status === "failed")
     return pack.fab?.error ? "Import failed" : `${count(sum(pack.steps, "failed"))} failed`;
   if (status === "working") return `${count(left(pack))} steps left`;

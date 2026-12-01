@@ -40,7 +40,8 @@ export function initQueue(db) {
   );
   CREATE TABLE IF NOT EXISTS vision_pause (analyzer TEXT PRIMARY KEY, resetAt INTEGER, reason TEXT NOT NULL);
   -- A pack's states: listing-only (not an Unreal asset pack), listed, staging (downloading and exporting into a workspace),
-  -- indexed (in the catalog, workspace still on disk) and imported (workspace removed). Catalogs before imported said evicted.
+  -- indexed (in the catalog, workspace still on disk), imported (workspace removed) and unavailable (Fab no longer has it).
+  -- Catalogs before imported said evicted.
   UPDATE fab_queue SET state = 'imported' WHERE state = 'evicted';`);
 }
 
@@ -116,7 +117,7 @@ export function queueStatus(db, analyzers, embedder) {
       assets: Object.values(byPack[pack].render).reduce((n, count) => n + count, 0), steps: byPack[pack] })) }));
   const stageable = packs.filter(pack => pack.state !== 'listing-only');
   const summary = { packs: stageable.length, imported: stageable.filter(pack => pack.state === 'imported').length,
-    failed: stageable.filter(pack => pack.error).length, listingOnly: packs.length - stageable.length,
+    failed: stageable.filter(pack => pack.error && pack.state !== 'unavailable').length, listingOnly: packs.length - stageable.length,
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
     toLabel: db.prepare(`SELECT count(*) AS n FROM assets a ${labelable}`).get().n };
@@ -411,10 +412,12 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       // Packs that failed in this run wait for the next one, keeping their workspace so a finished download is reused.
       const failed = [];
       const inFlight = new Set();
-      let failedInARow = 0;
+      let stoppedSlots = 0;
       // Each slot runs its own scratch editor on its own MCP port, one pack at a time.
       const slot = async (editor, port) => {
-        while (staging !== 'failed') {
+        // Several failures in a row point at this slot's editor, the disk or the login rather than one pack.
+        let failedInARow = 0;
+        while (failedInARow < 3) {
           signal.throwIfAborted();
           const row = next.get(JSON.stringify([...failed, ...inFlight]));
           if (!row) { slots.set(editor, { step: 'done' }); return; }
@@ -434,17 +437,25 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             signal.throwIfAborted();
             const message = String(error.stderr || error.message).split('\n').filter(line => !/^(status|progress): /.test(line))
               .join('\n').trim().slice(0, 500);
+            // Fab says this for a delisted pack, and for every pack when the account lacks the agents API, so only once
+            // another pack downloaded is it the pack, which then isn't tried again.
+            if (stagedInRun && message.includes('Fab has no such listing')) {
+              db.prepare("UPDATE fab_queue SET state = 'unavailable', error = ? WHERE id = ?").run(message, row.id);
+              log(`${row.title} is no longer on Fab, so it is left out`);
+              continue;
+            }
+            failed.push(row.id);
             db.prepare('UPDATE fab_queue SET error = ? WHERE id = ?').run(message, row.id);
             log(`${row.title} failed: ${message}`);
-            failed.push(row.id);
-            // Several in a row point at the editor, the disk or the login rather than one pack.
-            if (++failedInARow === 3) {
-              staging = 'failed';
-              log('downloads stop after three failures in a row; labeling goes on');
-            }
+            failedInARow++;
           } finally { inFlight.delete(row.id); }
         }
         slots.set(editor, { step: 'stopped after three failures in a row' });
+        log(`editor ${editor} stops after three failures in a row`);
+        if (++stoppedSlots === editors) {
+          staging = 'failed';
+          log('downloads stop: every editor failed three times in a row; labeling goes on');
+        }
       };
       const firstPort = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
       for (let i = 1; i <= editors; i++) slots.set(i, { step: 'idle' });
@@ -548,6 +559,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       try {
         while (true) {
           const last = stagingDone;
+          // A render the busy GPU let time out gets one more try once the editors have closed.
+          if (last) db.prepare("DELETE FROM asset_steps WHERE step = 'render' AND error LIKE '%Timeout %ms exceeded%'").run();
           const done = await renderAssets(db, previewDir, { executablePath, log, signal });
           rendered.rendered += done.rendered;
           rendered.failed += done.failed.length;
@@ -563,12 +576,13 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       } finally { rendering = false; announce(); }
     };
     // Vectors first, since they take a minute where captions take hours. Each step starts its model again for what a pack brought.
+    // Captions wait until the editors are done, since together they leave the renders too little of the GPU.
     const hear = async () => {
       try {
         while (true) {
           const last = stagingDone;
           let any = false;
-          for (const step of ['similar', 'listen']) {
+          for (const step of last ? ['similar', 'listen'] : ['similar']) {
             const done = await hearSounds(db, previewDir, step, { log, signal });
             heard[step].heard += done.heard;
             heard[step].failed += done.failed;
