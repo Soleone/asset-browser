@@ -529,6 +529,23 @@ test('sends retained previews to an OpenAI-compatible server after staging is re
   assert.equal((await f.cli('search', 'pots')).results[0].name, 'SM_Prop_047');
 });
 
+test('serves searches limited to the chosen fields, with related matches only when meaning is one', async t => {
+  const f = fixture(t);
+  await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));
+  await f.cli('import');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const search = async query => (await (await fetch(new URL(`/api/search?${new URLSearchParams(query)}`, url))).json())
+    .results.map(a => [a.name, a.match]);
+
+  assert.deepEqual(await search({ q: 'pots', in: 'name,caption,tags,source' }), [['SM_CookingPot', 'direct']]);
+  assert.deepEqual(await search({ q: 'pots', in: 'name,meaning' }), [['SM_CookingPot', 'direct'], ['SM_Iron_Cauldron', 'related']]);
+  assert.deepEqual(await search({ q: 'pots', in: 'meaning' }), [['SM_CookingPot', 'related'], ['SM_Iron_Cauldron', 'related']]);
+});
+
 test('serves the catalog to a browser and shares picked assets with agents', async t => {
   const f = fixture(t);
   writeFileSync(join(f.dir, 'mesh.png'), tinyPng);

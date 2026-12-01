@@ -377,6 +377,9 @@ const composites = ['SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D',
 const filtered = `(? IS NULL OR a.pack = ?) AND (? IS NULL OR a.kind = ?) AND (? IS NULL OR json_extract(a.source, '$.Skeleton') = ?)
   AND (? OR ifnull(json_extract(a.source, '$.unrealClass'), '') NOT IN (${composites.map(c => `'${c}'`).join(', ')}))`;
 
+const textFields = ['name', 'source', 'caption', 'tags'];
+const searchFields = [...textFields, 'meaning'];
+
 // shortcut: scans every stored vector per query; fine to ~100k assets, then add a vector index.
 async function related(db, embedder, query, filters, direct) {
   const rows = db.prepare(`SELECT id, embedding FROM assets a WHERE embedder = ? AND ${filtered}`)
@@ -393,8 +396,10 @@ async function related(db, embedder, query, filters, direct) {
 // Word matches come first as "direct", then assets with a similar meaning as "related". Words match by prefix, and
 // assets with images lead, then hits in name, caption or tags outrank hits only in metadata such as the pack title.
 // A "quoted phrase" matches only those words in that order as written, and brings no related matches.
+// fields picks where words are looked for: the index columns name, source, caption and tags, and "meaning" for related
+// matches; leaving "meaning" out leaves out related matches.
 // skeleton takes a Skeleton value as stored, so one path shared by several packs finds them all.
-export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, limit, offset }, previewDir, embedder) {
+export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, fields = searchFields, limit, offset }, previewDir, embedder) {
   const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
@@ -408,14 +413,15 @@ export async function search(db, query, { pack = null, kind = null, skeleton = n
   const match = [...phrases.map(phrase => `"${phrase.join(' ')}"`), ...terms.map(term => `"${term}"*`)].join(' AND ');
   // The index stems words, so "opening" also finds "open"; each phrase is checked again against the indexed text.
   const exact = phrases.map(phrase => new RegExp(`(?<![\\p{L}\\p{N}])${phrase.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'u'));
-  const direct = db.prepare(`SELECT a.id, lower(asset_search.name || ' ' || asset_search.source || ' ' || asset_search.caption || ' '
-      || asset_search.tags) AS indexed FROM asset_search JOIN assets a ON a.id = asset_search.rowid
+  const searched = textFields.filter(field => fields.includes(field));
+  const direct = !searched.length ? [] : db.prepare(`SELECT a.id, lower(${searched.map(c => `asset_search.${c}`).join(` || ' ' || `)})
+      AS indexed FROM asset_search JOIN assets a ON a.id = asset_search.rowid
       WHERE asset_search MATCH ? AND ${filtered}
       ORDER BY previewKey = '', a.id NOT IN (SELECT rowid FROM asset_search WHERE asset_search MATCH ?),
         bm25(asset_search, 6, 0.3, 2, 4), pack, path`)
-    .all(match, ...filters, `{name caption tags} : (${match})`)
+    .all(`{${searched.join(' ')}} : (${match})`, ...filters, `{name caption tags} : (${match})`)
     .filter(row => exact.every(phrase => phrase.test(row.indexed))).map(row => row.id);
-  const ids = [...direct, ...phrases.length ? [] : await related(db, embedder, query, filters, new Set(direct))];
+  const ids = [...direct, ...phrases.length || !fields.includes('meaning') ? [] : await related(db, embedder, query, filters, new Set(direct))];
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
   const results = ids.slice(offset, offset + limit).map((id, i) => present(previewDir, { ...get.get(id), direct: offset + i < direct.length }));
   return { results, nextOffset: ids.length > offset + limit ? offset + limit : null };

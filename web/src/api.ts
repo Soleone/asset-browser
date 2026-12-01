@@ -75,6 +75,7 @@ export const searchAssets = (query: {
   pack: string;
   skeleton: string;
   composites: string;
+  in: string;
   offset: number;
 }) =>
   api<{ results: Asset[]; nextOffset: number | null }>(

@@ -20,6 +20,7 @@ import { AssetDetail } from "@/AssetDetail";
 import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { FilterSelect } from "@/FilterSelect";
+import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
 import { StepDot } from "@/Steps";
 import { Thumb } from "@/Thumb";
@@ -52,6 +53,7 @@ export function App() {
     pack: params.get("pack") ?? "",
     skeleton: params.get("skeleton") ?? "",
     composites: params.get("composites") ?? "",
+    in: params.get("in") ?? "",
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
@@ -92,7 +94,7 @@ export function App() {
       requested.current = offset;
       try {
         if (showPicks) return setPage({ results: await refreshPicks(), nextOffset: null });
-        const next = await searchAssets({ ...query, offset });
+        const next = await searchAssets({ ...query, in: query.in || DEFAULT_IN, offset });
         setPage((prev) => ({
           results: offset ? [...prev.results, ...next.results] : next.results,
           nextOffset: next.nextOffset,
@@ -267,7 +269,7 @@ export function App() {
           onClick={() => {
             setOpen(null);
             setTyped("");
-            filter({ q: "", kind: "", pack: "", skeleton: "", composites: "" });
+            filter({ q: "", kind: "", pack: "", skeleton: "", composites: "", in: "" });
           }}
         >
           Asset Browser
@@ -283,6 +285,10 @@ export function App() {
             setShowPicks(false);
             setTyped(event.target.value);
           }}
+        />
+        <SearchIn
+          value={query.in || DEFAULT_IN}
+          onChange={(fields) => filter({ in: fields === DEFAULT_IN ? "" : fields })}
         />
         <FilterSelect
           items={kindItems}
