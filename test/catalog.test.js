@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { openCatalog, packs, search } from '../src/catalog.js';
+
+function catalog(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'asset-catalog-'));
+  const file = join(dir, 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const put = db.prepare(`INSERT INTO assets(pack,path,name,kind,source,previews,previewKey,media)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`);
+  const index = db.prepare(`INSERT INTO asset_search(rowid,name,source,caption,tags) VALUES (?,?,?,'','')`);
+  function add(name, { pack = 'A', kind = 'static-mesh', source = {}, preview = '', media = '[]' } = {}) {
+    const path = `/Game/${name}.${name}`;
+    const { id } = put.get(pack, path, name, kind, JSON.stringify(source), JSON.stringify(preview ? [preview] : []), preview, media);
+    index.run(id, name, path);
+    return id;
+  }
+  return { db, file, add };
+}
+
+test('browse pages in preview order with filters and keeps pack counts current', async t => {
+  const { db, add } = catalog(t);
+  add('Alpha');
+  const beta = add('Beta', { preview: 'beta.png', source: { fabTitle: 'Named pack', Skeleton: 'Rig' } });
+  add('Cue', { kind: 'sound', source: { unrealClass: 'SoundCue' } });
+  add('Elsewhere', { pack: 'B', preview: 'elsewhere.png' });
+  const browse = opts => search(db, '', { limit: 2, offset: 0, ...opts }, 'previews');
+  const names = page => page.results.map(asset => asset.name);
+  const first = await browse();
+  assert.deepEqual(names(first), ['Beta', 'Elsewhere']);
+  assert.deepEqual(names(await browse({ offset: first.nextOffset })), ['Alpha', 'Cue']);
+  assert.deepEqual(names(await browse({ pack: 'A,B', kind: '-sound,material', offset: 2 })), ['Alpha']);
+  assert.deepEqual(names(await browse({ pack: '-B', composites: false })), ['Beta', 'Alpha']);
+  assert.deepEqual(names(await browse({ pack: 'A', kind: 'static-mesh', skeleton: 'Rig' })), ['Beta']);
+  assert.deepEqual(packs(db).find(pack => pack.pack === 'A'), { pack: 'A', title: 'Named pack', assets: 3, withMedia: 0 });
+  db.prepare('UPDATE assets SET media = ? WHERE id = ?').run('[{"role":"model","file":"beta.glb"}]', beta);
+  assert.equal(packs(db).find(pack => pack.pack === 'A').withMedia, 1);
+});
+
+function vectors(db) {
+  const update = db.prepare('UPDATE assets SET embedder = ?, embedding = ? WHERE id = ?');
+  return (id, values) => update.run('test:2', new Uint8Array(Float32Array.from(values).buffer), id);
+}
+
+test('only scores related matches when the direct hits cannot prove the page and its next offset', async t => {
+  const { db, add } = catalog(t);
+  const saveVector = vectors(db);
+  saveVector(add('PotA'), [1, 0]);
+  saveVector(add('PotB'), [1, 0]);
+  saveVector(add('Cauldron'), [1, 0]);
+  let calls = 0;
+  const embedder = { id: 'test:2', minScore: 0.4, embedQuery: async () => { calls++; return Float32Array.of(1, 0); } };
+  const page = (limit, offset) => search(db, 'pot', { limit, offset }, 'previews', embedder);
+  const first = await page(1, 0);
+  assert.equal(first.results[0].name, 'PotA');
+  assert.equal(first.nextOffset, 1);
+  assert.equal(calls, 0);
+  const second = await page(1, 1);
+  assert.equal(second.results[0].name, 'PotB');
+  assert.equal(second.nextOffset, 2, 'a remaining related hit makes another page');
+  const last = await page(1, 2);
+  assert.deepEqual(last.results.map(asset => [asset.name, asset.match]), [['Cauldron', 'related']]);
+  assert.equal(last.nextOffset, null);
+});
+
+test('semantic searches see vector changes made on either catalog connection', async t => {
+  const { db, file, add } = catalog(t);
+  const jar = add('Jar');
+  const box = add('Box', { pack: 'B' });
+  const write = vectors(db);
+  write(jar, [1, 0]);
+  write(box, [0, 1]);
+  const embedder = { id: 'test:2', minScore: 0.4, embedQuery: async () => Float32Array.of(1, 0) };
+  const meaning = async pack => (await search(db, 'container', { fields: ['meaning'], limit: 5, offset: 0, pack }, 'previews', embedder))
+    .results.map(asset => asset.name);
+  assert.deepEqual(await meaning(), ['Jar']);
+  assert.deepEqual(await meaning('B'), []);
+  write(box, [1, 0]);
+  assert.deepEqual(await meaning(), ['Jar', 'Box']);
+  const other = openCatalog(file);
+  try { other.prepare('DELETE FROM assets WHERE id = ?').run(jar); }
+  finally { other.close(); }
+  assert.deepEqual(await meaning(), ['Box']);
+  assert.deepEqual(await meaning('B'), ['Box']);
+});

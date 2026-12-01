@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
-import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search } from './catalog.js';
+import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search, searchTextFields } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
@@ -17,7 +17,8 @@ import { steps } from './steps.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
-  asset-browser search <words> [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites] [--limit 30] [--offset 0] [--db path]
+  asset-browser search <words> [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
+                       [--limit 30] [--offset 0] [--text-only] [--with-coverage] [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
@@ -35,7 +36,8 @@ const help = `Usage:
 Search returns word matches first, then assets with a similar meaning once import has embedded them. Each result's text says
 everything known about the asset; --hide-composites leaves out sound cues, blend spaces and montages, which only arrange sounds or clips already listed.
 --skeleton lists the meshes and animations on one skeleton, given as the Skeleton value in a result's metadata;
-with it, the words are optional.
+with it, the words are optional. --text-only skips related matches; --with-coverage includes catalog counts.
+--server <port> searches the catalog already open in a local serve process and reuses its warmed model.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
 the files into the project's Content without overwriting, and removes the download.
@@ -116,7 +118,7 @@ async function main([command, ...args]) {
     return;
   }
   const commandOptions = new Map([
-    ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'hide-composites', 'limit', 'offset']],
+    ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['status', ['vision']], ['config', []],
@@ -125,8 +127,9 @@ async function main([command, ...args]) {
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'hide-composites'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'redo'].includes(name) }])) });
+  if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.skeleton
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : positionals.length > (command === 'picks' ? 1 : 0)) {
@@ -152,6 +155,19 @@ async function main([command, ...args]) {
   if (unknownKind) throw new Error(`Unknown kind: ${unknownKind}`);
   const limit = integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
   const offset = integer(values.offset, 0, 'offset', 0, Number.MAX_SAFE_INTEGER);
+  if (values.server !== undefined) {
+    const port = integer(values.server, null, 'server', 1, 65535);
+    const params = new URLSearchParams({ q: positionals.join(' '), limit: String(limit), offset: String(offset), format: 'cli' });
+    for (const name of ['kind', 'pack', 'skeleton']) if (values[name] !== undefined) params.set(name, values[name]);
+    if (values['hide-composites']) params.set('composites', 'hidden');
+    if (values['text-only']) params.set('in', searchTextFields.join(','));
+    if (values['with-coverage']) params.set('coverage', '1');
+    const response = await fetch(`http://127.0.0.1:${port}/api/search?${params}`, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? `Search server returned ${response.status}`);
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
   const model = values.model || process.env.ASSET_BROWSER_MODEL;
   if (command === 'analyze' && !model) throw new Error('Set --model or ASSET_BROWSER_MODEL to a served vision model');
   const file = resolve(values.db ?? defaultDb());
@@ -230,7 +246,11 @@ async function main([command, ...args]) {
       result = { folders: action === 'add' ? addFolder(db, value) : action === 'remove' ? removeFolder(db, value) : folders(db) };
     }
     if (command === 'coverage') result = { packs: coverage(db, values) };
-    if (command === 'search') result = { ...await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'], limit, offset }, previews, await loadEmbedder()), coverage: coverage(db, values) };
+    if (command === 'search') {
+      result = await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'],
+        fields: values['text-only'] ? searchTextFields : undefined, limit, offset }, previews, await loadEmbedder());
+      if (values['with-coverage']) result.coverage = coverage(db, values);
+    }
     if (command === 'analyze') {
       const openaiUrl = values['openai-url'] || process.env.ASSET_BROWSER_OPENAI_URL;
       const protocol = openaiUrl ? 'openai' : 'ollama';

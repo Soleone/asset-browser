@@ -78,38 +78,51 @@ export function App() {
   const more = useRef<HTMLDivElement>(null);
   // The offset last asked for, so scrolling and arrow keys don't load the same page twice.
   const requested = useRef<number | null>(null);
+  const pendingPage = useRef<AbortController | null>(null);
 
   const titles = Object.fromEntries(catalog.packs.map((p) => [p.pack, p.title]));
   const packTitle = (pack: string) => titles[pack] ?? pack;
 
-  const refreshPicks = useCallback(async () => {
-    const { lists, results } = await loadPicks(list);
-    setCatalog((c) => ({ ...c, lists }));
-    setPicked(new Set(results.map(assetKey)));
-    return results;
-  }, [list]);
+  const refreshPicks = useCallback(
+    async (signal?: AbortSignal) => {
+      const { lists, results } = await loadPicks(list, signal);
+      signal?.throwIfAborted();
+      setCatalog((c) => ({ ...c, lists }));
+      setPicked(new Set(results.map(assetKey)));
+      return results;
+    },
+    [list],
+  );
 
   const load = useCallback(
     async (offset = 0) => {
       requested.current = offset;
+      pendingPage.current?.abort();
+      const request = new AbortController();
+      pendingPage.current = request;
       try {
-        if (showPicks) return setPage({ results: await refreshPicks(), nextOffset: null });
-        const next = await searchAssets({ ...query, in: query.in || DEFAULT_IN, offset });
+        const next = showPicks
+          ? { results: await refreshPicks(request.signal), nextOffset: null }
+          : await searchAssets({ ...query, in: query.in || DEFAULT_IN, offset }, request.signal);
+        if (request.signal.aborted) return;
         setPage((prev) => ({
           results: offset ? [...prev.results, ...next.results] : next.results,
           nextOffset: next.nextOffset,
         }));
       } catch (error) {
-        setPage({ results: [], nextOffset: null, error: (error as Error).message });
+        if (!request.signal.aborted)
+          setPage({ results: [], nextOffset: null, error: (error as Error).message });
+      } finally {
+        if (pendingPage.current === request) pendingPage.current = null;
       }
     },
     [query, showPicks, refreshPicks],
   );
 
   const loadMore = useCallback(() => {
-    if (page.nextOffset !== null && requested.current !== page.nextOffset)
+    if (!pendingPage.current && page.nextOffset !== null && requested.current !== page.nextOffset)
       void load(page.nextOffset);
-  }, [page.nextOffset, load]);
+  }, [page, load]);
   useEffect(() => {
     if (!more.current) return;
     const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && loadMore(), {
@@ -143,6 +156,7 @@ export function App() {
   }, [job?.state]);
   useEffect(() => {
     void load();
+    return () => pendingPage.current?.abort();
   }, [load]);
   // The open asset is in the URL as its pack and path, so a copied URL opens it again.
   useEffect(() => {
@@ -160,7 +174,9 @@ export function App() {
     loadAsset(linked.slice(0, split), linked.slice(split)).then(setOpen, () => {});
   }, []);
   useEffect(() => {
-    const id = setTimeout(() => setQuery((q) => (q.q === typed ? q : { ...q, q: typed })), 200);
+    // A single letter can match most asset names, so give the next letter longer to arrive.
+    const pause = /^[\p{L}\p{N}]$/u.test(typed.trim()) ? 500 : 200;
+    const id = setTimeout(() => setQuery((q) => (q.q === typed ? q : { ...q, q: typed })), pause);
     return () => clearTimeout(id);
   }, [typed]);
   useEffect(() => {

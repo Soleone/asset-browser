@@ -9,8 +9,6 @@ import { MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 
 const exec = promisify(execFile);
-// material: a material baked onto Unreal's preview sphere, which the viewer dresses meshes with.
-export const roles = ['model', 'animation', 'texture', 'audio', 'material'];
 
 // Unreal writes an infinite number as a bare `inf` (seen as a baked material's KHR_materials_ior), which isn't JSON, so
 // the GLB's JSON chunk gets the largest float instead, which viewers clamp like infinity.

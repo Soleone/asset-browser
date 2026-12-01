@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addList, assetAt, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
+import { addList, assetAt, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
@@ -62,8 +62,19 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
   if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db) });
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
-    const result = await search(db, q.get('q') ?? '', { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null,
-      composites: q.get('composites') !== 'hidden', fields: q.get('in')?.split(','), limit: 60, offset: Number(q.get('offset')) || 0 }, previewDir, embedder);
+    const limit = Number(q.get('limit') ?? 60);
+    const offset = Number(q.get('offset') ?? 0);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error('limit must be an integer from 1 to 1000');
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('offset must be a nonnegative integer');
+    const stop = new AbortController();
+    res.once('close', () => stop.abort());
+    const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
+    const result = await search(db, q.get('q') ?? '', { ...filters, composites: q.get('composites') !== 'hidden',
+      fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
+    if (q.get('format') === 'cli') {
+      if (q.get('coverage') === '1') result.coverage = coverage(db, filters);
+      return sendJson(res, 200, result);
+    }
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/asset') {
@@ -140,7 +151,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing) {
   const job = { current: null };
   const imports = importing && importJob(db, embedder, importing);
   const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, req, res)
-    .catch(error => sendJson(res, 400, { error: error.message })));
+    .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => done(Object.assign(server, { imports })));
   });

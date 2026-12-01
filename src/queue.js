@@ -7,7 +7,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses } from './catalog.js';
-import { renderAssets } from './render.js';
 import { hearSounds } from './sounds.js';
 import { folders, scanFolders } from './folders.js';
 import { packStepCounts, pending, redo, redoneFirst, stateOf } from './steps.js';
@@ -620,6 +619,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     // Draws what staging brings in, then once more after staging ends. A browser that won't start stops only the renders.
     const render = async () => {
       try {
+        const { renderAssets } = await import('./render.js');
         while (true) {
           const last = stagingDone;
           // A render the busy GPU let time out gets one more try once the editors have closed.

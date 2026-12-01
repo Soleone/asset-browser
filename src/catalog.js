@@ -3,7 +3,6 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, wri
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { convertMedia, roles } from './media.js';
 import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
@@ -34,6 +33,9 @@ export function openCatalog(file) {
     );
     CREATE INDEX IF NOT EXISTS asset_analysis_cache ON assets(kind, previewKey, analyzer);
     CREATE INDEX IF NOT EXISTS asset_skeleton ON assets(json_extract(source, '$.Skeleton'));
+    CREATE INDEX IF NOT EXISTS asset_browse ON assets((previewKey = ''), pack, path, kind);
+    CREATE INDEX IF NOT EXISTS asset_browse_pack ON assets(pack, (previewKey = ''), path, kind);
+    CREATE INDEX IF NOT EXISTS asset_browse_kind ON assets(kind, (previewKey = ''), pack, path);
     CREATE TABLE IF NOT EXISTS picks (
       list TEXT NOT NULL,
       pack TEXT NOT NULL,
@@ -77,6 +79,7 @@ export function openCatalog(file) {
   if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'soundVector')) {
     db.exec('ALTER TABLE assets ADD COLUMN soundVector BLOB');
   }
+  db.exec(`CREATE INDEX IF NOT EXISTS asset_pack_summary ON assets(pack, path, json_extract(source, '$.fabTitle'), (media != '[]'))`);
   // A short fingerprint of several values, for step inputs such as the text an embedding was made from.
   db.function('digest', { deterministic: true, varargs: true }, (...values) => createHash('sha1').update(values.join('\0')).digest('hex'));
   initSteps(db);
@@ -113,6 +116,8 @@ function transaction(db, run) {
 }
 
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+// A material is baked onto Unreal's preview sphere, which the viewer dresses meshes with.
+const roles = ['model', 'animation', 'texture', 'audio', 'material'];
 
 // Writes bytes into the content-addressed store and returns the stored file name.
 export function store(previewDir, bytes, extension) {
@@ -125,6 +130,8 @@ export function store(previewDir, bytes, extension) {
 
 // shortcut: converts four files at a time and re-encodes on every ingest; cache by source hash if re-ingests get slow.
 async function convertAll(previewDir, jobs) {
+  if (!jobs.length) return;
+  const { convertMedia } = await import('./media.js');
   const queue = [...jobs];
   const worker = async () => {
     for (let job; (job = queue.shift());) {
@@ -370,26 +377,84 @@ export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}
   return { embedder: embedder.id, selected: rows.length, embedded };
 }
 
-// Pack, kind and whether composites show, bound in that order. A composite (a sound cue, a blend space, a montage)
-// only arranges sounds or clips that are listed on their own, so hiding composites leaves each one once.
-// The web page marks the same classes with an icon (classIcons in web/src/App.tsx).
-const composites = ['SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite'];
-const filtered = `(? IS NULL OR (a.pack IN (SELECT value FROM json_each(?))) = ?) AND (? IS NULL OR (a.kind IN (SELECT value FROM json_each(?))) = ?) AND (? IS NULL OR json_extract(a.source, '$.Skeleton') = ?)
-  AND (? OR ifnull(json_extract(a.source, '$.unrealClass'), '') NOT IN (${composites.map(c => `'${c}'`).join(', ')}))`;
+// Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
+function searchFilter(pack, kind, skeleton, composites) {
+  const clauses = [];
+  const args = [];
+  for (const [column, list] of [['pack', pack], ['kind', kind]]) {
+    if (!list) continue;
+    const exclude = list.startsWith('-');
+    const values = (exclude ? list.slice(1) : list).split(',');
+    const operator = values.length === 1 ? (exclude ? '!= ?' : '= ?')
+      : `${exclude ? 'NOT IN' : 'IN'} (SELECT value FROM json_each(?))`;
+    clauses.push(`a.${column} ${operator}`);
+    args.push(values.length === 1 ? values[0] : JSON.stringify(values));
+  }
+  if (skeleton !== null) {
+    clauses.push(`json_extract(a.source, '$.Skeleton') = ?`);
+    args.push(skeleton);
+  }
+  // Composites arrange sounds or clips that already appear on their own.
+  if (!composites) clauses.push(`ifnull(json_extract(a.source, '$.unrealClass'), '') NOT IN
+    ('SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite')`);
+  return { predicate: clauses.join(' AND ') || '1', args };
+}
 
-const textFields = ['name', 'source', 'caption', 'tags'];
-const searchFields = [...textFields, 'meaning'];
+export const searchTextFields = ['name', 'source', 'caption', 'tags'];
+const searchFields = [...searchTextFields, 'meaning'];
+const vectorCache = new WeakMap();
+const rowsPerBlock = 4096;
 
-// shortcut: scans every stored vector per query; fine to ~100k assets, then add a vector index.
-async function related(db, embedder, query, filters, direct) {
-  const rows = db.prepare(`SELECT id, embedding FROM assets a WHERE embedder = ? AND ${filtered}`)
-    .all(embedder.id, ...filters).filter(row => !direct.has(row.id));
-  if (!rows.length) return [];
+function readVectors(db, embedder, { predicate, args }) {
+  const ids = [];
+  const blocks = [];
+  let bytes = 0;
+  let block;
+  for (const { id, embedding } of db.prepare(`SELECT id, embedding FROM assets a
+    WHERE embedder = ? AND embedding IS NOT NULL AND ${predicate} ORDER BY id`).iterate(embedder, ...args)) {
+    if (!embedding.byteLength || embedding.byteLength % Float32Array.BYTES_PER_ELEMENT) continue;
+    bytes ||= embedding.byteLength;
+    if (embedding.byteLength !== bytes) continue;
+    const row = ids.length % rowsPerBlock;
+    if (!row) {
+      block = new Uint8Array(rowsPerBlock * bytes);
+      blocks.push(new Float32Array(block.buffer));
+    }
+    block.set(embedding, row * bytes);
+    ids.push(id);
+  }
+  return { ids, blocks, dims: bytes / Float32Array.BYTES_PER_ELEMENT };
+}
+
+function vectorsFor(db, embedder, filter) {
+  // A narrow search loads only its own vectors. Cache the common full-catalog scan until any catalog write.
+  if (filter.predicate !== '1') return readVectors(db, embedder, filter);
+  const { local, external } = db.prepare(`SELECT total_changes() AS local, data_version AS external FROM pragma_data_version`).get();
+  const cached = vectorCache.get(db);
+  if (cached?.embedder === embedder && cached.local === local && cached.external === external) return cached.vectors;
+  vectorCache.delete(db);
+  const vectors = readVectors(db, embedder, filter);
+  vectorCache.set(db, { embedder, local, external, vectors });
+  return vectors;
+}
+
+async function related(db, embedder, query, filter, direct, signal) {
+  const { ids, blocks, dims } = vectorsFor(db, embedder.id, filter);
+  if (ids.every(id => direct.has(id))) return [];
   const target = await embedder.embedQuery(query);
-  return rows.map(({ id, embedding }) => {
-    const vector = new Float32Array(embedding.slice().buffer);
-    return { id, score: vector.reduce((sum, value, i) => sum + value * target[i], 0) };
-  }).filter(row => row.score >= embedder.minScore).sort((a, b) => b.score - a.score).slice(0, 200).map(row => row.id);
+  signal?.throwIfAborted();
+  if (target.length !== dims) return [];
+  const ranked = [];
+  for (let row = 0; row < ids.length; row++) {
+    const id = ids[row];
+    if (direct.has(id)) continue;
+    const block = blocks[Math.floor(row / rowsPerBlock)];
+    const start = (row % rowsPerBlock) * dims;
+    let score = 0;
+    for (let i = 0; i < dims; i++) score += block[start + i] * target[i];
+    if (score >= embedder.minScore) ranked.push({ id, score });
+  }
+  return ranked.sort((a, b) => b.score - a.score).slice(0, 200).map(row => row.id);
 }
 
 // An empty query lists everything, so packs without captions can still be browsed by eye.
@@ -401,37 +466,41 @@ async function related(db, embedder, query, filters, direct) {
 // skeleton takes a Skeleton value as stored, so one path shared by several packs finds them all.
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
-export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, fields = searchFields, limit, offset }, previewDir, embedder) {
+export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, fields = searchFields, limit, offset, signal }, previewDir, embedder) {
+  signal?.throwIfAborted();
   const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const choice = list => {
-    if (!list) return [null, null, null];
-    const values = JSON.stringify(list.replace(/^-/, '').split(','));
-    return [values, values, Number(!list.startsWith('-'))];
+  const filter = searchFilter(pack, kind, skeleton, composites);
+  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
+  const read = (id, direct) => {
+    const row = get.get(id);
+    return row ? [present(previewDir, { ...row, direct })] : [];
   };
-  const filters = [...choice(pack), ...choice(kind), skeleton, skeleton, Number(composites)];
   if (!terms.length && !phrases.length) {
     if (query.trim()) throw new Error('Search needs at least one word');
-    const rows = db.prepare(`SELECT ${columns} FROM assets a WHERE ${filtered}
-      ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filters, limit + 1, offset);
-    return { results: rows.slice(0, limit).map(row => present(previewDir, row)), nextOffset: rows.length > limit ? offset + limit : null };
+    const keys = db.prepare(`SELECT a.id FROM assets a WHERE ${filter.predicate}
+      ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filter.args, limit + 1, offset);
+    return { results: keys.slice(0, limit).flatMap(({ id }) => read(id)), nextOffset: keys.length > limit ? offset + limit : null };
   }
   const match = [...phrases.map(phrase => `"${phrase.join(' ')}"`), ...terms.map(term => `"${term}"*`)].join(' AND ');
   // The index stems words, so "opening" also finds "open"; each phrase is checked again against the indexed text.
   const exact = phrases.map(phrase => new RegExp(`(?<![\\p{L}\\p{N}])${phrase.join('[^\\p{L}\\p{N}]+')}(?![\\p{L}\\p{N}])`, 'u'));
-  const searched = textFields.filter(field => fields.includes(field));
-  const direct = !searched.length ? [] : db.prepare(`SELECT a.id, lower(${searched.map(c => `asset_search.${c}`).join(` || ' ' || `)})
-      AS indexed FROM asset_search JOIN assets a ON a.id = asset_search.rowid
-      WHERE asset_search MATCH ? AND ${filtered}
+  const searched = searchTextFields.filter(field => fields.includes(field));
+  const end = offset + limit;
+  const indexed = exact.length ? `, lower(${searched.map(c => `asset_search.${c}`).join(` || ' ' || `)}) AS indexed` : '';
+  const direct = !searched.length ? [] : db.prepare(`SELECT a.id${indexed}
+      FROM asset_search JOIN assets a ON a.id = asset_search.rowid
+      WHERE asset_search MATCH ? AND ${filter.predicate}
       ORDER BY previewKey = '', a.id NOT IN (SELECT rowid FROM asset_search WHERE asset_search MATCH ?),
-        bm25(asset_search, 6, 0.3, 2, 4), pack, path`)
-    .all(`{${searched.join(' ')}} : (${match})`, ...filters, `{name caption tags} : (${match})`)
+        bm25(asset_search, 6, 0.3, 2, 4), pack, path ${exact.length ? '' : 'LIMIT ?'}`)
+    .all(`{${searched.join(' ')}} : (${match})`, ...filter.args, `{name caption tags} : (${match})`, ...(exact.length ? [] : [end + 1]))
     .filter(row => exact.every(phrase => phrase.test(row.indexed))).map(row => row.id);
-  const ids = [...direct, ...phrases.length || !fields.includes('meaning') ? [] : await related(db, embedder, query, filters, new Set(direct))];
-  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
-  const results = ids.slice(offset, offset + limit).map((id, i) => present(previewDir, { ...get.get(id), direct: offset + i < direct.length }));
-  return { results, nextOffset: ids.length > offset + limit ? offset + limit : null };
+  // The extra direct hit proves there is a next page without scoring anything that ranks below it.
+  const semantic = direct.length <= end && !phrases.length && fields.includes('meaning');
+  const ids = semantic ? [...direct, ...await related(db, embedder, query, filter, new Set(direct), signal)] : direct;
+  const results = ids.slice(offset, end).flatMap((id, i) => read(id, offset + i < direct.length));
+  return { results, nextOffset: ids.length > end ? end : null };
 }
 
 export function assetAt(db, pack, path, previewDir) {
@@ -593,7 +662,7 @@ export function mannequin(db, previewDir) {
 
 export function packs(db) {
   return db.prepare(`SELECT pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets,
-    count(*) FILTER (WHERE media != '[]') AS withMedia FROM assets GROUP BY pack`).all()
+    sum(media != '[]') AS withMedia FROM assets INDEXED BY asset_pack_summary GROUP BY pack`).all()
     .map(row => ({ pack: row.pack, title: packTitle(row.pack, row.path, row.title), assets: row.assets, withMedia: row.withMedia }))
     .sort((a, b) => a.title.localeCompare(b.title));
 }

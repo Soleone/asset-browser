@@ -88,7 +88,9 @@ test('searches pack snapshots across sources and paginates direct and related ma
   const f = fixture(t);
   await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));
   await f.cli('ingest', f.writeManifest('Market', [mesh('SM_FlowerPot'), mesh('SM_Apple')]));
-  assert.equal((await f.cli('search', 'pots')).results.length, 2, 'related matches need embeddings');
+  const before = await f.cli('search', 'pots');
+  assert.equal(before.results.length, 2, 'related matches need embeddings');
+  assert.equal('coverage' in before, false, 'search does not scan coverage by default');
   assert.deepEqual((await f.cli('import')).steps.embed, { done: 5 });
   const page = await f.cli('search', 'pots', '--limit', '2');
   assert.deepEqual(page.results.map(a => a.name).sort(), ['SM_CookingPot', 'SM_FlowerPot']);
@@ -485,7 +487,7 @@ test('finds opaque mesh names from image captions, reuses unchanged previews, an
   assert.equal(received[0][0], '/api/chat');
   assert.deepEqual(received[0][1].messages[0].images, [tinyPng.toString('base64')]);
 
-  const { results, coverage } = await f.cli('search', 'pots');
+  const { results, coverage } = await f.cli('search', 'pots', '--with-coverage');
   assert.equal(results.length, 2);
   assert.deepEqual(results[0].tags, ['pot', 'jar']);
   assert.deepEqual(coverage[0], { pack: 'Clutter', kind: 'static-mesh', total: 3, withPreviews: 2, analyzed: 2, unusable: 0 });
@@ -548,6 +550,14 @@ test('serves searches limited to the chosen fields, with related matches only wh
   assert.deepEqual(await search({ q: 'pots', in: 'name,caption,tags,source' }), [['SM_CookingPot', 'direct']]);
   assert.deepEqual(await search({ q: 'pots', in: 'name,meaning' }), [['SM_CookingPot', 'direct'], ['SM_Iron_Cauldron', 'related']]);
   assert.deepEqual(await search({ q: 'pots', in: 'meaning' }), [['SM_CookingPot', 'related'], ['SM_Iron_Cauldron', 'related']]);
+
+  const port = new URL(url).port;
+  const flags = ['--pack', 'Dungeon', '--kind', 'static-mesh', '--limit', '1', '--offset', '1', '--with-coverage'];
+  assert.deepEqual(await f.cli('search', 'pots', '--server', port, ...flags), await f.cli('search', 'pots', ...flags));
+  const text = await f.cli('search', 'pots', '--server', port, '--text-only');
+  assert.deepEqual(text, await f.cli('search', 'pots', '--text-only'));
+  assert.deepEqual(text.results.map(asset => asset.match), ['direct']);
+  await assert.rejects(f.cli('search', 'pots', '--server', port, '--db', 'unused'), /Use --server or --db/);
 });
 
 test('serves the catalog to a browser and shares picked assets with agents', async t => {

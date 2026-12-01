@@ -51,7 +51,7 @@ export type PickList = { list: string; assets: number };
 
 export const assetKey = (asset: { pack: string; path: string }) => `${asset.pack}\n${asset.path}`;
 
-async function api<T>(path: string, body?: unknown): Promise<T> {
+async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(
     path,
     body
@@ -59,8 +59,9 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
+          signal,
         }
-      : {},
+      : { signal },
   );
   const json = await res.json();
   if (!res.ok) throw new Error(json.error);
@@ -69,17 +70,22 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
 
 export const loadCatalog = () => api<Catalog>("/api/packs");
 
-export const searchAssets = (query: {
-  q: string;
-  kind: string;
-  pack: string;
-  skeleton: string;
-  composites: string;
-  in: string;
-  offset: number;
-}) =>
+export const searchAssets = (
+  query: {
+    q: string;
+    kind: string;
+    pack: string;
+    skeleton: string;
+    composites: string;
+    in: string;
+    offset: number;
+  },
+  signal: AbortSignal,
+) =>
   api<{ results: Asset[]; nextOffset: number | null }>(
     `/api/search?${new URLSearchParams({ ...query, offset: String(query.offset) })}`,
+    undefined,
+    signal,
   );
 
 /** skeleton: the stored Skeleton value; animations: the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
@@ -125,8 +131,12 @@ let mannequin: Promise<string | null> | undefined;
 export const loadMannequin = () =>
   (mannequin ??= api<{ model: string | null }>("/api/mannequin").then((r) => r.model));
 
-export const loadPicks = (list: string) =>
-  api<{ lists: PickList[]; results: Asset[] }>(`/api/picks?${new URLSearchParams({ list })}`);
+export const loadPicks = (list: string, signal?: AbortSignal) =>
+  api<{ lists: PickList[]; results: Asset[] }>(
+    `/api/picks?${new URLSearchParams({ list })}`,
+    undefined,
+    signal,
+  );
 
 /** engine is null when the .uproject file is gone. */
 type Project = { name: string; file: string; engine: string | null };

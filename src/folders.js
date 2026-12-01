@@ -2,9 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, extname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
-import sharp from 'sharp';
 import { saveAssets, store } from './catalog.js';
-import { convertMedia } from './media.js';
 import { nativePath } from './windows.js';
 
 const exec = promisify(execFile);
@@ -43,6 +41,7 @@ const packsOf = (db, folder) => db.prepare('SELECT DISTINCT pack FROM assets WHE
 
 async function probe(kind, file) {
   if (kind === 'texture') {
+    const { default: sharp } = await import('sharp');
     const { width, height } = await sharp(file, { limitInputPixels: false }).metadata();
     return { width, height };
   }
@@ -52,6 +51,7 @@ async function probe(kind, file) {
 
 // Makes an asset from a file: Opus audio, or a 1024 px WebP that is also its picture.
 async function convert(previewDir, kind, file, stamp) {
+  const { convertMedia } = await import('./media.js');
   const role = kind === 'sound' ? 'audio' : 'texture';
   const { extension, bytes } = await convertMedia(role, file);
   const stored = store(previewDir, bytes, extension);
