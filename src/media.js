@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { Logger, NodeIO } from '@gltf-transform/core';
@@ -11,11 +12,27 @@ const exec = promisify(execFile);
 // material: a material baked onto Unreal's preview sphere, which the viewer dresses meshes with.
 export const roles = ['model', 'animation', 'texture', 'audio', 'material'];
 
+// Unreal writes an infinite number as a bare `inf` (seen as a baked material's KHR_materials_ior), which isn't JSON, so
+// the GLB's JSON chunk gets the largest float instead, which viewers clamp like infinity.
+function finite(glb) {
+  const json = glb.toString('utf8', 20, 20 + glb.readUInt32LE(12));
+  if (!/":-?inf\b/.test(json)) return glb;
+  const fixed = Buffer.from(json.replace(/(":-?)inf\b/g, (_, key) => `${key}3.4e38`));
+  const chunk = Buffer.concat([fixed, Buffer.alloc((4 - fixed.length % 4) % 4, ' ')]);
+  const rest = glb.subarray(20 + glb.readUInt32LE(12));
+  const header = Buffer.alloc(20);
+  glb.copy(header, 0, 0, 8);
+  header.writeUInt32LE(20 + chunk.length + rest.length, 8);
+  header.writeUInt32LE(chunk.length, 12);
+  glb.copy(header, 16, 16, 20);
+  return Buffer.concat([header, chunk, rest]);
+}
+
 async function gltf(input, change) {
   await MeshoptEncoder.ready;
   const io = new NodeIO().setLogger(new Logger(Logger.Verbosity.ERROR)).registerExtensions(ALL_EXTENSIONS)
     .registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
-  const doc = await io.read(input);
+  const doc = await io.readBinary(finite(await readFile(input)));
   await change(doc);
   await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
   return { extension: '.glb', bytes: Buffer.from(await io.writeBinary(doc)) };
