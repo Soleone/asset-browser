@@ -283,6 +283,13 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
     // Large packs build meshes for longer than 20 minutes, more so while other editors share the GPU.
     const exportStarted = Date.now();
     if (!statSync(join(workspace, 'Content')).isDirectory()) throw new Error('Missing staged Content directory');
+    // export_catalog writes a line per finished asset, each with the pack's total; the last line may be cut off mid-write.
+    const journal = join(workspace, 'exported-done.jsonl');
+    const showProgress = setInterval(() => {
+      const text = existsSync(journal) ? readFileSync(journal, 'utf8') : '';
+      const total = /"total": (\d+)/.exec(text)?.[1];
+      if (total) status(`exporting, ${text.split('\n').length - 1} of ${total} assets in ${Math.round((Date.now() - exportStarted) / 60_000)}m`);
+    }, 10_000);
     const exported = await python(`${unpack}
 ${exporter}
 registry = unreal.AssetRegistryHelpers.get_asset_registry()
@@ -297,7 +304,7 @@ tmp = p.with_suffix('.complete')
 tmp.write_text(json.dumps(data), encoding='utf-8')
 tmp.replace(p)
 result
-`, 90 * 60_000);
+`, 90 * 60_000).finally(() => clearInterval(showProgress));
     progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)}`);
   });
   renameSync(pending, manifest);
@@ -308,12 +315,13 @@ async function main(args) {
     throw new Error('Set ASSET_BROWSER_UNREAL_EXE to Windows UnrealEditor.exe (its /mnt path under WSL); use a dedicated scratch MCP port (default 8016)');
   }
   if (args[0] !== 'inventory') {
-    // A crash can come from Unreal still building data it then has cached, so a fresh editor gets one more try; the
-    // download is kept, so only the export runs again.
+    // A crash can come from Unreal still building data it then has cached, and a big pack can outlast the export's
+    // 90 minutes, so a fresh editor gets one more try. The download is kept and the export goes on where it stopped.
     try { return await stage(JSON.parse(args[0])); }
     catch (error) {
-      if (!error.message.startsWith('Unreal crashed')) throw error;
-      progress('Unreal crashed, so the export runs again in a new editor');
+      const crashed = error.message.startsWith('Unreal crashed');
+      if (!crashed && !error.message.endsWith('did not answer within 90 minutes')) throw error;
+      progress(`${crashed ? 'Unreal crashed' : 'the export took over 90 minutes'}, so it goes on in a new editor`);
       return stage(JSON.parse(args[0]));
     }
   }

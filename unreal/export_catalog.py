@@ -149,8 +149,21 @@ async def export_catalog(pack, root, output_path, media=True):
     rows = []
     preview_rows = []
     packages = {}
-    errors = 0
     found = registry.get_assets_by_path(root, recursive=True, include_only_on_disk_assets=True) or []
+    # One line per finished asset, so an export cut short by a stop, a timeout or a crash goes on where it was. The
+    # worker reads it to show progress.
+    journal = output.parent / (output.stem + "-done.jsonl")
+    total = sum(1 for asset in found if str(asset.asset_class_path.asset_name) in CLASS_KINDS)
+    done = {}
+    if journal.exists():
+        for line in journal.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)["row"]
+            except ValueError:
+                continue  # the line a stop cut off
+            done[row["path"]] = row
+        # Rewritten clean, so a new line doesn't join the cut-off one.
+        journal.write_text("".join(json.dumps({"total": total, "row": row}, ensure_ascii=False) + "\n" for row in done.values()), encoding="utf-8")
     if media:
         # Exporting animations whose compressed data Unreal is still building crashes it (a null read) about once in 150,
         # so all of them load first and the editor gets time to finish building before any export.
@@ -179,20 +192,24 @@ async def export_catalog(pack, root, output_path, media=True):
             if value:
                 metadata[tag] = str(value)
         row = {"path": f"{package}.{name}", "name": name, "kind": kind, "metadata": metadata}
+        if row["path"] in done:
+            row = done[row["path"]]
+        else:
+            try:
+                loaded = asset.get_asset()
+                if kind in FACTS:
+                    FACTS[kind](loaded, metadata)
+                if media:
+                    media_dir.mkdir(parents=True, exist_ok=True)
+                    base = media_dir / hashlib.sha256(row["path"].encode()).hexdigest()[:24]
+                    written = export_media(loaded, kind, base)
+                    if written:
+                        row["media"] = [{"role": written[0], "file": f"{media_dir.name}/{base.name}{written[1]}"}]
+            except Exception as error:
+                metadata["exportError"] = str(error)[:300]
+            with journal.open("a", encoding="utf-8") as lines:
+                lines.write(json.dumps({"total": total, "row": row}, ensure_ascii=False) + "\n")
         rows.append(row)
-        try:
-            loaded = asset.get_asset()
-            if kind in FACTS:
-                FACTS[kind](loaded, metadata)
-            if media:
-                media_dir.mkdir(parents=True, exist_ok=True)
-                base = media_dir / hashlib.sha256(row["path"].encode()).hexdigest()[:24]
-                written = export_media(loaded, kind, base)
-                if written:
-                    row["media"] = [{"role": written[0], "file": f"{media_dir.name}/{base.name}{written[1]}"}]
-        except Exception as error:
-            metadata["exportError"] = str(error)[:300]
-            errors += 1
         # A sound's thumbnail is a generic icon, so it is the one kind without a preview.
         if kind != "sound":
             preview_rows.append(row)
@@ -225,4 +242,5 @@ async def export_catalog(pack, root, output_path, media=True):
         await asyncio.sleep(0)
     output.write_text(json.dumps({"pack": pack, "assets": rows, "packages": packages}, indent=2, ensure_ascii=False), encoding="utf-8")
     return {"manifest": str(output), "assets": len(rows), "withPreviews": image_count,
-            "withMedia": sum(1 for row in rows if "media" in row), "packages": len(packages), "exportErrors": errors}
+            "withMedia": sum(1 for row in rows if "media" in row), "packages": len(packages),
+            "exportErrors": sum(1 for row in rows if "exportError" in row["metadata"])}
