@@ -97,7 +97,13 @@ function stageProgress(workspace) {
   if (existsSync(at('manifest.json'))) return { step: 'importing' };
   if (!existsSync(at('download-complete'))) return { step: 'downloading' };
   // export_catalog's journal: a line per finished asset, each with the pack's total; the last may be cut off mid-write.
-  const journal = existsSync(at('exported-done.jsonl')) ? readFileSync(at('exported-done.jsonl'), 'utf8') : '';
+  let journal;
+  try { journal = readFileSync(at('exported-done.jsonl'), 'utf8'); }
+  catch (error) {
+    // The importer may publish a manifest or remove the workspace while a report is reading it.
+    if (error.code !== 'ENOENT') throw error;
+    return { step: existsSync(at('manifest.json')) ? 'importing' : 'exporting' };
+  }
   const total = Number(/"total": (\d+)/.exec(journal)?.[1]);
   return total ? { step: 'exporting', exported: journal.split('\n').length - 1, total } : { step: 'exporting' };
 }
@@ -158,6 +164,7 @@ function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
 }
 
 async function importStage(db, previewDir, row, workspace, onStatus) {
+  onStatus('checking export');
   const file = realpathSync(join(workspace, 'manifest.json'));
   if (!contained(workspace, file)) throw new Error('Stage manifest is outside its workspace');
   const { unrealVersion, fabNoAI, assets, packages } = JSON.parse(readFileSync(file, 'utf8'));
@@ -175,7 +182,7 @@ async function importStage(db, previewDir, row, workspace, onStatus) {
     asset.metadata = { ...asset.metadata, fabListingId: row.id, fabTitle: row.title, fabUrl: row.url,
       fabEngineVersion: row.engine, unrealVersion, ...(typeof fabNoAI === 'boolean' && { fabNoAI }) };
   }
-  onStatus('importing into the catalog', assets.length);
+  onStatus('copying previews', `${assets.length} assets`);
   if (missing) log(`${row.title}: ${missing} exported files are missing, those assets have no full preview`);
   const staged = join(workspace, 'catalog-input.json');
   // Don't follow a worker-created file or symlink when writing the catalog input.
@@ -183,7 +190,7 @@ async function importStage(db, previewDir, row, workspace, onStatus) {
   const normalized = assets.map(asset => ({ ...asset, previews: (asset.previews ?? []).map(path => resolve(dirname(file), path)),
     media: (asset.media ?? []).map(entry => ({ ...entry, file: resolve(dirname(file), entry.file) })) }));
   writeFileSync(staged, JSON.stringify({ pack: row.id, assets: normalized, packages }), { flag: 'wx' });
-  const { indexed } = await ingest(db, staged, previewDir);
+  const { indexed } = await ingest(db, staged, previewDir, onStatus);
   if (indexed !== assets.length) throw new Error('Retained asset count differs from staged inventory');
 }
 
@@ -218,7 +225,11 @@ async function exportPack(db, row, options) {
       // only update the live status.
       createInterface({ input: worker.child.stderr }).on('line', line => {
         if (line.startsWith('progress: ')) log(line.slice(10));
-        else if (line.startsWith('status: ')) options.onStatus(line.slice(8));
+        else if (line.startsWith('status: ')) {
+          const text = line.slice(8);
+          const comma = text.indexOf(', ');
+          options.onStatus(...(comma === -1 ? [text] : [text.slice(0, comma), text.slice(comma + 2)]));
+        }
       });
       try { await worker; }
       catch (error) {
@@ -235,12 +246,27 @@ async function exportPack(db, row, options) {
 // Brings an exported pack into the catalog and frees its workspace. It needs no editor, so the editor's slot goes on
 // with the next pack meanwhile.
 async function importPack(db, row, workspace, options) {
-  if (row.state !== 'indexed') {
-    const importStarted = Date.now();
-    await importStage(db, options.previewDir, row, workspace, options.onStatus);
-    log(`imported ${row.title} in ${minutes(Date.now() - importStarted)}`);
-  }
+  const started = Date.now();
+  let phase;
+  let changedAt = started;
+  const timings = [];
+  const progress = (step, detail) => {
+    if (step !== phase) {
+      const now = Date.now();
+      if (phase) timings.push(`${phase} ${minutes(now - changedAt)}`);
+      changedAt = now;
+      phase = step;
+    }
+    options.onStatus(step, detail);
+  };
+  if (row.state !== 'indexed') await importStage(db, options.previewDir, row, workspace, progress);
+  progress('verifying retained files');
   verifyRetained(db, options.previewDir, row.id);
+  if (row.state !== 'indexed') {
+    timings.push(`verification ${minutes(Date.now() - changedAt)}`);
+    log(`imported ${row.title} in ${minutes(Date.now() - started)} (${timings.join(', ')})`);
+  }
+  progress('clearing scratch');
   db.prepare("UPDATE fab_queue SET state = 'indexed', error = NULL WHERE id = ?").run(row.id);
   rmSync(workspace, { recursive: true, force: true });
   db.prepare("UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
@@ -281,8 +307,12 @@ export function editorLock(file) {
   return lock;
 }
 
-const minutes = ms => `${Math.floor(ms / 60_000)}m${String(Math.round(ms / 1000) % 60).padStart(2, '0')}s`;
-const packLine = (pack, now) => `${pack.title}: ${pack.step}${pack.assets ? ` ${pack.assets} assets` : ''} (${minutes(now - pack.started)})`;
+const minutes = ms => `${Math.floor(ms / 60_000)}m${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}s`;
+function updatePack(pack, step, detail) {
+  if (pack.step !== step) pack.phaseStarted = Date.now();
+  Object.assign(pack, { step, detail });
+}
+const packLine = (pack, now) => `${pack.title}: ${pack.step}${pack.detail ? `, ${pack.detail}` : ''} (${minutes(now - pack.phaseStarted)} in this phase)`;
 // A run also appends its log next to the catalog, so a night's numbers can be read the next day.
 let logFile = null;
 // On a terminal the run keeps a live status block below its log, redrawn in place.
@@ -334,6 +364,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     }
     let synced;
     if (sync) {
+      onStatus?.({ lines: ['Fab: checking your library for new and updated packs'], fab: 'checking' });
       // The worker's inventory opens a short editor window to list the Fab library; new packs join the queue as listed.
       const { stdout } = await exec(...workerCommand(options.worker, ['inventory', options.scratch, options.cache]), { signal, maxBuffer: 64 * 1024 * 1024 });
       const { added, updated } = queueAdd(db, JSON.parse(stdout));
@@ -348,8 +379,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     if (retryVision) for (const analyzer of analyzers) clearPause.run(analyzer);
     const embedder = await loadEmbedder();
     let embedding = null;
+    let embedded = 0;
     // Lanes share one embedding pass at a time, so new labels become searchable by meaning during long runs.
-    const embedNew = () => embedding ??= embedAssets(db, embedder).finally(() => { embedding = null; });
+    const embedNew = () => embedding ??= embedAssets(db, embedder)
+      .then(done => { embedded += done.embedded; }).finally(() => { embedding = null; });
     // Previews a lane is labeling right now; lanes run in this process, so a restart releases them.
     const claimed = new Set();
     // Staging and the folder scan bring in assets; lanes wait for more until both end.
@@ -357,8 +390,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     let rendering = true;
     const rendered = { rendered: 0, failed: 0 };
     const heard = { similar: { heard: 0, failed: 0 }, listen: { heard: 0, failed: 0 } };
+    let soundPass;
     const scanned = { files: 0, toConvert: 0, converted: 0, failed: 0, done: false };
     let staging = options ? 'finished' : 'worker-not-configured';
+    let fab = options ? 'running' : undefined;
     const vision = Object.fromEntries(analyzers.map(analyzer => [analyzer, 'finished']));
     // Every 10 minutes the log shows the labeling pace, the number to compare with staging's.
     let labeled = 0;
@@ -386,55 +421,56 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const slots = new Map();
     // Packs an editor has exported, on their way into the catalog.
     const importing = new Set();
-    const lanes = Object.fromEntries(analyzers.map(analyzer => [analyzer, { busy: 0, until: null, done: false }]));
-    const counts = { waiting: waiting.get().n, quota: {} };
-    const refresh = async () => {
-      counts.waiting = waiting.get().n;
+    const lanes = Object.fromEntries(analyzers.map(analyzer => [analyzer, { busy: 0, retrying: 0, until: null, reason: '', done: false }]));
+    const quota = {};
+    const refreshQuota = async () => {
       for (const provider of providers) {
         const windows = await usage?.(provider);
-        if (windows) counts.quota[provider] = windows.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ');
+        if (windows) quota[provider] = windows.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ');
       }
     };
-    // onStatus gets the same lines each second, for the page.
+    const status = () => {
+      const now = Date.now();
+      const lines = [];
+      if (options) {
+        const packsLeft = left.get().n;
+        const eta = fab === 'running' && stagedInRun >= 3 && packsLeft ? `, about ${duration((now - runStarted) / stagedInRun * packsLeft)} to go` : '';
+        lines.push(`Fab: ${stagedInRun} imported this run, ${packsLeft} still in the queue${eta}`);
+        if (fab === 'failed') lines.push('Fab downloads stopped: each editor hit three failures.');
+        if (fab === 'partial') lines.push('Fab staging ended with packs left out or waiting to retry.');
+        for (const [editor, pack] of slots) lines.push(`  Editor ${editor}: ${pack.title ? packLine(pack, now) : pack.step}`);
+        for (const pack of importing) lines.push(`  Catalog: ${packLine(pack, now)}`);
+      }
+      if (scanned.toConvert && !scanned.done) lines.push(`folders: ${scanned.converted} of ${scanned.toConvert} files converted${scanned.failed ? `, ${scanned.failed} left out` : ''}`);
+      const perMinute = Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000));
+      lines.push(`renders: ${rendered.rendered} this run${rendered.failed ? `, ${rendered.failed} failed` : ''}${rendering ? '' : ', done'}`);
+      lines.push(`sounds: ${heard.similar.heard} compared, ${heard.listen.heard} captioned this run${heard.similar.failed + heard.listen.failed ? `, ${heard.similar.failed + heard.listen.failed} failed` : ''}`);
+      if (soundPass) {
+        const { step, progress } = soundPass;
+        lines.push(`  ${step === 'similar' ? 'Comparing sounds' : 'Captioning sounds'}: ${progress.loading
+          ? `loading model for ${progress.total} sounds` : `${progress.finished} of ${progress.total} processed`}`);
+      }
+      lines.push(`vision labels: ${labeledInRun} this run (${perMinute} a minute), ${claimed.size} being labeled`);
+      lines.push(`embeddings: ${embedded} this run${embedding ? ', indexing text' : ''}`);
+      for (const { analyzer, provider } of visions) {
+        const state = lanes[analyzer];
+        const text = vision[analyzer] === 'paused' ? `stopped: ${state.reason}` : state.done ? 'done'
+          : state.until ? `waiting until ${clock(state.until)}: ${state.reason}`
+          : `${state.busy} ${state.busy === 1 ? 'batch' : 'batches'} running${state.retrying ? `, ${state.retrying} waiting to retry` : ''}`;
+        lines.push(`  ${provider}: ${text}${quota[provider] ? `; ${quota[provider]}` : ''}`);
+      }
+      return lines;
+    };
+    const publish = () => onStatus?.({ lines: status(), fab });
     if (process.stderr.isTTY || onStatus) {
-      const status = () => {
-        const now = Date.now();
-        const lines = [];
-        if (options) {
-          const packsLeft = left.get().n;
-          const eta = stagedInRun && packsLeft ? `, about ${duration((now - runStarted) / stagedInRun * packsLeft)} to go` : '';
-          lines.push(`packs: ${stagedInRun} staged this run, ${packsLeft} left${eta}`);
-          const packs = [...slots.values(), ...importing].filter(pack => pack.title);
-          const steps = Object.entries(Object.groupBy(packs, pack => pack.step.split(/[ ,]/)[0])).map(([step, group]) => {
-            const assets = group.reduce((sum, pack) => sum + (pack.assets ?? 0), 0);
-            return `${group.length} ${step}${assets ? ` (${assets} assets)` : ''}`;
-          });
-          if (steps.length) lines.push(`  ${steps.join(', ')}`);
-          for (const [editor, pack] of slots) {
-            lines.push(`  editor ${editor}  ${pack.title ? packLine(pack, now) : pack.step}`);
-          }
-          for (const pack of importing) lines.push(`  import    ${packLine(pack, now)}`);
-        }
-        if (scanned.toConvert && !scanned.done) lines.push(`folders: ${scanned.converted} of ${scanned.toConvert} files converted${scanned.failed ? `, ${scanned.failed} left out` : ''}`);
-        const perMinute = Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000));
-        lines.push(`renders: ${rendered.rendered} this run${rendered.failed ? `, ${rendered.failed} failed` : ''}${rendering ? '' : ', done'}`);
-        lines.push(`sounds: ${heard.similar.heard} compared, ${heard.listen.heard} captioned this run${heard.similar.failed + heard.listen.failed ? `, ${heard.similar.failed + heard.listen.failed} failed` : ''}`);
-        lines.push(`labels: ${labeledInRun} this run (${perMinute} a minute), ${claimed.size} being labeled, ${counts.waiting} to label`);
-        for (const { analyzer, provider } of visions) {
-          const state = lanes[analyzer];
-          const text = vision[analyzer] === 'paused' ? 'stopped' : state.done ? 'done' : state.until ? `waits until ${clock(state.until)}`
-            : `${state.busy} ${state.busy === 1 ? 'batch' : 'batches'} running`;
-          lines.push(`  ${provider}: ${text}${counts.quota[provider] ? `; ${counts.quota[provider]}` : ''}`);
-        }
-        return lines;
-      };
       if (process.stderr.isTTY) statusLines = status;
       let refreshed = Date.now();
-      refresh();
+      void refreshQuota();
+      publish();
       ticker = setInterval(() => {
-        if (Date.now() - refreshed > 15_000) { refreshed = Date.now(); refresh(); }
+        if (Date.now() - refreshed > 15_000) { refreshed = Date.now(); void refreshQuota(); }
         draw();
-        onStatus?.(status());
+        publish();
       }, 1000);
     }
     const stage = async () => {
@@ -444,6 +480,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const failed = [];
       const inFlight = new Set();
       let stoppedSlots = 0;
+      let leftOut = 0;
       // Imports run beside the slots; the stage ends once the last is in.
       const imports = [];
       const messageOf = error => String(error.stderr || error.message).split('\n').filter(line => !/^(status|progress): /.test(line))
@@ -456,9 +493,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const importOne = async (row, workspace, pack) => {
         importing.add(pack);
         try {
-          await importPack(db, row, workspace, { ...options, onStatus: (step, assets) => Object.assign(pack, { step, assets }) });
+          await importPack(db, row, workspace, { ...options, onStatus: (step, detail) => updatePack(pack, step, detail) });
           log(`staged ${row.title} in ${minutes(Date.now() - pack.started)}`);
           stagedInRun++;
+          importing.delete(pack);
           announce();
           await embedNew();
         } catch (error) {
@@ -478,22 +516,27 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           if (!row) { slots.set(editor, { step: 'done' }); return; }
           inFlight.add(row.id);
           log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
-          const pack = { title: row.title, step: 'starting', started: Date.now() };
+          const started = Date.now();
+          const pack = { title: row.title, step: 'starting', started, phaseStarted: started };
           slots.set(editor, pack);
           let workspace;
           try {
-            workspace = await exportPack(db, row, { ...options, port, onStatus: (step, assets) => Object.assign(pack, { step, assets }) });
+            workspace = await exportPack(db, row, { ...options, port, onStatus: (step, detail) => updatePack(pack, step, detail) });
           } catch (error) {
             inFlight.delete(row.id);
             signal.throwIfAborted();
             const message = messageOf(error);
             if (error instanceof NoSpace && !noWait) {
-              slots.set(editor, { step: `waiting for space: ${message}` });
+              slots.set(editor, { step: `waiting for scratch space; checks again at ${clock(Date.now() + 10 * 60_000)}. ${message}` });
+              publish();
               log(`editor ${editor} waits 10 minutes: ${message}`);
               await sleep(10 * 60_000, undefined, { signal });
               continue;
             }
-            const leaveOut = state => db.prepare('UPDATE fab_queue SET state = ?, error = ? WHERE id = ?').run(state, message, row.id);
+            const leaveOut = state => {
+              leftOut++;
+              db.prepare('UPDATE fab_queue SET state = ?, error = ? WHERE id = ?').run(state, message, row.id);
+            };
             // Fab says this for a delisted pack, and for every pack when the account lacks the agents API, so only once
             // another pack downloaded is it the pack, which then isn't tried again.
             if (stagedInRun && message.includes('Fab has no such listing')) {
@@ -514,8 +557,9 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         slots.set(editor, { step: 'stopped after three failures in a row' });
         log(`editor ${editor} stops after three failures in a row`);
         if (++stoppedSlots === editors) {
-          staging = 'failed';
+          staging = fab = 'failed';
           log('downloads stop: every editor failed three times in a row; labeling goes on');
+          publish();
         }
       };
       const firstPort = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
@@ -523,6 +567,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       // Each editor gets its own block of ten MCP ports, so a port Windows still holds after a close is skipped.
       await Promise.all(Array.from({ length: editors }, (_, i) => slot(i + 1, firstPort + i * 10)));
       await Promise.all(imports);
+      if (fab === 'running') fab = failed.length || leftOut ? 'partial' : 'done';
+      publish();
     };
     const scan = async () => {
       try { await scanFolders(db, previewDir, { log, signal, onSaved: announce, found: scanned }); }
@@ -562,6 +608,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             const delay = pause.resetAt - Date.now();
             if (delay > 0 || pause.resetAt === null) {
               if (!waiting) {
+                state.reason = pause.reason;
                 // A weekly reset is days away, so the lane stops rather than sleeping through the run.
                 if (pause.resetAt === null || noWait || delay > 5 * 3600_000 || ++windowsUsed >= windows) {
                   log(`${analyzer} stopped: ${pause.reason}`);
@@ -609,7 +656,12 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             for (const [asset] of groups) claimed.delete(asset.previewKey);
             announce();
           }
-          if (retryIn) { await sleep(retryIn, undefined, { signal }); continue; }
+          if (retryIn) {
+            state.retrying++;
+            try { await sleep(retryIn, undefined, { signal }); }
+            finally { state.retrying--; }
+            continue;
+          }
           await embedNew();
         }
       };
@@ -645,7 +697,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           const last = stagingDone;
           let any = false;
           for (const step of last ? ['similar', 'listen'] : ['similar']) {
-            const done = await hearSounds(db, previewDir, step, { log, signal });
+            const done = await hearSounds(db, previewDir, step, { log, signal, onProgress: progress => { soundPass = { step, progress }; } })
+              .finally(() => { soundPass = null; });
             heard[step].heard += done.heard;
             heard[step].failed += done.failed;
             any ||= done.heard + done.failed > 0;
@@ -661,7 +714,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const results = await Promise.allSettled([bringIn, render(), hear(), ...visions.map(lane)]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
     await embedNew();
-    return { ...(synced && { synced }), staging, ...(scanned.files && { scanned }), rendered, heard, lanes: vision, ...queueStatus(db, analyzers, embedder.id) };
+    publish();
+    return { ...(synced && { synced }), staging, ...(scanned.files && { scanned }), rendered, heard, lanes: vision };
   } finally {
     clearInterval(pace);
     clearInterval(ticker);

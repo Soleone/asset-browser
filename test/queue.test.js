@@ -45,11 +45,12 @@ if (process.argv[2] === 'inventory') { console.log(readFileSync(process.env.TEST
 const {listingId,manifest} = JSON.parse(process.argv[2]);
 appendFileSync(process.env.TEST_LOG, 'stage ' + listingId + '\\n');
 if (process.env.TEST_STAGE_DELAY) {
+  console.error('status: reading thumbnails, 3 of 9');
   appendFileSync(process.env.TEST_LOG, 'port ' + process.env.ASSET_BROWSER_UNREAL_PORT + '\\n');
   await setTimeout(Number(process.env.TEST_STAGE_DELAY));
   appendFileSync(process.env.TEST_LOG, 'done ' + listingId + '\\n');
 }
-if (process.env.TEST_FAIL === listingId) process.exit(1);
+if (process.env.TEST_FAIL_ALL || process.env.TEST_FAIL === listingId) { console.error('Fab could not open the editor'); process.exit(1); }
 if (process.env.TEST_GONE === listingId) { console.error('Fab has no such listing, or this account does not have the agents API enabled'); process.exit(1); }
 if (process.env.TEST_CRASH === listingId) { console.error('fab-windows: Unreal crashed on this pack'); process.exit(1); }
 if (process.env.TEST_START_OVER && !existsSync('../started-once')) { writeFileSync('../started-once', ''); process.exit(75); }
@@ -106,9 +107,35 @@ console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map(
   const runArgs = ['import', '--stage-worker', stageWorker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
   const argv = args => [cli, ...args, '--db', db];
   const invoke = async (args, extra = {}) => JSON.parse((await exec(process.execPath, argv(args), { env: { ...env, ...extra }})).stdout);
-  const start = (args, extra = {}) => spawn(process.execPath, argv(args), { env: { ...env, ...extra }, stdio: 'ignore' });
+  const start = (args, extra = {}, stdio = 'ignore') => spawn(process.execPath, argv(args), { env: { ...env, ...extra }, stdio });
   return { cache, db, invoke, log, root, runArgs, scratch, start };
 }
+
+test('import.fab-stopped: shows export progress and a separate outcome when the editor gives up', async t => {
+  const f = await fixture(t, listings);
+  const server = f.start(['serve', '--port', '0', ...f.runArgs.slice(1, -2)], {
+    TEST_FAIL_ALL: '1', TEST_STAGE_DELAY: '1200', ASSET_BROWSER_CODEX_USAGE_URL: 'http://127.0.0.1:9/',
+  }, ['ignore', 'pipe', 'ignore']);
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const response = await fetch(new URL('/api/import/events', url), { signal: AbortSignal.timeout(10_000) });
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    const request = await fetch(new URL('/api/import/start', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stage: true }) });
+    assert.equal(request.status, 200);
+    let stream = '';
+    while (!/"state":"done"/.test(stream)) stream += (await reader.read()).value;
+    const jobs = stream.split('\n').filter(line => line.startsWith('data: {"state":')).map(line => JSON.parse(line.slice(6)));
+    assert.ok(jobs.some(job => job.fab === 'checking'));
+    assert.ok(jobs.some(job => job.status.some(line => line.includes('Clutter 1: reading thumbnails, 3 of 9'))));
+    assert.ok(jobs.some(job => job.state === 'running' && job.fab === 'failed'));
+    assert.equal(jobs.at(-1).fab, 'failed');
+    assert.ok(jobs.at(-1).status.some(line => line.includes('Fab downloads stopped')));
+    const details = await (await fetch(new URL('/api/import', url))).json();
+    assert.equal(details.summary.failed, 3);
+  } finally { await reader.cancel(); }
+});
 
 test('labels thumbnails of every kind, telling the model what each image shows', async t => {
   const f = await fixture(t);

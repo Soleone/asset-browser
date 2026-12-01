@@ -167,7 +167,7 @@ test('serve lists the sounds whose vectors lie closest, once a sound has one', a
   assert.equal(await similar('/Game/Door_Cue.Door_Cue'), null, 'a cue has no vector');
 });
 
-test('serve runs the import from the page, streams its state and log, and redoes a step', async t => {
+test('import.live-progress: streams the run and log separately from catalog details', async t => {
   const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
   await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', join(f.dir, 'Door.wav')]);
   await f.cli('ingest', f.writeManifest('Forest', [{ path: '/Game/Door.Door', name: 'Door', kind: 'sound', media: [{ role: 'audio', file: 'Door.wav' }] }]));
@@ -179,17 +179,27 @@ test('serve runs the import from the page, streams its state and log, and redoes
   const post = async (path, body) => (await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body) })).json();
   const before = await get('/api/import');
-  assert.deepEqual([before.job, before.canStage, before.steps.listen], [null, false, { missing: 1 }]);
-  const events = (await fetch(new URL('/api/import/events', url))).body.pipeThrough(new TextDecoderStream()).getReader();
+  assert.deepEqual(before.steps.listen, { missing: 1 });
+  assert.ok(before.at > 0);
+  const follow = async () => (await fetch(new URL('/api/import/events', url), { signal: AbortSignal.timeout(10_000) }))
+    .body.pipeThrough(new TextDecoderStream()).getReader();
+  const events = await follow();
   assert.equal((await post('/api/import/start', { stage: false })).job.state, 'running');
   let stream = '';
   while (!/"state":"done"/.test(stream)) stream += (await events.read()).value;
   events.cancel();
+  assert.match(stream, /event: snapshot\ndata: {"job":null,"canStage":false,"log":\[\]}/);
   assert.match(stream, /event: log\ndata: "\d{4}-\d\d-\d\d asset-browser: \d\d:\d\d listen runs on 1 sounds/);
-  const after = await get('/api/import');
-  assert.equal(after.steps.listen.done, 1);
-  assert.deepEqual([after.thisRun.steps.listen, after.thisRun.packs], [1, {}], 'what the run added, by step; Forest is no Fab or folder pack');
-  assert.ok(after.log.some(line => line.includes('listen runs on 1 sounds')), 'the log comes from the log file');
+  const completed = stream.split('\n').filter(line => line.startsWith('data: {"state":"done"')).map(line => JSON.parse(line.slice(6))).at(-1);
+  assert.ok(completed.updatedAt >= completed.startedAt);
+  assert.ok(completed.status.some(line => line.includes('1 captioned this run')));
+  const reopened = await follow();
+  const { value } = await reopened.read();
+  const snapshot = JSON.parse(value.split('\n')[1].slice(6));
+  await reopened.cancel();
+  assert.equal(snapshot.job.state, 'done');
+  assert.ok(snapshot.log.some(line => line.includes('listen runs on 1 sounds')));
+  assert.equal((await get('/api/import')).steps.listen.done, 1);
   assert.equal((await post('/api/import/redo', { step: 'listen', pack: 'Forest' })).redone, 1);
   assert.deepEqual((await get('/api/import')).steps.listen, { missing: 1 });
   const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));

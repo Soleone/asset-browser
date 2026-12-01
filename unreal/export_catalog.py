@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from time import monotonic
 
 
 CLASS_KINDS = {
@@ -139,19 +140,35 @@ FACTS = {"static-mesh": mesh_facts, "skeletal-mesh": mesh_facts, "material": mat
          "texture": texture_facts, "sound": sound_facts}
 
 
-async def export_catalog(pack, root, output_path, media=True):
+async def export_catalog(pack, root, output_path, media=True, report_progress=False):
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
     output = Path(output_path)
     content = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()))
     hard = unreal.AssetRegistryDependencyOptions(include_soft_package_references=False, include_hard_package_references=True,
                                                  include_searchable_names=False, include_hard_management_references=False)
     media_dir = output.parent / (output.stem + "-media")
+    progress_file = output.parent / (output.stem + "-progress.json")
+    last_phase = None
+    last_update = 0
+
+    def show(phase, finished, total):
+        nonlocal last_phase, last_update
+        if not report_progress:
+            return
+        now = monotonic()
+        if phase == last_phase and finished != total and now - last_update < 2:
+            return
+        last_phase, last_update = phase, now
+        try:
+            progress_file.write_text(json.dumps({"phase": phase, "finished": finished, "total": total}), encoding="utf-8")
+        except OSError:
+            pass  # Progress is advisory; never stop an export if its status file is busy.
+
     rows = []
     preview_rows = []
     packages = {}
     found = registry.get_assets_by_path(root, recursive=True, include_only_on_disk_assets=True) or []
-    # One line per finished asset, so an export cut short by a stop, a timeout or a crash goes on where it was. The
-    # worker reads it to show progress.
+    # One line per finished asset, so an export cut short by a stop, a timeout or a crash goes on where it was.
     journal = output.parent / (output.stem + "-done.jsonl")
     total = sum(1 for asset in found if str(asset.asset_class_path.asset_name) in CLASS_KINDS)
     done = {}
@@ -164,17 +181,23 @@ async def export_catalog(pack, root, output_path, media=True):
             done[row["path"]] = row
         # Rewritten clean, so a new line doesn't join the cut-off one.
         journal.write_text("".join(json.dumps({"total": total, "row": row}, ensure_ascii=False) + "\n" for row in done.values()), encoding="utf-8")
+    prep_started = monotonic()
     if media:
-        # Exporting animations whose compressed data Unreal is still building crashes it (a null read) about once in 150,
-        # so all of them load first and the editor gets time to finish building before any export.
-        for asset in found:
-            if str(asset.asset_class_path.asset_name) == "AnimSequence":
-                try:
-                    asset.get_asset()
-                except Exception:
-                    pass  # an animation that doesn't load (no skeleton) records its error when its own export tries it
+        # The editor needs to finish building animations before exporting any of them.
+        animations = [asset for asset in found if str(asset.asset_class_path.asset_name) == "AnimSequence"]
+        show("preparing animations", 0, len(animations))
+        for index, asset in enumerate(animations, 1):
+            try:
+                asset.get_asset()
+            except Exception:
+                pass  # an animation that doesn't load records its error when its own export tries it
+            show("preparing animations", index, len(animations))
+        show("waiting for Unreal compilation", 0, 0)
         for _ in range(20):
             await asyncio.sleep(0.5)
+    assets_started = monotonic()
+    show("exporting assets", len(done), total)
+    finished = len(done)
     for asset in found:
         package = str(asset.package_name)
         if package not in packages:
@@ -212,6 +235,8 @@ async def export_catalog(pack, root, output_path, media=True):
                 metadata["exportError"] = str(error)[:300]
             with journal.open("a", encoding="utf-8") as lines:
                 lines.write(json.dumps({"total": total, "row": row}, ensure_ascii=False) + "\n")
+            finished += 1
+            show("exporting assets", finished, total)
         rows.append(row)
         # A sound's thumbnail is a generic icon, so it is the one kind without a preview.
         if kind != "sound":
@@ -223,6 +248,8 @@ async def export_catalog(pack, root, output_path, media=True):
     output.parent.mkdir(parents=True, exist_ok=True)
     preview_dir = output.parent / (output.stem + "-previews")
     image_count = 0
+    thumbs_started = monotonic()
+    show("reading thumbnails", 0, len(preview_rows))
     for start in range(0, len(preview_rows), 16):
         batch = preview_rows[start:start + 16]
         # These are the thumbnails saved inside each package, not drawn here: a pack saved while its shaders compiled
@@ -242,8 +269,13 @@ async def export_catalog(pack, root, output_path, media=True):
             (preview_dir / filename).write_bytes(data)
             row["previews"] = [f"{preview_dir.name}/{filename}"]
             image_count += 1
+        show("reading thumbnails", start + len(batch), len(preview_rows))
         await asyncio.sleep(0)
+    show("writing manifest", 0, 0)
+    thumbs_done = monotonic()
     output.write_text(json.dumps({"pack": pack, "assets": rows, "packages": packages}, indent=2, ensure_ascii=False), encoding="utf-8")
     return {"manifest": str(output), "assets": len(rows), "withPreviews": image_count,
             "withMedia": sum(1 for row in rows if "media" in row), "packages": len(packages),
-            "exportErrors": sum(1 for row in rows if "exportError" in row["metadata"])}
+            "exportErrors": sum(1 for row in rows if "exportError" in row["metadata"]),
+            "seconds": {"animation prep": round(assets_started - prep_started), "assets": round(thumbs_started - assets_started),
+                        "thumbnails": round(thumbs_done - thumbs_started)}}

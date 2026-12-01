@@ -279,23 +279,30 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
       const mb = bytesIn(join(workspace, 'Content')) / 1e6;
       progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
     }
-    status('exporting');
+    status('scanning Unreal asset registry');
     // Large packs build meshes for longer than 20 minutes, more so while other editors share the GPU.
     const exportStarted = Date.now();
     if (!statSync(join(workspace, 'Content')).isDirectory()) throw new Error('Missing staged Content directory');
-    // export_catalog writes a line per finished asset, each with the pack's total; the last line may be cut off mid-write.
-    const journal = join(workspace, 'exported-done.jsonl');
+    const statusFile = join(workspace, 'exported-progress.json');
+    rmSync(statusFile, { force: true });
+    let lastStatus;
     const showProgress = setInterval(() => {
-      const text = existsSync(journal) ? readFileSync(journal, 'utf8') : '';
-      const total = /"total": (\d+)/.exec(text)?.[1];
-      if (total) status(`exporting, ${text.split('\n').length - 1} of ${total} assets in ${Math.round((Date.now() - exportStarted) / 60_000)}m`);
-    }, 10_000);
+      let next;
+      try { next = JSON.parse(readFileSync(statusFile, 'utf8')); }
+      catch { return; } // The file may not exist yet or may be in the middle of a write.
+      const { phase, finished, total } = next;
+      const text = total ? `${phase}, ${finished} of ${total}` : phase;
+      if (text !== lastStatus) { lastStatus = text; status(text); }
+    }, 2000);
     const exported = await python(`${unpack}
 ${exporter}
 registry = unreal.AssetRegistryHelpers.get_asset_registry()
+scan_started = monotonic()
 registry.scan_paths_synchronous(['/Game'], force_rescan=True)
+scan_seconds = round(monotonic() - scan_started)
 path = ${JSON.stringify(windows(pending))}
-result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path)
+result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path, report_progress=True)
+result['seconds']['registry scan'] = scan_seconds
 p = Path(path)
 data = json.loads(p.read_text(encoding='utf-8'))
 data['unrealVersion'] = unreal.SystemLibrary.get_engine_version()
@@ -305,7 +312,8 @@ tmp.write_text(json.dumps(data), encoding='utf-8')
 tmp.replace(p)
 result
 `, 90 * 60_000).finally(() => clearInterval(showProgress));
-    progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)}`);
+    const phases = Object.entries(exported.seconds).map(([phase, seconds]) => `${phase} ${seconds}s`);
+    progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)} (${phases.join(', ')})`);
   });
   renameSync(pending, manifest);
 }
@@ -322,6 +330,7 @@ async function main(args) {
       const crashed = error.message.startsWith('Unreal crashed');
       if (!crashed && !error.message.endsWith('did not answer within 90 minutes')) throw error;
       progress(`${crashed ? 'Unreal crashed' : 'the export took over 90 minutes'}, so it goes on in a new editor`);
+      status(`retrying export, ${crashed ? 'Unreal crashed' : 'previous editor timed out'}`);
       return stage(JSON.parse(args[0]));
     }
   }

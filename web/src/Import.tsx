@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ImportJob,
   type ImportOverview,
-  loadImport,
+  type ImportSnapshot,
+  loadImportDetails,
   redoImportStep,
   startImport,
   stopImport,
@@ -29,12 +30,18 @@ function jobText(job: ImportJob | null) {
   if (job.state === "stopping") return "Stopping…";
   const at = clock(job.endedAt ?? job.startedAt);
   const took = duration((job.endedAt ?? job.startedAt) - job.startedAt);
-  if (job.state === "done") return `Finished at ${at}, after ${took}.`;
+  if (job.state === "done") {
+    if (job.fab === "failed")
+      return `Other import steps ended at ${at}. Fab downloads stopped early.`;
+    if (job.fab === "partial")
+      return `Finished at ${at}, after ${took}, with Fab packs left out or waiting to retry.`;
+    return `Finished at ${at}, after ${took}.`;
+  }
   if (job.state === "stopped") return `Stopped at ${at}, after ${took}.`;
   return `Failed at ${at}: ${job.error}`;
 }
 
-/** Starts and stops the import, shows what this run added and every pack's status, and redoes a step. */
+/** Live import controls, with catalog totals and per-pack actions on demand. */
 export function ImportDialog({
   open,
   onOpenChange,
@@ -47,54 +54,49 @@ export function ImportDialog({
   const [log, setLog] = useState<string[]>([]);
   const [stage, setStage] = useState(false);
   const [error, setError] = useState("");
-  const lastState = useRef<string | undefined>(undefined);
+  const [canStage, setCanStage] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [loadingDetails, setLoadingDetails] = useState(false);
   const logBox = useRef<HTMLDivElement>(null);
   const running = active(job);
 
-  const refresh = useCallback(
-    () =>
-      loadImport().then(
-        (found) => {
-          setOverview(found);
-          setLog(found.log);
-        },
-        (failed: Error) => setError(failed.message),
-      ),
-    [],
-  );
+  const refresh = useCallback(async () => {
+    setLoadingDetails(true);
+    try {
+      setOverview(await loadImportDetails());
+    } finally {
+      setLoadingDetails(false);
+    }
+  }, []);
   useEffect(() => {
     if (!open) return;
-    void refresh();
     const events = new EventSource("/api/import/events");
-    events.addEventListener("job", (event) => {
-      const next: ImportJob | null = JSON.parse(event.data);
-      // A run that starts or ends changes the counts at once, so they load again then.
-      if (active({ state: lastState.current } as ImportJob) !== active(next)) void refresh();
-      lastState.current = next?.state;
-      setJob(next);
+    events.addEventListener("snapshot", (event) => {
+      const snapshot: ImportSnapshot = JSON.parse(event.data);
+      setJob(snapshot.job);
+      setCanStage(snapshot.canStage);
+      setLog(snapshot.log);
+      setConnected(true);
     });
+    events.addEventListener("job", (event) => setJob(JSON.parse(event.data)));
     events.addEventListener("log", (event) =>
       setLog((lines) => [...lines.slice(-499), JSON.parse(event.data)]),
     );
+    events.onerror = () => setConnected(false);
     return () => events.close();
-  }, [open, refresh]);
-  useEffect(() => {
-    if (!open || !running) return;
-    const id = setInterval(() => void refresh(), 15_000);
-    return () => clearInterval(id);
-  }, [open, running, refresh]);
+  }, [open]);
   useEffect(() => {
     logBox.current?.scrollTo({ top: logBox.current.scrollHeight });
   }, [log]);
 
-  const act = async (action: () => Promise<unknown>) => {
+  const act = useCallback(async (action: () => Promise<unknown>) => {
     try {
       setError("");
       await action();
     } catch (failed) {
       setError((failed as Error).message);
     }
-  };
+  }, []);
   const redoAll = (step: string) => () =>
     act(async () => {
       await redoImportStep(step, "");
@@ -108,22 +110,15 @@ export function ImportDialog({
     Object.entries(states)
       .filter(([state]) => state !== "none")
       .reduce((n, [, k]) => n + (k ?? 0), 0);
-  const thisRun = overview?.thisRun;
-  const gains: [string, number][] = thisRun
-    ? [
-        ...(thisRun.finished ? [["packs finished", thisRun.finished] as [string, number]] : []),
-        ...(thisRun.imported
-          ? [[`packs ${STAGE_NAME.toLowerCase()}`, thisRun.imported] as [string, number]]
-          : []),
-        ...Object.entries(thisRun.steps).map(([step, n]): [string, number] => [
-          stepNames[step] ?? step,
-          n,
-        ]),
-      ]
-    : [];
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setConnected(false);
+        onOpenChange(next);
+      }}
+    >
       <AnchoredDialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Import</DialogTitle>
@@ -134,10 +129,12 @@ export function ImportDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-3">
-          <p className={`flex-1 ${job?.state === "failed" ? "text-destructive" : ""}`}>
-            {jobText(job)}
+          <p
+            className={`basis-full sm:flex-1 ${job?.state === "failed" ? "text-destructive" : ""}`}
+          >
+            {connected ? jobText(job) : "Connecting to import progress…"}
           </p>
-          {overview?.canStage && !running && (
+          {connected && canStage && !running && (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={stage} onCheckedChange={setStage} />
               Download packs from Fab
@@ -146,51 +143,61 @@ export function ImportDialog({
           {running ? (
             <Button
               variant="outline"
-              disabled={job?.state === "stopping"}
+              disabled={!connected || job?.state === "stopping"}
               onClick={() => void act(stopImport)}
             >
               Stop
             </Button>
           ) : (
-            <Button onClick={() => void act(() => startImport(stage))}>Start</Button>
+            <Button disabled={!connected} onClick={() => void act(() => startImport(stage))}>
+              Start
+            </Button>
           )}
         </div>
-        {overview?.canStage && !running && (
+        {connected && canStage && !running && (
           <p className="text-sm text-muted-foreground">
             {stage
-              ? `Opens an Unreal editor to check your Fab library for new and updated packs, then downloads each pack not yet imported (${count(notImported)} now) and exports its assets in scratch editors.`
+              ? "Checks your Fab library for new and updated packs, then downloads and exports pending packs in scratch editors."
               : "Opens no editor: only the packs already imported get their remaining steps."}
           </p>
         )}
         {error && <p className="text-destructive">{error}</p>}
-        {job && thisRun && (
-          <section className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
-            <h3 className="font-medium">This run</h3>
-            {gains.length ? (
-              <div className="flex flex-wrap gap-x-8 gap-y-3">
-                {gains.map(([label, n]) => (
-                  <div key={label} className="flex flex-col">
-                    <span className="text-xl font-semibold text-success tabular-nums">
-                      +{count(n)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{label}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {running ? "Nothing finished yet." : "Nothing new this run."}
-              </p>
-            )}
-            {running && job.status.length > 0 && (
-              <ul className="flex flex-col font-mono text-xs whitespace-pre-wrap text-muted-foreground">
-                {job.status.map((line, i) => (
-                  <li key={i}>{line}</li>
-                ))}
-              </ul>
-            )}
+        {job && job.status.length > 0 && (
+          <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <h3 className="font-medium">This run</h3>
+              {job.updatedAt && (
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {running ? "Updated" : "Last update"}{" "}
+                  {new Date(job.updatedAt).toLocaleTimeString()}
+                </p>
+              )}
+            </div>
+            <ul className="flex flex-col text-sm wrap-break-word whitespace-pre-wrap text-muted-foreground tabular-nums">
+              {job.status.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
           </section>
         )}
+        <section className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-medium">Catalog details</h3>
+            <p className="text-sm text-muted-foreground">
+              {overview
+                ? `Snapshot at ${clock(overview.at)}`
+                : "Load catalog totals, pack status, and vision quota."}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={loadingDetails}
+            onClick={() => void act(refresh)}
+          >
+            {loadingDetails ? "Loading…" : overview ? "Refresh details" : "Load details"}
+          </Button>
+        </section>
         {overview && (
           <section className="flex min-w-0 flex-col gap-2">
             <h3 className="font-medium">Steps</h3>
@@ -202,7 +209,6 @@ export function ImportDialog({
                   missing: notImported,
                   failed: failedPacks,
                 }}
-                gained={thisRun?.imported}
               >
                 <Redo
                   what={`“${STAGE_NAME}” for all ${count(overview.summary.imported)} imported packs, downloading each again`}
@@ -214,12 +220,7 @@ export function ImportDialog({
             {Object.entries(overview.steps)
               .filter(([, states]) => totalOf(states))
               .map(([step, states]) => (
-                <StepRow
-                  key={step}
-                  name={stepNames[step] ?? step}
-                  states={states}
-                  gained={thisRun?.steps[step]}
-                >
+                <StepRow key={step} name={stepNames[step] ?? step} states={states}>
                   <Redo
                     what={`“${stepNames[step] ?? step}” for all ${count(totalOf(states))} assets`}
                     disabled={running}

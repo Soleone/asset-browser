@@ -193,16 +193,18 @@ export type ImportJob = {
   endedAt?: number;
   error?: string;
   status: string[];
+  updatedAt?: number;
+  fab?: "checking" | "running" | "done" | "partial" | "failed";
 };
+
+export type ImportSnapshot = { job: ImportJob | null; canStage: boolean; log: string[] };
 
 type UsageWindow = { name: string; used: number; resetAt: number };
 
-/** What import has done so far, by step and by pack, the vision quota and the end of the import log. */
+/** An on-demand snapshot of catalog totals, per-pack status and vision quota. */
 export type ImportOverview = {
-  job: ImportJob | null;
-  canStage: boolean;
+  at: number;
   quota: Record<string, UsageWindow[] | null>;
-  log: string[];
   summary: { packs: number; imported: number; failed: number; listingOnly: number };
   steps: StepCounts;
   vision: { analyzer: string; pause: { resetAt: number | null; reason: string } | null }[];
@@ -220,14 +222,6 @@ export type ImportOverview = {
   folders: (Folder & {
     packs: { pack: string; title: string; assets: number; steps: StepCounts }[];
   })[];
-  /** What the run started from this page has added: step results by step and by pack, and packs imported. */
-  thisRun: {
-    imported: number;
-    steps: Record<string, number>;
-    packs: Record<string, number>;
-    /** Packs that had steps left when the run started and now have none. */
-    finished: number;
-  } | null;
 };
 
 export type StageProgress = {
@@ -240,7 +234,7 @@ export type StageProgress = {
 export type StepCounts = Record<string, Partial<Record<StepState, number>>>;
 export type StepFailure = { step: string; path: string; name: string; error: string };
 
-export const loadImport = () => api<ImportOverview>("/api/import");
+export const loadImportDetails = () => api<ImportOverview>("/api/import");
 export const startImport = (stage: boolean) =>
   api<{ job: ImportJob }>("/api/import/start", { stage });
 export const loadFailures = (pack: string) =>

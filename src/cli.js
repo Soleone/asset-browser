@@ -209,6 +209,7 @@ async function main([command, ...args]) {
             ...(stages && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache }),
             minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
             noWait: values['no-wait'], retryVision: values['retry-vision'], executablePath: process.env.ASSET_BROWSER_CHROME });
+          result = { ...result, ...queueStatus(db, visions.map(vision => vision.analyzer), (await loadEmbedder()).id) };
           if (values.redo) result = { redone, ...result };
           if (result.summary.failed) process.exitCode = 1;
         } finally {

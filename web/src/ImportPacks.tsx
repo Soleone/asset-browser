@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { memo, type ReactNode, useEffect, useState } from "react";
 import {
   type ImportOverview,
   type StageProgress,
@@ -12,7 +12,7 @@ import {
 } from "@/api";
 import { FilterSelect } from "@/FilterSelect";
 import { stepNames } from "@/Steps";
-import { Clipped, Tip } from "@/Tip";
+import { Clipped } from "@/Tip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ProgressBar } from "@/components/variants/progress";
@@ -24,8 +24,8 @@ type States = Partial<Record<StepState, number>>;
 type Act = (action: () => Promise<unknown>) => Promise<void>;
 type Status = "working" | "downloading" | "failed" | "waiting" | "done";
 const statusNames: Record<Status, string> = {
-  working: "In progress",
-  downloading: "Downloading or exporting",
+  working: "Steps pending",
+  downloading: "Staging checkpoint",
   failed: "Failed",
   waiting: "Not downloaded",
   done: "Done",
@@ -57,8 +57,13 @@ function statusOf(pack: Pack): Status {
 }
 
 function stageText({ step, exported, total }: StageProgress) {
-  if (step === "exporting" && total) return `Exporting ${count(exported)} of ${count(total)}`;
-  return { downloading: "Downloading", exporting: "Exporting", importing: "Importing" }[step];
+  if (step === "exporting" && total)
+    return `Export checkpoint: ${count(exported)} of ${count(total)}`;
+  return {
+    downloading: "Download pending",
+    exporting: "Export pending",
+    importing: "Export saved",
+  }[step];
 }
 
 function statusText(pack: Pack, status: Status) {
@@ -101,16 +106,14 @@ export function Redo({
   );
 }
 
-/** One step's progress: a bar of done out of the assets it applies to, what is left over, and what this run added. */
+/** How many applicable assets finished a step and what remains. */
 export function StepRow({
   name,
   states,
-  gained = 0,
   children,
 }: {
   name: string;
   states: States;
-  gained?: number;
   children?: ReactNode;
 }) {
   const all = applicable(states);
@@ -124,9 +127,6 @@ export function StepRow({
         {states.failed ? (
           <span className="text-destructive"> · {count(states.failed)} failed</span>
         ) : null}
-      </span>
-      <span className="shrink-0 text-right text-success tabular-nums sm:w-14">
-        {gained ? `+${count(gained)}` : ""}
       </span>
       {children}
     </div>
@@ -217,7 +217,7 @@ const toggled = (set: Set<string>, id: string) => {
 };
 
 /** Every pack by where it comes from, Fab or a folder, with its status; a pack opens to its steps and failures. */
-export function ImportPacks({
+export const ImportPacks = memo(function ImportPacks({
   overview,
   running,
   act,
@@ -347,7 +347,6 @@ export function ImportPacks({
               <ul className="flex flex-col">
                 {shown.map(({ pack, status }) => {
                   const isOpen = opened.has(pack.id);
-                  const gained = overview.thisRun?.packs[pack.id];
                   const steps = Object.values(pack.steps);
                   return (
                     <li key={pack.id} className="flex flex-col">
@@ -379,13 +378,6 @@ export function ImportPacks({
                           className={`shrink-0 sm:w-40 ${status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
                         >
                           {statusText(pack, status)}
-                        </span>
-                        <span className="shrink-0 text-right text-success tabular-nums sm:w-14">
-                          {gained ? (
-                            <Tip label={`${count(gained)} step results finished this run`}>
-                              <span>+{count(gained)}</span>
-                            </Tip>
-                          ) : null}
                         </span>
                       </button>
                       {isOpen && (
@@ -422,4 +414,4 @@ export function ImportPacks({
       </form>
     </section>
   );
-}
+});

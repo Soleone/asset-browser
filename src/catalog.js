@@ -8,11 +8,14 @@ import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
-export function openCatalog(file) {
-  mkdirSync(dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
+export function openCatalog(file, { readOnly = false } = {}) {
+  if (!readOnly) mkdirSync(dirname(file), { recursive: true });
+  const db = new DatabaseSync(file, { readOnly });
+  db.exec('PRAGMA busy_timeout = 5000');
+  // A short fingerprint of several values, for step inputs such as the text an embedding was made from.
+  db.function('digest', { deterministic: true, varargs: true }, (...values) => createHash('sha1').update(values.join('\0')).digest('hex'));
+  if (readOnly) return db;
   db.exec(`
-    PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS assets (
       id INTEGER PRIMARY KEY,
@@ -80,8 +83,6 @@ export function openCatalog(file) {
     db.exec('ALTER TABLE assets ADD COLUMN soundVector BLOB');
   }
   db.exec(`CREATE INDEX IF NOT EXISTS asset_pack_summary ON assets(pack, path, json_extract(source, '$.fabTitle'), (media != '[]'))`);
-  // A short fingerprint of several values, for step inputs such as the text an embedding was made from.
-  db.function('digest', { deterministic: true, varargs: true }, (...values) => createHash('sha1').update(values.join('\0')).digest('hex'));
   initSteps(db);
   return db;
 }
@@ -129,20 +130,24 @@ export function store(previewDir, bytes, extension) {
 }
 
 // shortcut: converts four files at a time and re-encodes on every ingest; cache by source hash if re-ingests get slow.
-async function convertAll(previewDir, jobs) {
+async function convertAll(previewDir, jobs, onProgress) {
   if (!jobs.length) return;
+  onProgress?.('converting media', `0 of ${jobs.length} files`);
   const { convertMedia } = await import('./media.js');
   const queue = [...jobs];
+  let converted = 0;
   const worker = async () => {
     for (let job; (job = queue.shift());) {
       const { extension, bytes } = await convertMedia(job.role, job.input);
       Object.assign(job.entry, { file: store(previewDir, bytes, extension), bytes: bytes.length });
+      converted++;
+      onProgress?.('converting media', `${converted} of ${jobs.length} files`);
     }
   };
   await Promise.all(Array.from({ length: 4 }, worker));
 }
 
-export async function ingest(db, file, previewDir) {
+export async function ingest(db, file, previewDir, onProgress) {
   const { pack, assets, packages } = JSON.parse(readFileSync(file, 'utf8'));
   if (!nonempty(pack) || !Array.isArray(assets)) throw new Error('Expected { pack: string, assets: array }');
   const graph = Object.entries(packages ?? {});
@@ -174,7 +179,8 @@ export async function ingest(db, file, previewDir) {
     media.forEach(({ role, file: from }, i) => jobs.push({ role, input: resolve(dirname(file), from), entry: stored[i] }));
     return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':'), media: stored };
   });
-  await convertAll(previewDir, jobs);
+  await convertAll(previewDir, jobs, onProgress);
+  onProgress?.('writing catalog', `${records.length} assets`);
   const removed = saveAssets(db, pack, records, { packages: graph });
   return { pack, indexed: records.length, removed, withPreviews: records.filter(row => row.previewKey).length, packages: graph.length,
     mediaBytes: jobs.reduce((sum, job) => sum + job.entry.bytes, 0) };
