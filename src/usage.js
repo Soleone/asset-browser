@@ -21,25 +21,51 @@ const readers = {
   },
 };
 
-async function get(url, headers) {
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  return response.json();
+const minute = 60_000;
+const refreshInterval = 5 * minute;
+
+class UsageRateLimit extends Error {
+  constructor(retryAfter) {
+    super('usage endpoint answered 429');
+    this.retryAt = /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+    if (!Number.isFinite(this.retryAt)) this.retryAt = 0;
+  }
 }
 
-// Reads a provider's windows at most once a minute, however many batches ask at once; a failed read keeps the last good
-// ones, and only warns when there are none.
+async function get(url, headers) {
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
+  if (response.ok) return response.json();
+  if (response.status === 429) throw new UsageRateLimit(response.headers.get('Retry-After'));
+  throw new Error(`${url} answered ${response.status}`);
+}
+
+// The dashboard and import lanes share one outstanding read per provider. Only retry when someone asks again.
 export function usageWindows() {
   const known = new Map();
-  return provider => {
-    const last = known.get(provider);
-    if (last && Date.now() - last.at < 60_000) return last.windows;
-    const windows = readers[provider]().catch(async error => {
-      const previous = await last?.windows;
-      if (!previous) console.error(`asset-browser: can't read ${provider}'s usage, so no reserve is kept: ${error.message}`);
-      return previous ?? null;
-    });
-    known.set(provider, { at: Date.now(), windows });
-    return windows;
+  return async provider => {
+    if (!known.has(provider)) known.set(provider, { windows: null, refreshAt: 0, inFlight: null, rateLimits: 0 });
+    const entry = known.get(provider);
+    if (entry.inFlight) return entry.inFlight;
+    if (Date.now() < entry.refreshAt) return entry.windows;
+    entry.inFlight = readers[provider]().then(windows => {
+      entry.windows = windows;
+      entry.rateLimits = 0;
+      entry.refreshAt = Date.now() + refreshInterval;
+    }).catch(error => {
+      const now = Date.now();
+      entry.refreshAt = now + refreshInterval;
+      if (error instanceof UsageRateLimit) {
+        const backoff = Math.min(60 * minute, 10 * minute * 2 ** entry.rateLimits);
+        entry.refreshAt = Math.max(now + backoff, error.retryAt);
+        if (entry.rateLimits++ === 0) {
+          const wait = Math.ceil((entry.refreshAt - now) / minute);
+          const fallback = entry.windows ? 'using last known usage' : 'no reserve is kept';
+          console.error(`asset-browser: ${provider} usage rate limited (429), retrying in at least ${wait} min; ${fallback}`);
+        }
+      } else if (!entry.windows) {
+        console.error(`asset-browser: can't read ${provider}'s usage, so no reserve is kept: ${error.message}`);
+      }
+    }).then(() => entry.windows).finally(() => { entry.inFlight = null; });
+    return entry.inFlight;
   };
 }
