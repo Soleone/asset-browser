@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
-import { redoStep, runQueue } from './queue.js';
+import { packQueue, queueDiscard, queueFirst, queueSkip, redoStep, runQueue } from './queue.js';
 import { packFailures } from './steps.js';
 import { usageWindows } from './usage.js';
 
@@ -28,8 +28,18 @@ export function importJob(db, embedder, settings) {
   const pages = new Set();
   let run = null;
   let report;
+  // The packs an editor or the catalog is working on in this run; the page can't change them meanwhile.
+  const busy = new Set();
+  const packActions = {
+    first: id => queueFirst(db, id),
+    skip: id => queueSkip(db, id),
+    discard: id => {
+      if (!settings.stage) throw new Error('Start serve with --scratch to delete what packs kept there');
+      queueDiscard(db, id, settings.stage.scratchRoot);
+    },
+  };
   const view = () => run && { state: run.state, stage: run.stage, startedAt: run.startedAt, endedAt: run.endedAt,
-    error: run.error, status: run.status, updatedAt: run.updatedAt, fab: run.fab };
+    error: run.error, status: run.status, live: run.live, updatedAt: run.updatedAt, fab: run.fab };
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const send = (event, data) => {
     if (!pages.size) return;
@@ -54,15 +64,23 @@ export function importJob(db, embedder, settings) {
       ]).then(([status, quotas]) => ({ ...status, quota: Object.fromEntries(quotas) })).finally(() => { report = null; });
     },
     failures: pack => packFailures(db, pack, embedder.id),
+    // The Fab packs in import order, with each provider's quota for the usage rings.
+    queue: async () => ({ packs: packQueue(db),
+      quota: Object.fromEntries(await Promise.all(providers.map(async provider => [provider, await usage(provider)]))) }),
+    pack(action, id) {
+      if (!Object.hasOwn(packActions, action)) throw new Error(`Unknown pack action: ${action}`);
+      if (busy.has(id)) throw new Error('An editor is working on that pack right now');
+      packActions[action](id);
+    },
     start(stage) {
       if (run?.state === 'running' || run?.state === 'stopping') throw new Error('The import is already running');
       if (stage && !settings.stage) throw new Error('Start serve with --stage-worker, --scratch and --cache to download packs from the page');
       const stop = new AbortController();
       run = { state: 'running', stage, startedAt: Date.now(), status: [], stop };
       const current = run;
-      current.done = runQueue(db, settings.file, { ...settings, ...(stage && settings.stage), sync: stage, usage, signal: stop.signal,
-        onLog: line => send('log', `${today()} ${line}`), onStatus: ({ lines, fab }) => {
-          Object.assign(current, { status: lines, updatedAt: Date.now(), fab });
+      current.done = runQueue(db, settings.file, { ...settings, ...(stage && settings.stage), sync: stage, usage, signal: stop.signal, busy,
+        onLog: line => send('log', `${today()} ${line}`), onStatus: ({ lines, live, fab }) => {
+          Object.assign(current, { status: lines, live, updatedAt: Date.now(), fab });
           send('job', view());
         } })
         .then(() => { current.state = 'done'; },

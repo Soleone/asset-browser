@@ -39,7 +39,8 @@ export function initQueue(db) {
   );
   CREATE TABLE IF NOT EXISTS vision_pause (analyzer TEXT PRIMARY KEY, resetAt INTEGER, reason TEXT NOT NULL);
   -- A pack's states: listing-only (not an Unreal asset pack), listed, staging (downloading and exporting into a workspace),
-  -- indexed (in the catalog, workspace still on disk), imported (workspace removed) and unavailable (Fab no longer has it).
+  -- indexed (in the catalog, workspace still on disk), imported (workspace removed), unavailable (Fab no longer has it),
+  -- crashed (crashed Unreal on export) and skipped (left out from the page). packPhase names them for the page.
   -- Catalogs before imported said evicted.
   UPDATE fab_queue SET state = 'imported' WHERE state = 'evicted';`);
 }
@@ -91,6 +92,48 @@ export function queueRestage(db, ids) {
   return { restaged, unchanged: ids.length - restaged };
 }
 
+// The state the page shows. The database keeps a pack's error and workspace apart from its state, so a failed pack is
+// still listed or staging, and one staging may be interrupted; which ones an editor works on now only the run knows.
+const phases = { imported: 'imported', 'listing-only': 'unsupported', unavailable: 'left-out', crashed: 'left-out', skipped: 'left-out' };
+export const packPhase = ({ state, error }) => phases[state] ?? (error ? 'retry' : state === 'listed' ? 'waiting' : 'interrupted');
+
+const queued = "state IN ('listed','staging','indexed')";
+// The order import takes packs in: failed ones last, a pack put first from the page before the rest, then the ones it was
+// in the middle of, then the library's order.
+const queueOrder = `error IS NOT NULL, ${redoneFirst('fab_queue.id')}, CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, rowid`;
+
+// Every Fab pack and its phase, those in line first and in the order import takes them.
+export function packQueue(db) {
+  return db.prepare(`SELECT id, title, url, state, error, workspace FROM fab_queue ORDER BY ${queued} DESC, ${queueOrder}`).all()
+    .map(row => ({ id: row.id, title: row.title, fabUrl: row.url, phase: packPhase(row), error: row.error, kept: Boolean(row.workspace),
+      ...(row.state === 'staging' && row.workspace && { stage: stageProgress(row.workspace) }) }));
+}
+
+// Puts a pack first in line. One that failed or was left out tries again, from the files it kept.
+export function queueFirst(db, id) {
+  const moved = db.prepare(`UPDATE fab_queue SET error = NULL, state = CASE WHEN ${queued} THEN state
+    WHEN workspace IS NULL THEN 'listed' ELSE 'staging' END WHERE id = ? AND state NOT IN ('imported', 'listing-only')`).run(id).changes;
+  if (!moved) throw new Error('That pack is not waiting to import');
+  db.prepare('INSERT OR REPLACE INTO redone_packs VALUES (?, ?)').run(id, Date.now());
+}
+
+// Takes a pack out of line until it is put first again. Its error and the files it kept stay.
+export function queueSkip(db, id) {
+  if (!db.prepare("UPDATE fab_queue SET state = 'skipped' WHERE id = ? AND state IN ('listed', 'staging')").run(id).changes) {
+    throw new Error('Only a pack waiting to import can be left out');
+  }
+}
+
+// Deletes the download and export a pack kept in scratch, so its next try starts over.
+export function queueDiscard(db, id, scratchRoot) {
+  const row = db.prepare("SELECT workspace FROM fab_queue WHERE id = ? AND workspace IS NOT NULL AND state <> 'indexed'").get(id);
+  if (!row) throw new Error('That pack keeps no files in scratch');
+  const workspace = nativePath(row.workspace);
+  checkWorkspace(realpathSync(scratchRoot), id, workspace);
+  rmSync(workspace, { recursive: true, force: true });
+  db.prepare("UPDATE fab_queue SET workspace = NULL, state = CASE state WHEN 'staging' THEN 'listed' ELSE state END WHERE id = ?").run(id);
+}
+
 // How far a pack being staged has come, from the files the worker leaves in its workspace as it goes.
 function stageProgress(workspace) {
   const at = name => join(nativePath(workspace), name);
@@ -122,6 +165,7 @@ export function queueStatus(db, analyzers, embedder) {
     pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
   const byPack = packStepCounts(db, embedder);
   for (const pack of packs) {
+    pack.phase = packPhase(pack);
     pack.steps = byPack[pack.listingId] ?? {};
     if (pack.state === 'staging' && pack.workspace) pack.stage = stageProgress(pack.workspace);
   }
@@ -138,7 +182,7 @@ export function queueStatus(db, analyzers, embedder) {
       assets: Object.values(byPack[pack].render).reduce((n, count) => n + count, 0), steps: byPack[pack] })) }));
   const stageable = packs.filter(pack => pack.state !== 'listing-only');
   const summary = { packs: stageable.length, imported: stageable.filter(pack => pack.state === 'imported').length,
-    failed: stageable.filter(pack => pack.error && !['unavailable', 'crashed'].includes(pack.state)).length, listingOnly: packs.length - stageable.length,
+    failed: stageable.filter(pack => pack.phase === 'retry').length, listingOnly: packs.length - stageable.length,
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
     toLabel: db.prepare(`SELECT count(*) AS n FROM assets a ${labelable}`).get().n };
@@ -211,8 +255,7 @@ async function exportPack(db, row, options) {
     workspace = mkdtempSync(join(options.scratch, `pack-${row.id}-`));
     db.prepare("UPDATE fab_queue SET state = 'staging', workspace = ?, error = NULL WHERE id = ?").run(workspace, row.id);
   }
-  if (dirname(workspace) !== options.scratch || !basename(workspace).startsWith(`pack-${row.id}-`)
-    || (existsSync(workspace) && realpathSync(workspace) !== workspace)) throw new Error(`Unsafe or changed workspace: ${workspace}`);
+  checkWorkspace(options.scratch, row.id, workspace);
   if (row.state !== 'indexed') {
     if (!existsSync(join(workspace, 'manifest.json'))) {
       checkSpace(options, 0);
@@ -241,6 +284,12 @@ async function exportPack(db, row, options) {
     }
   }
   return workspace;
+}
+
+// A pack's workspace is its own folder right in scratch, never a link elsewhere, so deleting it deletes nothing else.
+function checkWorkspace(scratch, id, workspace) {
+  if (dirname(workspace) !== scratch || !basename(workspace).startsWith(`pack-${id}-`)
+    || (existsSync(workspace) && realpathSync(workspace) !== workspace)) throw new Error(`Unsafe or changed workspace: ${workspace}`);
 }
 
 // Brings an exported pack into the catalog and frees its workspace. It needs no editor, so the editor's slot goes on
@@ -343,7 +392,7 @@ const clock = time => new Date(time).toTimeString().slice(0, 5);
 const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
 
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
-  noWait, retryVision, sync, editors = 1, executablePath, signal, onLog, onStatus }) {
+  noWait, retryVision, sync, editors = 1, executablePath, signal, onLog, onStatus, busy = new Set() }) {
   const lock = editorLock(file);
   let pace;
   let ticker;
@@ -399,6 +448,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     let labeled = 0;
     let labeledInRun = 0;
     const waiting = db.prepare(`SELECT count(*) AS n FROM assets a ${labelable}`);
+    // Counted with the pace below, not each second: it reads every asset.
+    let labelsWaiting = waiting.get().n;
     const providers = [...new Set(visions.map(vision => vision.provider))];
     pace = setInterval(async () => {
       const count = labeled;
@@ -407,9 +458,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         const windows = await usage?.(provider);
         return windows && `${provider} ${windows.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ')}`;
       }));
-      log(`labeled ${count} assets in the last 10 minutes, ${waiting.get().n} waiting${quota.filter(Boolean).map(text => `; ${text}`).join('')}`);
+      labelsWaiting = waiting.get().n;
+      log(`labeled ${count} assets in the last 10 minutes, ${labelsWaiting} waiting${quota.filter(Boolean).map(text => `; ${text}`).join('')}`);
     }, 600_000);
-    const left = db.prepare("SELECT count(*) AS n FROM fab_queue WHERE state IN ('listed','staging','indexed')");
+    const left = db.prepare(`SELECT count(*) AS n, count(*) FILTER (WHERE error IS NULL) AS fresh FROM fab_queue WHERE ${queued}`);
     // Idle lanes and editors wait for news instead of querying the catalog in a loop, which on /mnt/d starved the import:
     // a pack imported, a batch done or handed back, staging over. The timeout is a safety net.
     let wake = Promise.withResolvers();
@@ -426,16 +478,24 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const refreshQuota = async () => {
       for (const provider of providers) {
         const windows = await usage?.(provider);
-        if (windows) quota[provider] = windows.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ');
+        if (windows) quota[provider] = windows;
       }
     };
+    const laneText = ({ analyzer }) => {
+      const state = lanes[analyzer];
+      return vision[analyzer] === 'paused' ? `stopped: ${state.reason}` : state.done ? 'done'
+        : state.until ? `waiting until ${clock(state.until)}: ${state.reason}`
+        : `${state.busy} ${state.busy === 1 ? 'batch' : 'batches'} running${state.retrying ? `, ${state.retrying} waiting to retry` : ''}`;
+    };
+    // Failed packs go last and often fail again, so the time left counts only the packs that haven't failed.
+    const eta = (now, fresh) => fab === 'running' && stagedInRun >= 3 && fresh ? (now - runStarted) / stagedInRun * fresh : null;
     const status = () => {
       const now = Date.now();
       const lines = [];
       if (options) {
-        const packsLeft = left.get().n;
-        const eta = fab === 'running' && stagedInRun >= 3 && packsLeft ? `, about ${duration((now - runStarted) / stagedInRun * packsLeft)} to go` : '';
-        lines.push(`Fab: ${stagedInRun} imported this run, ${packsLeft} still in the queue${eta}`);
+        const { n, fresh } = left.get();
+        const time = eta(now, fresh);
+        lines.push(`Fab: ${stagedInRun} imported this run, ${fresh} waiting and ${n - fresh} to retry${time ? `, about ${duration(time)} for the waiting ones` : ''}`);
         if (fab === 'failed') lines.push('Fab downloads stopped: each editor hit three failures.');
         if (fab === 'partial') lines.push('Fab staging ended with packs left out or waiting to retry.');
         for (const [editor, pack] of slots) lines.push(`  Editor ${editor}: ${pack.title ? packLine(pack, now) : pack.step}`);
@@ -452,16 +512,24 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       }
       lines.push(`vision labels: ${labeledInRun} this run (${perMinute} a minute), ${claimed.size} being labeled`);
       lines.push(`embeddings: ${embedded} this run${embedding ? ', indexing text' : ''}`);
-      for (const { analyzer, provider } of visions) {
-        const state = lanes[analyzer];
-        const text = vision[analyzer] === 'paused' ? `stopped: ${state.reason}` : state.done ? 'done'
-          : state.until ? `waiting until ${clock(state.until)}: ${state.reason}`
-          : `${state.busy} ${state.busy === 1 ? 'batch' : 'batches'} running${state.retrying ? `, ${state.retrying} waiting to retry` : ''}`;
-        lines.push(`  ${provider}: ${text}${quota[provider] ? `; ${quota[provider]}` : ''}`);
+      for (const spec of visions) {
+        const windows = quota[spec.provider]?.map(window => `${window.name} ${Math.round(window.used)}%`).join(', ');
+        lines.push(`  ${spec.provider}: ${laneText(spec)}${windows ? `; ${windows}` : ''}`);
       }
       return lines;
     };
-    const publish = () => onStatus?.({ lines: status(), fab });
+    // The same status for the page, as values.
+    const live = () => {
+      const now = Date.now();
+      const phase = ({ id, title, step, detail, phaseStarted }) => ({ id, title, step, detail, since: phaseStarted });
+      const { n, fresh } = options ? left.get() : { n: 0, fresh: 0 };
+      return { imported: stagedInRun, waiting: fresh, retries: n - fresh, eta: eta(now, fresh),
+        editors: [...slots].map(([editor, pack]) => ({ editor, ...phase(pack) })), catalog: [...importing].map(phase),
+        labeled: labeledInRun, perMinute: Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000)), labelsWaiting,
+        rendered: rendered.rendered, renderFailed: rendered.failed, embedded,
+        lanes: visions.map(spec => ({ provider: spec.provider, text: laneText(spec) })), quota };
+    };
+    const publish = () => onStatus?.({ lines: status(), live: live(), fab });
     if (process.stderr.isTTY || onStatus) {
       if (process.stderr.isTTY) statusLines = status;
       let refreshed = Date.now();
@@ -474,11 +542,13 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       }, 1000);
     }
     const stage = async () => {
-      const next = db.prepare(`SELECT * FROM fab_queue WHERE state IN ('listed','staging','indexed') AND id NOT IN (SELECT value FROM json_each(?))
-        ORDER BY error IS NOT NULL, CASE state WHEN 'indexed' THEN 0 WHEN 'staging' THEN 1 ELSE 2 END, ${redoneFirst('fab_queue.id')}, rowid LIMIT 1`);
+      const next = db.prepare(`SELECT * FROM fab_queue WHERE ${queued} AND id NOT IN (SELECT value FROM json_each(?))
+        AND NOT (error IS NOT NULL AND id IN (SELECT value FROM json_each(?))) ORDER BY ${queueOrder} LIMIT 1`);
       // Packs that failed in this run wait for the next one, keeping their workspace so a finished download is reused.
+      // Put first from the page, which clears the error, one tries again in this run.
       const failed = [];
-      const inFlight = new Set();
+      // Shared with the page, which leaves these packs alone.
+      const inFlight = busy;
       let stoppedSlots = 0;
       let leftOut = 0;
       // Imports run beside the slots; the stage ends once the last is in.
@@ -512,12 +582,12 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         let failedInARow = 0;
         while (failedInARow < 3) {
           signal.throwIfAborted();
-          const row = next.get(JSON.stringify([...failed, ...inFlight]));
+          const row = next.get(JSON.stringify([...inFlight]), JSON.stringify(failed));
           if (!row) { slots.set(editor, { step: 'done' }); return; }
           inFlight.add(row.id);
           log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
           const started = Date.now();
-          const pack = { title: row.title, step: 'starting', started, phaseStarted: started };
+          const pack = { id: row.id, title: row.title, step: 'starting', started, phaseStarted: started };
           slots.set(editor, pack);
           let workspace;
           try {

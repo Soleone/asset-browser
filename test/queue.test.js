@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
+import { openCatalog } from '../src/catalog.js';
+import { initQueue, packQueue, queueAdd, queueDiscard, queueFirst, queueSkip } from '../src/queue.js';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -427,4 +430,48 @@ test('import brings in a folder of sounds and pictures, a pack per subfolder, an
   assert.deepEqual((await f.invoke(['folders', 'remove', source])).folders, []);
   assert.deepEqual(await all(), []);
   assert.ok((await readdir(pack)).includes('Leaf.png'), 'the folder itself is never touched');
+});
+
+async function queueCatalog(t) {
+  const root = await mkdtemp(join(tmpdir(), 'asset-browser-queue-actions-'));
+  const db = openCatalog(join(root, 'catalog.sqlite'));
+  t.after(() => {
+    db.close();
+    return rm(root, { recursive: true, force: true });
+  });
+  initQueue(db);
+  const project = { listingId: '12345678-1234-1234-1234-000000000009', title: 'A project', fabUrl: 'https://www.fab.com/listings/12345678-1234-1234-1234-000000000009', reason: 'A complete project' };
+  queueAdd(db, [...listings, project]);
+  // The second pack failed after its download, which its workspace keeps.
+  const scratch = join(root, 'scratch');
+  const kept = join(scratch, `pack-${listings[1].listingId}-abc`);
+  await mkdir(kept, { recursive: true });
+  await writeFile(join(kept, 'download-complete'), '');
+  db.prepare("UPDATE fab_queue SET state = 'staging', workspace = ?, error = 'Scratch editor did not become ready' WHERE id = ?").run(kept, listings[1].listingId);
+  const phases = () => packQueue(db).map(pack => `${pack.title}: ${pack.phase}${pack.kept ? ', kept' : ''}`);
+  return { db, scratch, kept, phases, ids: listings.map(listing => listing.listingId), project: project.listingId };
+}
+
+test('import.queue: lists packs in the order import takes them, each in its phase', async t => {
+  const { db, ids, phases } = await queueCatalog(t);
+  assert.deepEqual(phases(), ['Clutter 1: waiting', 'Clutter 3: waiting', 'Clutter 2: retry, kept', 'A project: unsupported']);
+  assert.equal(packQueue(db).find(pack => pack.id === ids[1]).stage.step, 'exporting');
+});
+
+test('import.pack-actions: a pack goes first, tries again, is left out or deletes what it kept', async t => {
+  const { db, scratch, kept, ids, project, phases } = await queueCatalog(t);
+  queueFirst(db, ids[2]);
+  await sleep(2);
+  // Retrying a failed pack clears its error and keeps its download.
+  queueFirst(db, ids[1]);
+  assert.deepEqual(phases().slice(0, 3), ['Clutter 2: interrupted, kept', 'Clutter 3: waiting', 'Clutter 1: waiting']);
+  queueSkip(db, ids[0]);
+  assert.equal(phases().at(-2), 'Clutter 1: left-out');
+  assert.throws(() => queueSkip(db, project), /Only a pack waiting/);
+  queueDiscard(db, ids[1], scratch);
+  assert.equal(existsSync(kept), false);
+  assert.equal(phases()[0], 'Clutter 2: waiting');
+  assert.throws(() => queueDiscard(db, ids[1], scratch), /keeps no files/);
+  queueFirst(db, ids[0]);
+  assert.equal(phases()[0], 'Clutter 1: waiting');
 });

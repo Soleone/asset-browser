@@ -144,6 +144,12 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
     await importing.stop();
     return sendJson(res, 200, { stopped: true });
   }
+  if (req.method === 'GET' && url.pathname === '/api/import/queue') return sendJson(res, 200, await importing.queue());
+  if (req.method === 'POST' && url.pathname === '/api/import/pack') {
+    const { action, pack } = await readJson(req);
+    importing.pack(action, String(pack));
+    return sendJson(res, 200, { changed: true });
+  }
   if (req.method === 'POST' && url.pathname === '/api/import/redo') {
     const { step, pack } = await readJson(req);
     return sendJson(res, 200, { redone: importing.redo(step, pack || null) });
