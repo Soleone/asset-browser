@@ -8,6 +8,9 @@ import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
+// Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
+const schemaVersion = 1;
+
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file, { readOnly });
@@ -15,8 +18,15 @@ export function openCatalog(file, { readOnly = false } = {}) {
   // A short fingerprint of several values, for step inputs such as the text an embedding was made from.
   db.function('digest', { deterministic: true, varargs: true }, (...values) => createHash('sha1').update(values.join('\0')).digest('hex'));
   if (readOnly) return db;
+  db.exec('PRAGMA journal_mode = WAL');
+  // Two processes opening an older catalog at once both added the same column, and one failed. The write lock makes the
+  // second wait, then find the schema current.
+  if (db.prepare('PRAGMA user_version').get().user_version !== schemaVersion) transaction(db, () => migrate(db));
+  return db;
+}
+
+function migrate(db) {
   db.exec(`
-    PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS assets (
       id INTEGER PRIMARY KEY,
       pack TEXT NOT NULL,
@@ -84,7 +94,7 @@ export function openCatalog(file, { readOnly = false } = {}) {
   }
   db.exec(`CREATE INDEX IF NOT EXISTS asset_pack_summary ON assets(pack, path, json_extract(source, '$.fabTitle'), (media != '[]'))`);
   initSteps(db);
-  return db;
+  db.exec(`PRAGMA user_version = ${schemaVersion}`);
 }
 
 function words(value) {
