@@ -239,6 +239,7 @@ const toggled = (set: Set<string>, id: string) => {
 export const ImportPacks = memo(function ImportPacks({
   overview,
   kept,
+  working,
   running,
   act,
   onChanged,
@@ -246,6 +247,8 @@ export const ImportPacks = memo(function ImportPacks({
   overview: ImportOverview;
   /** The packs that keep a download or export in scratch, from the queue. */
   kept: Set<string>;
+  /** The packs an editor or the catalog has now: in the queue, whatever their last try left. */
+  working: Set<string>;
   running: boolean;
   act: Act;
   onChanged: () => Promise<unknown>;
@@ -272,8 +275,9 @@ export const ImportPacks = memo(function ImportPacks({
       steps: p.steps,
       fab: {
         state: p.state,
-        phase: p.phase,
-        error: p.error,
+        ...(working.has(p.listingId)
+          ? { phase: "waiting" as const, error: null }
+          : { phase: p.phase, error: p.error }),
         stage: p.stage,
         kept: kept.has(p.listingId),
       },
@@ -400,7 +404,12 @@ export const ImportPacks = memo(function ImportPacks({
                   <li key={pack.id}>
                     <PackCard
                       title={pack.title}
-                      pill={<StagePill pack={{ ...pack.fab, finished: status === "done" }} />}
+                      pill={
+                        <StagePill
+                          pack={{ ...pack.fab, finished: status === "done" }}
+                          working={working.has(pack.id)}
+                        />
+                      }
                       note={noteOf(pack)}
                       details={
                         <PackDetail

@@ -12,7 +12,7 @@ import {
   stopImport,
 } from "@/api";
 import { ImportPacks, Redo, StepRow, StepTable, count } from "@/ImportPacks";
-import { ImportQueue, ImportRetry, type Shown } from "@/ImportQueue";
+import { ImportQueue, ImportRetry, type Shown, workingIds } from "@/ImportQueue";
 import { ImportStatus, UsageRings } from "@/ImportStatus";
 import { stepNames } from "@/Steps";
 import { Button } from "@/components/ui/button";
@@ -116,9 +116,14 @@ export function ImportDialog({
       .filter(([state]) => state !== "none")
       .reduce((n, [, k]) => n + (k ?? 0), 0);
   const quota = (running && job?.live?.quota) || queue?.quota || {};
+  const working = workingIds(running ? job?.live : undefined);
+  // A pack an editor or the catalog has shows only under Working, not as the failure of its last try.
+  const queuePacks = queue?.packs.map((pack) =>
+    working.has(pack.id) ? { ...pack, phase: "waiting" as const, error: null } : pack,
+  );
   const tally = (...phases: string[]) =>
-    queue?.packs.filter((pack) => phases.includes(pack.phase)).length || "";
-  const kept = new Set(queue?.packs.filter((pack) => pack.kept).map((pack) => pack.id));
+    queuePacks?.filter((pack) => phases.includes(pack.phase)).length || "";
+  const kept = new Set(queuePacks?.filter((pack) => pack.kept).map((pack) => pack.id));
   const shownLog = troubleOnly ? log.filter((line) => trouble.test(line)) : log;
 
   const controls = connected && (
@@ -166,7 +171,7 @@ export function ImportDialog({
         </DialogDescription>
         <ImportStatus
           job={connected ? job : null}
-          packs={queue?.packs}
+          packs={queuePacks}
           controls={controls}
           onPick={pick}
         />
@@ -195,7 +200,7 @@ export function ImportDialog({
           <ScrollingTabsContent value="queue">
             {queue ? (
               <ImportQueue
-                packs={queue.packs}
+                packs={queuePacks!}
                 live={running ? job?.live : undefined}
                 now={job?.updatedAt ?? 0}
                 act={act}
@@ -207,7 +212,7 @@ export function ImportDialog({
           </ScrollingTabsContent>
           <ScrollingTabsContent value="retry">
             {queue ? (
-              <ImportRetry packs={queue.packs} act={act} onChanged={refreshQueue} />
+              <ImportRetry packs={queuePacks!} act={act} onChanged={refreshQueue} />
             ) : (
               <p className="text-muted-foreground">Loading the queue…</p>
             )}
@@ -266,6 +271,7 @@ export function ImportDialog({
                 <ImportPacks
                   overview={overview}
                   kept={kept}
+                  working={working}
                   running={running}
                   act={act}
                   onChanged={refresh}
