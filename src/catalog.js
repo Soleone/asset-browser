@@ -411,8 +411,13 @@ function animationMatch(phrase) {
 const matchingAnimations = `SELECT b.name, json_extract(b.source, '$.Skeleton') AS skeleton
   FROM asset_search JOIN assets b ON b.id = asset_search.rowid WHERE asset_search MATCH ? AND b.kind = 'animation'`;
 
+// Match stock full-body mesh names, not custom characters that happen to share their skeleton.
+const mannequinMesh = alias => `${alias}.kind = 'skeletal-mesh' AND replace(lower(${alias}.name), '_', '') IN (
+  'skmannequin', 'skmmannequin', 'skmannequinfemale', 'skmanny', 'skmmanny', 'skmannysimple', 'skmmannysimple',
+  'skquinn', 'skmquinn', 'skquinnsimple', 'skmquinnsimple')`;
+
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter(pack, kind, skeleton, composites, minAnimations, withAnimation) {
+function searchFilter(pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin) {
   const clauses = [];
   const args = [];
   for (const [column, list] of [['pack', pack], ['kind', kind]]) {
@@ -424,10 +429,14 @@ function searchFilter(pack, kind, skeleton, composites, minAnimations, withAnima
     clauses.push(`a.${column} ${operator}`);
     args.push(values.length === 1 ? values[0] : JSON.stringify(values));
   }
-  if (skeleton !== null) {
+  if (skeleton === 'mannequin') {
+    clauses.push(`json_extract(a.source, '$.Skeleton') IN (SELECT DISTINCT json_extract(m.source, '$.Skeleton')
+      FROM assets m WHERE ${mannequinMesh('m')})`);
+  } else if (skeleton !== null) {
     clauses.push(`json_extract(a.source, '$.Skeleton') = ?`);
     args.push(skeleton);
   }
+  if (!includeMannequin && (minAnimations !== null || withAnimation.length)) clauses.push(`NOT (${mannequinMesh('a')})`);
   if (!composites) clauses.push(notComposite('a'));
   // Counted across packs, since any pack's clips play on the same skeleton.
   if (minAnimations !== null) {
@@ -514,18 +523,18 @@ async function related(db, embedder, query, filter, direct, signal) {
 // A "quoted phrase" matches only those words in that order as written, and brings no related matches.
 // fields picks where words are looked for: the index columns name, source, caption and tags, and "meaning" for related
 // matches; leaving "meaning" out leaves out related matches.
-// skeleton takes a Skeleton value as stored, so one path shared by several packs finds them all.
+// skeleton takes a stored Skeleton value or the mannequin alias for rigs used by cataloged stock mannequin meshes.
 // minAnimations keeps assets whose skeleton has at least that many clips, and each of withAnimation's phrases those
 // whose skeleton has an animation matching it. A skeletal mesh result tells its skeleton's clip count and, per phrase,
 // the animations that match it.
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
 export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
-  withAnimation = [], fields = searchFields, limit, offset, signal }, previewDir, embedder) {
+  withAnimation = [], includeMannequin = false, fields = searchFields, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filter = searchFilter(pack, kind, skeleton, composites, minAnimations, withAnimation);
+  const filter = searchFilter(pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin);
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
   const count = db.prepare(`SELECT count(*) AS n FROM assets b WHERE b.kind = 'animation'
     AND json_extract(b.source, '$.Skeleton') = ? AND ${notComposite('b')}`);

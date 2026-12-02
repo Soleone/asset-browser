@@ -66,6 +66,27 @@ test('animation filters keep assets whose skeleton has enough clips and a matchi
   await assert.rejects(meshes({ withAnimation: ['-'] }), /needs at least one word/);
 });
 
+test('animation discovery hides stock mannequins but finds clips on their rigs across packs', async t => {
+  const { db, add } = catalog(t);
+  const mesh = (name, Skeleton) => add(name, { kind: 'skeletal-mesh', source: { Skeleton } });
+  const clip = (name, Skeleton) => add(name, { kind: 'animation', pack: 'B', source: { Skeleton } });
+  mesh('SK_Mannequin', '/Game/Demo/UE4Rig.UE4Rig');
+  mesh('SKM_Manny_Simple', '/Game/ThirdPerson/UE5Rig.UE5Rig');
+  mesh('SK_Mannequin_Guard', '/Game/Demo/UE4Rig.UE4Rig');
+  clip('UE4_Hit', '/Game/Demo/UE4Rig.UE4Rig');
+  clip('UE5_Hit', '/Game/ThirdPerson/UE5Rig.UE5Rig');
+  clip('Ogre_Hit', '/Game/Ogre/Rig.Rig');
+  const names = async (opts, query = '') => (await search(db, query,
+    { limit: 10, offset: 0, fields: ['name'], ...opts }, 'previews')).results.map(a => a.name);
+  const meshes = { kind: 'skeletal-mesh' };
+  assert.deepEqual(await names({ ...meshes, minAnimations: 1 }), ['SK_Mannequin_Guard']);
+  assert.deepEqual(await names({ ...meshes, withAnimation: ['hit'] }, 'mannequin'), ['SK_Mannequin_Guard']);
+  assert.deepEqual(await names({ ...meshes, withAnimation: ['hit'], includeMannequin: true }),
+    ['SKM_Manny_Simple', 'SK_Mannequin', 'SK_Mannequin_Guard']);
+  assert.deepEqual(await names({ ...meshes, skeleton: '/Game/Demo/UE4Rig.UE4Rig' }), ['SK_Mannequin', 'SK_Mannequin_Guard']);
+  assert.deepEqual(await names({ kind: 'animation', pack: 'B', skeleton: 'mannequin' }), ['UE4_Hit', 'UE5_Hit']);
+});
+
 function vectors(db) {
   const update = db.prepare('UPDATE assets SET embedder = ?, embedding = ? WHERE id = ?');
   return (id, values) => update.run('test:2', new Uint8Array(Float32Array.from(values).buffer), id);

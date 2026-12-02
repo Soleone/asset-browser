@@ -585,6 +585,28 @@ test('serves searches limited to the chosen fields, with related matches only wh
   await assert.rejects(f.cli('search', 'pots', '--server', port, '--db', 'unused'), /Use --server or --db/);
 });
 
+test('searches for stock mannequin clips and opts into demo meshes locally and over --server', async t => {
+  const f = fixture(t);
+  const metadata = { Skeleton: '/Game/Demo/UE5Rig.UE5Rig' };
+  await f.cli('ingest', f.writeManifest('Demo', [
+    { path: '/Game/SKM_Quinn.SKM_Quinn', name: 'SKM_Quinn', kind: 'skeletal-mesh', metadata },
+    { path: '/Game/Hit.Hit', name: 'Hit', kind: 'animation', metadata },
+  ]));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const port = new URL(url).port;
+  for (const flags of [[], ['--server', port]]) {
+    const names = async (...args) => (await f.cli('search', ...flags, ...args)).results.map(a => a.name);
+    assert.deepEqual(await names('--kind', 'animation', '--skeleton', 'mannequin'), ['Hit']);
+    const filtered = ['--kind', 'skeletal-mesh', '--min-animations', '1', '--with-animation', 'hit'];
+    assert.deepEqual(await names(...filtered), []);
+    assert.deepEqual(await names(...filtered, '--include-mannequin'), ['SKM_Quinn']);
+  }
+});
+
 test('serves the catalog to a browser and shares picked assets with agents', async t => {
   const f = fixture(t);
   writeFileSync(join(f.dir, 'mesh.png'), tinyPng);

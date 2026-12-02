@@ -18,7 +18,7 @@ import { steps } from './steps.js';
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
   asset-browser search <words> [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
-                       [--min-animations n] [--with-animation words ...]
+                       [--min-animations n] [--with-animation words ...] [--include-mannequin]
                        [--limit 30] [--offset 0] [--text-only] [--with-coverage] [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
@@ -36,11 +36,13 @@ const help = `Usage:
 
 Search returns word matches first, then assets with a similar meaning once import has embedded them. Each result's text says
 everything known about the asset; --hide-composites leaves out sound cues, blend spaces and montages, which only arrange sounds or clips already listed.
---skeleton lists the meshes and animations on one skeleton, given as the Skeleton value in a result's metadata;
+--skeleton lists assets on the Skeleton value in a result's metadata; use --skeleton mannequin to search the rigs
+used by stock mannequin meshes across packs.
 --min-animations keeps assets whose skeleton has at least that many clips (blend spaces and montages
 not counted), in any pack; --with-animation keeps those whose skeleton has an animation with all those words in its name
 or tags, and repeats, e.g. --kind skeletal-mesh --min-animations 20 --with-animation hit --with-animation death.
-Skeletal mesh results include their skeleton's clip count and, per --with-animation, the animations that match.
+These animation filters hide stock mannequin meshes unless --include-mannequin is set. Other meshes on the same
+rigs still match. Skeletal mesh results include their skeleton's clip count and the animations matching each filter.
 With --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog counts.
 --server <port> searches the catalog already open in a local serve process and reuses its warmed model.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
@@ -123,7 +125,7 @@ async function main([command, ...args]) {
     return;
   }
   const commandOptions = new Map([
-    ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
+    ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['status', ['vision']], ['config', []],
@@ -132,7 +134,7 @@ async function main([command, ...args]) {
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'redo', 'with-animation'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.skeleton && !values['min-animations'] && !values['with-animation']
@@ -162,6 +164,7 @@ async function main([command, ...args]) {
   const offset = integer(values.offset, 0, 'offset', 0, Number.MAX_SAFE_INTEGER);
   const minAnimations = integer(values['min-animations'], null, 'min-animations', 1, Number.MAX_SAFE_INTEGER);
   const withAnimation = values['with-animation'] ?? [];
+  const includeMannequin = values['include-mannequin'];
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
     const params = new URLSearchParams({ q: positionals.join(' '), limit: String(limit), offset: String(offset), format: 'cli' });
@@ -169,6 +172,7 @@ async function main([command, ...args]) {
     if (values['hide-composites']) params.set('composites', 'hidden');
     if (minAnimations !== null) params.set('minAnimations', String(minAnimations));
     for (const phrase of withAnimation) params.append('withAnimation', phrase);
+    if (includeMannequin) params.set('includeMannequin', '1');
     if (values['text-only']) params.set('in', searchTextFields.join(','));
     if (values['with-coverage']) params.set('coverage', '1');
     const response = await fetch(`http://127.0.0.1:${port}/api/search?${params}`, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
@@ -258,7 +262,7 @@ async function main([command, ...args]) {
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'search') {
       result = await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'], minAnimations, withAnimation,
-        fields: values['text-only'] ? searchTextFields : undefined, limit, offset }, previews, await loadEmbedder());
+        includeMannequin, fields: values['text-only'] ? searchTextFields : undefined, limit, offset }, previews, await loadEmbedder());
       if (values['with-coverage']) result.coverage = coverage(db, values);
     }
     if (command === 'analyze') {

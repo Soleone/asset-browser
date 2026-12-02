@@ -79,7 +79,8 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
     const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
     const started = performance.now();
     const result = await search(db, q.get('q') ?? '', { ...filters, composites: q.get('composites') !== 'hidden',
-      minAnimations, withAnimation: q.getAll('withAnimation'), fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
+      minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
+      fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
     const timing = [started, performance.now()];
     if (q.get('format') === 'cli') {
       if (q.get('coverage') === '1') result.coverage = coverage(db, filters);
