@@ -111,10 +111,13 @@ export function Redo({
 export function StepRow({
   step,
   states,
+  packComplete = false,
   children,
 }: {
   step: string;
   states: States;
+  /** Its pack's pill already says every step is done, so no check repeats it. */
+  packComplete?: boolean;
   children?: ReactNode;
 }) {
   const all = applicable(states);
@@ -139,7 +142,9 @@ export function StepRow({
             <span className={color}>{text}</span>
           </span>
         ))}
-        {finished && <CheckIcon className="ml-1 inline size-3.5 align-[-2px] text-success" />}
+        {finished && !packComplete && (
+          <CheckIcon className="ml-1 inline size-3.5 align-[-2px] text-success" />
+        )}
       </span>
       {children}
     </div>
@@ -155,11 +160,13 @@ export function StepTable({ children }: { children: ReactNode }) {
 
 function PackDetail({
   pack,
+  complete,
   running,
   act,
   onChanged,
 }: {
   pack: Pack;
+  complete: boolean;
   running: boolean;
   act: Act;
   onChanged: () => Promise<unknown>;
@@ -187,7 +194,7 @@ function PackDetail({
       {(imported || steps.length > 0) && (
         <StepTable>
           {imported && (
-            <StepRow step="stage" states={{ done: pack.assets }}>
+            <StepRow step="stage" states={{ done: pack.assets }} packComplete={complete}>
               <Redo
                 what="the whole import of this pack, downloading it again"
                 disabled={running}
@@ -196,7 +203,7 @@ function PackDetail({
             </StepRow>
           )}
           {steps.map(([step, states]) => (
-            <StepRow key={step} step={step} states={states}>
+            <StepRow key={step} step={step} states={states} packComplete={complete}>
               <Redo what="this step for the pack" disabled={running} onRedo={redo(step)} />
             </StepRow>
           ))}
@@ -396,7 +403,13 @@ export const ImportPacks = memo(function ImportPacks({
                       pill={<StagePill pack={{ ...pack.fab, finished: status === "done" }} />}
                       note={noteOf(pack)}
                       details={
-                        <PackDetail pack={pack} running={running} act={act} onChanged={onChanged} />
+                        <PackDetail
+                          pack={pack}
+                          complete={status === "done"}
+                          running={running}
+                          act={act}
+                          onChanged={onChanged}
+                        />
                       }
                     />
                   </li>
