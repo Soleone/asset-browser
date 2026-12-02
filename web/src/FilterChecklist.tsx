@@ -56,8 +56,12 @@ export function FilterChecklist({
       // Keeps what was typed while ticking several matches.
       onInputValueChange={(_, details) => details.isItemPress && details.cancel()}
     >
-      <ComboboxTrigger render={<Button variant="outline" />} aria-label={`Filter ${noun}`}>
-        {summary}
+      <ComboboxTrigger
+        render={<Button variant="outline" className="w-28 max-w-full shrink-0" />}
+        aria-label={`Filter ${noun}`}
+        title={summary}
+      >
+        <span className="truncate">{summary}</span>
       </ComboboxTrigger>
       <WideComboboxContent>
         <div className="flex items-center gap-1 p-1">
@@ -73,7 +77,7 @@ export function FilterChecklist({
         <ComboboxList>
           {(item: Item) => (
             <ComboboxItem key={item.value} value={item}>
-              {item.label}
+              <span className="wrap-anywhere">{item.label}</span>
             </ComboboxItem>
           )}
         </ComboboxList>

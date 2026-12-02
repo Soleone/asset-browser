@@ -1,10 +1,5 @@
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectItem, SelectValue } from "@/components/ui/select";
+import { AnchoredSelectContent, FixedSelectTrigger } from "@/components/variants/select";
 
 type Item = { value: string; label: string };
 
@@ -19,16 +14,16 @@ export function FilterSelect({
 }) {
   return (
     <Select items={items} value={value} onValueChange={(next) => next !== null && onChange(next)}>
-      <SelectTrigger>
+      <FixedSelectTrigger title={items.find((item) => item.value === value)?.label}>
         <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
+      </FixedSelectTrigger>
+      <AnchoredSelectContent>
         {items.map((item) => (
           <SelectItem key={item.value} value={item.value}>
             {item.label}
           </SelectItem>
         ))}
-      </SelectContent>
+      </AnchoredSelectContent>
     </Select>
   );
 }

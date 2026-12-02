@@ -1,10 +1,5 @@
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectItem, SelectValue } from "@/components/ui/select";
+import { AnchoredSelectContent, FixedSelectTrigger } from "@/components/variants/select";
 
 const fields = [
   { value: "name", label: "Name" },
@@ -36,11 +31,13 @@ export function SearchIn({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const chosen = value.split(",");
+  const label = summary(chosen);
   return (
     <Select
       multiple
       items={fields}
-      value={value.split(",")}
+      value={chosen}
       onValueChange={(next) =>
         next.length > 0 &&
         onChange(
@@ -51,16 +48,16 @@ export function SearchIn({
         )
       }
     >
-      <SelectTrigger aria-label="Search in">
-        <SelectValue>{(chosen: string[]) => summary(chosen)}</SelectValue>
-      </SelectTrigger>
-      <SelectContent>
+      <FixedSelectTrigger aria-label="Search in" className="w-36" title={label}>
+        <SelectValue>{label}</SelectValue>
+      </FixedSelectTrigger>
+      <AnchoredSelectContent>
         {fields.map((field) => (
           <SelectItem key={field.value} value={field.value}>
             {field.label}
           </SelectItem>
         ))}
-      </SelectContent>
+      </AnchoredSelectContent>
     </Select>
   );
 }

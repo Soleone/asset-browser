@@ -30,8 +30,8 @@ import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js
 import { type Asset, type Scene, assetKey, loadMannequin, loadScene } from "@/api";
 import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
-import { OverlaySelectTrigger } from "@/components/variants/select";
-import { Select, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
+import { AnchoredSelectContent, OverlaySelectTrigger } from "@/components/variants/select";
+import { Select, SelectItem, SelectValue } from "@/components/ui/select";
 
 export type Materials = Record<string, MeshStandardMaterial>;
 
@@ -199,11 +199,12 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
           <OverlaySelectTrigger
             size="sm"
             className="absolute bottom-2 left-2 max-w-[calc(100%-1rem)]"
+            title={label(pending.mesh, asset)}
           >
             <BoneIcon />
             <SelectValue />
           </OverlaySelectTrigger>
-          <SelectContent>
+          <AnchoredSelectContent>
             {meshes.map((m) => (
               <SelectItem key={assetKey(m)} value={assetKey(m)}>
                 {label(m, asset)}
@@ -215,7 +216,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
                 them.
               </p>
             )}
-          </SelectContent>
+          </AnchoredSelectContent>
         </Select>
       )}
     </div>
