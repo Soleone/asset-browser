@@ -1,4 +1,4 @@
-import { ChevronRight, RotateCcwIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronRight, RotateCcwIcon, XIcon } from "lucide-react";
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   type ImportOverview,
@@ -119,14 +119,18 @@ export function StepRow({
 }) {
   const all = applicable(states);
   const done = states.done ?? 0;
-  // Only what needs a look gets a color: failed in red, to redo in amber.
-  const note: [string, string][] = [[`${count(done)} of ${count(all)}`, ""]];
+  const finished = done === all;
+  // Only what needs a look gets a color: failed in red, to redo in amber. A finished step stays
+  // quiet, its count and a check say enough.
+  const note: [string, string][] = [
+    [finished ? count(done) : `${count(done)} of ${count(all)}`, ""],
+  ];
   if (states.stale) note.push([`${count(states.stale)} to redo`, "text-warning"]);
   if (states.failed) note.push([`${count(states.failed)} failed`, "text-destructive"]);
   return (
     <div className="group/step col-span-3 grid min-h-7 grid-cols-subgrid items-center">
       <span className="flex">
-        <StepPill step={step} tone={done === all ? "success" : done ? "primary" : "muted"} />
+        <StepPill step={step} tone={finished ? "plain" : done ? "primary" : "muted"} />
       </span>
       <span className="text-muted-foreground tabular-nums">
         {note.map(([text, color], i) => (
@@ -135,6 +139,7 @@ export function StepRow({
             <span className={color}>{text}</span>
           </span>
         ))}
+        {finished && <CheckIcon className="ml-1 inline size-3.5 align-[-2px] text-success" />}
       </span>
       {children}
     </div>

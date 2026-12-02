@@ -29,7 +29,7 @@ const stepIcons: Record<string, LucideIcon> = {
 };
 const waiting: Partial<Record<StepState, string>> = { missing: "not yet", stale: "to redo" };
 
-/** A step as a pill like a pack's: green when done, tinted when partly done, grey before. */
+/** A step as a pill like a pack's. */
 export function StepPill({ step, tone }: { step: string; tone: Tone }) {
   return (
     <Pill icon={stepIcons[step] ?? LibraryBigIcon} label={stepNames[step] ?? step} tone={tone} />

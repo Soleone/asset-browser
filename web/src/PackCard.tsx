@@ -47,6 +47,8 @@ const TONES = {
   muted: "text-muted-foreground ring-1 ring-muted-foreground/30 ring-inset",
   primary: "bg-primary/15 text-primary",
   success: "bg-success/15 text-success",
+  // A finished step: nothing left to see, so no fill and no ring.
+  plain: "text-muted-foreground",
 };
 export type Tone = keyof typeof TONES;
 type Where = { icon: LucideIcon; label: string; tone: Tone };
