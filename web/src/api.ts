@@ -248,6 +248,7 @@ export type QueuePack = {
   error: string | null;
   /** It keeps a download or export in scratch, which its next try uses. */
   kept: boolean;
+  /** The step it is at, for every pack not imported and importable. */
   stage?: StageProgress;
 };
 
@@ -296,6 +297,9 @@ export const loadImportQueue = () => api<ImportQueue>("/api/import/queue");
 /** first puts a pack first in line, retrying it if it failed or was left out; skip leaves it out; discard deletes what it kept. */
 export const changePack = (action: "first" | "skip" | "discard", pack: string) =>
   api<{ changed: true }>("/api/import/pack", { action, pack });
+/** Moves a waiting pack to index among the waiting packs no editor has. */
+export const movePack = (pack: string, index: number) =>
+  api<{ changed: true }>("/api/import/pack", { action: "move", pack, index });
 export const stopImport = () => api<{ stopped: true }>("/api/import/stop", {});
 /** step is an import step or "stage", which downloads and exports packs again; pack limits it to one pack. */
 export const redoImportStep = (step: string, pack: string) =>

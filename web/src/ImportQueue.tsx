@@ -1,6 +1,24 @@
+import {
+  CircleDashedIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  HardDriveDownloadIcon,
+  LibraryBigIcon,
+  type LucideIcon,
+  MinusCircleIcon,
+  PackageCheckIcon,
+  PackageOpenIcon,
+  RotateCwIcon,
+  Trash2Icon,
+  Undo2Icon,
+  XIcon,
+} from "lucide-react";
+import { Reorder, useDragControls } from "motion/react";
 import { type ReactNode, useState } from "react";
-import { type ImportLive, type QueuePack, type StageProgress, changePack } from "@/api";
-import { Clipped } from "@/Tip";
+import { type ImportLive, type QueuePack, changePack, movePack } from "@/api";
+import { ReorderHandle } from "@/ReorderHandle";
+import { Clipped, IconButton } from "@/Tip";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 type Act = (action: () => Promise<unknown>) => Promise<void>;
@@ -36,16 +54,43 @@ const reasons: [RegExp, string][] = [
 const reasonOf = (error: string) =>
   reasons.find(([pattern]) => pattern.test(error))?.[1] ?? error.split("\n").at(-1)!.slice(0, 80);
 
-/** What a pack's next try starts from. */
-function resumes(pack: QueuePack) {
-  if (!pack.kept) return "starts over";
-  const stage: StageProgress | undefined = pack.stage;
-  if (stage?.step === "importing") return "export kept";
-  if (stage?.step === "exporting")
-    return stage.total
-      ? `download kept, ${count(stage.exported ?? 0)} of ${count(stage.total)} exported`
-      : "download kept";
-  return "download not finished";
+/**
+ * Where a pack stands, from the step it is at and what it kept: a download that did not finish
+ * starts over, an export goes on from the last asset it finished.
+ */
+function standing(pack: QueuePack, working: boolean): { icon: LucideIcon; label: string } {
+  const stage = pack.stage!;
+  const progress = stage.total ? ` ${count(stage.exported ?? 0)} of ${count(stage.total)}` : "";
+  if (stage.step === "importing")
+    return working
+      ? { icon: LibraryBigIcon, label: "Adding to catalog" }
+      : { icon: PackageCheckIcon, label: "Exported" };
+  if (stage.step === "exporting")
+    return working
+      ? { icon: PackageOpenIcon, label: `Exporting${progress}` }
+      : stage.exported
+        ? { icon: PackageOpenIcon, label: `Exported${progress}` }
+        : { icon: HardDriveDownloadIcon, label: "Downloaded" };
+  if (working) return { icon: DownloadIcon, label: "Downloading" };
+  return pack.kept
+    ? { icon: DownloadIcon, label: "Download unfinished" }
+    : { icon: CircleDashedIcon, label: "Not started" };
+}
+
+const tones = {
+  working: "text-primary animate-pulse",
+  failed: "text-destructive",
+  other: "text-muted-foreground",
+};
+
+function Standing({ pack, tone }: { pack: QueuePack; tone: keyof typeof tones }) {
+  const { icon: Icon, label } = standing(pack, tone === "working");
+  return (
+    <Badge variant="outline">
+      <Icon className={tones[tone]} />
+      {label}
+    </Badge>
+  );
 }
 
 const leftOutWhy = (pack: QueuePack) =>
@@ -55,66 +100,121 @@ const leftOutWhy = (pack: QueuePack) =>
       ? "No longer on Fab"
       : reasonOf(pack.error);
 
-/** A pack with its note and the actions that apply to it; the full error opens under it. */
+type Action = { label: string; icon: LucideIcon; run: () => void };
+
+/**
+ * A pack's actions as icon buttons that show while the row is hovered or focused. Deleting a kept
+ * download can't be undone, so it asks first, in place of the buttons.
+ */
+function RowActions({ actions, onDelete }: { actions: Action[]; onDelete?: () => void }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <div className="flex w-24 shrink-0 justify-end gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+      {asking ? (
+        <>
+          <Button size="sm" variant="destructive" onClick={onDelete}>
+            Delete
+          </Button>
+          <IconButton size="icon-sm" label="Keep it" onClick={() => setAsking(false)}>
+            <XIcon />
+          </IconButton>
+        </>
+      ) : (
+        <>
+          {actions.map(({ label, icon: Icon, run }) => (
+            <IconButton key={label} size="icon-sm" label={label} onClick={run}>
+              <Icon />
+            </IconButton>
+          ))}
+          {onDelete && (
+            <IconButton
+              size="icon-sm"
+              label="Delete the download it kept"
+              onClick={() => setAsking(true)}
+            >
+              <Trash2Icon />
+            </IconButton>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A pack with where it stands, a note and its actions; a failure's full text opens under it. */
 function PackRow({
   pack,
+  tone = "other",
   note,
-  failed = false,
-  children,
+  lead,
+  actions,
 }: {
   pack: QueuePack;
-  note: ReactNode;
-  failed?: boolean;
-  children?: ReactNode;
+  tone?: keyof typeof tones;
+  note?: ReactNode;
+  lead?: ReactNode;
+  actions?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className="flex flex-col border-b py-2 last:border-b-0">
+    <div className="group flex flex-col py-2">
       <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-col">
+        {lead}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <Clipped text={pack.title} />
-          {pack.error && failed ? (
-            <button
-              type="button"
-              aria-expanded={open}
-              onClick={() => setOpen(!open)}
-              className="self-start text-left text-muted-foreground hover:text-foreground"
-            >
-              {note}
-            </button>
-          ) : (
-            <span className="text-muted-foreground">{note}</span>
-          )}
+          <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+            {pack.stage && <Standing pack={pack} tone={tone} />}
+            {pack.error && tone === "failed" ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className="truncate text-left hover:text-foreground"
+              >
+                {note}
+              </button>
+            ) : (
+              <span className="truncate">{note}</span>
+            )}
+          </span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">{children}</div>
+        {actions ?? <div className="w-24 shrink-0" />}
       </div>
       {open && (
         <p className="pt-1 font-mono text-xs break-words whitespace-pre-wrap text-muted-foreground">
           {pack.error}
         </p>
       )}
-    </li>
+    </div>
   );
 }
 
-/** Deleting a kept download can't be undone, so it asks first, in place of its button. */
-function DeleteDownload({ onDelete }: { onDelete: () => Promise<unknown> }) {
-  const [asking, setAsking] = useState(false);
-  if (!asking)
-    return (
-      <Button size="sm" variant="ghost" onClick={() => setAsking(true)}>
-        Delete download
-      </Button>
-    );
+const rowLine = "border-b last:border-b-0";
+
+/** A waiting pack that drags from its handle only, so touching the rest of it scrolls the list. */
+function Pick({
+  pack,
+  onDragEnd,
+  children,
+}: {
+  pack: QueuePack;
+  onDragEnd: () => void;
+  children: (grip: { onPointerDown: (event: React.PointerEvent) => void }) => ReactNode;
+}) {
+  const controls = useDragControls();
   return (
-    <>
-      <Button size="sm" variant="destructive" onClick={() => void onDelete()}>
-        Delete
-      </Button>
-      <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
-        Cancel
-      </Button>
-    </>
+    <Reorder.Item
+      as="li"
+      value={pack.id}
+      dragListener={false}
+      dragControls={controls}
+      onDragEnd={onDragEnd}
+      transition={{ duration: 0.15, ease: "easeOut" }}
+      whileDrag={{ scale: 1.01, boxShadow: "0 10px 28px rgb(0 0 0 / 0.18)" }}
+      className={`relative bg-popover ${rowLine}`}
+    >
+      {children({ onPointerDown: (event) => controls.start(event) })}
+    </Reorder.Item>
   );
 }
 
@@ -142,14 +242,24 @@ export function ImportQueue({
   onChanged: () => Promise<unknown>;
 }) {
   const [showUnsupported, setShowUnsupported] = useState(false);
+  // The order while a pack is dragged, held until the move is saved so the list doesn't jump back.
+  const [order, setOrder] = useState<string[]>();
   const working = workingIds(live);
   const change = (action: "first" | "skip" | "discard", pack: QueuePack) => () =>
-    act(async () => {
+    void act(async () => {
       await changePack(action, pack.id);
       await onChanged();
     });
+  const move = async (pack: QueuePack, index: number) => {
+    await act(async () => {
+      await movePack(pack.id, index);
+      await onChanged();
+    });
+    setOrder(undefined);
+  };
   const of = (phase: Shown) => packs.filter((pack) => shownPhase(pack, working) === phase);
   const next = of("waiting");
+  const shownNext = order ? order.flatMap((id) => next.filter((pack) => pack.id === id)) : next;
   const retry = of("retry");
   const leftOut = of("left-out");
   const unsupported = of("unsupported");
@@ -159,21 +269,38 @@ export function ImportQueue({
       return groups.set(reason, (groups.get(reason) ?? 0) + 1);
     }, new Map<string, number>()),
   ].sort(([, a], [, b]) => b - a);
+  const byId = new Map(packs.map((pack) => [pack.id, pack]));
   const busy = [...(live?.editors ?? []), ...(live?.catalog ?? [])].filter((pack) => pack.id);
+  const deleter = (pack: QueuePack) => (pack.kept ? change("discard", pack) : undefined);
+  const leave: (pack: QueuePack) => Action = (pack) => ({
+    label: "Leave out",
+    icon: MinusCircleIcon,
+    run: change("skip", pack),
+  });
 
   return (
     <div className="flex flex-col gap-6 pb-1">
       {busy.length > 0 && (
         <Section id="queue-working" title={`Working (${busy.length})`}>
           <ul className="flex flex-col">
-            {busy.map((pack) => (
-              <li key={pack.id} className="flex items-center gap-3 border-b py-2 last:border-b-0">
-                <Clipped text={pack.title ?? ""} className="min-w-0 flex-1" />
-                <span className="shrink-0 text-muted-foreground tabular-nums">
-                  {[pack.step, pack.detail, pack.since && elapsed(now - pack.since)]
+            {busy.map((live) => (
+              <li key={live.id} className={rowLine}>
+                <PackRow
+                  pack={
+                    byId.get(live.id!) ?? {
+                      id: live.id!,
+                      title: live.title ?? "",
+                      fabUrl: "",
+                      phase: "waiting",
+                      error: null,
+                      kept: false,
+                    }
+                  }
+                  tone="working"
+                  note={[live.detail, live.since && elapsed(now - live.since)]
                     .filter(Boolean)
                     .join(", ")}
-                </span>
+                />
               </li>
             ))}
           </ul>
@@ -181,25 +308,42 @@ export function ImportQueue({
       )}
       <Section id="queue-waiting" title={`Up next (${next.length})`}>
         {next.length ? (
-          <ol className="flex flex-col">
-            {next.map((pack, i) => (
-              <PackRow
+          <Reorder.Group
+            as="ol"
+            axis="y"
+            values={shownNext.map((pack) => pack.id)}
+            onReorder={setOrder}
+            className="flex flex-col"
+          >
+            {shownNext.map((pack, index) => (
+              <Pick
                 key={pack.id}
                 pack={pack}
-                note={pack.phase === "interrupted" ? `Interrupted, ${resumes(pack)}` : "Waiting"}
+                onDragEnd={() => {
+                  const to = order?.indexOf(pack.id) ?? -1;
+                  if (to >= 0 && to !== next.indexOf(pack)) void move(pack, to);
+                  else setOrder(undefined);
+                }}
               >
-                {i > 0 && (
-                  <Button size="sm" variant="ghost" onClick={() => void change("first", pack)()}>
-                    Do next
-                  </Button>
+                {(grip) => (
+                  <PackRow
+                    pack={pack}
+                    note={pack.phase === "interrupted" && "Interrupted"}
+                    lead={
+                      <ReorderHandle
+                        label={pack.title}
+                        index={index}
+                        count={shownNext.length}
+                        onMove={(target) => void move(pack, target)}
+                        grip={grip}
+                      />
+                    }
+                    actions={<RowActions actions={[leave(pack)]} onDelete={deleter(pack)} />}
+                  />
                 )}
-                {pack.kept && <DeleteDownload onDelete={change("discard", pack)} />}
-                <Button size="sm" variant="ghost" onClick={() => void change("skip", pack)()}>
-                  Leave out
-                </Button>
-              </PackRow>
+              </Pick>
             ))}
-          </ol>
+          </Reorder.Group>
         ) : (
           <p className="text-muted-foreground">No packs waiting.</p>
         )}
@@ -219,20 +363,22 @@ export function ImportQueue({
           </ul>
           <ul className="flex flex-col">
             {retry.map((pack) => (
-              <PackRow
-                key={pack.id}
-                pack={pack}
-                failed
-                note={`${reasonOf(pack.error ?? "")}, ${resumes(pack)}`}
-              >
-                <Button size="sm" variant="ghost" onClick={() => void change("first", pack)()}>
-                  Retry now
-                </Button>
-                {pack.kept && <DeleteDownload onDelete={change("discard", pack)} />}
-                <Button size="sm" variant="ghost" onClick={() => void change("skip", pack)()}>
-                  Leave out
-                </Button>
-              </PackRow>
+              <li key={pack.id} className={rowLine}>
+                <PackRow
+                  pack={pack}
+                  tone="failed"
+                  note={reasonOf(pack.error ?? "")}
+                  actions={
+                    <RowActions
+                      actions={[
+                        { label: "Retry now", icon: RotateCwIcon, run: change("first", pack) },
+                        leave(pack),
+                      ]}
+                      onDelete={deleter(pack)}
+                    />
+                  }
+                />
+              </li>
             ))}
           </ul>
         </Section>
@@ -241,12 +387,20 @@ export function ImportQueue({
         <Section id="queue-left-out" title={`Left out (${leftOut.length})`}>
           <ul className="flex flex-col">
             {leftOut.map((pack) => (
-              <PackRow key={pack.id} pack={pack} note={leftOutWhy(pack)}>
-                <Button size="sm" variant="ghost" onClick={() => void change("first", pack)()}>
-                  Try again
-                </Button>
-                {pack.kept && <DeleteDownload onDelete={change("discard", pack)} />}
-              </PackRow>
+              <li key={pack.id} className={rowLine}>
+                <PackRow
+                  pack={pack}
+                  note={leftOutWhy(pack)}
+                  actions={
+                    <RowActions
+                      actions={[
+                        { label: "Put back in line", icon: Undo2Icon, run: change("first", pack) },
+                      ]}
+                      onDelete={deleter(pack)}
+                    />
+                  }
+                />
+              </li>
             ))}
           </ul>
         </Section>
@@ -262,16 +416,23 @@ export function ImportQueue({
           {showUnsupported && (
             <ul className="flex flex-col">
               {unsupported.map((pack) => (
-                <PackRow key={pack.id} pack={pack} note={pack.error ?? ""}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    render={<a href={pack.fabUrl} target="_blank" rel="noreferrer" />}
-                    nativeButton={false}
-                  >
-                    Open on Fab
-                  </Button>
-                </PackRow>
+                <li key={pack.id} className={rowLine}>
+                  <PackRow
+                    pack={pack}
+                    note={pack.error}
+                    actions={
+                      <RowActions
+                        actions={[
+                          {
+                            label: "Open on Fab",
+                            icon: ExternalLinkIcon,
+                            run: () => window.open(pack.fabUrl, "_blank", "noreferrer"),
+                          },
+                        ]}
+                      />
+                    }
+                  />
+                </li>
               ))}
             </ul>
           )}

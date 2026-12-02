@@ -22,25 +22,32 @@ export function AnchoredDialogContent({
 export function TabbedDialogContent({ className, ...props }: ComponentProps<typeof DialogContent>) {
   return (
     <AnchoredDialogContent
-      className={cn("flex flex-col overflow-hidden [scrollbar-gutter:auto]", className)}
+      className={cn("@container flex flex-col overflow-hidden [scrollbar-gutter:auto]", className)}
       {...props}
     />
   );
 }
 
 /**
- * The panel of a `TabbedDialogContent`: the one part that scrolls. Its thin scrollbar sits in the
- * dialog's right padding, so rows end where the header does instead of short of it.
+ * The panel of a `TabbedDialogContent`: the one part that scrolls. It reaches into the dialog's
+ * right padding for its scrollbar, and its content keeps the dialog's width (100cqw), so rows end
+ * where the header does whatever width the platform gives the scrollbar.
  */
-export function ScrollingTabsContent({ className, ...props }: ComponentProps<typeof TabsContent>) {
+export function ScrollingTabsContent({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof TabsContent>) {
   return (
     <TabsContent
       className={cn(
-        "-mr-3 min-h-0 overflow-y-auto [scrollbar-gutter:stable] [scrollbar-width:thin]",
+        "-mr-4 min-h-0 overflow-y-auto [scrollbar-gutter:stable] [scrollbar-width:thin]",
         className,
       )}
       {...props}
-    />
+    >
+      <div className="w-[100cqw]">{children}</div>
+    </TabsContent>
   );
 }
 
