@@ -45,6 +45,27 @@ test('browse pages in preview order with filters and keeps pack counts current',
   assert.equal(packs(db).find(pack => pack.pack === 'A').withMedia, 1);
 });
 
+test('animation filters keep assets whose skeleton has enough clips and a matching one, and tell a mesh its clips', async t => {
+  const { db, add } = catalog(t);
+  const on = Skeleton => ({ source: { Skeleton } });
+  add('SK_Ogre', { kind: 'skeletal-mesh', ...on('Ogre') });
+  add('SK_Imp', { kind: 'skeletal-mesh', ...on('Imp') });
+  add('Ogre_Walk', { kind: 'animation', ...on('Ogre') });
+  add('Ogre_Hit_Front', { kind: 'animation', pack: 'B', ...on('Ogre') });
+  add('BS_Ogre_Move', { kind: 'animation', source: { Skeleton: 'Ogre', unrealClass: 'BlendSpace' } });
+  add('Imp_Walk', { kind: 'animation', ...on('Imp') });
+  add('Imp_Death', { kind: 'animation', ...on('Imp') });
+  const meshes = opts => search(db, '', { kind: 'skeletal-mesh', limit: 10, offset: 0, ...opts }, 'previews');
+  const names = page => page.results.map(asset => asset.name);
+  assert.deepEqual(names(await meshes({ minAnimations: 2 })), ['SK_Imp', 'SK_Ogre'], 'counts clips from every pack');
+  assert.deepEqual(names(await meshes({ minAnimations: 3 })), [], 'a blend space is not a clip');
+  const [ogre] = (await meshes({ withAnimation: ['hit front'] })).results;
+  assert.deepEqual([ogre.name, ogre.animations], ['SK_Ogre', { count: 2, matching: { 'hit front': ['Ogre_Hit_Front'] } }]);
+  assert.deepEqual(names(await meshes({ withAnimation: ['hit', 'death'] })), [], 'every phrase must match');
+  assert.deepEqual((await meshes({ withAnimation: ['death'] })).results[0].animations, { count: 2, matching: { death: ['Imp_Death'] } });
+  await assert.rejects(meshes({ withAnimation: ['-'] }), /needs at least one word/);
+});
+
 function vectors(db) {
   const update = db.prepare('UPDATE assets SET embedder = ?, embedding = ? WHERE id = ?');
   return (id, values) => update.run('test:2', new Uint8Array(Float32Array.from(values).buffer), id);

@@ -72,12 +72,14 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
     const offset = Number(q.get('offset') ?? 0);
     if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error('limit must be an integer from 1 to 1000');
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('offset must be a nonnegative integer');
+    const minAnimations = q.has('minAnimations') ? Number(q.get('minAnimations')) : null;
+    if (minAnimations !== null && !(Number.isInteger(minAnimations) && minAnimations >= 1)) throw new Error('minAnimations must be a positive integer');
     const stop = new AbortController();
     res.once('close', () => stop.abort());
     const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
     const started = performance.now();
     const result = await search(db, q.get('q') ?? '', { ...filters, composites: q.get('composites') !== 'hidden',
-      fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
+      minAnimations, withAnimation: q.getAll('withAnimation'), fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
     const timing = [started, performance.now()];
     if (q.get('format') === 'cli') {
       if (q.get('coverage') === '1') result.coverage = coverage(db, filters);

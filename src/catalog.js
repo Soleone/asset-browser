@@ -398,8 +398,21 @@ export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}
   return { embedder: embedder.id, selected: rows.length, embedded };
 }
 
+const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+// Composites arrange sounds or clips that already appear on their own.
+const notComposite = alias => `ifnull(json_extract(${alias}.source, '$.unrealClass'), '') NOT IN
+  ('SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite')`;
+// Animations whose name or tags have all the given words, by their start, as "hit react" finds HitReact_Back.
+function animationMatch(phrase) {
+  const terms = tokens(phrase);
+  if (!terms.length) throw new Error('An animation filter needs at least one word');
+  return `{name tags} : (${terms.map(term => `"${term}"*`).join(' AND ')})`;
+}
+const matchingAnimations = `SELECT b.name, json_extract(b.source, '$.Skeleton') AS skeleton
+  FROM asset_search JOIN assets b ON b.id = asset_search.rowid WHERE asset_search MATCH ? AND b.kind = 'animation'`;
+
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter(pack, kind, skeleton, composites) {
+function searchFilter(pack, kind, skeleton, composites, minAnimations, withAnimation) {
   const clauses = [];
   const args = [];
   for (const [column, list] of [['pack', pack], ['kind', kind]]) {
@@ -415,9 +428,17 @@ function searchFilter(pack, kind, skeleton, composites) {
     clauses.push(`json_extract(a.source, '$.Skeleton') = ?`);
     args.push(skeleton);
   }
-  // Composites arrange sounds or clips that already appear on their own.
-  if (!composites) clauses.push(`ifnull(json_extract(a.source, '$.unrealClass'), '') NOT IN
-    ('SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite')`);
+  if (!composites) clauses.push(notComposite('a'));
+  // Counted across packs, since any pack's clips play on the same skeleton.
+  if (minAnimations !== null) {
+    clauses.push(`json_extract(a.source, '$.Skeleton') IN (SELECT json_extract(b.source, '$.Skeleton') FROM assets b
+      WHERE b.kind = 'animation' AND ${notComposite('b')} GROUP BY 1 HAVING count(*) >= ?)`);
+    args.push(minAnimations);
+  }
+  for (const phrase of withAnimation) {
+    clauses.push(`json_extract(a.source, '$.Skeleton') IN (SELECT skeleton FROM (${matchingAnimations}))`);
+    args.push(animationMatch(phrase));
+  }
   return { predicate: clauses.join(' AND ') || '1', args };
 }
 
@@ -494,18 +515,29 @@ async function related(db, embedder, query, filter, direct, signal) {
 // fields picks where words are looked for: the index columns name, source, caption and tags, and "meaning" for related
 // matches; leaving "meaning" out leaves out related matches.
 // skeleton takes a Skeleton value as stored, so one path shared by several packs finds them all.
+// minAnimations keeps assets whose skeleton has at least that many clips, and each of withAnimation's phrases those
+// whose skeleton has an animation matching it. A skeletal mesh result tells its skeleton's clip count and, per phrase,
+// the animations that match it.
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
-export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, fields = searchFields, limit, offset, signal }, previewDir, embedder) {
+export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
+  withAnimation = [], fields = searchFields, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
-  const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filter = searchFilter(pack, kind, skeleton, composites);
+  const filter = searchFilter(pack, kind, skeleton, composites, minAnimations, withAnimation);
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
+  const count = db.prepare(`SELECT count(*) AS n FROM assets b WHERE b.kind = 'animation'
+    AND json_extract(b.source, '$.Skeleton') = ? AND ${notComposite('b')}`);
+  const matching = db.prepare(`SELECT name FROM (${matchingAnimations}) WHERE skeleton = ? ORDER BY name`);
+  const animations = ({ Skeleton }) => ({ count: count.get(Skeleton).n,
+    ...(withAnimation.length && { matching: Object.fromEntries(withAnimation.map(phrase =>
+      [phrase, matching.all(animationMatch(phrase), Skeleton).map(row => row.name)])) }) });
   const read = (id, direct) => {
     const row = get.get(id);
-    return row ? [present(previewDir, { ...row, direct })] : [];
+    if (!row) return [];
+    const asset = present(previewDir, { ...row, direct });
+    return [asset.kind === 'skeletal-mesh' && asset.metadata.Skeleton ? { ...asset, animations: animations(asset.metadata) } : asset];
   };
   if (!terms.length && !phrases.length) {
     if (query.trim()) throw new Error('Search needs at least one word');
