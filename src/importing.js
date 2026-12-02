@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
-import { packQueue, queueDiscard, queueFirst, queueSkip, redoStep, runQueue } from './queue.js';
+import { packQueue, queueDiscard, queueFirst, queueMove, queueSkip, redoStep, runQueue } from './queue.js';
 import { packFailures } from './steps.js';
 import { usageWindows } from './usage.js';
 
@@ -32,6 +32,10 @@ export function importJob(db, embedder, settings) {
   const busy = new Set();
   const packActions = {
     first: id => queueFirst(db, id),
+    move: (id, index) => {
+      if (!Number.isInteger(index) || index < 0) throw new Error('A move needs the place to move the pack to');
+      queueMove(db, id, index, busy);
+    },
     skip: id => queueSkip(db, id),
     discard: id => {
       if (!settings.stage) throw new Error('Start serve with --scratch to delete what packs kept there');
@@ -67,10 +71,10 @@ export function importJob(db, embedder, settings) {
     // The Fab packs in import order, with each provider's quota for the usage rings.
     queue: async () => ({ packs: packQueue(db),
       quota: Object.fromEntries(await Promise.all(providers.map(async provider => [provider, await usage(provider)]))) }),
-    pack(action, id) {
+    pack(action, id, index) {
       if (!Object.hasOwn(packActions, action)) throw new Error(`Unknown pack action: ${action}`);
       if (busy.has(id)) throw new Error('An editor is working on that pack right now');
-      packActions[action](id);
+      packActions[action](id, index);
     },
     start(stage) {
       if (run?.state === 'running' || run?.state === 'stopping') throw new Error('The import is already running');

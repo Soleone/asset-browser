@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { openCatalog } from '../src/catalog.js';
-import { initQueue, packQueue, queueAdd, queueDiscard, queueFirst, queueSkip } from '../src/queue.js';
+import { initQueue, packQueue, queueAdd, queueDiscard, queueFirst, queueMove, queueSkip } from '../src/queue.js';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -455,11 +455,19 @@ async function queueCatalog(t) {
 test('import.queue: lists packs in the order import takes them, each in its phase', async t => {
   const { db, ids, phases } = await queueCatalog(t);
   assert.deepEqual(phases(), ['Clutter 1: waiting', 'Clutter 3: waiting', 'Clutter 2: retry, kept', 'A project: unsupported']);
-  assert.equal(packQueue(db).find(pack => pack.id === ids[1]).stage.step, 'exporting');
+  assert.deepEqual(packQueue(db).map(pack => pack.stage?.step), ['downloading', 'downloading', 'exporting', undefined]);
 });
 
 test('import.pack-actions: a pack goes first, tries again, is left out or deletes what it kept', async t => {
   const { db, scratch, kept, ids, project, phases } = await queueCatalog(t);
+  // A move pins the pack and those before it, and only a waiting pack no editor has can move.
+  queueMove(db, ids[2], 0, new Set());
+  assert.deepEqual(phases().slice(0, 2), ['Clutter 3: waiting', 'Clutter 1: waiting']);
+  queueMove(db, ids[2], 1, new Set());
+  assert.deepEqual(phases().slice(0, 2), ['Clutter 1: waiting', 'Clutter 3: waiting']);
+  assert.throws(() => queueMove(db, ids[1], 0, new Set()), /not waiting/);
+  assert.throws(() => queueMove(db, ids[2], 0, new Set([ids[2]])), /not waiting/);
+  await sleep(2);
   queueFirst(db, ids[2]);
   await sleep(2);
   // Retrying a failed pack clears its error and keeps its download.

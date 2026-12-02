@@ -146,8 +146,8 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
   }
   if (req.method === 'GET' && url.pathname === '/api/import/queue') return sendJson(res, 200, await importing.queue());
   if (req.method === 'POST' && url.pathname === '/api/import/pack') {
-    const { action, pack } = await readJson(req);
-    importing.pack(action, String(pack));
+    const { action, pack, index } = await readJson(req);
+    importing.pack(action, String(pack), index);
     return sendJson(res, 200, { changed: true });
   }
   if (req.method === 'POST' && url.pathname === '/api/import/redo') {

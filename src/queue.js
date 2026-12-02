@@ -106,7 +106,7 @@ const queueOrder = `error IS NOT NULL, ${redoneFirst('fab_queue.id')}, CASE stat
 export function packQueue(db) {
   return db.prepare(`SELECT id, title, url, state, error, workspace FROM fab_queue ORDER BY ${queued} DESC, ${queueOrder}`).all()
     .map(row => ({ id: row.id, title: row.title, fabUrl: row.url, phase: packPhase(row), error: row.error, kept: Boolean(row.workspace),
-      ...(row.state === 'staging' && row.workspace && { stage: stageProgress(row.workspace) }) }));
+      ...(!['imported', 'listing-only'].includes(row.state) && { stage: stageOf(row) }) }));
 }
 
 // Puts a pack first in line. One that failed or was left out tries again, from the files it kept.
@@ -115,6 +115,19 @@ export function queueFirst(db, id) {
     WHEN workspace IS NULL THEN 'listed' ELSE 'staging' END WHERE id = ? AND state NOT IN ('imported', 'listing-only')`).run(id).changes;
   if (!moved) throw new Error('That pack is not waiting to import');
   db.prepare('INSERT OR REPLACE INTO redone_packs VALUES (?, ?)').run(id, Date.now());
+}
+
+// Puts a waiting pack at index among the waiting packs no editor has, pinning it and those before it in that order.
+export function queueMove(db, id, index, busy) {
+  const line = db.prepare(`SELECT id FROM fab_queue WHERE ${queued} AND error IS NULL ORDER BY ${queueOrder}`).all()
+    .map(row => row.id).filter(each => !busy.has(each));
+  const from = line.indexOf(id);
+  if (from < 0) throw new Error('That pack is not waiting to import');
+  line.splice(from, 1);
+  line.splice(index, 0, id);
+  const pin = db.prepare('INSERT OR REPLACE INTO redone_packs VALUES (?, ?)');
+  const now = Date.now();
+  line.slice(0, index + 1).forEach((each, i) => pin.run(each, now - i));
 }
 
 // Takes a pack out of line until it is put first again. Its error and the files it kept stay.
@@ -133,6 +146,10 @@ export function queueDiscard(db, id, scratchRoot) {
   rmSync(workspace, { recursive: true, force: true });
   db.prepare("UPDATE fab_queue SET workspace = NULL, state = CASE state WHEN 'staging' THEN 'listed' ELSE state END WHERE id = ?").run(id);
 }
+
+// The step a pack not yet imported is at: a pack in the catalog's hands, or else what its workspace shows.
+const stageOf = row => row.state === 'indexed' ? { step: 'importing' }
+  : row.workspace ? stageProgress(row.workspace) : { step: 'downloading' };
 
 // How far a pack being staged has come, from the files the worker leaves in its workspace as it goes.
 function stageProgress(workspace) {
