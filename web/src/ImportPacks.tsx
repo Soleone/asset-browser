@@ -13,7 +13,7 @@ import {
 } from "@/api";
 import { FilterSelect } from "@/FilterSelect";
 import { stepNames } from "@/Steps";
-import { Clipped } from "@/Tip";
+import { ErrorText, PackCard, StagePill, failure } from "@/PackCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -36,7 +36,13 @@ type Pack = {
   title: string;
   assets: number;
   steps: StepCounts;
-  fab?: { state: string; phase: PackPhase; error: string | null; stage?: StageProgress };
+  fab?: {
+    state: string;
+    phase: PackPhase;
+    error: string | null;
+    stage?: StageProgress;
+    kept: boolean;
+  };
 };
 
 // Every state but none counts: a step that doesn't apply to an asset isn't work left.
@@ -55,25 +61,18 @@ function statusOf(pack: Pack): Status {
   return left(pack) ? "working" : "done";
 }
 
-function stageText({ step, exported, total }: StageProgress) {
-  if (step === "exporting" && total)
-    return `Export checkpoint: ${count(exported)} of ${count(total)}`;
-  return {
-    downloading: "Download pending",
-    exporting: "Export pending",
-    importing: "Export saved",
-  }[step];
-}
-
-function statusText(pack: Pack, status: Status) {
-  if (status === "waiting" && pack.fab?.stage) return stageText(pack.fab.stage);
-  if (pack.fab?.state === "unavailable") return "Gone from Fab";
-  if (pack.fab?.state === "crashed") return "Crashes Unreal";
-  if (pack.fab?.state === "skipped") return "Left out";
-  if (status === "failed")
-    return pack.fab?.error ? "Import failed" : `${count(sum(pack.steps, "failed"))} failed`;
-  if (status === "working") return `${count(left(pack))} steps left`;
-  return statusNames[status];
+/** What the pill doesn't say: its assets, the steps it has left or failed, and why its import failed. */
+function noteOf(pack: Pack) {
+  const failedSteps = sum(pack.steps, "failed");
+  return [
+    pack.assets && `${count(pack.assets)} ${pack.assets === 1 ? "asset" : "assets"}`,
+    left(pack) && `${count(left(pack))} steps left`,
+    failedSteps && `${count(failedSteps)} failed`,
+    pack.fab?.phase === "left-out" && !pack.fab.error && "left out",
+    pack.fab?.error && failure(pack.fab.error),
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** Asks before it redoes, in place of its button. */
@@ -126,9 +125,7 @@ export function StepRow({
       <span className="shrink-0 text-right text-muted-foreground tabular-nums sm:w-64">
         {count(states.done)} of {count(all)}
         {states.stale ? ` · ${count(states.stale)} to redo` : ""}
-        {states.failed ? (
-          <span className="text-destructive"> · {count(states.failed)} failed</span>
-        ) : null}
+        {states.failed ? ` · ${count(states.failed)} failed` : ""}
       </span>
       {children}
     </div>
@@ -163,8 +160,8 @@ function PackDetail({
   const steps = Object.entries(pack.steps).filter(([, states]) => applicable(states));
   const stage = pack.fab?.stage;
   return (
-    <div className="flex flex-col gap-1 py-2 pr-2 pl-8">
-      {pack.fab?.error && <p className="text-xs break-words text-destructive">{pack.fab.error}</p>}
+    <div className="flex flex-col gap-1">
+      {pack.fab?.error && <ErrorText error={pack.fab.error} />}
       {(pack.fab?.state === "imported" || pack.fab?.state === "crashed") && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span>{STAGE_NAME}</span>
@@ -180,9 +177,7 @@ function PackDetail({
           name="Exported"
           states={{ done: stage.exported, missing: stage.total - (stage.exported ?? 0) }}
         />
-      ) : (
-        stage && <p className="text-sm text-muted-foreground">{stageText(stage)}…</p>
-      )}
+      ) : null}
       {steps.map(([step, states]) => (
         <StepRow key={step} name={stepNames[step] ?? step} states={states}>
           <Redo
@@ -221,17 +216,19 @@ const toggled = (set: Set<string>, id: string) => {
 /** Every pack by where it comes from, Fab or a folder, with its status; a pack opens to its steps and failures. */
 export const ImportPacks = memo(function ImportPacks({
   overview,
+  kept,
   running,
   act,
   onChanged,
 }: {
   overview: ImportOverview;
+  /** The packs that keep a download or export in scratch, from the queue. */
+  kept: Set<string>;
   running: boolean;
   act: Act;
   onChanged: () => Promise<unknown>;
 }) {
   const [show, setShow] = useState("all");
-  const [opened, setOpened] = useState(new Set<string>());
   const [closed, setClosed] = useState(new Set<string>());
   const [folderPath, setFolderPath] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
@@ -243,7 +240,13 @@ export const ImportPacks = memo(function ImportPacks({
       title: p.title,
       assets: p.assets,
       steps: p.steps,
-      fab: { state: p.state, phase: p.phase, error: p.error, stage: p.stage },
+      fab: {
+        state: p.state,
+        phase: p.phase,
+        error: p.error,
+        stage: p.stage,
+        kept: kept.has(p.listingId),
+      },
     }));
   const groups = [
     ...(fab.length
@@ -263,7 +266,7 @@ export const ImportPacks = memo(function ImportPacks({
       note: folder.found
         ? `${count(folder.packs.length)} packs, ${count(folder.packs.reduce((n, p) => n + p.assets, 0))} assets`
         : "not reachable",
-      packs: folder.packs.map((p) => ({
+      packs: folder.packs.map((p): Pack => ({
         id: p.pack,
         title: p.title,
         assets: p.assets,
@@ -346,40 +349,21 @@ export const ImportPacks = memo(function ImportPacks({
                 ))}
             </div>
             {!isClosed && (
-              <ul className="flex flex-col">
-                {shown.map(({ pack, status }) => {
-                  const isOpen = opened.has(pack.id);
-                  return (
-                    <li key={pack.id} className="flex flex-col">
-                      <button
-                        type="button"
-                        aria-expanded={isOpen}
-                        onClick={() => setOpened((set) => toggled(set, pack.id))}
-                        className="flex w-full items-center gap-2 rounded-md py-1 pr-1 pl-5 text-left text-sm hover:bg-muted"
-                      >
-                        <ChevronRight
-                          className={`size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-90" : ""}`}
-                        />
-                        <Clipped text={pack.title} className="min-w-0 flex-1" />
-                        <span className="hidden w-24 shrink-0 text-right text-muted-foreground tabular-nums sm:block">
-                          {pack.assets
-                            ? `${count(pack.assets)} ${pack.assets === 1 ? "asset" : "assets"}`
-                            : ""}
-                        </span>
-                        <span
-                          className={`shrink-0 sm:w-40 ${status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
-                        >
-                          {statusText(pack, status)}
-                        </span>
-                      </button>
-                      {isOpen && (
+              <ul className="flex flex-col gap-1.5 pt-1">
+                {shown.map(({ pack }) => (
+                  <li key={pack.id}>
+                    <PackCard
+                      title={pack.title}
+                      pill={<StagePill pack={pack.fab ?? {}} />}
+                      note={noteOf(pack)}
+                      details={
                         <PackDetail pack={pack} running={running} act={act} onChanged={onChanged} />
-                      )}
-                    </li>
-                  );
-                })}
+                      }
+                    />
+                  </li>
+                ))}
                 {!shown.length && (
-                  <li className="py-1 pl-11 text-sm text-muted-foreground">
+                  <li className="py-1 text-muted-foreground">
                     {group.packs.length
                       ? "None with this status."
                       : "Nothing brought in yet; the next Start scans it."}

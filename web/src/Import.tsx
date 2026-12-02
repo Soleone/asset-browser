@@ -1,3 +1,4 @@
+import { ScrollTextIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ImportJob,
@@ -11,7 +12,7 @@ import {
   stopImport,
 } from "@/api";
 import { ImportPacks, Redo, STAGE_NAME, StepRow, count } from "@/ImportPacks";
-import { ImportQueue, type Shown } from "@/ImportQueue";
+import { ImportQueue, ImportRetry, type Shown } from "@/ImportQueue";
 import { ImportStatus, UsageRings } from "@/ImportStatus";
 import { stepNames } from "@/Steps";
 import { Button } from "@/components/ui/button";
@@ -23,10 +24,10 @@ import { ScrollingTabsContent, TabbedDialogContent } from "@/components/variants
 const clock = (time: number) => new Date(time).toTimeString().slice(0, 5);
 const active = (job: ImportJob | null | undefined) =>
   job?.state === "running" || job?.state === "stopping";
-// A line the log reads as trouble: a failure, an editor giving up or a pack left out.
+// A line the log reads as trouble: a failure, an editor giving up or a pack left out. It stands out from the rest.
 const trouble = / failed: |failed\b.*:| stops | stopped:|no longer on Fab|crashed /;
 
-/** The import: what it does now and how far it has come, then its queue, its packs and its log. */
+/** The import: what it does now and how far it has come, then its packs through three lenses (the line, what to retry, every pack) and its log. */
 export function ImportDialog({
   open,
   onOpenChange,
@@ -104,9 +105,9 @@ export function ImportDialog({
     if (next === "packs" && !overview && !loadingDetails) void act(refresh);
   };
   const pick = (phase: Shown) => {
-    setTab("queue");
-    const section = phase === "imported" ? "" : `queue-${phase}`;
-    requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView());
+    if (phase === "imported") return openTab("packs");
+    setTab(phase === "retry" || phase === "left-out" ? "retry" : "queue");
+    requestAnimationFrame(() => document.getElementById(`queue-${phase}`)?.scrollIntoView());
   };
 
   const packs = overview?.packs.filter((p) => p.state !== "listing-only") ?? [];
@@ -115,7 +116,9 @@ export function ImportDialog({
       .filter(([state]) => state !== "none")
       .reduce((n, [, k]) => n + (k ?? 0), 0);
   const quota = (running && job?.live?.quota) || queue?.quota || {};
-  const retries = queue?.packs.filter((pack) => pack.phase === "retry").length ?? 0;
+  const tally = (...phases: string[]) =>
+    queue?.packs.filter((pack) => phases.includes(pack.phase)).length || "";
+  const kept = new Set(queue?.packs.filter((pack) => pack.kept).map((pack) => pack.id));
   const shownLog = troubleOnly ? log.filter((line) => trouble.test(line)) : log;
 
   const controls = connected && (
@@ -169,18 +172,26 @@ export function ImportDialog({
         />
         {error && <p className="text-destructive">{error}</p>}
         <Tabs value={tab} onValueChange={openTab} className="min-h-0 flex-1">
-          <TabsList>
-            <TabsTrigger value="queue">
-              Queue
-              {retries > 0 && (
-                <span className="font-normal text-destructive tabular-nums">
-                  {retries} to retry
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="packs">Packs</TabsTrigger>
-            <TabsTrigger value="log">Log</TabsTrigger>
-          </TabsList>
+          <div className="flex items-center justify-between gap-2">
+            <TabsList>
+              <TabsTrigger value="queue">
+                Queue <Tally n={tally("waiting", "interrupted")} />
+              </TabsTrigger>
+              <TabsTrigger value="retry">
+                Retry <Tally n={tally("retry", "left-out")} />
+              </TabsTrigger>
+              <TabsTrigger value="packs">Packs</TabsTrigger>
+            </TabsList>
+            <Button
+              size="sm"
+              variant={tab === "log" ? "secondary" : "ghost"}
+              aria-pressed={tab === "log"}
+              onClick={() => openTab(tab === "log" ? "queue" : "log")}
+            >
+              <ScrollTextIcon />
+              Log
+            </Button>
+          </div>
           <ScrollingTabsContent value="queue">
             {queue ? (
               <ImportQueue
@@ -190,6 +201,13 @@ export function ImportDialog({
                 act={act}
                 onChanged={refreshQueue}
               />
+            ) : (
+              <p className="text-muted-foreground">Loading the queue…</p>
+            )}
+          </ScrollingTabsContent>
+          <ScrollingTabsContent value="retry">
+            {queue ? (
+              <ImportRetry packs={queue.packs} act={act} onChanged={refreshQueue} />
             ) : (
               <p className="text-muted-foreground">Loading the queue…</p>
             )}
@@ -243,7 +261,13 @@ export function ImportDialog({
                 </section>
               )}
               {overview && (
-                <ImportPacks overview={overview} running={running} act={act} onChanged={refresh} />
+                <ImportPacks
+                  overview={overview}
+                  kept={kept}
+                  running={running}
+                  act={act}
+                  onChanged={refresh}
+                />
               )}
             </div>
           </ScrollingTabsContent>
@@ -256,7 +280,7 @@ export function ImportDialog({
               <div className="font-mono text-xs break-words whitespace-pre-wrap">
                 {shownLog.length
                   ? shownLog.map((line, i) => (
-                      <p key={i} className={trouble.test(line) ? "text-destructive" : ""}>
+                      <p key={i} className={trouble.test(line) ? "" : "text-muted-foreground"}>
                         {line.replace(/^\S+ asset-browser: /, "")}
                       </p>
                     ))
@@ -269,4 +293,8 @@ export function ImportDialog({
       </TabbedDialogContent>
     </Dialog>
   );
+}
+
+function Tally({ n }: { n: number | "" }) {
+  return <span className="font-normal text-muted-foreground tabular-nums">{n}</span>;
 }

@@ -7,67 +7,64 @@ import { UsageRing } from "@/components/soleone/usage-ring/usage-ring";
 const count = (n: number) => n.toLocaleString();
 const clock = (time: number) => new Date(time).toTimeString().slice(0, 5);
 
-// The bar's order and colors: done is the accent, waiting is the empty track.
-const SEGMENTS: { phase: Shown; label: string; fill: string; swatch: string }[] = [
-  { phase: "imported", label: "imported", fill: "fill-primary", swatch: "bg-primary" },
-  { phase: "working", label: "working", fill: "fill-primary/45", swatch: "bg-primary/45" },
-  {
-    phase: "waiting",
-    label: "waiting",
-    fill: "fill-transparent",
-    swatch: "border border-muted-foreground",
-  },
-  { phase: "retry", label: "to retry", fill: "fill-destructive", swatch: "bg-destructive" },
-  {
-    phase: "left-out",
-    label: "left out",
-    fill: "fill-muted-foreground/40",
-    swatch: "bg-muted-foreground/40",
-  },
+// What the bar fills: what is imported, then, lighter, what works now. The rest is the track.
+const FILLS: { phase: Shown; fill: string }[] = [
+  { phase: "imported", fill: "fill-primary" },
+  { phase: "working", fill: "fill-primary/45 motion-safe:animate-pulse" },
+];
+// What the bar leaves to go, by phase, under it.
+const LEFT: { phase: Shown; label: string }[] = [
+  { phase: "working", label: "working" },
+  { phase: "waiting", label: "waiting" },
+  { phase: "retry", label: "to retry" },
+  { phase: "left-out", label: "left out" },
 ];
 
-/** Every Fab pack that can be imported as one bar, a segment per phase, with a legend that opens each in the queue. */
+/**
+ * Every Fab pack that can be imported as one bar that fills as they are imported, and under it
+ * what is left, each opening its tab.
+ */
 function PackBar({
   counts,
+  total,
+  eta,
   onPick,
 }: {
   counts: Record<Shown, number>;
+  total: number;
+  eta?: number;
   onPick: (phase: Shown) => void;
 }) {
-  const total = SEGMENTS.reduce((n, segment) => n + counts[segment.phase], 0);
-  const gap = total / 250;
-  const shown = SEGMENTS.filter((s) => counts[s.phase]);
-  const starts = shown.map((_, i) => shown.slice(0, i).reduce((n, s) => n + counts[s.phase], 0));
+  const starts = FILLS.map((_, i) => FILLS.slice(0, i).reduce((n, s) => n + counts[s.phase], 0));
   return (
     <div className="flex flex-col gap-2">
       <svg
         viewBox={`0 0 ${Math.max(total, 1)} 1`}
         preserveAspectRatio="none"
         role="img"
-        aria-label={SEGMENTS.map((s) => `${counts[s.phase]} ${s.label}`).join(", ")}
-        className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        aria-label={`${counts.imported} of ${total} imported`}
+        className="h-1 w-full overflow-hidden rounded-full bg-muted"
       >
-        {shown.map((segment, i) => (
+        {FILLS.map((segment, i) => (
           <rect
             key={segment.phase}
             x={starts[i]}
-            width={Math.max(counts[segment.phase] - gap, gap)}
+            width={counts[segment.phase]}
             height={1}
             className={segment.fill}
           />
         ))}
       </svg>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-        {shown.map((segment) => (
+        {LEFT.filter((s) => counts[s.phase]).map((segment) => (
           <button
             key={segment.phase}
             type="button"
             onClick={() => onPick(segment.phase)}
-            className="flex items-center gap-1.5 hover:text-foreground"
+            className="tabular-nums hover:text-foreground"
           >
-            <span className={`size-2 rounded-xs ${segment.swatch}`} />
-            <span className="text-foreground tabular-nums">{count(counts[segment.phase])}</span>
-            {segment.label}
+            {count(counts[segment.phase])} {segment.label}
+            {segment.phase === "waiting" && eta ? `, about ${elapsed(eta)}` : ""}
           </button>
         ))}
       </div>
@@ -128,12 +125,15 @@ export function ImportStatus({
   const now = job?.updatedAt ?? job?.endedAt ?? job?.startedAt ?? 0;
   const live = job?.state === "running" || job?.state === "stopping" ? job.live : undefined;
   const working = workingIds(live);
-  const counts = Object.fromEntries(SEGMENTS.map((s) => [s.phase, 0])) as Record<Shown, number>;
+  const counts = { imported: 0, working: 0, waiting: 0, retry: 0, "left-out": 0 } as Record<
+    Shown,
+    number
+  >;
   for (const pack of packs ?? []) {
     const phase = shownPhase(pack, working);
     if (phase in counts) counts[phase]++;
   }
-  const total = SEGMENTS.reduce((n, segment) => n + counts[segment.phase], 0);
+  const total = Object.values(counts).reduce((n, k) => n + k, 0);
   const [title, meta] = headline(job, now);
   const dot =
     job?.state === "running"
@@ -141,11 +141,6 @@ export function ImportStatus({
       : job?.state === "failed"
         ? "bg-destructive"
         : "bg-muted-foreground";
-  const next = [
-    counts.waiting &&
-      `${count(counts.waiting)} waiting${live?.eta ? `, about ${elapsed(live.eta)}` : ""}`,
-    counts.retry && `${counts.waiting ? "then " : ""}${count(counts.retry)} to retry`,
-  ].filter(Boolean);
   const rows = [
     ...(live?.editors ?? []).map((pack) => ({ who: `Editor ${pack.editor}`, ...pack })),
     ...(live?.catalog ?? []).map((pack) => ({ who: "Catalog", ...pack })),
@@ -153,7 +148,7 @@ export function ImportStatus({
   const stalled = live?.lanes.filter((lane) => !/running$|^done$/.test(lane.text)) ?? [];
 
   return (
-    <section className="flex flex-col gap-4 rounded-xl border bg-card p-4">
+    <section className="flex flex-col gap-3 rounded-xl bg-muted/50 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />
         <span className="font-medium">{title}</span>
@@ -175,8 +170,7 @@ export function ImportStatus({
               {Math.floor((100 * counts.imported) / total)}%
             </span>
           </div>
-          <PackBar counts={counts} onPick={onPick} />
-          {next.length > 0 && <p className="text-muted-foreground">Next: {next.join(", ")}</p>}
+          <PackBar counts={counts} total={total} eta={live?.eta ?? undefined} onPick={onPick} />
         </div>
       )}
       {rows.length > 0 && (
