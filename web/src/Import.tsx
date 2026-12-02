@@ -11,7 +11,7 @@ import {
   startImport,
   stopImport,
 } from "@/api";
-import { ImportPacks, Redo, StepRow, count } from "@/ImportPacks";
+import { ImportPacks, Redo, StepRow, StepTable, count } from "@/ImportPacks";
 import { ImportQueue, ImportRetry, type Shown } from "@/ImportQueue";
 import { ImportStatus, UsageRings } from "@/ImportStatus";
 import { stepNames } from "@/Steps";
@@ -230,34 +230,36 @@ export function ImportDialog({
               {overview && (
                 <section className="flex min-w-0 flex-col gap-2">
                   <h3 className="font-medium">Steps</h3>
-                  {packs.length > 0 && (
-                    <StepRow
-                      step="stage"
-                      states={{
-                        done: overview.summary.imported,
-                        missing: packs.filter((p) => ["waiting", "interrupted"].includes(p.phase))
-                          .length,
-                        failed: overview.summary.failed,
-                      }}
-                    >
-                      <Redo
-                        what={`“${stepNames.stage}” for all ${count(overview.summary.imported)} imported packs, downloading each again`}
-                        disabled={running}
-                        onRedo={redoAll("stage")}
-                      />
-                    </StepRow>
-                  )}
-                  {Object.entries(overview.steps)
-                    .filter(([, states]) => totalOf(states))
-                    .map(([step, states]) => (
-                      <StepRow key={step} step={step} states={states}>
+                  <StepTable>
+                    {packs.length > 0 && (
+                      <StepRow
+                        step="stage"
+                        states={{
+                          done: overview.summary.imported,
+                          missing: packs.filter((p) => ["waiting", "interrupted"].includes(p.phase))
+                            .length,
+                          failed: overview.summary.failed,
+                        }}
+                      >
                         <Redo
-                          what={`“${stepNames[step] ?? step}” for all ${count(totalOf(states))} assets`}
+                          what={`the import of all ${count(overview.summary.imported)} imported packs, downloading and exporting each again`}
                           disabled={running}
-                          onRedo={redoAll(step)}
+                          onRedo={redoAll("stage")}
                         />
                       </StepRow>
-                    ))}
+                    )}
+                    {Object.entries(overview.steps)
+                      .filter(([, states]) => totalOf(states))
+                      .map(([step, states]) => (
+                        <StepRow key={step} step={step} states={states}>
+                          <Redo
+                            what={`“${stepNames[step] ?? step}” for all ${count(totalOf(states))} assets`}
+                            disabled={running}
+                            onRedo={redoAll(step)}
+                          />
+                        </StepRow>
+                      ))}
+                  </StepTable>
                 </section>
               )}
               {overview && (

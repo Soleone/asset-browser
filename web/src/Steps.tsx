@@ -2,9 +2,9 @@ import {
   AudioWaveformIcon,
   CaptionsIcon,
   ImageIcon,
+  LibraryBigIcon,
   type LucideIcon,
   MessageSquareTextIcon,
-  PackageCheckIcon,
   TextSearchIcon,
 } from "lucide-react";
 import type { Asset, StepState } from "@/api";
@@ -12,7 +12,7 @@ import { Pill, type Tone } from "@/PackCard";
 import { Tip } from "@/Tip";
 
 export const stepNames: Record<string, string> = {
-  stage: "Downloaded and exported",
+  stage: "Imported",
   render: "Rendered",
   label: "Described from its picture",
   embed: "Searchable by meaning",
@@ -20,7 +20,7 @@ export const stepNames: Record<string, string> = {
   listen: "Captioned from its audio",
 };
 const stepIcons: Record<string, LucideIcon> = {
-  stage: PackageCheckIcon,
+  stage: LibraryBigIcon,
   render: ImageIcon,
   label: MessageSquareTextIcon,
   embed: TextSearchIcon,
@@ -32,7 +32,7 @@ const waiting: Partial<Record<StepState, string>> = { missing: "not yet", stale:
 /** A step as a pill like a pack's: green when done, tinted when partly done, grey before. */
 export function StepPill({ step, tone }: { step: string; tone: Tone }) {
   return (
-    <Pill icon={stepIcons[step] ?? PackageCheckIcon} label={stepNames[step] ?? step} tone={tone} />
+    <Pill icon={stepIcons[step] ?? LibraryBigIcon} label={stepNames[step] ?? step} tone={tone} />
   );
 }
 

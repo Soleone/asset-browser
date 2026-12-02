@@ -72,7 +72,7 @@ function noteOf(pack: Pack) {
     pack.fab?.error && failure(pack.fab.error),
   ]
     .filter(Boolean)
-    .join(", ");
+    .join(" · ");
 }
 
 /** An icon button that shows while its step's row is hovered, and asks before it redoes. */
@@ -95,7 +95,8 @@ export function Redo({
       </span>
     );
   return (
-    <span className="flex basis-full items-center justify-end gap-2">
+    // Its own line under the row, sized so it doesn't widen the columns above.
+    <span className="col-span-full flex w-0 min-w-full flex-wrap items-center gap-2">
       <span>Redo {what}?</span>
       <Button size="sm" onClick={() => void onRedo().then(() => setAsking(false))}>
         Redo
@@ -125,13 +126,22 @@ export function StepRow({
     states.failed && `${count(states.failed)} failed`,
   ]
     .filter(Boolean)
-    .join(", ");
+    .join(" · ");
   return (
-    <div className="group/step flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
-      <StepPill step={step} tone={done === all ? "success" : done ? "primary" : "muted"} />
-      <span className="min-w-0 flex-1 truncate text-muted-foreground tabular-nums">{note}</span>
+    <div className="group/step col-span-3 grid min-h-7 grid-cols-subgrid items-center">
+      <span className="flex">
+        <StepPill step={step} tone={done === all ? "success" : done ? "primary" : "muted"} />
+      </span>
+      <span className="text-muted-foreground tabular-nums">{note}</span>
       {children}
     </div>
+  );
+}
+
+/** Step rows lined up in columns: the pills, how far each got, and its Redo right after. */
+export function StepTable({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[repeat(3,auto)] justify-start gap-x-3 gap-y-1">{children}</div>
   );
 }
 
@@ -166,29 +176,24 @@ function PackDetail({
   return (
     <div className="flex flex-col gap-1">
       {pack.fab?.error && <ErrorText error={pack.fab.error} />}
-      {imported ? (
-        <StepRow step="stage" states={{ done: pack.assets }}>
-          <Redo
-            what={`the download and export of ${pack.title}`}
-            disabled={running}
-            onRedo={redo("stage")}
-          />
-        </StepRow>
-      ) : stage?.total ? (
-        <StepRow
-          step="stage"
-          states={{ done: stage.exported, missing: stage.total - (stage.exported ?? 0) }}
-        />
-      ) : null}
-      {steps.map(([step, states]) => (
-        <StepRow key={step} step={step} states={states}>
-          <Redo
-            what={`“${stepNames[step] ?? step}” for ${pack.title}`}
-            disabled={running}
-            onRedo={redo(step)}
-          />
-        </StepRow>
-      ))}
+      {(imported || steps.length > 0) && (
+        <StepTable>
+          {imported && (
+            <StepRow step="stage" states={{ done: pack.assets }}>
+              <Redo
+                what="the whole import of this pack, downloading it again"
+                disabled={running}
+                onRedo={redo("stage")}
+              />
+            </StepRow>
+          )}
+          {steps.map(([step, states]) => (
+            <StepRow key={step} step={step} states={states}>
+              <Redo what="this step for the pack" disabled={running} onRedo={redo(step)} />
+            </StepRow>
+          ))}
+        </StepTable>
+      )}
       {!steps.length && !stage && !pack.fab?.error && (
         <p className="text-sm text-muted-foreground">No assets yet.</p>
       )}

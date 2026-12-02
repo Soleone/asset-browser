@@ -43,7 +43,8 @@ export const reasonOf = (error: string) =>
 export const failure = (error: string) => capital(reasonOf(error));
 
 const TONES = {
-  muted: "bg-muted text-muted-foreground",
+  // An outline, not a fill: nothing done yet, and it stays visible on a hovered card.
+  muted: "text-muted-foreground ring-1 ring-muted-foreground/30 ring-inset",
   primary: "bg-primary/15 text-primary",
   success: "bg-success/15 text-success",
 };
@@ -184,7 +185,13 @@ export function PackCard({
   const [open, setOpen] = useState(false);
   return (
     <div className="group flex flex-col rounded-lg bg-muted/50 px-3 py-2 transition-colors hover:bg-muted">
-      <div className="flex items-center gap-2">
+      {/* The chevron is the keyboard's way in; the rest of the row is a bigger target for the pointer. */}
+      <div
+        className={`flex items-center gap-2 ${details ? "cursor-pointer" : ""}`}
+        onClick={(event) => {
+          if (details && !(event.target as Element).closest("button, a, input")) setOpen(!open);
+        }}
+      >
         {lead}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <Clipped text={title} />
