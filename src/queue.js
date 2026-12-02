@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { embedAssets, ingest, saveAnalyses } from './catalog.js';
+import { catalogRevision, embedAssets, ingest, saveAnalyses } from './catalog.js';
 import { hearSounds } from './sounds.js';
 import { folders, scanFolders } from './folders.js';
 import { packStepCounts, pending, redo, redoneFirst, stateOf } from './steps.js';
@@ -668,12 +668,24 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       try { await Promise.all(Array.from({ length: parallel }, batches)); }
       finally { state.done = true; announce(); }
     };
+    // The timeout still notices other writers. Don't rerun second-long scans just because that timer fired.
+    const watchCatalog = () => {
+      let previous;
+      return () => {
+        const current = catalogRevision(db);
+        if (current === previous) return false;
+        previous = current;
+        return true;
+      };
+    };
     // Draws what staging brings in, then once more after staging ends. A browser that won't start stops only the renders.
     const render = async () => {
       try {
         const { renderAssets } = await import('./render.js');
+        const changed = watchCatalog();
         while (true) {
           const last = stagingDone;
+          if (!last && !changed()) { await news(); continue; }
           // A render the busy GPU let time out gets one more try once the editors have closed.
           if (last) db.prepare("DELETE FROM asset_steps WHERE step = 'render' AND error LIKE '%Timeout %ms exceeded%'").run();
           const done = await renderAssets(db, previewDir, { executablePath, log, signal, onRendered: () => rendered.rendered++ });
@@ -693,8 +705,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     // Captions wait until the editors are done, since together they leave the renders too little of the GPU.
     const hear = async () => {
       try {
+        const changed = watchCatalog();
         while (true) {
           const last = stagingDone;
+          if (!last && !changed()) { await news(); continue; }
           let any = false;
           for (const step of last ? ['similar', 'listen'] : ['similar']) {
             const done = await hearSounds(db, previewDir, step, { log, signal, onProgress: progress => { soundPass = { step, progress }; } })

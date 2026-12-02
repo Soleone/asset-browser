@@ -432,15 +432,20 @@ function readVectors(db, embedder, { predicate, args }) {
   return { ids, blocks, dims: bytes / Float32Array.BYTES_PER_ELEMENT };
 }
 
+// data_version sees writes from other connections, but not writes on this one. Compare only on the same connection.
+export function catalogRevision(db) {
+  return db.prepare("SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version").get().revision;
+}
+
 function vectorsFor(db, embedder, filter) {
   // A narrow search loads only its own vectors. Cache the common full-catalog scan until any catalog write.
   if (filter.predicate !== '1') return readVectors(db, embedder, filter);
-  const { local, external } = db.prepare(`SELECT total_changes() AS local, data_version AS external FROM pragma_data_version`).get();
+  const revision = catalogRevision(db);
   const cached = vectorCache.get(db);
-  if (cached?.embedder === embedder && cached.local === local && cached.external === external) return cached.vectors;
+  if (cached?.embedder === embedder && cached.revision === revision) return cached.vectors;
   vectorCache.delete(db);
   const vectors = readVectors(db, embedder, filter);
-  vectorCache.set(db, { embedder, local, external, vectors });
+  vectorCache.set(db, { embedder, revision, vectors });
   return vectors;
 }
 
