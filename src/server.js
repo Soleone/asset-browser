@@ -1,6 +1,7 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { addList, assetAt, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
@@ -19,9 +20,14 @@ const pageUrl = file => file && `/previews/${basename(file)}`;
 const forPage = asset => ({ ...asset, facts: describe(asset).facts, previews: asset.previews.map(pageUrl),
   media: asset.media.map(entry => ({ ...entry, file: pageUrl(entry.file) })) });
 
-function sendJson(res, status, body) {
+function sendJson(res, status, body, catalogTiming) {
+  const payload = JSON.stringify(body);
+  if (catalogTiming) {
+    const [started, queried] = catalogTiming;
+    res.setHeader('Server-Timing', `catalog;dur=${(queried - started).toFixed(1)}, response;dur=${(performance.now() - queried).toFixed(1)}`);
+  }
   res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(body));
+  res.end(payload);
 }
 
 async function readJson(req) {
@@ -69,13 +75,15 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
     const stop = new AbortController();
     res.once('close', () => stop.abort());
     const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
+    const started = performance.now();
     const result = await search(db, q.get('q') ?? '', { ...filters, composites: q.get('composites') !== 'hidden',
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
+    const timing = [started, performance.now()];
     if (q.get('format') === 'cli') {
       if (q.get('coverage') === '1') result.coverage = coverage(db, filters);
-      return sendJson(res, 200, result);
+      return sendJson(res, 200, result, timing);
     }
-    return sendJson(res, 200, { ...result, results: result.results.map(forPage) });
+    return sendJson(res, 200, { ...result, results: result.results.map(forPage) }, timing);
   }
   if (req.method === 'GET' && url.pathname === '/api/asset') {
     return sendJson(res, 200, forPage(assetAt(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir)));
@@ -143,6 +151,26 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
   sendJson(res, 404, { error: 'Not found' });
 }
 
+function profileServer(server) {
+  const lag = monitorEventLoopDelay({ resolution: 10 });
+  lag.enable();
+  let last = performance.eventLoopUtilization();
+  let lastCpu = process.threadCpuUsage();
+  const ms = ns => Math.round(ns / 1e6);
+  const timer = setInterval(() => {
+    const now = performance.eventLoopUtilization();
+    const cpu = process.threadCpuUsage();
+    const { active, idle } = performance.eventLoopUtilization(now, last);
+    console.error(`server profile ${JSON.stringify({ at: new Date().toISOString(), port: server.address().port,
+      windowMs: Math.round(active + idle), activeMs: Math.round(active), threadCpuMs: Math.round((cpu.user + cpu.system - lastCpu.user - lastCpu.system) / 1000),
+      lagP95Ms: ms(lag.percentile(95)), lagMaxMs: ms(lag.max) })}`);
+    last = now;
+    lastCpu = cpu;
+    lag.reset();
+  }, 10_000).unref();
+  server.once('close', () => { clearInterval(timer); lag.disable(); });
+}
+
 // fetching holds the stage worker, scratch and cache directories that adding to a project from the page needs, and the
 // catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
 // the import runs with when started from the page.
@@ -153,6 +181,9 @@ export function serve(db, previewDir, port, embedder, fetching, importing) {
   const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
-    server.once('error', fail).listen(port, '127.0.0.1', () => done(Object.assign(server, { imports })));
+    server.once('error', fail).listen(port, '127.0.0.1', () => {
+      if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
+      done(Object.assign(server, { imports }));
+    });
   });
 }

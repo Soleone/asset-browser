@@ -579,7 +579,9 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
 
   assert.match(await (await fetch(url)).text(), /Asset Browser/);
-  const browse = await (await fetch(new URL('/api/search?q=', url))).json();
+  const response = await fetch(new URL('/api/search?q=', url));
+  assert.match(response.headers.get('server-timing'), /^catalog;dur=\d+\.\d, response;dur=\d+\.\d$/);
+  const browse = await response.json();
   assert.deepEqual(browse.results.map(a => a.name), ['SM_Prop_001', 'SM_Prop_002']);
   const image = await fetch(new URL(browse.results[0].previews[0], url));
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), tinyPng);

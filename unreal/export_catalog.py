@@ -4,7 +4,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-from time import monotonic
+from time import monotonic, perf_counter
 
 
 CLASS_KINDS = {
@@ -140,7 +140,7 @@ FACTS = {"static-mesh": mesh_facts, "skeletal-mesh": mesh_facts, "material": mat
          "texture": texture_facts, "sound": sound_facts}
 
 
-async def export_catalog(pack, root, output_path, media=True, report_progress=False):
+async def export_catalog(pack, root, output_path, media=True, report_progress=False, profile=False):
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
     output = Path(output_path)
     content = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()))
@@ -175,12 +175,12 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
     if journal.exists():
         for line in journal.read_text(encoding="utf-8").splitlines():
             try:
-                row = json.loads(line)["row"]
+                entry = json.loads(line)
             except ValueError:
                 continue  # the line a stop cut off
-            done[row["path"]] = row
+            done[entry["row"]["path"]] = {**entry, "total": total}
         # Rewritten clean, so a new line doesn't join the cut-off one.
-        journal.write_text("".join(json.dumps({"total": total, "row": row}, ensure_ascii=False) + "\n" for row in done.values()), encoding="utf-8")
+        journal.write_text("".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in done.values()), encoding="utf-8")
     prep_started = monotonic()
     if media:
         # The editor needs to finish building animations before exporting any of them.
@@ -196,15 +196,21 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
         for _ in range(20):
             await asyncio.sleep(0.5)
     assets_started = monotonic()
+    package_seconds = 0
+    by_kind = {}
+    slow = []
     show("exporting assets", len(done), total)
     finished = len(done)
     for asset in found:
         package = str(asset.package_name)
         if package not in packages:
+            lookup_started = perf_counter() if profile else 0
             # Fetch copies a picked asset with every /Game package it needs, so record the whole graph, not just catalog rows.
             uses = sorted({str(name) for name in registry.get_dependencies(package, hard) or [] if str(name).startswith("/Game/")})
             files = [path for path in content.glob(package[len("/Game/"):] + ".*") if path.suffix in (".uasset", ".umap", ".ubulk", ".uexp", ".uptnl")]
             packages[package] = {"uses": uses, "bytes": sum(path.stat().st_size for path in files)}
+            if profile:
+                package_seconds += perf_counter() - lookup_started
         asset_class = str(asset.asset_class_path.asset_name)
         kind = CLASS_KINDS.get(asset_class)
         if not kind:
@@ -219,12 +225,23 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
                 metadata[tag] = str(value)
         row = {"path": f"{package}.{name}", "name": name, "kind": kind, "metadata": metadata}
         if row["path"] in done:
-            row = done[row["path"]]
+            row = done[row["path"]]["row"]
         else:
+            timing = {}
+            step = "load"
+            started = perf_counter() if profile else 0
             try:
                 loaded = asset.get_asset()
+                if profile:
+                    now = perf_counter()
+                    timing[step] = now - started
+                    step, started = "facts", now
                 if kind in FACTS:
                     FACTS[kind](loaded, metadata)
+                if profile:
+                    now = perf_counter()
+                    timing[step] = now - started
+                    step, started = "media", now
                 if media:
                     media_dir.mkdir(parents=True, exist_ok=True)
                     base = media_dir / hashlib.sha256(row["path"].encode()).hexdigest()[:24]
@@ -233,8 +250,24 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
                         row["media"] = [{"role": written[0], "file": f"{media_dir.name}/{base.name}{written[1]}"}]
             except Exception as error:
                 metadata["exportError"] = str(error)[:300]
+            entry = {"total": total, "row": row}
+            if profile:
+                timing[step] = perf_counter() - started
+                entry["profileMs"] = {name: round(seconds * 1000, 1) for name, seconds in timing.items()}
+                started = perf_counter()
             with journal.open("a", encoding="utf-8") as lines:
-                lines.write(json.dumps({"total": total, "row": row}, ensure_ascii=False) + "\n")
+                lines.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            if profile:
+                timing["journal"] = perf_counter() - started
+                totals = by_kind.setdefault(kind, {"assets": 0, "errors": 0, "load": 0, "facts": 0, "media": 0, "journal": 0})
+                totals["assets"] += 1
+                totals["errors"] += "exportError" in metadata
+                for step, seconds in timing.items():
+                    totals[step] += seconds
+                elapsed = sum(timing.values())
+                if len(slow) < 5 or elapsed > slow[-1]["seconds"]:
+                    slow.append({"seconds": elapsed, "kind": kind, "path": row["path"], "ms": entry["profileMs"]})
+                    slow = sorted(slow, key=lambda sample: sample["seconds"], reverse=True)[:5]
             finished += 1
             show("exporting assets", finished, total)
         rows.append(row)
@@ -274,8 +307,13 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
     show("writing manifest", 0, 0)
     thumbs_done = monotonic()
     output.write_text(json.dumps({"pack": pack, "assets": rows, "packages": packages}, indent=2, ensure_ascii=False), encoding="utf-8")
-    return {"manifest": str(output), "assets": len(rows), "withPreviews": image_count,
-            "withMedia": sum(1 for row in rows if "media" in row), "packages": len(packages),
-            "exportErrors": sum(1 for row in rows if "exportError" in row["metadata"]),
-            "seconds": {"animation prep": round(assets_started - prep_started), "assets": round(thumbs_started - assets_started),
-                        "thumbnails": round(thumbs_done - thumbs_started)}}
+    result = {"manifest": str(output), "assets": len(rows), "withPreviews": image_count,
+              "withMedia": sum(1 for row in rows if "media" in row), "packages": len(packages),
+              "exportErrors": sum(1 for row in rows if "exportError" in row["metadata"]),
+              "seconds": {"animation prep": round(assets_started - prep_started), "assets": round(thumbs_started - assets_started),
+                          "thumbnails": round(thumbs_done - thumbs_started), "writing manifest": round(monotonic() - thumbs_done)}}
+    if profile:
+        result["profile"] = {"resumedAssets": len(done), "packageLookupSeconds": round(package_seconds, 3),
+                             "byKind": {kind: {key: round(value, 3) for key, value in totals.items()}
+                                        for kind, totals in by_kind.items()}, "slowest": slow}
+    return result

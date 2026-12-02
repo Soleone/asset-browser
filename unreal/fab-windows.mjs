@@ -301,7 +301,8 @@ scan_started = monotonic()
 registry.scan_paths_synchronous(['/Game'], force_rescan=True)
 scan_seconds = round(monotonic() - scan_started)
 path = ${JSON.stringify(windows(pending))}
-result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path, report_progress=True)
+result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path, report_progress=True,
+                              profile=${process.env.ASSET_BROWSER_PROFILE_IMPORT === '1' ? 'True' : 'False'})
 result['seconds']['registry scan'] = scan_seconds
 p = Path(path)
 data = json.loads(p.read_text(encoding='utf-8'))
@@ -314,6 +315,7 @@ result
 `, 90 * 60_000).finally(() => clearInterval(showProgress));
     const phases = Object.entries(exported.seconds).map(([phase, seconds]) => `${phase} ${seconds}s`);
     progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)} (${phases.join(', ')})`);
+    if (exported.profile) progress(`export profile ${JSON.stringify({ title, ...exported.profile })}`);
   });
   renameSync(pending, manifest);
 }
