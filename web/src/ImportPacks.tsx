@@ -1,5 +1,5 @@
 import { ChevronRight, RotateCcwIcon, XIcon } from "lucide-react";
-import { memo, type ReactNode, useEffect, useState } from "react";
+import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   type ImportOverview,
   type PackPhase,
@@ -11,7 +11,6 @@ import {
   loadFailures,
   redoImportStep,
 } from "@/api";
-import { FilterSelect } from "@/FilterSelect";
 import { StepPill, stepNames } from "@/Steps";
 import { ErrorText, PackCard, StagePill, failure } from "@/PackCard";
 import { IconButton } from "@/Tip";
@@ -120,19 +119,23 @@ export function StepRow({
 }) {
   const all = applicable(states);
   const done = states.done ?? 0;
-  const note = [
-    `${count(done)} of ${count(all)}`,
-    states.stale && `${count(states.stale)} to redo`,
-    states.failed && `${count(states.failed)} failed`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // Only what needs a look gets a color: failed in red, to redo in amber.
+  const note: [string, string][] = [[`${count(done)} of ${count(all)}`, ""]];
+  if (states.stale) note.push([`${count(states.stale)} to redo`, "text-warning"]);
+  if (states.failed) note.push([`${count(states.failed)} failed`, "text-destructive"]);
   return (
     <div className="group/step col-span-3 grid min-h-7 grid-cols-subgrid items-center">
       <span className="flex">
         <StepPill step={step} tone={done === all ? "success" : done ? "primary" : "muted"} />
       </span>
-      <span className="text-muted-foreground tabular-nums">{note}</span>
+      <span className="text-muted-foreground tabular-nums">
+        {note.map(([text, color], i) => (
+          <span key={text}>
+            {i > 0 && " · "}
+            <span className={color}>{text}</span>
+          </span>
+        ))}
+      </span>
       {children}
     </div>
   );
@@ -239,6 +242,14 @@ export const ImportPacks = memo(function ImportPacks({
   const [closed, setClosed] = useState(new Set<string>());
   const [folderPath, setFolderPath] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
+  const top = useRef<HTMLDivElement>(null);
+  // Scrolled into the list, the header is stuck above where the section starts: go back to its first pack.
+  const filter = (status: string) => {
+    setShow(status);
+    const header = top.current!;
+    if (header.parentElement!.getBoundingClientRect().top < header.getBoundingClientRect().top)
+      header.parentElement!.scrollIntoView({ block: "start" });
+  };
 
   const fab: Pack[] = overview.packs
     .filter((p) => p.state !== "listing-only")
@@ -293,11 +304,14 @@ export const ImportPacks = memo(function ImportPacks({
   }));
   const all = groups.flatMap((group) => group.packs);
   const filters = [
-    { value: "all", label: `All packs (${count(all.length)})` },
+    { value: "all", label: "All", n: all.length },
     ...order
-      .map((status) => ({ status, n: all.filter((p) => p.status === status).length }))
-      .filter(({ n }) => n)
-      .map(({ status, n }) => ({ value: status, label: `${statusNames[status]} (${count(n)})` })),
+      .map((status) => ({
+        value: status,
+        label: statusNames[status],
+        n: all.filter((p) => p.status === status).length,
+      }))
+      .filter(({ n }) => n),
   ];
   const changeFolder = (change: { add: string } | { remove: string }) =>
     act(async () => {
@@ -309,9 +323,24 @@ export const ImportPacks = memo(function ImportPacks({
 
   return (
     <section className="flex min-w-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">Packs</h3>
-        <FilterSelect items={filters} value={show} onChange={setShow} />
+      {/* Stays at the top while the list scrolls, so another status is one click away. */}
+      <div
+        ref={top}
+        className="sticky top-0 z-10 flex flex-wrap items-center gap-x-2 gap-y-1 bg-popover py-1"
+      >
+        <h3 className="mr-auto font-medium">Packs</h3>
+        {filters.map(({ value, label, n }) => (
+          <Button
+            key={value}
+            size="sm"
+            variant={show === value ? "secondary" : "ghost"}
+            aria-pressed={show === value}
+            onClick={() => filter(value)}
+          >
+            {label}
+            <span className="font-normal text-muted-foreground tabular-nums">{count(n)}</span>
+          </Button>
+        ))}
       </div>
       {groups.map((group) => {
         const shown = group.packs.filter((p) => show === "all" || p.status === show);
