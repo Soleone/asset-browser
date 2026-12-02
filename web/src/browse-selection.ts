@@ -82,6 +82,12 @@ export function useAssetSelection(results: Reference[]) {
       }
       setCopyStatus("");
     },
+    replace: (keys: ReadonlySet<string>) => {
+      const entries = results.filter((asset) => keys.has(assetKey(asset)));
+      anchor.current = entries.length ? assetKey(entries[0]) : null;
+      setSelected(entries);
+      setCopyStatus("");
+    },
     clear: () => {
       setSelected([]);
       anchor.current = null;

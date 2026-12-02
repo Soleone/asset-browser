@@ -18,6 +18,7 @@ import {
 } from "@/api";
 import { AssetDetail } from "@/AssetDetail";
 import { BrowseThumb, has3d, useBrowsePreviews } from "@/BrowsePreview";
+import { useBoxSelection } from "@/box-selection";
 import { initialPreviewMode } from "@/browse-preview";
 import { referenceText, useAssetSelection } from "@/browse-selection";
 import { KindIcon } from "@/KindIcon";
@@ -76,6 +77,7 @@ export function App() {
     { results: [], nextOffset: null },
   );
   const selection = useAssetSelection(page.results);
+  const { box, pointerHandlers } = useBoxSelection(selection.replace);
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
   const [openedFrom, setOpenedFrom] = useState<DOMRect | null>(null);
@@ -382,7 +384,8 @@ export function App() {
         ) : (
           page.results.length > 0 && (
             <p className="text-muted-foreground">
-              Ctrl/Cmd-click to select · Shift-click for a range
+              Drag a box from empty space, or Ctrl/Cmd-click the first asset and Shift-click the
+              last.
             </p>
           )
         )}
@@ -449,17 +452,26 @@ export function App() {
       </div>
       <main
         ref={cards}
-        className={
+        tabIndex={-1}
+        {...pointerHandlers}
+        className={`relative flex-1 p-4 outline-none ${
           view === "grid"
-            ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 p-4"
-            : "flex flex-col gap-2 p-4"
-        }
+            ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] content-start gap-3"
+            : "flex flex-col gap-2"
+        }`}
       >
+        {box && (
+          <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-2 size-full">
+            <rect {...box.rect} className="fill-primary/10 stroke-primary" />
+          </svg>
+        )}
         {page.results.map((asset) => (
           <div key={assetKey(asset)} className="group relative">
             <button
               type="button"
               aria-pressed={selection.keys.has(assetKey(asset))}
+              data-box-asset={assetKey(asset)}
+              data-highlighted={(box?.keys ?? selection.keys).has(assetKey(asset)) || undefined}
               draggable
               onDragStart={(event) => {
                 event.dataTransfer.clearData();
@@ -491,7 +503,7 @@ export function App() {
                 hoverSound.current.play().catch(() => {});
               }}
               onMouseLeave={() => hoverSound.current?.pause()}
-              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring aria-pressed:border-primary aria-pressed:bg-accent ${view === "list" ? "flex items-center gap-3 p-2 pr-28" : ""}`}
+              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? "flex items-center gap-3 p-2 pr-28" : ""}`}
             >
               <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
                 <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />
