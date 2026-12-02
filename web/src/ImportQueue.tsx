@@ -121,7 +121,10 @@ export function ImportQueue({
   const shownNext = order ? order.flatMap((id) => next.filter((pack) => pack.id === id)) : next;
   const unsupported = packs.filter((pack) => pack.phase === "unsupported");
   const byId = new Map(packs.map((pack) => [pack.id, pack]));
-  const busy = [...(live?.editors ?? []), ...(live?.catalog ?? [])].filter((pack) => pack.id);
+  const busy = [
+    ...(live?.editors ?? []).map((pack) => ({ who: `Editor ${pack.editor}`, ...pack })),
+    ...(live?.catalog ?? []).map((pack) => ({ who: "Catalog", ...pack })),
+  ].filter((pack) => pack.id);
 
   return (
     <div className="flex flex-col gap-6 pb-1">
@@ -132,10 +135,24 @@ export function ImportQueue({
               <li key={live.id}>
                 <PackCard
                   title={live.title ?? ""}
-                  pill={<StagePill pack={{ ...byId.get(live.id!), phase: "waiting" }} working />}
-                  note={[live.detail, live.since && elapsed(now - live.since)]
+                  pill={
+                    <StagePill
+                      // The queue reads a pack's step from its files; the catalog having it says more.
+                      pack={{
+                        ...byId.get(live.id!),
+                        phase: "waiting",
+                        ...(live.who === "Catalog" && { stage: { step: "importing" } }),
+                      }}
+                      working
+                    />
+                  }
+                  note={[
+                    live.who,
+                    live.step,
+                    live.detail || (live.since && elapsed(now - live.since)),
+                  ]
                     .filter(Boolean)
-                    .join(", ")}
+                    .join(" · ")}
                 />
               </li>
             ))}

@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { ImportJob, QueuePack, UsageWindow } from "@/api";
 import { type Shown, elapsed, shownPhase, workingIds } from "@/ImportQueue";
-import { Clipped } from "@/Tip";
 import { UsageRing } from "@/components/soleone/usage-ring/usage-ring";
 
 const count = (n: number) => n.toLocaleString();
@@ -141,11 +140,16 @@ export function ImportStatus({
       : job?.state === "failed"
         ? "bg-destructive"
         : "bg-muted-foreground";
-  const rows = [
+  // The packs being worked on are in the Queue tab; only what has no pack shows here.
+  const idle = [
     ...(live?.editors ?? []).map((pack) => ({ who: `Editor ${pack.editor}`, ...pack })),
     ...(live?.catalog ?? []).map((pack) => ({ who: "Catalog", ...pack })),
-  ];
-  const stalled = live?.lanes.filter((lane) => !/running$|^done$/.test(lane.text)) ?? [];
+  ]
+    .filter((pack) => !pack.title)
+    .map((pack) => `${pack.who}: ${pack.step}`);
+  const stalled = (live?.lanes ?? [])
+    .filter((lane) => !/running$|^done$/.test(lane.text))
+    .map((lane) => `${lane.provider}: ${lane.text}`);
 
   return (
     <section className="flex flex-col gap-3 rounded-xl bg-muted/50 p-4">
@@ -173,56 +177,19 @@ export function ImportStatus({
           <PackBar counts={counts} total={total} eta={live?.eta ?? undefined} onPick={onPick} />
         </div>
       )}
-      {rows.length > 0 && (
-        <ul className="flex flex-col border-t pt-2">
-          {rows.map((row, i) => (
-            <li key={i} className="flex h-8 items-center gap-3">
-              <span className="w-16 shrink-0 text-muted-foreground">{row.who}</span>
-              {row.title ? (
-                <>
-                  <Clipped text={row.title} className="min-w-0 flex-1" />
-                  <span className="w-40 shrink-0 truncate text-muted-foreground">{row.step}</span>
-                  <span className="w-28 shrink-0 truncate text-right text-muted-foreground tabular-nums">
-                    {row.detail || (row.since && elapsed(now - row.since))}
-                  </span>
-                </>
-              ) : (
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">{row.step}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
       {live && (
-        <div className="grid grid-cols-3 gap-4 border-t pt-3">
-          <Figure
-            label="Described"
-            value={`${count(live.labeled)} this run`}
-            note={`${count(live.perMinute)} a minute, ${count(live.labelsWaiting)} waiting`}
-          />
-          <Figure
-            label="Rendered"
-            value={`${count(live.rendered)} this run`}
-            note={live.renderFailed ? `${count(live.renderFailed)} failed` : ""}
-          />
-          <Figure label="Searchable" value={`${count(live.embedded)} this run`} note="" />
-          {stalled.map((lane) => (
-            <p key={lane.provider} className="col-span-3 text-muted-foreground">
-              {lane.provider}: {lane.text}
-            </p>
+        <div className="flex flex-col gap-1 border-t pt-3 text-muted-foreground tabular-nums">
+          <p>
+            This run: {count(live.labeled)} described, {count(live.rendered)} rendered
+            {live.renderFailed ? ` (${count(live.renderFailed)} failed)` : ""},{" "}
+            {count(live.embedded)} searchable. Describing {count(live.perMinute)} a minute,{" "}
+            {count(live.labelsWaiting)} waiting.
+          </p>
+          {[...idle, ...stalled].map((text) => (
+            <p key={text}>{text}</p>
           ))}
         </div>
       )}
     </section>
-  );
-}
-
-function Figure({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="flex flex-col tabular-nums">
-      <span className="text-muted-foreground">{label}</span>
-      <span>{value}</span>
-      {note && <span className="text-muted-foreground">{note}</span>}
-    </div>
   );
 }
