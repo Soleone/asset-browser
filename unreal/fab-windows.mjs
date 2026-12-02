@@ -181,6 +181,13 @@ async function withProject(info, cache, run) {
   // Unreal reads r.ForceDebugViewModes both as a console variable and from the platform's renderer settings.
   if (!existsSync(engineConfig)) writeFileSync(engineConfig, '[/Script/Engine.RendererSettings]\nr.AllowStaticLighting=False\n'
     + 'r.ForceDebugViewModes=2\n\n[SystemSettings]\nr.ForceDebugViewModes=2\n', { flag: 'wx' });
+  // Keep the Windows defaults separate so resumed workspaces pick them up without rewriting DefaultEngine.ini.
+  const windowsConfig = join(directory, 'Config', 'Windows', 'WindowsEngine.ini');
+  if (!existsSync(windowsConfig)) {
+    mkdirSync(dirname(windowsConfig), { recursive: true });
+    writeFileSync(windowsConfig, '[/Script/WindowsTargetPlatform.WindowsTargetSettings]\n'
+      + 'DefaultGraphicsRHI=DefaultGraphicsRHI_DX12\n+D3D12TargetedShaderFormats=PCD3D_SM6\n', { flag: 'wx' });
+  }
   status('starting the editor');
   const started = Date.now();
   const crashes = join(directory, 'Saved', 'Crashes');
