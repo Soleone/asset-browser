@@ -25,24 +25,25 @@ function setup(t, fetch) {
   writeFileSync(join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fake' } }));
   let now = Date.UTC(2026, 0, 1);
   t.mock.method(Date, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0.5);
   t.mock.method(globalThis, 'fetch', fetch);
   t.mock.method(console, 'error', () => {});
   return { usage: usageWindows(), advance: ms => { now += ms; } };
 }
 
-test('usage shares an in-flight request and caches quota for five minutes after it finishes', async t => {
+test('usage shares an in-flight request and jitters the minute after it finishes', async t => {
   const waiting = Promise.withResolvers();
   let calls = 0;
   const { usage, advance } = setup(t, () => ++calls === 1 ? waiting.promise : codexQuota());
   const first = usage('codex');
-  advance(5 * minute);
+  advance(minute + 5000);
   const second = usage('codex');
   assert.equal(calls, 1);
   waiting.resolve(codexQuota());
   const windows = await first;
   assert.equal(windows[0].used, 30);
   assert.deepEqual(await second, windows);
-  advance(5 * minute - 1);
+  advance(minute + 5000 - 1);
   assert.deepEqual(await usage('codex'), windows);
   assert.equal(calls, 1);
   advance(1);
@@ -50,26 +51,26 @@ test('usage shares an in-flight request and caches quota for five minutes after 
   assert.equal(calls, 2);
 });
 
-test('429 keeps the last reading, honors Retry-After, and does not throttle the other provider', async t => {
+test('429 keeps the last reading, adds jitter to Retry-After, and does not throttle the other provider', async t => {
   let codexCalls = 0;
   const { usage, advance } = setup(t, (_url, { headers }) => {
     if (headers['anthropic-beta']) return claudeQuota();
     switch (++codexCalls) {
-      case 2: return limited('1800');
+      case 2: return limited('90');
       case 3: return limited(new Date(Date.now() + 90 * minute).toUTCString());
       default: return codexQuota();
     }
   });
   const windows = await usage('codex');
-  advance(5 * minute);
+  advance(minute + 5000);
   assert.deepEqual(await usage('codex'), windows);
   assert.equal((await usage('claude'))[0].used, 40);
-  advance(30 * minute - 1);
+  advance(90_000 + 10_000 - 1);
   assert.deepEqual(await usage('codex'), windows);
   assert.equal(codexCalls, 2);
   advance(1);
   assert.deepEqual(await usage('codex'), windows);
-  advance(90 * minute - 1);
+  advance(90 * minute + 10_000 - 1);
   assert.deepEqual(await usage('codex'), windows);
   assert.equal(codexCalls, 3);
   advance(1);
@@ -82,16 +83,16 @@ test('429 without a usable Retry-After backs off up to an hour and resets on suc
   const { usage, advance } = setup(t, () => ++calls === 5 ? codexQuota() : limited('invalid'));
   for (const [i, delay] of [10, 20, 40, 60].entries()) {
     assert.equal(await usage('codex'), null);
-    advance(delay * minute - 1);
+    advance(delay * minute + 10_000 - 1);
     assert.equal(await usage('codex'), null);
     assert.equal(calls, i + 1);
     advance(1);
   }
   const windows = await usage('codex');
   assert.equal(windows[0].used, 30);
-  advance(5 * minute);
+  advance(minute + 5000);
   assert.deepEqual(await usage('codex'), windows);
-  advance(10 * minute);
+  advance(10 * minute + 10_000);
   assert.deepEqual(await usage('codex'), windows);
   assert.equal(calls, 7);
 });
