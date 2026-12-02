@@ -47,12 +47,31 @@ const model = input => gltf(input, async doc => {
 const material = input => gltf(input, doc => doc.transform(
   textureCompress({ encoder: sharp, targetFormat: 'webp', quality: 85, resize: [1024, 1024] })));
 
+// Unreal writes 8-bit gray (with a palette that maps each value to itself), BGR or BGRA BMPs, bottom-up with rows
+// padded to 4 bytes. Returns the pixels and the options sharp reads them with.
+export function readBmp(bmp) {
+  const offset = bmp.readUInt32LE(10), width = bmp.readInt32LE(18), height = bmp.readInt32LE(22), channels = bmp.readUInt16LE(28) / 8;
+  const rows = Math.abs(height), row = width * channels, stride = (row + 3) & ~3;
+  const pixels = Buffer.alloc(row * rows);
+  for (let y = 0; y < rows; y++) {
+    const start = offset + (height > 0 ? rows - 1 - y : y) * stride;
+    bmp.copy(pixels, y * row, start, start + row);
+  }
+  for (let i = 0; channels > 1 && i < pixels.length; i += channels) {
+    const blue = pixels[i];
+    pixels[i] = pixels[i + 2];
+    pixels[i + 2] = blue;
+  }
+  return [pixels, { raw: { width, height: rows, channels } }];
+}
+
 const fit = image => image.resize(1024, 1024, { fit: 'inside', withoutEnlargement: true });
 
 // Resizing an image with alpha multiplies its color by alpha, which zeroes packed masks (ORM) whose alpha is not
 // opacity, so color and alpha are resized apart; exact keeps the color under transparent pixels in the WebP.
 async function texture(input) {
-  const open = () => sharp(input, { limitInputPixels: false });
+  const [source, options] = input.endsWith('.bmp') ? readBmp(await readFile(input)) : [input, {}];
+  const open = () => sharp(source, { ...options, limitInputPixels: false });
   const plane = async pick => {
     const { data, info } = await pick(open()).raw({ depth: 'uchar' }).toBuffer({ resolveWithObject: true });
     const raw = { width: info.width, height: info.height, channels: info.channels };

@@ -126,15 +126,25 @@ def export_media(asset, kind, base):
         unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(bake=unreal.GLTFMaterialBakeMode.SIMPLE), set())
         return "material", ".glb"
     if kind == "texture" and isinstance(asset, unreal.Texture2D):
-        # No forced exporter: Unreal then picks one that supports the texture's format and fails cleanly for float
-        # (HDR) textures, where forcing the PNG exporter crashes the editor.
-        export_file(asset, str(base) + ".png", None)
-        return "texture", ".png"
+        # No forced exporter: Unreal then picks one that supports the texture's format and fails cleanly for the rest,
+        # where forcing one crashes the editor. BMP, five times faster than Unreal's PNG encoder on a 4K texture, takes
+        # 8-bit textures only; PNG takes the rest but float (HDR) ones.
+        try:
+            export_file(asset, str(base) + ".bmp", None)
+            return "texture", ".bmp"
+        except RuntimeError:
+            export_file(asset, str(base) + ".png", None)
+            return "texture", ".png"
     if kind == "sound" and isinstance(asset, unreal.SoundWave):
         export_file(asset, str(base) + ".wav", unreal.SoundExporterWAV())
         return "audio", ".wav"
     return None
 
+
+# Loading an asset starts Unreal building it (a mesh, a texture, a material's shaders) in the background, and its export
+# waits for that build, so the next few assets load early and build in parallel with the one exporting. 30 meshes took
+# 41 s instead of 109 s this way; more ahead only holds more memory on a machine with few cores.
+LOAD_AHEAD = 16
 
 FACTS = {"static-mesh": mesh_facts, "skeletal-mesh": mesh_facts, "material": material_facts, "decal": material_facts,
          "texture": texture_facts, "sound": sound_facts}
@@ -201,6 +211,10 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
     slow = []
     show("exporting assets", len(done), total)
     finished = len(done)
+    upcoming = [asset for asset in found if str(asset.asset_class_path.asset_name) in CLASS_KINDS
+                and f"{asset.package_name}.{asset.asset_name}" not in done]
+    next_load = 0
+    loaded_ahead = {}  # path: (load seconds, the asset or the error loading it raised)
     for asset in found:
         package = str(asset.package_name)
         if package not in packages:
@@ -227,11 +241,22 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
         if row["path"] in done:
             row = done[row["path"]]["row"]
         else:
+            while next_load < len(upcoming) and len(loaded_ahead) < LOAD_AHEAD:
+                early = upcoming[next_load]
+                next_load += 1
+                load_started = perf_counter()
+                try:
+                    result = early.get_asset()
+                except Exception as error:
+                    result = error  # recorded below, when its turn comes
+                loaded_ahead[f"{early.package_name}.{early.asset_name}"] = (perf_counter() - load_started, result)
+            load_seconds, loaded = loaded_ahead.pop(row["path"])
             timing = {}
             step = "load"
-            started = perf_counter() if profile else 0
+            started = perf_counter() - load_seconds if profile else 0
             try:
-                loaded = asset.get_asset()
+                if isinstance(loaded, Exception):
+                    raise loaded
                 if profile:
                     now = perf_counter()
                     timing[step] = now - started

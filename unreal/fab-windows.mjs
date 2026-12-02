@@ -2,8 +2,10 @@
 import { execFileSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import sharp from 'sharp';
+import { readBmp } from '../src/media.js';
 
 const engine = process.env.ASSET_BROWSER_UNREAL_EXE;
 // The first of ten MCP ports this worker may use; withProject picks one and sets url.
@@ -20,6 +22,43 @@ const status = message => console.error(`status: ${message}`);
 const since = start => `${Math.round((Date.now() - start) / 1000)}s`;
 const bytesIn = directory => readdirSync(directory, { recursive: true, withFileTypes: true })
   .reduce((sum, entry) => sum + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0);
+// Unreal exports most textures as BMPs, over twice the size of a PNG, so each becomes a PNG while the export goes on and
+// a big pack's textures don't fill the disk. Level 2 makes PNGs as small as Unreal's own; level 1 was a quarter bigger.
+async function pngFromBmp(bmp) {
+  const png = bmp.replace(/\.bmp$/, '.png');
+  await sharp(...readBmp(readFileSync(bmp))).png({ compressionLevel: 2 }).toFile(`${png}.part`);
+  renameSync(`${png}.part`, png);
+  rmSync(bmp);
+}
+
+// A texture's BMP is complete once its row is in the export's journal.
+async function pngsFromJournal(workspace) {
+  const journal = join(workspace, 'exported-done.jsonl');
+  if (!existsSync(journal)) return;
+  for (const line of readFileSync(journal, 'utf8').split('\n')) {
+    let entry;
+    try { entry = JSON.parse(line); }
+    catch { continue; } // the empty last line, or the one being written
+    for (const { file } of entry.row.media ?? []) {
+      if (file.endsWith('.bmp') && existsSync(join(workspace, file))) await pngFromBmp(join(workspace, file));
+    }
+  }
+}
+
+// Publishes the export's manifest with every texture as a PNG.
+async function publish(pending, manifest) {
+  const data = JSON.parse(readFileSync(pending, 'utf8'));
+  for (const entry of data.assets.flatMap(row => row.media ?? [])) {
+    if (!entry.file.endsWith('.bmp')) continue;
+    const bmp = join(dirname(pending), entry.file);
+    if (existsSync(bmp)) await pngFromBmp(bmp);
+    entry.file = entry.file.replace(/\.bmp$/, '.png');
+  }
+  writeFileSync(`${manifest}.part`, JSON.stringify(data));
+  renameSync(`${manifest}.part`, manifest);
+  rmSync(pending);
+}
+
 const quote = value => `'${value.replaceAll("'", "''")}'`;
 // The worker runs under WSL or on Windows itself, where paths need no translation.
 const windows = path => process.platform === 'win32' ? path : execFileSync('wslpath', ['-w', path], { encoding: 'utf8' }).trim();
@@ -136,6 +175,12 @@ async function withProject(info, cache, run) {
   if (!existsSync(projectFile)) writeFileSync(projectFile, JSON.stringify({ FileVersion: 3,
     Plugins: ['Fab', 'ModelContextProtocol', 'AllToolsets', 'PythonScriptPlugin', 'GLTFExporter'].map(Name => ({ Name, Enabled: true })) }), { flag: 'wx' });
   if (!existsSync(config)) writeFileSync(config, `[/Script/Fab.FabSettings]\nCacheDirectoryPath=(Path="${cacheWin.replaceAll('\\', '/')}")\n`, { flag: 'wx' });
+  // A material bake waits for the material's editor shaders, most of them for static lighting and debug view modes that
+  // a bake never draws. Without them DOCKS' materials baked 15% faster into the same pixels.
+  const engineConfig = join(directory, 'Config', 'DefaultEngine.ini');
+  // Unreal reads r.ForceDebugViewModes both as a console variable and from the platform's renderer settings.
+  if (!existsSync(engineConfig)) writeFileSync(engineConfig, '[/Script/Engine.RendererSettings]\nr.AllowStaticLighting=False\n'
+    + 'r.ForceDebugViewModes=2\n\n[SystemSettings]\nr.ForceDebugViewModes=2\n', { flag: 'wx' });
   status('starting the editor');
   const started = Date.now();
   const crashes = join(directory, 'Saved', 'Crashes');
@@ -244,7 +289,7 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
   if (existsSync(pending)) {
     closeProject(info, running(info));
     const data = JSON.parse(readFileSync(pending, 'utf8'));
-    if (data.unrealVersion && data.assets?.length) { renameSync(pending, manifest); return; }
+    if (data.unrealVersion && data.assets?.length) { await publish(pending, manifest); return; }
   }
   const inFlight = existsSync(marker);
   const stageFinished = inFlight && completed();
@@ -286,7 +331,10 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
     const statusFile = join(workspace, 'exported-progress.json');
     rmSync(statusFile, { force: true });
     let lastStatus;
+    let converting;
     const showProgress = setInterval(() => {
+      // publish converts what this misses and reports a conversion that fails.
+      converting ??= pngsFromJournal(workspace).catch(() => {}).finally(() => { converting = null; });
       let next;
       try { next = JSON.parse(readFileSync(statusFile, 'utf8')); }
       catch { return; } // The file may not exist yet or may be in the middle of a write.
@@ -312,12 +360,12 @@ tmp = p.with_suffix('.complete')
 tmp.write_text(json.dumps(data), encoding='utf-8')
 tmp.replace(p)
 result
-`, 90 * 60_000).finally(() => clearInterval(showProgress));
+`, 90 * 60_000).finally(() => { clearInterval(showProgress); return converting; });
     const phases = Object.entries(exported.seconds).map(([phase, seconds]) => `${phase} ${seconds}s`);
     progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)} (${phases.join(', ')})`);
     if (exported.profile) progress(`export profile ${JSON.stringify({ title, ...exported.profile })}`);
   });
-  renameSync(pending, manifest);
+  await publish(pending, manifest);
 }
 
 async function main(args) {

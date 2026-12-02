@@ -217,23 +217,38 @@ test('converts exported media into small web formats in the preview store', asyn
     .toFile(join(f.dir, 'T_Bark_ORM.png'));
   await writeGlb(join(f.dir, 'SM_Log.glb'), 'MI_Bark');
   await writeGlb(join(f.dir, 'MI_Bark.glb'), 'MI_Bark');
+  // A BMP as Unreal writes one: bottom-up BGR rows, 27 bytes padded to 28. Its top half is red, its bottom half green.
+  const bmp = Buffer.alloc(54 + 16 * 28);
+  bmp.write('BM');
+  bmp.writeUInt32LE(54, 10);
+  bmp.writeInt32LE(9, 18);
+  bmp.writeInt32LE(16, 22);
+  bmp.writeUInt16LE(24, 28);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 9; x++) bmp[54 + y * 28 + x * 3 + (y < 8 ? 1 : 2)] = 255;
+  writeFileSync(join(f.dir, 'T_Rock.bmp'), bmp);
   const ingested = await f.cli('ingest', f.writeManifest('Forest', [
     { ...mesh('SM_Log'), media: [{ role: 'model', file: 'SM_Log.glb' }] },
     { path: '/Game/MI_Bark.MI_Bark', name: 'MI_Bark', kind: 'material', media: [{ role: 'material', file: 'MI_Bark.glb' }] },
     { path: '/Game/T_Bark.T_Bark', name: 'T_Bark', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark.png' }] },
     { path: '/Game/T_Bark_ORM.T_Bark_ORM', name: 'T_Bark_ORM', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark_ORM.png' }] },
+    { path: '/Game/T_Rock.T_Rock', name: 'T_Rock', kind: 'texture', media: [{ role: 'texture', file: 'T_Rock.bmp' }] },
     { path: '/Game/Hit.Hit', name: 'Hit', kind: 'sound', media: [{ role: 'audio', file: 'Hit.wav' }] },
     { path: '/Game/Hit_Cue.Hit_Cue', name: 'Hit_Cue', kind: 'sound', metadata: { unrealClass: 'SoundCue', durationSeconds: 10000 } },
     { path: '/Game/Hit_Blend.Hit_Blend', name: 'Hit_Blend', kind: 'animation', metadata: { unrealClass: 'BlendSpace' } },
   ], { '/Game/Hit_Cue': { uses: ['/Game/Hit'], bytes: 1 }, '/Game/Hit': { uses: [], bytes: 1 } }));
-  const found = await Promise.all(['SM_Log', 'MI_Bark', 'T_Bark', 'T_Bark_ORM', 'Hit'].map(name => f.cli('search', name)));
+  const found = await Promise.all(['SM_Log', 'MI_Bark', 'T_Bark', 'T_Bark_ORM', 'T_Rock', 'Hit'].map(name => f.cli('search', name)));
   const media = Object.fromEntries(found.map(({ results: [a] }) => [a.name, a.media[0]]));
   assert.deepEqual(Object.values(media).map(m => [m.role, extname(m.file)]).sort(),
-    [['audio', '.ogg'], ['material', '.glb'], ['model', '.glb'], ['texture', '.webp'], ['texture', '.webp']]);
+    [['audio', '.ogg'], ['material', '.glb'], ['model', '.glb'], ['texture', '.webp'], ['texture', '.webp'], ['texture', '.webp']]);
   assert.equal(ingested.mediaBytes, Object.values(media).reduce((sum, m) => sum + m.bytes, 0));
   assert.deepEqual(await sharp(media.T_Bark.file).metadata().then(m => [m.width, m.height, m.format]), [1024, 512, 'webp']);
   const orm = (await sharp(media.T_Bark_ORM.file).raw().toBuffer()).subarray(0, 3);
   assert.ok([200, 100, 50].every((value, i) => Math.abs(orm[i] - value) <= 3), `ORM color kept, got ${[...orm]}`);
+  const rock = await sharp(media.T_Rock.file).raw().toBuffer({ resolveWithObject: true });
+  const pixel = y => [...rock.data.subarray(y * 9 * rock.info.channels, y * 9 * rock.info.channels + 3)];
+  const near = (y, rgb) => pixel(y).every((value, i) => Math.abs(value - rgb[i]) <= 16);
+  assert.deepEqual([rock.info.width, rock.info.height], [9, 16]);
+  assert.ok(near(0, [255, 0, 0]) && near(15, [0, 255, 0]), `BMP rows and channels in order, got ${pixel(0)} and ${pixel(15)}`);
   assert.equal(readFileSync(media.Hit.file).subarray(0, 4).toString(), 'OggS');
   const [cue] = (await f.cli('search', 'Hit_Cue')).results;
   assert.deepEqual(cue.media, [media.Hit], 'a cue plays the wave it uses');
