@@ -228,16 +228,23 @@ r = unpack(await call_tool('FabToolset.FabToolset.SearchFabMyLibrary', **args))
   return [...new Map(rows.map(row => [row.listingId, row])).values()];
 }
 
+// Model files Fab imports into the scratch project through Interchange, in the order they are preferred; an Unreal
+// asset pack beats them all. converted-files is Fab's own conversion, so the seller's files come first.
+const fileFormats = ['fbx', 'glb', 'gltf', 'converted-files'];
+
+// The install option a pack stages with. Its engineVersion names an Unreal build (UE_4.27 content loads in UE 5 too)
+// or, for a pack with only model files, their format.
 function optionsFor(rows, version) {
-  const [major, minor] = version.match(/\d+\.\d+/)[0].split('.').map(Number);
+  const running = version.match(/\d+\.\d+/)[0];
+  const loads = engineVersion => engineVersion.slice(3).localeCompare(running, undefined, { numeric: true }) <= 0;
   return rows.map(({ listingId, title, fabUrl, installOptions, notInstallableReason }) => {
-    const options = (installOptions ?? []).filter(option => {
-      const match = /^UE_(\d+)\.(\d+)$/.exec(option.engineVersion);
-      return option.assetFormat === 'unreal-engine' && option.distributionMethod === 'asset_pack'
-        && match && Number(match[1]) === major && Number(match[2]) <= minor;
-    }).sort((a, b) => b.engineVersion.localeCompare(a.engineVersion, undefined, { numeric: true }));
+    const packs = (installOptions ?? []).filter(option => option.assetFormat === 'unreal-engine'
+      && option.distributionMethod === 'asset_pack' && /^UE_\d+\.\d+$/.test(option.engineVersion) && loads(option.engineVersion))
+      .sort((a, b) => b.engineVersion.localeCompare(a.engineVersion, undefined, { numeric: true }));
+    const files = fileFormats.find(format => installOptions?.some(option => option.assetFormat === format));
+    const option = packs[0] ?? (files && { assetFormat: files, engineVersion: files });
     return { listingId, title, fabUrl: fabUrl || `https://www.fab.com/listings/${listingId}`,
-      ...(options.length ? options[0] : { reason: notInstallableReason || 'No compatible Unreal asset pack' }) };
+      ...(option ?? { reason: notInstallableReason || 'No compatible Unreal asset pack' }) };
   });
 }
 
@@ -251,7 +258,7 @@ r = unpack(await call_tool('FabToolset.FabToolset.GetFabListingDetails', listing
 }
 
 async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest }) {
-  if (!/^[0-9a-f-]{36}$/.test(listingId) || !/^UE_\d+\.\d+$/.test(engineVersion) || workspace !== process.cwd()
+  if (!/^[0-9a-f-]{36}$/.test(listingId) || !(/^UE_\d+\.\d+$/.test(engineVersion) || fileFormats.includes(engineVersion)) || workspace !== process.cwd()
     || manifest !== join(workspace, 'manifest.json')) throw new Error('Expected a queue-owned workspace');
   const info = project(workspace);
   const pending = join(workspace, 'exported.json');
@@ -260,7 +267,10 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
   const complete = `Fab workflow completed for asset ${listingId}`;
   const completed = () => {
     if (existsSync(done)) return true;
-    if (!existsSync(info.log) || !readFileSync(info.log, 'utf8').includes(complete)) return false;
+    if (!existsSync(info.log)) return false;
+    const log = readFileSync(info.log, 'utf8');
+    if (log.includes(`Fab workflow cancelled for asset ${listingId}`)) throw new Error(`Fab cancelled the install; check ${info.log}`);
+    if (!log.includes(complete)) return false;
     writeFileSync(done, '', { flag: 'wx' });
     return true;
   };
@@ -277,12 +287,16 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
   }
   await withProject(info, cacheRoot, async python => {
     if (!inFlight) {
-      const option = { assetFormat: 'unreal-engine', distributionMethod: 'asset_pack', engineVersion };
+      const option = fileFormats.includes(engineVersion) ? { assetFormat: engineVersion }
+        : { assetFormat: 'unreal-engine', distributionMethod: 'asset_pack', engineVersion };
       // The marker keeps the NoAI flag for a resumed install; the flag is pack metadata only.
       writeFileSync(marker, JSON.stringify({ ...option, fabNoAI: await noAi(python, listingId) }), { flag: 'wx' });
-      const installed = await python(`${unpack}
-unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JSON.stringify(listingId)}, title=${JSON.stringify(title)}, **json.loads(${JSON.stringify(JSON.stringify(option))})))
+      const install = choice => python(`${unpack}
+unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JSON.stringify(listingId)}, title=${JSON.stringify(title)}, **json.loads(${JSON.stringify(JSON.stringify({ ...option, ...choice }))})))
 `, 45_000);
+      let installed = await install();
+      // shortcut: a format with several files (often quality tiers) takes Fab's first; pick by name if the wrong one shows up.
+      if (installed.status === 'choose-file') installed = await install({ fileId: installed.files[0].fileId });
       if (installed.status !== 'handed-to-editor') throw new Error(`Fab did not start the install: ${JSON.stringify(installed).slice(0, 350)}`);
     }
     const { fabNoAI } = JSON.parse(readFileSync(marker, 'utf8'));
@@ -301,6 +315,8 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
       }, 90 * 60_000, `Fab did not complete installation; check ${info.log}`);
       const mb = bytesIn(join(workspace, 'Content')) / 1e6;
       progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
+      // Interchange leaves the assets it imports from model files unsaved, and the export finds assets on disk.
+      if (fileFormats.includes(engineVersion)) await python(`${unpack}\nunreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)\nTrue`);
     }
     status('scanning Unreal asset registry');
     // Large packs build meshes for longer than 20 minutes, more so while other editors share the GPU.

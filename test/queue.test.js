@@ -458,6 +458,15 @@ test('import.queue: lists packs in the order import takes them, each in its phas
   assert.deepEqual(packQueue(db).map(pack => pack.stage?.step), ['downloading', 'downloading', 'exporting', undefined]);
 });
 
+test('import.queue: a pack that gains a usable format, such as fbx, joins the queue', async t => {
+  const { db, project, phases } = await queueCatalog(t);
+  const { title, fabUrl } = packQueue(db).find(pack => pack.id === project);
+  assert.deepEqual(queueAdd(db, [{ listingId: project, title, fabUrl, engineVersion: 'fbx' }]).updated,
+    [{ listingId: project, title, from: '', to: 'fbx', restaged: true }]);
+  assert.equal(phases().at(-2), 'A project: waiting');
+  assert.equal(packQueue(db).find(pack => pack.id === project).error, null);
+});
+
 test('import.pack-actions: a pack goes first, tries again, is left out or deletes what it kept', async t => {
   const { db, scratch, kept, ids, project, phases } = await queueCatalog(t);
   // A move pins the pack and those before it, and only a waiting pack no editor has can move.

@@ -38,6 +38,7 @@ export function initQueue(db) {
     estimatedBytes INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'listed', workspace TEXT, error TEXT
   );
   CREATE TABLE IF NOT EXISTS vision_pause (analyzer TEXT PRIMARY KEY, resetAt INTEGER, reason TEXT NOT NULL);
+  -- engine is the Unreal build a pack installs, such as UE_5.7, or the model format of a pack without one, such as fbx.
   -- A pack's states: listing-only (not an Unreal asset pack), listed, staging (downloading and exporting into a workspace),
   -- indexed (in the catalog, workspace still on disk), imported (workspace removed), unavailable (Fab no longer has it),
   -- crashed (crashed Unreal on export) and skipped (left out from the page). packPhase names them for the page.
@@ -49,7 +50,7 @@ export function queueAdd(db, inventory) {
   if (!Array.isArray(inventory)) throw new Error('Inventory must be an array of Fab listings');
   const entries = inventory.map(({ listingId, title, fabUrl, engineVersion = '', estimatedBytes = 0, reason = '' } = {}) => {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(listingId ?? '') || !nonempty(title)
-      || fabUrl !== `https://www.fab.com/listings/${listingId}` || (engineVersion !== '' && !/^UE_\d+\.\d+$/.test(engineVersion))
+      || fabUrl !== `https://www.fab.com/listings/${listingId}` || (engineVersion !== '' && !/^(UE_\d+\.\d+|fbx|glb|gltf|converted-files)$/.test(engineVersion))
       || !Number.isSafeInteger(estimatedBytes) || estimatedBytes < 0 || typeof reason !== 'string') throw new Error('Invalid Fab inventory entry');
     return [listingId.toLowerCase(), title, fabUrl, engineVersion, estimatedBytes,
       engineVersion ? 'listed' : 'listing-only', engineVersion ? null : (reason || 'No supported Unreal asset-pack option')];
@@ -57,8 +58,10 @@ export function queueAdd(db, inventory) {
   const add = db.prepare(`INSERT INTO fab_queue(id,title,url,engine,estimatedBytes,state,error) VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(id) DO NOTHING`);
   const known = db.prepare('SELECT engine, state FROM fab_queue WHERE id = ?');
-  // A pack that was waiting or already imported is exported again from the new build; one staging now finishes the old one.
-  const restage = db.prepare("UPDATE fab_queue SET engine = ?, state = 'listed' WHERE id = ? AND state IN ('listed', 'imported')");
+  // A pack that was waiting or already imported is exported again from the new build, and one that had no build it could
+  // use joins the queue; one staging now finishes the old one.
+  const restage = db.prepare(`UPDATE fab_queue SET engine = ?, state = 'listed', error = CASE state WHEN 'listing-only' THEN NULL ELSE error END
+    WHERE id = ? AND state IN ('listed', 'imported', 'listing-only')`);
   db.exec('BEGIN IMMEDIATE');
   try {
     const updated = entries.flatMap(([id, title, , engine]) => {
