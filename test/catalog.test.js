@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openCatalog, packs, search } from '../src/catalog.js';
+import { openCatalog, packs, search, workRevision } from '../src/catalog.js';
+import { redo } from '../src/steps.js';
 
 function catalog(t) {
   const dir = mkdtempSync(join(tmpdir(), 'asset-catalog-'));
@@ -89,4 +90,18 @@ test('semantic searches see vector changes made on either catalog connection', a
   finally { other.close(); }
   assert.deepEqual(await meaning(), ['Box']);
   assert.deepEqual(await meaning('B'), ['Box']);
+});
+
+test('the work revision moves when assets arrive, their media change or a step is redone, not when labels are saved', t => {
+  const { db, add } = catalog(t);
+  const start = workRevision(db);
+  const id = add('Crate');
+  assert.equal(workRevision(db), start + 1);
+  db.prepare("UPDATE assets SET caption = 'A crate', tags = '[\"wood\"]' WHERE id = ?").run(id);
+  assert.equal(workRevision(db), start + 1);
+  db.prepare("UPDATE assets SET media = '[{\"role\":\"render\"}]' WHERE id = ?").run(id);
+  assert.equal(workRevision(db), start + 2);
+  db.prepare("INSERT INTO asset_steps(asset, step, input, producer) VALUES (?, 'render', '', '')").run(id);
+  redo(db, 'render');
+  assert.equal(workRevision(db), start + 3);
 });

@@ -46,7 +46,7 @@ const tasks = {
 // model takes a while and most of the GPU.
 export async function hearSounds(db, previewDir, step, { log, signal, onProgress }) {
   // A redone pack goes first, then the pack with the fewest left, so packs finish one by one.
-  const targets = db.prepare(`SELECT id, path, media, ${inputOf(step)} FROM assets a WHERE ${pending(step)}
+  const targets = db.prepare(`SELECT id, path, media, ${inputOf(step)} FROM assets a WHERE a.kind = 'sound' AND ${pending(step)}
     ORDER BY ${redoneFirst('a.pack')}, count(*) OVER (PARTITION BY pack), pack, path`).all();
   const done = { heard: 0, failed: 0 };
   if (!targets.length) return done;

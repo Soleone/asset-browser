@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { catalogRevision, embedAssets, ingest, saveAnalyses } from './catalog.js';
+import { embedAssets, ingest, saveAnalyses, workRevision } from './catalog.js';
 import { hearSounds } from './sounds.js';
 import { folders, scanFolders } from './folders.js';
 import { packStepCounts, pending, redo, redoneFirst, stateOf } from './steps.js';
@@ -668,11 +668,11 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       try { await Promise.all(Array.from({ length: parallel }, batches)); }
       finally { state.done = true; announce(); }
     };
-    // The timeout still notices other writers. Don't rerun second-long scans just because that timer fired.
+    // The timeout still notices other writers. Don't rerun second-long scans because that timer fired or labels were saved.
     const watchCatalog = () => {
       let previous;
       return () => {
-        const current = catalogRevision(db);
+        const current = workRevision(db);
         if (current === previous) return false;
         previous = current;
         return true;

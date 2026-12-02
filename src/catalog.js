@@ -9,7 +9,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 1;
+const schemaVersion = 2;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -93,7 +93,12 @@ function migrate(db) {
     db.exec('ALTER TABLE assets ADD COLUMN soundVector BLOB');
   }
   db.exec(`CREATE INDEX IF NOT EXISTS asset_pack_summary ON assets(pack, path, json_extract(source, '$.fabTitle'), (media != '[]'))`);
+  db.exec(`CREATE TABLE IF NOT EXISTS work_revision (n INTEGER NOT NULL);
+    INSERT INTO work_revision SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM work_revision);
+    CREATE TRIGGER IF NOT EXISTS asset_added AFTER INSERT ON assets BEGIN UPDATE work_revision SET n = n + 1; END;
+    CREATE TRIGGER IF NOT EXISTS asset_media_changed AFTER UPDATE OF media ON assets BEGIN UPDATE work_revision SET n = n + 1; END;`);
   initSteps(db);
+  db.exec('CREATE TRIGGER IF NOT EXISTS step_redone AFTER DELETE ON asset_steps BEGIN UPDATE work_revision SET n = n + 1; END');
   db.exec(`PRAGMA user_version = ${schemaVersion}`);
 }
 
@@ -442,8 +447,12 @@ function readVectors(db, embedder, { predicate, args }) {
   return { ids, blocks, dims: bytes / Float32Array.BYTES_PER_ELEMENT };
 }
 
+// Counts assets added, media changed and steps redone, in any process: only these bring renders and sounds new work,
+// labels don't.
+export const workRevision = db => db.prepare('SELECT n FROM work_revision').get().n;
+
 // data_version sees writes from other connections, but not writes on this one. Compare only on the same connection.
-export function catalogRevision(db) {
+function catalogRevision(db) {
   return db.prepare("SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version").get().revision;
 }
 
