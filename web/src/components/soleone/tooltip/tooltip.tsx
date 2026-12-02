@@ -1,14 +1,15 @@
+"use client"
+
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { type ComponentProps, useEffect, useState } from "react"
 import {
   Tooltip as StockTooltip,
-  TooltipContent as StockTooltipContent,
+  TooltipContent,
   TooltipProvider as StockTooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { cn } from "cn"
 
-export { TooltipTrigger }
+export { TooltipContent, TooltipTrigger }
 
 const mountedTooltips = new Set<TooltipPrimitive.Handle<unknown>>()
 
@@ -34,11 +35,6 @@ export function TooltipProvider(props: ComponentProps<typeof StockTooltipProvide
     }
   }, [])
   return <StockTooltipProvider {...props} />
-}
-
-/** Stock TooltipContent that breaks text without spaces, like asset paths, which would otherwise run out of the bubble. */
-export function TooltipContent({ className, ...props }: ComponentProps<typeof StockTooltipContent>) {
-  return <StockTooltipContent className={cn("wrap-anywhere", className)} {...props} />
 }
 
 /** Stock Tooltip that the provider can close when the window loses focus. */

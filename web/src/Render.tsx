@@ -21,7 +21,7 @@ import {
 
 // What the render page hands the driver (src/render.js), as PNGs with a transparent background: one picture, and for
 // an animation a sheet of poses and how far it moves on the ground in meters. Or why it drew nothing.
-export type Rendered = { still: string; poses?: string; travel?: number } | { skipped: string };
+type Rendered = { still: string; poses?: string; travel?: number } | { skipped: string };
 declare global {
   interface Window {
     rendered?: Rendered;

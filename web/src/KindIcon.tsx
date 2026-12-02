@@ -41,7 +41,15 @@ export const kindOf = (asset: Asset): [LucideIcon, string] =>
   composites[asset.metadata.unrealClass as string] ?? kinds[asset.kind] ?? [Box, asset.kind];
 
 /** tip: name the kind in a tooltip, left off where icons repeat down a list. */
-export function KindIcon({ asset, className, tip = false }: { asset: Asset; className: string; tip?: boolean }) {
+export function KindIcon({
+  asset,
+  className,
+  tip = false,
+}: {
+  asset: Asset;
+  className: string;
+  tip?: boolean;
+}) {
   const [Icon, label] = kindOf(asset);
   const icon = (
     <span className={className}>

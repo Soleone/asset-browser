@@ -45,9 +45,11 @@ export const sceneOf = (asset: Asset) =>
     ? loadScene(asset, localStorage.getItem(LAST_MESH), readCandidates())
     : loadScene(asset, null, []);
 // A slot's baked material is a small glTF ("material"); a slot without one has its textures by map.
-export const textureUrls = (scene: Scene) => [
+const textureUrls = (scene: Scene) => [
   ...new Set(
-    Object.values(scene.materials).flatMap(({ material, ...maps }) => Object.values(maps)),
+    Object.values(scene.materials).flatMap(({ material: _material, ...maps }) =>
+      Object.values(maps),
+    ),
   ),
 ];
 const bakedUrls = (scene: Scene) => [

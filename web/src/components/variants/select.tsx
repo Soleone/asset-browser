@@ -21,7 +21,7 @@ export function AnchoredSelectContent({
     <SelectContent
       align="start"
       alignItemWithTrigger={false}
-      className="w-64 min-w-0 [&_[data-slot=select-item]>:first-child]:whitespace-normal [&_[data-slot=select-item]>:first-child]:wrap-anywhere"
+      className="w-64 min-w-0 max-w-(--available-width) [&_[data-slot=select-item]>:first-child]:whitespace-normal [&_[data-slot=select-item]>:first-child]:wrap-anywhere"
     >
       {children}
     </SelectContent>

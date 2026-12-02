@@ -7,7 +7,9 @@ export function Tip({ label, children }: { label: ReactNode; children: ReactElem
   return (
     <Tooltip>
       <TooltipTrigger render={children} />
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent>
+        <span className="wrap-anywhere">{label}</span>
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -19,8 +21,12 @@ export function Clipped({ text, className = "" }: { text: string; className?: st
   const cut = () => ref.current !== null && ref.current.scrollWidth > ref.current.clientWidth;
   return (
     <Tooltip open={open} onOpenChange={(next) => setOpen(next && cut())}>
-      <TooltipTrigger render={<span ref={ref} className={`truncate ${className}`} />}>{text}</TooltipTrigger>
-      <TooltipContent>{text}</TooltipContent>
+      <TooltipTrigger render={<span ref={ref} className={`truncate ${className}`} />}>
+        {text}
+      </TooltipTrigger>
+      <TooltipContent>
+        <span className="wrap-anywhere">{text}</span>
+      </TooltipContent>
     </Tooltip>
   );
 }

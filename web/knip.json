@@ -1,4 +1,4 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignore": ["src/components/ui/**", "src/components/soleone/**", "src/components/live/**"]
+  "ignore": ["src/components/ui/**", "src/components/soleone/**"]
 }
