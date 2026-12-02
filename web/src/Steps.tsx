@@ -1,14 +1,40 @@
+import {
+  AudioWaveformIcon,
+  CaptionsIcon,
+  ImageIcon,
+  type LucideIcon,
+  MessageSquareTextIcon,
+  PackageCheckIcon,
+  TextSearchIcon,
+} from "lucide-react";
 import type { Asset, StepState } from "@/api";
+import { Pill, type Tone } from "@/PackCard";
 import { Tip } from "@/Tip";
 
 export const stepNames: Record<string, string> = {
+  stage: "Downloaded and exported",
   render: "Rendered",
   label: "Described from its picture",
   embed: "Searchable by meaning",
   similar: "Compared by sound",
   listen: "Captioned from its audio",
 };
+const stepIcons: Record<string, LucideIcon> = {
+  stage: PackageCheckIcon,
+  render: ImageIcon,
+  label: MessageSquareTextIcon,
+  embed: TextSearchIcon,
+  similar: AudioWaveformIcon,
+  listen: CaptionsIcon,
+};
 const waiting: Partial<Record<StepState, string>> = { missing: "not yet", stale: "to redo" };
+
+/** A step as a pill like a pack's: green when done, tinted when partly done, grey before. */
+export function StepPill({ step, tone }: { step: string; tone: Tone }) {
+  return (
+    <Pill icon={stepIcons[step] ?? PackageCheckIcon} label={stepNames[step] ?? step} tone={tone} />
+  );
+}
 
 const applicable = (asset: Asset) =>
   Object.entries(asset.steps).filter(([, step]) => step.state !== "none");
@@ -34,12 +60,11 @@ export function StepList({ asset }: { asset: Asset }) {
   const shown = applicable(asset);
   if (!shown.length) return null;
   return (
-    <ul className="flex flex-col gap-0.5 text-xs">
+    <ul className="flex flex-col gap-1 text-xs">
       {shown.map(([step, { state, error }]) => {
         const row = (
           <span className="flex items-center gap-1.5">
-            <span className={dot(state)} />
-            {stepNames[step] ?? step}
+            <StepPill step={step} tone={state === "done" ? "success" : "muted"} />
             {state !== "done" && (
               <span className="text-muted-foreground">{waiting[state] ?? state}</span>
             )}

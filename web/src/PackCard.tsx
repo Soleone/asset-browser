@@ -47,7 +47,8 @@ const TONES = {
   primary: "bg-primary/15 text-primary",
   success: "bg-success/15 text-success",
 };
-type Where = { icon: LucideIcon; label: string; tone: keyof typeof TONES };
+export type Tone = keyof typeof TONES;
+type Where = { icon: LucideIcon; label: string; tone: Tone };
 
 /**
  * Where a pack stands in its import, from the step it is at and what it kept: a download that did
@@ -55,7 +56,7 @@ type Where = { icon: LucideIcon; label: string; tone: keyof typeof TONES };
  * change it; the note under the title says why.
  */
 function whereOf(
-  pack: { phase?: PackPhase; stage?: StageProgress; kept?: boolean },
+  pack: { phase?: PackPhase; stage?: StageProgress; kept?: boolean; finished?: boolean },
   working: boolean,
 ): Where {
   const { stage } = pack;
@@ -63,7 +64,9 @@ function whereOf(
     if (pack.phase === "unsupported")
       return { icon: BanIcon, label: "Not importable", tone: "muted" };
     if (!pack.phase || pack.phase === "imported")
-      return { icon: CircleCheckIcon, label: "Imported", tone: "success" };
+      return pack.finished
+        ? { icon: CircleCheckIcon, label: "Complete", tone: "success" }
+        : { icon: LibraryBigIcon, label: "Imported", tone: "primary" };
   }
   const progress = stage?.total ? ` ${count(stage.exported)} of ${count(stage.total)}` : "";
   if (stage?.step === "importing")
@@ -82,7 +85,32 @@ function whereOf(
     : { icon: CircleDashedIcon, label: "Not started", tone: "muted" };
 }
 
-/** Where a pack stands, the same pill on every tab; its icon pulses while an editor or the catalog has it. */
+/** A state as a small tinted pill, for a pack and for each of its steps alike. */
+export function Pill({
+  icon: Icon,
+  label,
+  tone,
+  pulse = false,
+}: {
+  icon: LucideIcon;
+  label: string;
+  tone: Tone;
+  pulse?: boolean;
+}) {
+  return (
+    <span
+      className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap ${TONES[tone]}`}
+    >
+      <Icon className={`size-3 ${pulse ? "motion-safe:animate-pulse" : ""}`} />
+      {label}
+    </span>
+  );
+}
+
+/**
+ * Where a pack stands, the same pill on every tab; its icon pulses while an editor or the catalog
+ * has it. An imported pack is complete once every step after import is done.
+ */
 export function StagePill({
   pack,
   working = false,
@@ -90,15 +118,7 @@ export function StagePill({
   pack: Parameters<typeof whereOf>[0];
   working?: boolean;
 }) {
-  const { icon: Icon, label, tone } = whereOf(pack, working);
-  return (
-    <span
-      className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap ${TONES[tone]}`}
-    >
-      <Icon className={`size-3 ${working ? "motion-safe:animate-pulse" : ""}`} />
-      {label}
-    </span>
-  );
+  return <Pill {...whereOf(pack, working)} pulse={working} />;
 }
 
 export type Action = { label: string; icon: LucideIcon; run: () => void };

@@ -11,7 +11,7 @@ import {
   startImport,
   stopImport,
 } from "@/api";
-import { ImportPacks, Redo, STAGE_NAME, StepRow, count } from "@/ImportPacks";
+import { ImportPacks, Redo, StepRow, count } from "@/ImportPacks";
 import { ImportQueue, ImportRetry, type Shown } from "@/ImportQueue";
 import { ImportStatus, UsageRings } from "@/ImportStatus";
 import { stepNames } from "@/Steps";
@@ -232,7 +232,7 @@ export function ImportDialog({
                   <h3 className="font-medium">Steps</h3>
                   {packs.length > 0 && (
                     <StepRow
-                      name={STAGE_NAME}
+                      step="stage"
                       states={{
                         done: overview.summary.imported,
                         missing: packs.filter((p) => ["waiting", "interrupted"].includes(p.phase))
@@ -241,7 +241,7 @@ export function ImportDialog({
                       }}
                     >
                       <Redo
-                        what={`“${STAGE_NAME}” for all ${count(overview.summary.imported)} imported packs, downloading each again`}
+                        what={`“${stepNames.stage}” for all ${count(overview.summary.imported)} imported packs, downloading each again`}
                         disabled={running}
                         onRedo={redoAll("stage")}
                       />
@@ -250,7 +250,7 @@ export function ImportDialog({
                   {Object.entries(overview.steps)
                     .filter(([, states]) => totalOf(states))
                     .map(([step, states]) => (
-                      <StepRow key={step} name={stepNames[step] ?? step} states={states}>
+                      <StepRow key={step} step={step} states={states}>
                         <Redo
                           what={`“${stepNames[step] ?? step}” for all ${count(totalOf(states))} assets`}
                           disabled={running}

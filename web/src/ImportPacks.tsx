@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, RotateCcwIcon, XIcon } from "lucide-react";
 import { memo, type ReactNode, useEffect, useState } from "react";
 import {
   type ImportOverview,
@@ -12,22 +12,22 @@ import {
   redoImportStep,
 } from "@/api";
 import { FilterSelect } from "@/FilterSelect";
-import { stepNames } from "@/Steps";
+import { StepPill, stepNames } from "@/Steps";
 import { ErrorText, PackCard, StagePill, failure } from "@/PackCard";
+import { IconButton } from "@/Tip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 export const count = (n = 0) => n.toLocaleString();
-export const STAGE_NAME = "Downloaded and exported";
 
 type States = Partial<Record<StepState, number>>;
 type Act = (action: () => Promise<unknown>) => Promise<void>;
 type Status = "working" | "failed" | "waiting" | "done";
 const statusNames: Record<Status, string> = {
-  working: "Steps pending",
+  working: "Steps left",
   failed: "Failed",
   waiting: "In the queue",
-  done: "Done",
+  done: "Complete",
 };
 const order: Status[] = ["working", "failed", "waiting", "done"];
 
@@ -75,7 +75,7 @@ function noteOf(pack: Pack) {
     .join(", ");
 }
 
-/** Asks before it redoes, in place of its button. */
+/** An icon button that shows while its step's row is hovered, and asks before it redoes. */
 export function Redo({
   what,
   disabled,
@@ -88,9 +88,11 @@ export function Redo({
   const [asking, setAsking] = useState(false);
   if (!asking)
     return (
-      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setAsking(true)}>
-        Redo
-      </Button>
+      <span className="opacity-0 transition-opacity group-focus-within/step:opacity-100 group-hover/step:opacity-100 pointer-coarse:opacity-100">
+        <IconButton size="icon-sm" label="Redo" disabled={disabled} onClick={() => setAsking(true)}>
+          <RotateCcwIcon />
+        </IconButton>
+      </span>
     );
   return (
     <span className="flex basis-full items-center justify-end gap-2">
@@ -98,35 +100,36 @@ export function Redo({
       <Button size="sm" onClick={() => void onRedo().then(() => setAsking(false))}>
         Redo
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
-        Cancel
-      </Button>
+      <IconButton size="icon-sm" label="Cancel" onClick={() => setAsking(false)}>
+        <XIcon />
+      </IconButton>
     </span>
   );
 }
 
-/** How many applicable assets finished a step and what remains. */
+/** A step as a pill that says how far it got, then how many assets finished it and what remains. */
 export function StepRow({
-  name,
+  step,
   states,
   children,
 }: {
-  name: string;
+  step: string;
   states: States;
   children?: ReactNode;
 }) {
   const all = applicable(states);
+  const done = states.done ?? 0;
+  const note = [
+    `${count(done)} of ${count(all)}`,
+    states.stale && `${count(states.stale)} to redo`,
+    states.failed && `${count(states.failed)} failed`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-      <span className="min-w-0 flex-1">{name}</span>
-      <span className="w-12 shrink-0 text-right tabular-nums">
-        {all ? Math.floor((100 * (states.done ?? 0)) / all) : 100}%
-      </span>
-      <span className="shrink-0 text-right text-muted-foreground tabular-nums sm:w-64">
-        {count(states.done)} of {count(all)}
-        {states.stale ? ` · ${count(states.stale)} to redo` : ""}
-        {states.failed ? ` · ${count(states.failed)} failed` : ""}
-      </span>
+    <div className="group/step flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
+      <StepPill step={step} tone={done === all ? "success" : done ? "primary" : "muted"} />
+      <span className="min-w-0 flex-1 truncate text-muted-foreground tabular-nums">{note}</span>
       {children}
     </div>
   );
@@ -159,27 +162,26 @@ function PackDetail({
     });
   const steps = Object.entries(pack.steps).filter(([, states]) => applicable(states));
   const stage = pack.fab?.stage;
+  const imported = pack.fab?.state === "imported" || pack.fab?.state === "crashed";
   return (
     <div className="flex flex-col gap-1">
       {pack.fab?.error && <ErrorText error={pack.fab.error} />}
-      {(pack.fab?.state === "imported" || pack.fab?.state === "crashed") && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span>{STAGE_NAME}</span>
+      {imported ? (
+        <StepRow step="stage" states={{ done: pack.assets }}>
           <Redo
             what={`the download and export of ${pack.title}`}
             disabled={running}
             onRedo={redo("stage")}
           />
-        </div>
-      )}
-      {stage?.total ? (
+        </StepRow>
+      ) : stage?.total ? (
         <StepRow
-          name="Exported"
+          step="stage"
           states={{ done: stage.exported, missing: stage.total - (stage.exported ?? 0) }}
         />
       ) : null}
       {steps.map(([step, states]) => (
-        <StepRow key={step} name={stepNames[step] ?? step} states={states}>
+        <StepRow key={step} step={step} states={states}>
           <Redo
             what={`“${stepNames[step] ?? step}” for ${pack.title}`}
             disabled={running}
@@ -281,8 +283,6 @@ export const ImportPacks = memo(function ImportPacks({
       .sort(
         (a, b) =>
           order.indexOf(a.status) - order.indexOf(b.status) ||
-          // The import works on the pack with the fewest steps left first, so the list shows them in that order.
-          (a.status === "working" ? left(a.pack) - left(b.pack) : 0) ||
           a.pack.title.localeCompare(b.pack.title),
       ),
   }));
@@ -350,11 +350,11 @@ export const ImportPacks = memo(function ImportPacks({
             </div>
             {!isClosed && (
               <ul className="flex flex-col gap-1.5 pt-1">
-                {shown.map(({ pack }) => (
+                {shown.map(({ pack, status }) => (
                   <li key={pack.id}>
                     <PackCard
                       title={pack.title}
-                      pill={<StagePill pack={pack.fab ?? {}} />}
+                      pill={<StagePill pack={{ ...pack.fab, finished: status === "done" }} />}
                       note={noteOf(pack)}
                       details={
                         <PackDetail pack={pack} running={running} act={act} onChanged={onChanged} />
