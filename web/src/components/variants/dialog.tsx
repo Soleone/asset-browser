@@ -31,7 +31,8 @@ export function TabbedDialogContent({ className, ...props }: ComponentProps<type
 /**
  * The panel of a `TabbedDialogContent`: the one part that scrolls. It reaches into the dialog's
  * right padding for its scrollbar, and its content keeps the dialog's width (100cqw), so rows end
- * where the header does whatever width the platform gives the scrollbar.
+ * where the header does. A scrollbar wider than half that padding (Windows, or zoomed out) narrows
+ * the content instead, so at least 0.5rem stays between them.
  */
 export function ScrollingTabsContent({
   className,
@@ -46,7 +47,7 @@ export function ScrollingTabsContent({
       )}
       {...props}
     >
-      <div className="w-[100cqw]">{children}</div>
+      <div className="w-[min(100cqw,calc(100%-0.5rem))]">{children}</div>
     </TabsContent>
   );
 }
