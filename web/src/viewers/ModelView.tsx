@@ -40,7 +40,7 @@ export type Materials = Record<string, MeshStandardMaterial>;
 const CANDIDATES = "meshCandidates";
 const LAST_MESH = "animationMesh";
 const readCandidates = (): string[] => JSON.parse(localStorage.getItem(CANDIDATES) ?? "[]");
-const sceneOf = (asset: Asset) =>
+export const sceneOf = (asset: Asset) =>
   asset.kind === "animation"
     ? loadScene(asset, localStorage.getItem(LAST_MESH), readCandidates())
     : loadScene(asset, null, []);
@@ -224,12 +224,12 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
 }
 
 // The lights, shared with the render page so renders look like the viewer.
-export function Studio() {
+export function Studio({ resolution = 256 }: { resolution?: number } = {}) {
   return (
     <>
       <directionalLight position={[3, 6, 4]} intensity={1.5} />
       {/* A local studio instead of a downloaded HDR, so metals have something to reflect offline. */}
-      <Environment resolution={256}>
+      <Environment resolution={resolution}>
         <Lightformer intensity={2} position={[0, 5, -9]} scale={[10, 10, 1]} />
         <Lightformer
           intensity={1.5}

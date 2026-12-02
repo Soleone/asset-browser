@@ -17,6 +17,8 @@ import {
   setPick,
 } from "@/api";
 import { AssetDetail } from "@/AssetDetail";
+import { BrowseThumb, has3d, useBrowsePreviews } from "@/BrowsePreview";
+import { initialPreviewMode } from "@/browse-preview";
 import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { FilterChecklist } from "@/FilterChecklist";
@@ -24,7 +26,6 @@ import { FilterSelect } from "@/FilterSelect";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
 import { StepDot } from "@/Steps";
-import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +44,12 @@ import { AnchoredDialogContent } from "@/components/variants/dialog";
 const NEW_LIST = "new-list";
 const NO_PROJECT = "no-project";
 const MANAGE_PROJECTS = "manage-projects";
+const PREVIEW_MODES = [
+  { value: "thumbnails", label: "Thumbnails" },
+  { value: "hover", label: "3D on hover" },
+  { value: "live", label: "Live 3D (up to 4)" },
+];
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const params = new URLSearchParams(location.search);
 
 export function App() {
@@ -57,6 +64,9 @@ export function App() {
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
+  const [previewMode, setPreviewMode] = useState(() =>
+    initialPreviewMode(localStorage.getItem("previewMode"), reducedMotion()),
+  );
   const [typed, setTyped] = useState(query.q);
   const [list, setList] = useState(params.get("list") || localStorage.list || "favorites");
   const [naming, setNaming] = useState(false);
@@ -67,6 +77,10 @@ export function App() {
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
   const [openedFrom, setOpenedFrom] = useState<DOMRect | null>(null);
+  const { cards, active, hover } = useBrowsePreviews(
+    open ? "thumbnails" : previewMode,
+    page.results,
+  );
   const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
   const [project, setProject] = useState<string>(localStorage.project ?? "");
   const [managing, setManaging] = useState(false);
@@ -379,7 +393,16 @@ export function App() {
             Cues, blends and montages
           </label>
         )}
-        <div className="ml-auto flex gap-1">
+        <div className="ml-auto flex items-center gap-2">
+          <FilterSelect
+            label="3D previews"
+            items={PREVIEW_MODES}
+            value={previewMode}
+            onChange={(value) => {
+              localStorage.setItem("previewMode", value);
+              setPreviewMode(initialPreviewMode(value, reducedMotion()));
+            }}
+          />
           <IconButton
             label="Grid"
             variant={view === "grid" ? "secondary" : "ghost"}
@@ -397,6 +420,7 @@ export function App() {
         </div>
       </div>
       <main
+        ref={cards}
         className={
           view === "grid"
             ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 p-4"
@@ -408,9 +432,14 @@ export function App() {
             <button
               type="button"
               onClick={(event) => {
+                hover(null);
                 setOpenedFrom(event.currentTarget.getBoundingClientRect());
                 setOpen(asset);
               }}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== "touch" && has3d(asset)) hover(assetKey(asset));
+              }}
+              onPointerLeave={() => hover(null)}
               onMouseEnter={() => {
                 const audio = asset.media.find((entry) => entry.role === "audio");
                 if (!audio || !autoplay) return;
@@ -429,9 +458,13 @@ export function App() {
                   </span>
                 )}
               </span>
+              <div
+                className={view === "list" ? "w-16 shrink-0 overflow-hidden rounded-md" : undefined}
+              >
+                <BrowseThumb asset={asset} live={active.has(assetKey(asset))} />
+              </div>
               {view === "grid" ? (
                 <>
-                  <Thumb asset={asset} />
                   <Clipped text={asset.name} className="block px-2 pt-1.5 text-sm" />
                   <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
                     <StepDot asset={asset} className="mr-1.5" />
@@ -441,9 +474,6 @@ export function App() {
                 </>
               ) : (
                 <>
-                  <div className="w-16 shrink-0 overflow-hidden rounded-md">
-                    <Thumb asset={asset} />
-                  </div>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="font-medium break-all">{asset.name}</span>
                     <span className="line-clamp-2 text-sm text-muted-foreground">
@@ -526,9 +556,6 @@ export function App() {
 
 // A Skeleton value reads "/Script/Engine.Skeleton'/Game/Hero/Hero_Skeleton.Hero_Skeleton'".
 const skeletonName = (value: string) => value.replace(/'$/, "").split(".").at(-1);
-
-const has3d = (asset: Asset) =>
-  asset.media.some((entry) => entry.role === "model" || entry.role === "animation");
 
 // Icon buttons that show while hovering a card, so common actions need no detour through the details.
 // The star stays visible while the asset is in the active list.
