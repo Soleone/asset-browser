@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { memo, type ReactNode, useEffect, useState } from "react";
 import {
   type ImportOverview,
+  type PackPhase,
   type StageProgress,
   type StepCounts,
   type StepFailure,
@@ -15,29 +16,27 @@ import { stepNames } from "@/Steps";
 import { Clipped } from "@/Tip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ProgressBar } from "@/components/variants/progress";
 
 export const count = (n = 0) => n.toLocaleString();
 export const STAGE_NAME = "Downloaded and exported";
 
 type States = Partial<Record<StepState, number>>;
 type Act = (action: () => Promise<unknown>) => Promise<void>;
-type Status = "working" | "downloading" | "failed" | "waiting" | "done";
+type Status = "working" | "failed" | "waiting" | "done";
 const statusNames: Record<Status, string> = {
   working: "Steps pending",
-  downloading: "Staging checkpoint",
   failed: "Failed",
-  waiting: "Not downloaded",
+  waiting: "In the queue",
   done: "Done",
 };
-const order: Status[] = ["working", "downloading", "failed", "waiting", "done"];
+const order: Status[] = ["working", "failed", "waiting", "done"];
 
 type Pack = {
   id: string;
   title: string;
   assets: number;
   steps: StepCounts;
-  fab?: { state: string; error: string | null; stage?: StageProgress };
+  fab?: { state: string; phase: PackPhase; error: string | null; stage?: StageProgress };
 };
 
 // Every state but none counts: a step that doesn't apply to an asset isn't work left.
@@ -50,9 +49,9 @@ const sum = (steps: StepCounts, state: StepState) =>
 const left = (pack: Pack) => sum(pack.steps, "missing") + sum(pack.steps, "stale");
 
 function statusOf(pack: Pack): Status {
-  if (pack.fab?.error || sum(pack.steps, "failed")) return "failed";
-  if (pack.fab?.state === "listed") return "waiting";
-  if (pack.fab && pack.fab.state !== "imported") return "downloading";
+  const phase = pack.fab?.phase;
+  if (phase === "retry" || phase === "left-out" || sum(pack.steps, "failed")) return "failed";
+  if (phase === "waiting" || phase === "interrupted") return "waiting";
   return left(pack) ? "working" : "done";
 }
 
@@ -67,9 +66,10 @@ function stageText({ step, exported, total }: StageProgress) {
 }
 
 function statusText(pack: Pack, status: Status) {
-  if (status === "downloading" && pack.fab?.stage) return stageText(pack.fab.stage);
+  if (status === "waiting" && pack.fab?.stage) return stageText(pack.fab.stage);
   if (pack.fab?.state === "unavailable") return "Gone from Fab";
   if (pack.fab?.state === "crashed") return "Crashes Unreal";
+  if (pack.fab?.state === "skipped") return "Left out";
   if (status === "failed")
     return pack.fab?.error ? "Import failed" : `${count(sum(pack.steps, "failed"))} failed`;
   if (status === "working") return `${count(left(pack))} steps left`;
@@ -119,9 +119,11 @@ export function StepRow({
   const all = applicable(states);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-      <span className="w-full sm:w-48 sm:shrink-0">{name}</span>
-      <ProgressBar className="min-w-16 flex-1" value={states.done ?? 0} max={all} />
-      <span className="shrink-0 text-right text-muted-foreground tabular-nums sm:w-52">
+      <span className="min-w-0 flex-1">{name}</span>
+      <span className="w-12 shrink-0 text-right tabular-nums">
+        {all ? Math.floor((100 * (states.done ?? 0)) / all) : 100}%
+      </span>
+      <span className="shrink-0 text-right text-muted-foreground tabular-nums sm:w-64">
         {count(states.done)} of {count(all)}
         {states.stale ? ` · ${count(states.stale)} to redo` : ""}
         {states.failed ? (
@@ -241,7 +243,7 @@ export const ImportPacks = memo(function ImportPacks({
       title: p.title,
       assets: p.assets,
       steps: p.steps,
-      fab: { state: p.state, error: p.error, stage: p.stage },
+      fab: { state: p.state, phase: p.phase, error: p.error, stage: p.stage },
     }));
   const groups = [
     ...(fab.length
@@ -347,7 +349,6 @@ export const ImportPacks = memo(function ImportPacks({
               <ul className="flex flex-col">
                 {shown.map(({ pack, status }) => {
                   const isOpen = opened.has(pack.id);
-                  const steps = Object.values(pack.steps);
                   return (
                     <li key={pack.id} className="flex flex-col">
                       <button
@@ -364,15 +365,6 @@ export const ImportPacks = memo(function ImportPacks({
                           {pack.assets
                             ? `${count(pack.assets)} ${pack.assets === 1 ? "asset" : "assets"}`
                             : ""}
-                        </span>
-                        <span className="hidden w-24 shrink-0 sm:block">
-                          {status !== "waiting" && (
-                            <ProgressBar
-                              value={steps.reduce((n, s) => n + (s.done ?? 0), 0)}
-                              max={steps.reduce((n, s) => n + applicable(s), 0)}
-                              failed={status === "failed"}
-                            />
-                          )}
                         </span>
                         <span
                           className={`shrink-0 sm:w-40 ${status === "failed" ? "text-destructive" : "text-muted-foreground"}`}

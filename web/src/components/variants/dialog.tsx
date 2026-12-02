@@ -1,6 +1,7 @@
 import { type ComponentProps, useCallback } from "react";
 import { cn } from "cn";
 import { DialogContent } from "@/components/ui/dialog";
+import { TabsContent } from "@/components/ui/tabs";
 
 export function AnchoredDialogContent({
   className,
@@ -10,6 +11,32 @@ export function AnchoredDialogContent({
     <DialogContent
       className={cn(
         "top-16 max-h-[calc(100dvh-8rem)] translate-y-0 overflow-y-auto [scrollbar-gutter:stable]",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/** Tabbed dialog content whose header and tabs stay put while only the active panel scrolls. */
+export function TabbedDialogContent({ className, ...props }: ComponentProps<typeof DialogContent>) {
+  return (
+    <AnchoredDialogContent
+      className={cn("flex flex-col overflow-hidden [scrollbar-gutter:auto]", className)}
+      {...props}
+    />
+  );
+}
+
+/**
+ * The panel of a `TabbedDialogContent`: the one part that scrolls. Its thin scrollbar sits in the
+ * dialog's right padding, so rows end where the header does instead of short of it.
+ */
+export function ScrollingTabsContent({ className, ...props }: ComponentProps<typeof TabsContent>) {
+  return (
+    <TabsContent
+      className={cn(
+        "-mr-3 min-h-0 overflow-y-auto [scrollbar-gutter:stable] [scrollbar-width:thin]",
         className,
       )}
       {...props}

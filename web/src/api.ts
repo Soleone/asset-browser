@@ -193,13 +193,65 @@ export type ImportJob = {
   endedAt?: number;
   error?: string;
   status: string[];
+  live?: ImportLive;
   updatedAt?: number;
   fab?: "checking" | "running" | "done" | "partial" | "failed";
 };
 
 export type ImportSnapshot = { job: ImportJob | null; canStage: boolean; log: string[] };
 
-type UsageWindow = { name: string; used: number; resetAt: number };
+export type UsageWindow = { name: string; used: number; resetAt: number };
+
+/** One pack an editor or the catalog works on, and since when it is in this step; an idle editor has only a step. */
+type LivePack = {
+  id?: string;
+  title?: string;
+  step: string;
+  detail?: string;
+  since?: number;
+};
+
+/** The run as values: what each editor and the catalog work on, and the steps after import. */
+export type ImportLive = {
+  imported: number;
+  waiting: number;
+  retries: number;
+  /** Time left for the waiting packs, once a few packs give a pace; failed ones go last and aren't counted. */
+  eta: number | null;
+  editors: (LivePack & { editor: number })[];
+  catalog: LivePack[];
+  labeled: number;
+  perMinute: number;
+  labelsWaiting: number;
+  rendered: number;
+  renderFailed: number;
+  embedded: number;
+  lanes: { provider: string; text: string }[];
+  quota: Record<string, UsageWindow[]>;
+};
+
+/** A Fab pack's place in the import, named by the server; the live run says which ones are working. */
+export type PackPhase =
+  | "waiting"
+  | "interrupted"
+  | "retry"
+  | "left-out"
+  | "imported"
+  | "unsupported";
+
+/** A Fab pack in the queue: those in line come first, in the order import takes them. */
+export type QueuePack = {
+  id: string;
+  title: string;
+  fabUrl: string;
+  phase: PackPhase;
+  error: string | null;
+  /** It keeps a download or export in scratch, which its next try uses. */
+  kept: boolean;
+  stage?: StageProgress;
+};
+
+export type ImportQueue = { packs: QueuePack[]; quota: Record<string, UsageWindow[] | null> };
 
 /** An on-demand snapshot of catalog totals, per-pack status and vision quota. */
 export type ImportOverview = {
@@ -213,6 +265,7 @@ export type ImportOverview = {
     listingId: string;
     title: string;
     state: string;
+    phase: PackPhase;
     error: string | null;
     assets: number;
     steps: StepCounts;
@@ -239,6 +292,10 @@ export const startImport = (stage: boolean) =>
   api<{ job: ImportJob }>("/api/import/start", { stage });
 export const loadFailures = (pack: string) =>
   api<{ failures: StepFailure[] }>(`/api/import/failures?${new URLSearchParams({ pack })}`);
+export const loadImportQueue = () => api<ImportQueue>("/api/import/queue");
+/** first puts a pack first in line, retrying it if it failed or was left out; skip leaves it out; discard deletes what it kept. */
+export const changePack = (action: "first" | "skip" | "discard", pack: string) =>
+  api<{ changed: true }>("/api/import/pack", { action, pack });
 export const stopImport = () => api<{ stopped: true }>("/api/import/stop", {});
 /** step is an import step or "stage", which downloads and exports packs again; pack limits it to one pack. */
 export const redoImportStep = (step: string, pack: string) =>

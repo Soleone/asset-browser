@@ -2,46 +2,31 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ImportJob,
   type ImportOverview,
+  type ImportQueue as Queue,
   type ImportSnapshot,
   loadImportDetails,
+  loadImportQueue,
   redoImportStep,
   startImport,
   stopImport,
 } from "@/api";
 import { ImportPacks, Redo, STAGE_NAME, StepRow, count } from "@/ImportPacks";
+import { ImportQueue, type Shown } from "@/ImportQueue";
+import { ImportStatus, UsageRings } from "@/ImportStatus";
 import { stepNames } from "@/Steps";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AnchoredDialogContent } from "@/components/variants/dialog";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ScrollingTabsContent, TabbedDialogContent } from "@/components/variants/dialog";
 
 const clock = (time: number) => new Date(time).toTimeString().slice(0, 5);
 const active = (job: ImportJob | null | undefined) =>
   job?.state === "running" || job?.state === "stopping";
-const duration = (ms: number) => {
-  const minutes = Math.floor(ms / 60_000);
-  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-};
+// A line the log reads as trouble: a failure, an editor giving up or a pack left out.
+const trouble = / failed: |failed\b.*:| stops | stopped:|no longer on Fab|crashed /;
 
-function jobText(job: ImportJob | null) {
-  if (!job) return "Not running from this page.";
-  if (job.state === "running")
-    return `Running since ${clock(job.startedAt)}${job.stage ? ", with downloads" : ""}, for ${duration(Date.now() - job.startedAt)}.`;
-  if (job.state === "stopping") return "Stopping…";
-  const at = clock(job.endedAt ?? job.startedAt);
-  const took = duration((job.endedAt ?? job.startedAt) - job.startedAt);
-  if (job.state === "done") {
-    if (job.fab === "failed")
-      return `Other import steps ended at ${at}. Fab downloads stopped early.`;
-    if (job.fab === "partial")
-      return `Finished at ${at}, after ${took}, with Fab packs left out or waiting to retry.`;
-    return `Finished at ${at}, after ${took}.`;
-  }
-  if (job.state === "stopped") return `Stopped at ${at}, after ${took}.`;
-  return `Failed at ${at}: ${job.error}`;
-}
-
-/** Live import controls, with catalog totals and per-pack actions on demand. */
+/** The import: what it does now and how far it has come, then its queue, its packs and its log. */
 export function ImportDialog({
   open,
   onOpenChange,
@@ -49,9 +34,12 @@ export function ImportDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const [tab, setTab] = useState("queue");
+  const [queue, setQueue] = useState<Queue>();
   const [overview, setOverview] = useState<ImportOverview>();
   const [job, setJob] = useState<ImportJob | null>(null);
   const [log, setLog] = useState<string[]>([]);
+  const [troubleOnly, setTroubleOnly] = useState(false);
   const [stage, setStage] = useState(false);
   const [error, setError] = useState("");
   const [canStage, setCanStage] = useState(false);
@@ -60,6 +48,7 @@ export function ImportDialog({
   const logBox = useRef<HTMLDivElement>(null);
   const running = active(job);
 
+  const refreshQueue = useCallback(async () => setQueue(await loadImportQueue()), []);
   const refresh = useCallback(async () => {
     setLoadingDetails(true);
     try {
@@ -70,6 +59,9 @@ export function ImportDialog({
   }, []);
   useEffect(() => {
     if (!open) return;
+    void refreshQueue();
+    // A log line means a pack moved on, so the queue is read again once the lines settle.
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const events = new EventSource("/api/import/events");
     events.addEventListener("snapshot", (event) => {
       const snapshot: ImportSnapshot = JSON.parse(event.data);
@@ -79,15 +71,20 @@ export function ImportDialog({
       setConnected(true);
     });
     events.addEventListener("job", (event) => setJob(JSON.parse(event.data)));
-    events.addEventListener("log", (event) =>
-      setLog((lines) => [...lines.slice(-499), JSON.parse(event.data)]),
-    );
+    events.addEventListener("log", (event) => {
+      setLog((lines) => [...lines.slice(-499), JSON.parse(event.data)]);
+      clearTimeout(settle);
+      settle = setTimeout(() => void refreshQueue(), 2000);
+    });
     events.onerror = () => setConnected(false);
-    return () => events.close();
-  }, [open]);
+    return () => {
+      clearTimeout(settle);
+      events.close();
+    };
+  }, [open, refreshQueue]);
   useEffect(() => {
-    logBox.current?.scrollTo({ top: logBox.current.scrollHeight });
-  }, [log]);
+    if (tab === "log") logBox.current?.scrollIntoView({ block: "end" });
+  }, [log, tab, troubleOnly]);
 
   const act = useCallback(async (action: () => Promise<unknown>) => {
     try {
@@ -102,14 +99,49 @@ export function ImportDialog({
       await redoImportStep(step, "");
       await refresh();
     });
+  const openTab = (next: string) => {
+    setTab(next);
+    if (next === "packs" && !overview && !loadingDetails) void act(refresh);
+  };
+  const pick = (phase: Shown) => {
+    setTab("queue");
+    const section = phase === "imported" ? "" : `queue-${phase}`;
+    requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView());
+  };
 
   const packs = overview?.packs.filter((p) => p.state !== "listing-only") ?? [];
-  const failedPacks = packs.filter((p) => p.error).length;
-  const notImported = packs.filter((p) => p.state !== "imported" && !p.error).length;
   const totalOf = (states: Partial<Record<string, number>>) =>
     Object.entries(states)
       .filter(([state]) => state !== "none")
       .reduce((n, [, k]) => n + (k ?? 0), 0);
+  const quota = (running && job?.live?.quota) || queue?.quota || {};
+  const retries = queue?.packs.filter((pack) => pack.phase === "retry").length ?? 0;
+  const shownLog = troubleOnly ? log.filter((line) => trouble.test(line)) : log;
+
+  const controls = connected && (
+    <span className="flex items-center gap-3">
+      {canStage && !running && (
+        <label className="flex items-center gap-2">
+          <Checkbox checked={stage} onCheckedChange={setStage} />
+          Download packs from Fab
+        </label>
+      )}
+      {running ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={job?.state === "stopping"}
+          onClick={() => void act(stopImport)}
+        >
+          Stop
+        </Button>
+      ) : (
+        <Button size="sm" onClick={() => void act(() => startImport(stage))}>
+          Start
+        </Button>
+      )}
+    </span>
+  );
 
   return (
     <Dialog
@@ -119,160 +151,122 @@ export function ImportDialog({
         onOpenChange(next);
       }}
     >
-      <AnchoredDialogContent className="sm:max-w-4xl">
-        <DialogHeader>
-          <DialogTitle>Import</DialogTitle>
-          <DialogDescription>
-            Runs every import step still missing, like asset-browser import, with the lanes and
-            limits from the settings file. Stop keeps what is done; a pack that was downloading
-            starts over on the next run.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex flex-wrap items-center gap-3">
-          <p
-            className={`basis-full sm:flex-1 ${job?.state === "failed" ? "text-destructive" : ""}`}
-          >
-            {connected ? jobText(job) : "Connecting to import progress…"}
-          </p>
-          {connected && canStage && !running && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={stage} onCheckedChange={setStage} />
-              Download packs from Fab
-            </label>
-          )}
-          {running ? (
-            <Button
-              variant="outline"
-              disabled={!connected || job?.state === "stopping"}
-              onClick={() => void act(stopImport)}
-            >
-              Stop
-            </Button>
-          ) : (
-            <Button disabled={!connected} onClick={() => void act(() => startImport(stage))}>
-              Start
-            </Button>
-          )}
+      <TabbedDialogContent className="sm:max-w-4xl">
+        <div className="flex items-center gap-2 pr-8">
+          <DialogHeader className="flex-1">
+            <DialogTitle>Import</DialogTitle>
+          </DialogHeader>
+          <UsageRings quota={quota} />
         </div>
-        {connected && canStage && !running && (
-          <p className="text-sm text-muted-foreground">
-            {stage
-              ? "Checks your Fab library for new and updated packs, then downloads and exports pending packs in scratch editors."
-              : "Opens no editor: only the packs already imported get their remaining steps."}
-          </p>
-        )}
+        <DialogDescription className="sr-only">
+          Runs every import step still missing, with the lanes and limits from the settings file.
+        </DialogDescription>
+        <ImportStatus
+          job={connected ? job : null}
+          packs={queue?.packs}
+          controls={controls}
+          onPick={pick}
+        />
         {error && <p className="text-destructive">{error}</p>}
-        {job && job.status.length > 0 && (
-          <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <h3 className="font-medium">This run</h3>
-              {job.updatedAt && (
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  {running ? "Updated" : "Last update"}{" "}
-                  {new Date(job.updatedAt).toLocaleTimeString()}
+        <Tabs value={tab} onValueChange={openTab} className="min-h-0 flex-1">
+          <TabsList>
+            <TabsTrigger value="queue">
+              Queue
+              {retries > 0 && (
+                <span className="font-normal text-destructive tabular-nums">
+                  {retries} to retry
+                </span>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="packs">Packs</TabsTrigger>
+            <TabsTrigger value="log">Log</TabsTrigger>
+          </TabsList>
+          <ScrollingTabsContent value="queue">
+            {queue ? (
+              <ImportQueue
+                packs={queue.packs}
+                live={running ? job?.live : undefined}
+                now={job?.updatedAt ?? 0}
+                act={act}
+                onChanged={refreshQueue}
+              />
+            ) : (
+              <p className="text-muted-foreground">Loading the queue…</p>
+            )}
+          </ScrollingTabsContent>
+          <ScrollingTabsContent value="packs">
+            <div className="flex flex-col gap-6">
+              <section className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-muted-foreground">
+                  {overview ? `Counted at ${clock(overview.at)}` : "Counting the catalog…"}
                 </p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={loadingDetails}
+                  onClick={() => void act(refresh)}
+                >
+                  {loadingDetails ? "Counting…" : "Count again"}
+                </Button>
+              </section>
+              {overview && (
+                <section className="flex min-w-0 flex-col gap-2">
+                  <h3 className="font-medium">Steps</h3>
+                  {packs.length > 0 && (
+                    <StepRow
+                      name={STAGE_NAME}
+                      states={{
+                        done: overview.summary.imported,
+                        missing: packs.filter((p) => ["waiting", "interrupted"].includes(p.phase))
+                          .length,
+                        failed: overview.summary.failed,
+                      }}
+                    >
+                      <Redo
+                        what={`“${STAGE_NAME}” for all ${count(overview.summary.imported)} imported packs, downloading each again`}
+                        disabled={running}
+                        onRedo={redoAll("stage")}
+                      />
+                    </StepRow>
+                  )}
+                  {Object.entries(overview.steps)
+                    .filter(([, states]) => totalOf(states))
+                    .map(([step, states]) => (
+                      <StepRow key={step} name={stepNames[step] ?? step} states={states}>
+                        <Redo
+                          what={`“${stepNames[step] ?? step}” for all ${count(totalOf(states))} assets`}
+                          disabled={running}
+                          onRedo={redoAll(step)}
+                        />
+                      </StepRow>
+                    ))}
+                </section>
+              )}
+              {overview && (
+                <ImportPacks overview={overview} running={running} act={act} onChanged={refresh} />
               )}
             </div>
-            <ul className="flex flex-col text-sm wrap-break-word whitespace-pre-wrap text-muted-foreground tabular-nums">
-              {job.status.map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <section className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="font-medium">Catalog details</h3>
-            <p className="text-sm text-muted-foreground">
-              {overview
-                ? `Snapshot at ${clock(overview.at)}`
-                : "Load catalog totals, pack status, and vision quota."}
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={loadingDetails}
-            onClick={() => void act(refresh)}
-          >
-            {loadingDetails ? "Loading…" : overview ? "Refresh details" : "Load details"}
-          </Button>
-        </section>
-        {overview && (
-          <section className="flex min-w-0 flex-col gap-2">
-            <h3 className="font-medium">Steps</h3>
-            {packs.length > 0 && (
-              <StepRow
-                name={STAGE_NAME}
-                states={{
-                  done: overview.summary.imported,
-                  missing: notImported,
-                  failed: failedPacks,
-                }}
-              >
-                <Redo
-                  what={`“${STAGE_NAME}” for all ${count(overview.summary.imported)} imported packs, downloading each again`}
-                  disabled={running}
-                  onRedo={redoAll("stage")}
-                />
-              </StepRow>
-            )}
-            {Object.entries(overview.steps)
-              .filter(([, states]) => totalOf(states))
-              .map(([step, states]) => (
-                <StepRow key={step} name={stepNames[step] ?? step} states={states}>
-                  <Redo
-                    what={`“${stepNames[step] ?? step}” for all ${count(totalOf(states))} assets`}
-                    disabled={running}
-                    onRedo={redoAll(step)}
-                  />
-                </StepRow>
-              ))}
-          </section>
-        )}
-        {overview && (
-          <ImportPacks overview={overview} running={running} act={act} onChanged={refresh} />
-        )}
-        {overview && (
-          <section className="flex min-w-0 flex-col gap-1 text-sm">
-            <h3 className="font-medium">Vision quota</h3>
-            {overview.vision.map(({ analyzer, pause }) => {
-              const windows = overview.quota[analyzer.split(":")[0]];
-              return (
-                <p key={analyzer}>
-                  {analyzer}:{" "}
-                  {windows
-                    ? windows
-                        .map(
-                          (w) =>
-                            `${w.name} ${Math.round(w.used)}% used, resets ${clock(w.resetAt)}`,
-                        )
-                        .join("; ")
-                    : "usage unknown"}
-                  {pause && (
-                    <span className="text-muted-foreground">
-                      {" "}
-                      · {pause.resetAt ? `waits until ${clock(pause.resetAt)}` : "stopped"}:{" "}
-                      {pause.reason}
-                    </span>
-                  )}
-                </p>
-              );
-            })}
-          </section>
-        )}
-        <details className="flex flex-col gap-1">
-          <summary className="font-medium">Log</summary>
-          <div
-            ref={logBox}
-            className="max-h-72 overflow-auto rounded-md border p-2 font-mono text-xs whitespace-pre-wrap"
-          >
-            {log.length
-              ? log.map((line, i) => <div key={i}>{line.replace(" asset-browser:", "")}</div>)
-              : "Nothing logged yet."}
-          </div>
-        </details>
-      </AnchoredDialogContent>
+          </ScrollingTabsContent>
+          <ScrollingTabsContent value="log">
+            <div className="flex flex-col gap-2">
+              <label className="flex items-center gap-2 text-muted-foreground">
+                <Checkbox checked={troubleOnly} onCheckedChange={setTroubleOnly} />
+                Failures only
+              </label>
+              <div className="font-mono text-xs break-words whitespace-pre-wrap">
+                {shownLog.length
+                  ? shownLog.map((line, i) => (
+                      <p key={i} className={trouble.test(line) ? "text-destructive" : ""}>
+                        {line.replace(/^\S+ asset-browser: /, "")}
+                      </p>
+                    ))
+                  : "Nothing logged yet."}
+                <div ref={logBox} />
+              </div>
+            </div>
+          </ScrollingTabsContent>
+        </Tabs>
+      </TabbedDialogContent>
     </Dialog>
   );
 }
