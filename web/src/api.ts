@@ -70,6 +70,9 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
 
 export const loadCatalog = () => api<Catalog>("/api/packs");
 
+export const publishSelection = (assets: { pack: string; path: string }[]) =>
+  api("/api/selection", { assets: assets.map(({ pack, path }) => ({ pack, path })) });
+
 export const searchAssets = (
   query: {
     q: string;

@@ -45,7 +45,7 @@ function fetchPlan(db, previewDir, { project, list, pack, path }) {
   return planFetch(db, chosen, target.file);
 }
 
-async function route(db, previewDir, embedder, fetching, job, importing, req, res) {
+async function route(db, previewDir, embedder, fetching, job, importing, selection, req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
   // browser ask before a cross-site POST, which this server never allows.
@@ -108,6 +108,21 @@ async function route(db, previewDir, embedder, fetching, job, importing, req, re
     return sendJson(res, 200, { ...found, model: pageUrl(found.model), animation: pageUrl(found.animation), materials });
   }
   if (req.method === 'GET' && url.pathname === '/api/mannequin') return sendJson(res, 200, { model: pageUrl(mannequin(db, previewDir)) });
+  if (req.method === 'GET' && url.pathname === '/api/selection') {
+    res.setHeader('Cache-Control', 'no-store');
+    return sendJson(res, 200, { results: selection.current });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/selection') {
+    const { assets } = await readJson(req);
+    if (!Array.isArray(assets) || assets.some(asset => typeof asset?.pack !== 'string' || typeof asset.path !== 'string')) {
+      throw new Error('Selection needs an array of assets with pack and path');
+    }
+    selection.current = assets.map(({ pack, path }) => {
+      const { name } = assetAt(db, pack, path, previewDir);
+      return { pack, path, name };
+    });
+    return sendJson(res, 200, { results: selection.current });
+  }
   if (req.method === 'GET' && url.pathname === '/api/picks') {
     return sendJson(res, 200, { lists: pickLists(db), results: picks(db, url.searchParams.get('list') ?? '', previewDir).map(forPage) });
   }
@@ -186,8 +201,9 @@ function profileServer(server) {
 export function serve(db, previewDir, port, embedder, fetching, importing) {
   // The last add to a project; one runs at a time, since each can download a whole pack.
   const job = { current: null };
+  const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, req, res)
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, selection, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {

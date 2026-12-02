@@ -585,6 +585,29 @@ test('serves searches limited to the chosen fields, with related matches only wh
   await assert.rejects(f.cli('search', 'pots', '--server', port, '--db', 'unused'), /Use --server or --db/);
 });
 
+test('browse.selection-cli: reads and clears the browser selection without changing picks', async t => {
+  const f = fixture(t);
+  const { path, name } = mesh('SM_Crate');
+  for (const pack of ['Market', 'Dungeon']) await f.cli('ingest', f.writeManifest(pack, [mesh(name)]));
+  await f.cli('picks', 'tavern', '--add', path, '--pack', 'Market');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const selection = () => f.cli('selection', '--server', new URL(url).port);
+  const publish = assets => fetch(new URL('/api/selection', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assets }) });
+  assert.deepEqual(await selection(), { results: [] });
+  const assets = [{ pack: 'Dungeon', path }, { pack: 'Market', path }];
+  assert.equal((await publish(assets)).status, 200);
+  assert.equal((await publish([{ pack: 'Missing', path }])).status, 400);
+  assert.deepEqual(await selection(), { results: assets.map(asset => ({ ...asset, name })) });
+  assert.equal((await publish([])).status, 200);
+  assert.deepEqual(await selection(), { results: [] });
+  assert.deepEqual((await f.cli('picks', 'tavern')).results.map(asset => asset.pack), ['Market']);
+});
+
 test('searches for stock mannequin clips and opts into demo meshes locally and over --server', async t => {
   const f = fixture(t);
   const metadata = { Skeleton: '/Game/Demo/UE5Rig.UE5Rig' };

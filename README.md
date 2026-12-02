@@ -73,6 +73,10 @@ asset-browser picks tavern --db /path/to/catalog.sqlite
 
 `serve` opens a local page (bound to 127.0.0.1) showing a themed thumbnail grid (press `T` for themes) with search, kind and pack filters. An empty search lists everything, meshes with images first, so packs without captions can still be browsed by eye. Click an asset to see its caption, tags, exact Unreal path and Fab link, and add it to a named pick list. `picks <list>` prints that list in the same JSON shape as `search`, so you can tell an agent "use the assets in my tavern list". `picks` alone lists the lists.
 
+For a temporary selection in Grid or List, Ctrl-click (Cmd-click on Mac) to add or remove an asset, or Shift-click to select a range from the last clicked asset. Use **Copy references** or Ctrl+C / Cmd+C to copy one path and pack key per line. You can also drag any selected card into a prompt that accepts text drops. None of this changes your pick lists.
+
+An agent can run `asset-browser selection` to read the latest selection as JSON (`pack`, `path`, `name`). It uses the configured port or 4317; pass `--server <port>` for a different running server. The server keeps the most recent update from any tab in memory. Opening or reloading the browser page starts with an empty selection.
+
 ### Fetch picked assets into a project
 
 ```sh

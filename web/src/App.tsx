@@ -19,6 +19,7 @@ import {
 import { AssetDetail } from "@/AssetDetail";
 import { BrowseThumb, has3d, useBrowsePreviews } from "@/BrowsePreview";
 import { initialPreviewMode } from "@/browse-preview";
+import { referenceText, useAssetSelection } from "@/browse-selection";
 import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { FilterChecklist } from "@/FilterChecklist";
@@ -74,6 +75,7 @@ export function App() {
   const [page, setPage] = useState<{ results: Asset[]; nextOffset: number | null; error?: string }>(
     { results: [], nextOffset: null },
   );
+  const selection = useAssetSelection(page.results);
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
   const [openedFrom, setOpenedFrom] = useState<DOMRect | null>(null);
@@ -363,6 +365,32 @@ export function App() {
       )}
       <div className="flex flex-wrap items-center gap-4 px-4 pt-3 text-sm">
         <p className="text-muted-foreground">{status}</p>
+        {selection.count > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span role="status">{selection.count} selected</span>
+            <Button variant="outline" size="sm" onClick={() => void selection.copy()}>
+              <Copy data-icon="inline-start" />
+              Copy references
+            </Button>
+            <Button variant="ghost" size="sm" onClick={selection.clear}>
+              Clear selection
+            </Button>
+            <span role="status" className="text-muted-foreground">
+              {selection.copyStatus}
+            </span>
+          </div>
+        ) : (
+          page.results.length > 0 && (
+            <p className="text-muted-foreground">
+              Ctrl/Cmd-click to select · Shift-click for a range
+            </p>
+          )
+        )}
+        {selection.syncFailed && (
+          <p role="status" className="text-destructive">
+            Selection not synced to CLI
+          </p>
+        )}
         {query.skeleton && (
           <Badge
             variant="secondary"
@@ -431,7 +459,22 @@ export function App() {
           <div key={assetKey(asset)} className="group relative">
             <button
               type="button"
+              aria-pressed={selection.keys.has(assetKey(asset))}
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.clearData();
+                event.dataTransfer.effectAllowed = "copy";
+                event.dataTransfer.setData(
+                  "text/plain",
+                  selection.keys.has(assetKey(asset)) ? selection.text : referenceText([asset]),
+                );
+              }}
               onClick={(event) => {
+                if (event.shiftKey || event.ctrlKey || event.metaKey) {
+                  selection.select(asset, event.shiftKey);
+                  return;
+                }
+                selection.setAnchor(asset);
                 hover(null);
                 setOpenedFrom(event.currentTarget.getBoundingClientRect());
                 setOpen(asset);
@@ -448,7 +491,7 @@ export function App() {
                 hoverSound.current.play().catch(() => {});
               }}
               onMouseLeave={() => hoverSound.current?.pause()}
-              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring ${view === "list" ? "flex items-center gap-3 p-2 pr-28" : ""}`}
+              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring aria-pressed:border-primary aria-pressed:bg-accent ${view === "list" ? "flex items-center gap-3 p-2 pr-28" : ""}`}
             >
               <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
                 <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />

@@ -23,6 +23,7 @@ const help = `Usage:
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
+  asset-browser selection [--server port]
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser folders [add path | remove path] [--db path]
@@ -55,6 +56,8 @@ same list. Each subfolder is a pack. Files are only read: import converts new an
 previews, then captions, labels and embeds them like Fab assets. Remove takes the folder's assets out of the catalog.
 Serve opens a local page to browse thumbnails and pick assets into named lists; picks prints a list for agents. Its Import
 runs the import with the settings file's lanes and limits, shows its progress and log, and redoes a step.
+Selection prints the latest browser selection (pack, path and name) from the running server, without saving a pick list.
+It uses the configured port or 4317 unless --server is given.
 Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
 Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe and audioModels
 (absolute paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
@@ -127,12 +130,13 @@ async function main([command, ...args]) {
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
     ['status', ['vision']], ['config', []],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
-  const options = command === 'unreal-exporter' ? [] : ['db', ...commandOptions.get(command)];
+  const options = [...commandOptions.get(command)];
+  if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
     options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'redo', 'with-animation'].includes(name) }])) });
@@ -156,6 +160,14 @@ async function main([command, ...args]) {
   }
   if (command === 'unreal-exporter') {
     console.log(JSON.stringify({ script: fileURLToPath(new URL('../unreal/export_catalog.py', import.meta.url)) }));
+    return;
+  }
+  if (command === 'selection') {
+    const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
+    const response = await fetch(`http://127.0.0.1:${port}/api/selection`, { redirect: 'error', signal: AbortSignal.timeout(5_000) })
+      .catch(() => { throw new Error(`Cannot reach Asset Browser on port ${port}. Start asset-browser serve or pass --server <port>.`); });
+    if (!response.ok) throw new Error(`Selection server returned ${response.status}`);
+    console.log(JSON.stringify(await response.json(), null, 2));
     return;
   }
   const unknownKind = values.kind?.replace(/^-/, '').split(',').find(kind => !kinds.includes(kind));
