@@ -47,7 +47,7 @@ const MANAGE_PROJECTS = "manage-projects";
 const PREVIEW_MODES = [
   { value: "thumbnails", label: "Thumbnails" },
   { value: "hover", label: "3D on hover" },
-  { value: "live", label: "Live 3D (up to 4)" },
+  { value: "live", label: "Live 3D" },
 ];
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const params = new URLSearchParams(location.search);
@@ -77,7 +77,7 @@ export function App() {
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
   const [openedFrom, setOpenedFrom] = useState<DOMRect | null>(null);
-  const { cards, active, hover } = useBrowsePreviews(
+  const { cards, layer, hover } = useBrowsePreviews(
     open ? "thumbnails" : previewMode,
     page.results,
   );
@@ -461,7 +461,7 @@ export function App() {
               <div
                 className={view === "list" ? "w-16 shrink-0 overflow-hidden rounded-md" : undefined}
               >
-                <BrowseThumb asset={asset} live={active.has(assetKey(asset))} />
+                <BrowseThumb asset={asset} />
               </div>
               {view === "grid" ? (
                 <>
@@ -502,6 +502,7 @@ export function App() {
           </div>
         ))}
       </main>
+      {layer}
       <div ref={more} />
       <AssetDetail
         asset={open}

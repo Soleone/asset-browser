@@ -1,75 +1,112 @@
-import { Component, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { type Asset, assetKey } from "@/api";
 import { Thumb } from "@/Thumb";
-import { type PreviewMode, activePreviews } from "@/browse-preview";
+import { type PreviewMode, activePreviews, previewNeighbors } from "@/browse-preview";
 
-const CardModel = lazy(() => import("@/viewers/CardModel"));
+const CardPreviewStage = lazy(() => import("@/viewers/CardPreviewStage"));
+
+// Switch already-prepared views without waiting for React to load a new neighbor.
+function createHoverTarget() {
+  let key: string | null = null;
+  let redraw: (() => void) | undefined;
+  return {
+    key: () => key,
+    show: (next: string | null) => {
+      key = next;
+      redraw?.();
+    },
+    connect: (invalidate: () => void) => {
+      redraw = invalidate;
+      return () => {
+        redraw = undefined;
+      };
+    },
+  };
+}
+export type HoverTarget = ReturnType<typeof createHoverTarget>;
 
 export function useBrowsePreviews(mode: PreviewMode, results: Asset[]) {
-  const cards = useRef<HTMLElement>(null);
+  const [main, cards] = useState<HTMLElement | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [dwell, setDwell] = useState<string | null>(null);
   const [visible, setVisible] = useState<string[]>([]);
+  const [started, setStarted] = useState(false);
+  const quickHoverUntil = useRef(0);
+  const [hoverTarget] = useState(createHoverTarget);
+  const assets = useMemo(
+    () => new Map(results.filter(has3d).map((asset) => [assetKey(asset), asset])),
+    [results],
+  );
 
   useEffect(() => {
-    if (mode === "thumbnails" || !hovered) return;
-    const timer = setTimeout(() => setDwell(hovered), 250);
+    if (mode !== "hover" || !hovered || hovered === dwell) return;
+    const timer = setTimeout(() => {
+      hoverTarget.show(hovered);
+      setDwell(hovered);
+      setStarted(true);
+    }, 120);
     return () => clearTimeout(timer);
-  }, [hovered, mode]);
+  }, [hovered, dwell, mode, hoverTarget]);
 
   useEffect(() => {
-    if (mode !== "live" || !cards.current) return;
+    if (mode !== "live" || !main) return;
     const keys = new Set<string>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const key = (entry.target as HTMLElement).dataset.previewKey!;
-          if (entry.intersectionRatio >= 0.5) keys.add(key);
-          else keys.delete(key);
-        }
-        setVisible(results.map(assetKey).filter((key) => keys.has(key)));
-      },
-      { threshold: 0.5 },
-    );
-    for (const element of cards.current.querySelectorAll("[data-preview-key]")) {
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const key = (entry.target as HTMLElement).dataset.previewKey!;
+        if (entry.isIntersecting) keys.add(key);
+        else keys.delete(key);
+      }
+      setVisible([...keys]);
+      if (keys.size) setStarted(true);
+    });
+    for (const element of main.querySelectorAll("[data-preview-key]")) {
       observer.observe(element);
     }
     return () => observer.disconnect();
-  }, [mode, results]);
+  }, [mode, main, assets]);
+
+  const active = activePreviews(mode, visible, hovered === dwell ? dwell : null).filter((key) =>
+    assets.has(key),
+  );
+  // Keep the last hovered card and its neighbors warm while crossing the gap between cards.
+  const preload =
+    mode === "hover" && dwell && assets.has(dwell)
+      ? [dwell, ...previewNeighbors([...assets.keys()], dwell)]
+      : [];
 
   return {
     cards,
-    active: new Set(activePreviews(mode, visible, hovered === dwell ? dwell : null)),
+    layer: started && main && mode !== "thumbnails" && (
+      <Suspense fallback={null}>
+        <CardPreviewStage
+          main={main}
+          hoverTarget={mode === "hover" ? hoverTarget : null}
+          active={active.map((key) => assets.get(key)!)}
+          preload={preload.map((key) => assets.get(key)!)}
+        />
+      </Suspense>
+    ),
     hover: (key: string | null) => {
-      if (mode === "thumbnails") return;
-      setDwell(null);
+      if (mode !== "hover" || key === hovered) return;
+      const now = performance.now();
+      // Keep moving through the row without paying a new dwell between adjacent cards.
+      if (hovered && hovered === dwell) quickHoverUntil.current = now + 350;
+      const ready = key === dwell || now < quickHoverUntil.current ? key : null;
+      hoverTarget.show(ready);
       setHovered(key);
+      if (ready) setDwell(ready);
     },
   };
 }
 
-// A failed model or unavailable WebGL should not take down browsing.
-class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-export function BrowseThumb({ asset, live }: { asset: Asset; live: boolean }) {
+export function BrowseThumb({ asset }: { asset: Asset }) {
   return (
-    <div className="relative" data-preview-key={has3d(asset) ? assetKey(asset) : undefined}>
+    <div
+      className="bg-muted data-[preview-ready]:[&>*]:opacity-0"
+      data-preview-key={has3d(asset) ? assetKey(asset) : undefined}
+    >
       <Thumb asset={asset} />
-      {live && (
-        <PreviewBoundary>
-          <Suspense fallback={null}>
-            <CardModel asset={asset} />
-          </Suspense>
-        </PreviewBoundary>
-      )}
     </div>
   );
 }

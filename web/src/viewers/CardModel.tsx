@@ -1,60 +1,72 @@
 import { useGLTF } from "@react-three/drei";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Suspense, use, useLayoutEffect, useMemo, useState } from "react";
+import { createPortal } from "@react-three/fiber";
+import { use, useLayoutEffect, useMemo } from "react";
 import {
   AnimationMixer,
   type Bone,
   Box3,
   type Material,
   type Mesh,
-  type PerspectiveCamera,
+  PerspectiveCamera,
+  Scene,
   type SkinnedMesh,
   Sphere,
   Vector3,
 } from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { type Asset } from "@/api";
-import { type Materials, Studio, WithMaterials, bareSkeleton, sceneOf } from "./ModelView";
+import { type Asset, assetKey } from "@/api";
+import { type Materials, WithMaterials, bareSkeleton, sceneOf } from "./ModelView";
 
-export default function CardModel({ asset }: { asset: Asset }) {
-  const scene = use(sceneOf(asset));
-  const url = scene.model ?? scene.animation;
-  const [ready, setReady] = useState(false);
+export type CardView = {
+  scene: Scene;
+  camera: PerspectiveCamera;
+  advance?: (delta: number) => void;
+};
+type RegisterView = (key: string, view: CardView) => (() => void) | undefined;
+
+export function CardModel({ asset, register }: { asset: Asset; register: RegisterView }) {
+  const data = use(sceneOf(asset));
+  const url = data.model ?? data.animation;
+  const scene = useMemo(() => new Scene(), []);
+  const camera = useMemo(() => new PerspectiveCamera(35), []);
   if (!url) return null;
-  return (
-    <div
-      aria-hidden="true"
-      className={`pointer-events-none absolute inset-0 bg-muted ${ready ? "" : "invisible"}`}
-    >
-      <Canvas camera={{ fov: 35 }} dpr={1} frameloop={scene.animation ? "always" : "demand"}>
-        <Suspense fallback={null}>
-          <Studio resolution={64} />
-          <WithMaterials scene={scene}>
-            {(materials) => (
-              <CardScene
-                url={url}
-                clipUrl={scene.animation}
-                materials={materials}
-                onReady={setReady}
-              />
-            )}
-          </WithMaterials>
-        </Suspense>
-      </Canvas>
-    </div>
+  return createPortal(
+    <>
+      <directionalLight position={[3, 6, 4]} intensity={1.5} />
+      <WithMaterials scene={data}>
+        {(materials) => (
+          <CardScene
+            assetId={assetKey(asset)}
+            url={url}
+            clipUrl={data.animation}
+            materials={materials}
+            scene={scene}
+            camera={camera}
+            register={register}
+          />
+        )}
+      </WithMaterials>
+    </>,
+    scene,
   );
 }
 
 function CardScene({
+  assetId,
   url,
   clipUrl,
   materials,
-  onReady,
+  scene,
+  camera,
+  register,
 }: {
+  assetId: string;
   url: string;
   clipUrl: string | null;
   materials: Materials;
-  onReady: (ready: boolean) => void;
+  scene: Scene;
+  camera: PerspectiveCamera;
+  register: RegisterView;
 }) {
   const { scene: source } = useGLTF(url, false, true);
   const { animations } = useGLTF(clipUrl ?? url, false, true);
@@ -63,7 +75,6 @@ function CardScene({
   const model = useMemo(() => clone(source), [source]);
   const skeleton = useMemo(() => bareSkeleton(model), [model]);
   const mixer = useMemo(() => new AnimationMixer(model), [model]);
-  const get = useThree((state) => state.get);
 
   useLayoutEffect(() => {
     const copies = new Map<Material, Material>();
@@ -91,26 +102,27 @@ function CardScene({
       if ((object as Bone).isBone) bounds.expandByPoint(object.getWorldPosition(new Vector3()));
     });
     const { center, radius } = bounds.getBoundingSphere(new Sphere());
-    const camera = get().camera as PerspectiveCamera;
     const distance = (Math.max(radius, 0.01) * 1.2) / Math.sin((camera.fov * Math.PI) / 360);
     camera.position.copy(center).add(new Vector3(0.4, 0.35, 1).setLength(distance));
     camera.lookAt(center);
-    camera.near = distance / 100;
-    camera.far = distance * 100;
+    Object.assign(camera, { near: distance / 100, far: distance * 100 });
     camera.updateProjectionMatrix();
-    onReady(!bounds.isEmpty());
+    const unregister =
+      !bounds.isEmpty() &&
+      register(assetId, {
+        scene,
+        camera,
+        advance: clip ? (delta) => mixer.update(delta) : undefined,
+      });
     return () => {
+      if (unregister) unregister();
       mixer.stopAllAction();
       for (const [mesh, material] of original) mesh.material = material;
       for (const material of copies.values()) material.dispose();
       model.traverse((object) => (object as SkinnedMesh).skeleton?.dispose());
       skeleton?.dispose();
     };
-  }, [clip, get, materials, mixer, model, onReady, skeleton]);
-
-  useFrame((_, delta) => {
-    if (clip) mixer.update(delta);
-  });
+  }, [assetId, camera, clip, materials, mixer, model, register, scene, skeleton]);
   return (
     <>
       <primitive object={model} />

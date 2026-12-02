@@ -12,9 +12,12 @@ export function activePreviews(
 ): string[] {
   if (mode === "thumbnails") return [];
   if (mode === "hover") return hovered ? [hovered] : [];
-  const ordered =
-    hovered && visible.includes(hovered)
-      ? [hovered, ...visible.filter((key) => key !== hovered)]
-      : visible;
-  return ordered.slice(0, 4);
+  return visible;
+}
+
+export function previewNeighbors(keys: string[], current: string): string[] {
+  const index = keys.indexOf(current);
+  return index < 0
+    ? []
+    : keys.slice(Math.max(0, index - 1), index + 2).filter((key) => key !== current);
 }
