@@ -2,6 +2,8 @@
 
 Find the right prop in an Unreal asset library by what it looks like, not just what its file is called. Browse previews and searchable captions, inspect exact references, and collect picks for your game or coding agent.
 
+[Try it in your browser](https://asset-browser.soleone.xyz)
+
 ![Asset Browser showcase: browsing two sample packs, searching for a jar, and inspecting its 3D preview](docs/media/showcase.webp)
 
 ## Try the sample catalog

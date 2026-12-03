@@ -6,6 +6,8 @@
   "kind": "local-web-app",
   "stage": "prototype",
   "year": 2026,
+  "repo": "https://github.com/Soleone/asset-browser",
+  "live": "https://asset-browser.soleone.xyz",
   "brand": { "icon": "web/public/favicon.svg" },
   "media": {
     "motion": "docs/media/showcase.webp",

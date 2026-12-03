@@ -21,27 +21,15 @@ pnpm --dir web exec vp fmt src/showcase/assets/catalog.json
 
 With Chrome for `agent-browser`, FFmpeg, curl and Python 3 available, `showcase capture .` builds the sample, serves it on loopback port 4312, and captures the browse → search → inspect flow in a fresh browser session. Stop any running `pnpm demo` first. Run `showcase check . --verbose` to verify the manifest, README and loop.
 
-## Publish only with owner approval
+## Published showcase
 
-There is no Git remote, public source repository, or assigned live URL for this checkout. The static demo can be published separately without making the source public. For a portfolio entry with a working source link, first review what will be public (including Git history if pushing it), decide the application's source license separately from the demo media, and explicitly approve making the source public. If it stays private, omit `repo` and do not create a public repository or link to private source.
+The [public demo](https://asset-browser.soleone.xyz) is a static build. The [public source](https://github.com/Soleone/asset-browser) starts from a reviewed snapshot rather than the private development history. The application source is not covered by the sample assets' CC0 dedication.
 
-After that approval, choose a GitHub owner/name, run `gh repo create "$REPO" --public --source . --remote origin` with `REPO` set to that name, and set `repo` in `showcase.json` to the resulting public GitHub URL. This adds the **Get the local app** source link to the next static build. If using an existing approved public repo instead, run `git remote add origin "$REPO_URL"` with its clone URL.
-
-Deploy only the built files, using the intended Vercel scope and project:
+Maintainers can rebuild and deploy just the static files:
 
 ```sh
 pnpm demo:build
-(cd web/dist-showcase && vercel deploy --prod --scope soleones-projects --project asset-browser-demo --create-if-missing --yes)
+vercel deploy web/dist-showcase --prod --scope soleones-projects --project asset-browser-demo --yes
 ```
 
-Use the actual public production URL, or attach an approved hostname with `vercel domains add "$DEMO_HOST" asset-browser-demo --scope soleones-projects`. Check that it loads in a fresh browser without Vercel Authentication or any sign-in. After verifying it, set `live` in `showcase.json` and link the same URL under the README pitch. If publishing the source, commit and push those fields and set the GitHub homepage to the verified URL (`LIVE_URL`):
-
-```sh
-git add README.md showcase.json
-git commit -m 'docs: link the published Asset Browser showcase'
-git push -u origin main
-gh repo edit "$REPO" --homepage "$LIVE_URL"
-showcase check . --verbose
-```
-
-After source/hosting decisions, add the local checkout to the portfolio registry if still absent (`showcase add . --id local:asset-browser --priority high`). In the portfolio checkout run `pnpm showcase`, review and commit `public/showcase/`, and use `pnpm deploy` to publish that site. None of these publication steps is part of the local showcase.
+Verify the production site in a fresh browser and run `showcase check . --verbose` against the public checkout. Keep local catalog data, private development notes, and asset-library contents out of public builds and source updates.
