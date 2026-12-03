@@ -164,7 +164,7 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
       packs: plan.packs.map(p => p.title ?? p.pack), state: 'running', startedAt: Date.now(), progress: [] };
     job.recent.set(current.id, current);
     if (job.recent.size > 32) job.recent.delete(job.recent.keys().next().value);
-    applyFetch(plan, { ...fetching, onProgress: line => current.progress.push(line) })
+    job.active = applyFetch(plan, { ...fetching, signal: job.stop.signal, onProgress: line => current.progress.push(line) })
       .then(result => Object.assign(current, { state: 'done', result, endedAt: Date.now() }),
       error => Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() }));
     return sendJson(res, 200, { job: current });
@@ -215,7 +215,7 @@ function profileServer(server) {
 // the import runs with when started from the page.
 export function serve(db, previewDir, port, embedder, fetching, importing) {
   // One add runs at a time. Keep recent results so CLI polling cannot pick up another client's job.
-  const job = { current: null, recent: new Map() };
+  const job = { current: null, recent: new Map(), stop: new AbortController() };
   const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
   const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, selection, req, res)
@@ -223,7 +223,10 @@ export function serve(db, previewDir, port, embedder, fetching, importing) {
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
       if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
-      done(Object.assign(server, { imports }));
+      done(Object.assign(server, { imports, stopFetch() {
+        job.stop.abort(new Error('Fetch interrupted by server shutdown'));
+        return job.active;
+      } }));
     });
   });
 }

@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
@@ -498,6 +499,57 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
   assert.match(stderr, /Ruins: copying 5 files/);
   await assert.rejects(f.cli(...remote, '--apply'), /Fetch blocked: .*already exist/);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
+});
+
+test('interrupts a direct or server fetch, waits for the worker and releases the lock',
+  { timeout: 15_000, skip: process.platform === 'win32' && 'custom worker uses POSIX signals' }, async t => {
+  const f = fixture(t);
+  const metadata = { fabTitle: 'Ruins', fabUrl: 'https://www.fab.com/listings/ruins', fabEngineVersion: 'UE_5.8' };
+  const asset = mesh('SM_Pillar');
+  await f.cli('ingest', f.writeManifest('Ruins', [{ ...asset, metadata }], { '/Game/Props/SM_Pillar': { uses: [], bytes: 1 } }));
+  const project = join(f.dir, 'Game.uproject');
+  writeFileSync(project, '{"EngineAssociation":"5.9"}');
+  await f.cli('projects', 'add', project);
+  const worker = join(f.dir, 'stage.mjs');
+  const ready = join(f.dir, 'ready');
+  const closed = join(f.dir, 'closed');
+  writeFileSync(worker, `#!${process.execPath}
+import { writeFileSync } from 'node:fs';
+process.once('SIGTERM', () => setTimeout(() => {
+  writeFileSync(${JSON.stringify(closed)}, 'closed');
+  process.exit(130);
+}, 200));
+writeFileSync(${JSON.stringify(ready)}, 'ready');
+setInterval(() => {}, 1000);
+`, { mode: 0o700 });
+  const target = ['--project', 'Game', '--path', asset.path, '--pack', 'Ruins', '--apply'];
+  const stage = ['--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache')];
+  const file = join(f.dir, 'catalog.sqlite');
+  const env = { ...process.env, ASSET_BROWSER_DB: file, ASSET_BROWSER_EMBEDDER: embedder };
+  for (const mode of ['direct', 'server']) {
+    const child = spawn(process.execPath, [cli, ...(mode === 'direct' ? ['fetch', ...target] : ['serve', '--port', '0']), ...stage], { env });
+    t.after(() => child.kill());
+    const exited = once(child, 'close');
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    if (mode === 'server') {
+      const { url } = JSON.parse((await once(child.stdout, 'data'))[0]);
+      const response = await fetch(new URL('/api/fetch', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project: 'Game', pack: 'Ruins', path: asset.path }) });
+      assert.equal((await response.json()).job.state, 'running');
+    }
+    while (!existsSync(ready) && child.exitCode === null) await sleep(25, undefined, { signal: t.signal });
+    assert.ok(existsSync(ready), stderr);
+    await assert.rejects(f.cli('fetch', ...target, ...stage), new RegExp(`scratch editor \\(PID ${child.pid}: .*${mode === 'direct' ? 'fetch' : 'serve'}`));
+    child.kill(mode === 'direct' ? 'SIGINT' : 'SIGTERM');
+    await exited;
+    if (mode === 'direct') assert.match(stderr, /Fetch interrupted/);
+    assert.equal(readFileSync(closed, 'utf8'), 'closed');
+    assert.equal(existsSync(`${file}.queue-lock.owner`), false);
+    assert.equal(existsSync(join(f.dir, 'Content')), false);
+    rmSync(ready);
+    rmSync(closed);
+  }
 });
 
 test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {

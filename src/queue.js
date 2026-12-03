@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -363,14 +363,30 @@ function claimBatch(db, claimed, rendering) {
 // One scratch editor at a time: the import and adding to a project both hold this lock while they may start one.
 // SQLite releases it even if the process is killed. Catalog reads remain available.
 export function editorLock(file) {
-  const lock = new DatabaseSync(`${realpathSync(file)}.queue-lock`);
+  const path = `${realpathSync(file)}.queue-lock`;
+  const owner = `${path}.owner`;
+  const lock = new DatabaseSync(path);
   try { lock.exec('BEGIN IMMEDIATE'); }
   catch (error) {
     lock.close();
-    if (error.errcode === 5) throw new Error('The import or an add to a project is already using the scratch editor');
+    if (error.errcode !== 5) throw error;
+    let holder;
+    try { holder = readFileSync(owner, 'utf8'); }
+    catch (readError) { if (readError.code !== 'ENOENT') throw readError; }
+    throw new Error(`The import or an add to a project is already using the scratch editor${holder ? ` (${holder})` : ''}`);
+  }
+  try {
+    const pending = `${owner}.part`;
+    writeFileSync(pending, `PID ${process.pid}: ${process.argv.slice(1).join(' ')}`);
+    renameSync(pending, owner);
+  } catch (error) {
+    lock.close();
     throw error;
   }
-  return lock;
+  return { close() {
+    try { rmSync(owner, { force: true }); }
+    finally { lock.close(); }
+  } };
 }
 
 const minutes = ms => `${Math.floor(ms / 60_000)}m${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}s`;

@@ -1,7 +1,8 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { packageOf } from './catalog.js';
 import { editorLock } from './queue.js';
@@ -9,6 +10,7 @@ import { connectPython } from './unreal-mcp.js';
 import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
+const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
 const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
 const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 const relative = name => name.replace(/^\/Game\//, '');
@@ -135,14 +137,44 @@ async function rescanEditor(project, roots) {
 // Stages each pack with the queue's worker, then copies the closure from the fresh export: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
 export async function applyFetch(plan, { worker, scratch, cache, catalog, signal, onProgress }) {
+  signal?.throwIfAborted();
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
   const lock = editorLock(catalog);
-  try { return await copyPacks(plan, { worker, scratch, cache, signal, onProgress }); }
-  finally { lock.close(); }
+  try {
+    mkdirSync(scratch, { recursive: true });
+    const bundled = realpathSync(worker) === realpathSync(fabWorker);
+    if (bundled) await exec(...workerCommand(worker, ['close-fetch-editors', scratch]));
+    return await copyPacks(plan, { worker, scratch, cache, signal, onProgress, bundled });
+  } finally { lock.close(); }
 }
 
-async function copyPacks(plan, { worker, scratch, cache, signal, onProgress }) {
-  mkdirSync(scratch, { recursive: true });
+async function stageFetch(worker, request, signal, onLine, bundled) {
+  const timeout = AbortSignal.timeout(2 * 3600_000);
+  const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  stop.throwIfAborted();
+  const staged = exec(...workerCommand(worker, [JSON.stringify(request)]), { cwd: request.workspace,
+    ...(bundled && { env: { ...process.env, ASSET_BROWSER_FETCH_PARENT: '1' } }) });
+  if (onLine) createInterface({ input: staged.child.stderr }).on('line', onLine);
+  let kill;
+  const interrupt = () => {
+    if (bundled) {
+      // EOF works even if the parent is killed and on Windows, where Node cannot deliver a graceful POSIX signal.
+      staged.child.stdin.on('error', () => {}); // The worker may already have exited.
+      staged.child.stdin.end();
+    } else staged.child.kill('SIGTERM');
+    kill = setTimeout(() => staged.child.kill('SIGKILL'), 60_000).unref();
+  };
+  stop.addEventListener('abort', interrupt, { once: true });
+  try { await staged; }
+  catch (error) { stop.throwIfAborted(); throw error; }
+  finally {
+    stop.removeEventListener('abort', interrupt);
+    clearTimeout(kill);
+  }
+  stop.throwIfAborted();
+}
+
+async function copyPacks(plan, { worker, scratch, cache, signal, onProgress, bundled }) {
   const copied = [];
   const roots = new Set();
   for (const { pack, title, fabUrl, engineVersion, picked } of plan.packs) {
@@ -150,12 +182,10 @@ async function copyPacks(plan, { worker, scratch, cache, signal, onProgress }) {
     const manifest = join(workspace, 'manifest.json');
     const label = title ?? pack;
     onProgress?.(`${label}: staging`);
-    const staged = exec(...workerCommand(worker, [JSON.stringify({ listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest })]),
-      { cwd: workspace, signal, timeout: 2 * 3600_000 });
-    if (onProgress) createInterface({ input: staged.child.stderr }).on('line', line => {
-      if (/^(progress|status): /.test(line)) onProgress(`${label}: ${line.replace(/^\w+: /, '')}`);
-    });
-    await staged;
+    await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest }, signal,
+      onProgress && (line => {
+        if (/^(progress|status): /.test(line)) onProgress(`${label}: ${line.replace(/^\w+: /, '')}`);
+      }), bundled);
     const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
     const { found, missing } = closure(picked.map(packageOf), name => packages[name]);
     if (missing.length) throw new Error(`${pack}: the staged pack lacks ${missing.join(', ')}; workspace kept at ${workspace}`);

@@ -260,8 +260,10 @@ async function main([command, ...args]) {
       stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
     const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing);
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
-    // An import started from the page stops first, so its editor closes and the catalog keeps a clean state.
-    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.imports.stop().finally(() => process.exit()));
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+      server.close();
+      void Promise.all([server.imports.stop(), server.stopFetch()]).finally(() => process.exit());
+    });
     return;
   }
   try {
@@ -301,8 +303,16 @@ async function main([command, ...args]) {
       result = planFetch(db, chosen, projectFile(db, project));
       if (values.apply) {
         if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
-        result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file });
-        if (result.warning) console.error(result.warning);
+        const stop = new AbortController();
+        const interrupt = () => stop.abort(new Error('Fetch interrupted'));
+        process.once('SIGINT', interrupt).once('SIGTERM', interrupt);
+        try {
+          result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch),
+            cache: resolve(values.cache), catalog: file, signal: stop.signal });
+          if (result.warning) console.error(result.warning);
+        } finally {
+          process.off('SIGINT', interrupt).off('SIGTERM', interrupt);
+        }
       }
     }
     if (command === 'ingest') result = await ingest(db, resolve(positionals[0]), previews);

@@ -13,6 +13,12 @@ const port = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
 const exporter = readFileSync(new URL('./export_catalog.py', import.meta.url), 'utf8');
 // The exit code that asks the queue to discard this workspace and stage the pack again from scratch.
 const startOver = 75;
+const fetchParent = process.env.ASSET_BROWSER_FETCH_PARENT === '1';
+let stopFetch;
+if (fetchParent) process.stdin.resume().once('end', () => {
+  stopFetch?.();
+  process.exit(130);
+});
 // Lines starting with "progress: " are shown in the import's log.
 const progress = message => console.error(`progress: ${message}`);
 // Lines starting with "status: " only replace this pack's line in the import's live status.
@@ -97,6 +103,21 @@ function closeProject(info, pid) {
     Stop-Process -Id ${pid} -Force; if(-not $p.WaitForExit(15000)){throw 'Scratch editor did not exit'}}`);
 }
 
+// Only fetch workspaces created by the bundled worker are ours to close. Leave their files for inspection.
+function closeFetchEditors(scratch) {
+  const projects = readdirSync(scratch, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && /^fetch-[0-9a-f-]{36}-[a-z0-9]{6}$/i.test(entry.name))
+    .map(entry => project(join(scratch, entry.name)))
+    .filter(info => existsSync(join(info.directory, `${info.name}.uproject`)));
+  if (!projects.length) return;
+  const editors = JSON.parse(powershell(`ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" |
+    Select-Object ProcessId,CommandLine) -Compress`));
+  for (const info of projects) {
+    const editor = editors.find(({ CommandLine }) => CommandLine?.toLowerCase().includes(info.file.toLowerCase()));
+    if (editor) closeProject(info, editor.ProcessId);
+  }
+}
+
 // An open editor keeps the port on its command line. A new one takes the first free port of the ten, since Windows can
 // keep a just-closed editor's port busy for minutes and the new editor then never answers. After a few short packs in a
 // row all ten can be busy for a while, so it waits for one rather than fail the pack (three failures stop all downloads).
@@ -145,8 +166,9 @@ async function withProject(info, cache, run) {
       '-nosplash','-NoSourceControl','-NoLiveCoding','-NoSound','-NoRestoreOpenAssetTabs','-NoTextureStreaming') -PassThru; $p.Id`));
     if (!pid) throw new Error('Unreal Editor did not return a Windows PID');
   }
-  // Stopping the import closes the editor too, so no window or download stays behind; a later run starts that pack again.
+  // Close before the worker exits, so the caller can safely release its scratch lock.
   const stop = () => { try { closeProject(info, pid); } finally { process.exit(130); } };
+  if (fetchParent) stopFetch = stop;
   process.once('SIGINT', stop).once('SIGTERM', stop);
   try {
     const executePython = await poll(async () => {
@@ -173,6 +195,7 @@ async function withProject(info, cache, run) {
     if (crashCount() > crashesBefore) throw new Error(`Unreal crashed on this pack; its crash report is in ${windows(crashes)}`);
     throw error;
   } finally {
+    stopFetch = undefined;
     process.off('SIGINT', stop).off('SIGTERM', stop);
   }
 }
@@ -324,6 +347,7 @@ result
 }
 
 async function main(args) {
+  if (args[0] === 'close-fetch-editors') return closeFetchEditors(resolve(args[1]));
   if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65526 || (port <= 8000 && port + 9 >= 8000)) {
     throw new Error('Set ASSET_BROWSER_UNREAL_EXE to Windows UnrealEditor.exe (its /mnt path under WSL); use a dedicated scratch MCP port (default 8016)');
   }
@@ -368,3 +392,4 @@ async function main(args) {
 
 try { await main(process.argv.slice(2)); }
 catch (error) { console.error(`fab-windows: ${error.message}`); process.exitCode = 1; }
+finally { if (fetchParent) process.stdin.pause(); }

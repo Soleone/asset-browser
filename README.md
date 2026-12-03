@@ -93,6 +93,8 @@ Pass `--server 4317` to `fetch` or `picks` (including `picks --add`) to use the 
 
 Add `--apply --stage-worker <worker> --scratch <dir> --cache <dir>` (the same worker and directories as `import`) to do it. Each pack is downloaded into a new scratch workspace, the closure is worked out again from that fresh export, and its package files (`.uasset`, `.uexp`, `.ubulk` and so on) are copied into the project's `Content` folder at the same paths. Nothing in the project is ever overwritten, and the workspace is removed afterwards. You can leave a Windows Unreal Editor open. After copying, fetch asks the project's MCP Python tools to rescan the copied folders. If MCP is unavailable or the rescan fails, fetch still reports the copy as successful and tells you to restart the editor to see the files. The result lists the copied packs and assets.
 
+Ctrl-C or SIGTERM stops a direct fetch, or stops the active fetch when sent to `serve`, and the bundled Windows worker closes its scratch editor. Stopping a CLI that is only polling with `--server` leaves the server's fetch running. If an interrupted fetch leaves an editor behind, the next apply using that scratch directory closes it before staging. A busy scratch lock reports the PID and command holding it; failed workspaces are kept for inspection.
+
 ### Export a pack from Unreal
 
 `asset-browser unreal-exporter` gives the path of the bundled Python adapter for an editor with Unreal MCP. Run its contents using `editor_toolset.toolsets.python_scripting.PythonScriptingTools.execute_python` after `read_me`. Append an awaited call like this as the final line:
