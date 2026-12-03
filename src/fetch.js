@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { packageOf } from './catalog.js';
+import { packageOf, picks, resolveAssetPaths } from './catalog.js';
 import { editorLock } from './queue.js';
 import { connectPython } from './unreal-mcp.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -47,8 +47,19 @@ export function removeProject(db, name) {
 export function projectFile(db, value) {
   const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(value);
   if (listed) return nativePath(listed.file);
-  if (value.endsWith('.uproject')) return resolve(value);
+  if (value.endsWith('.uproject')) return resolve(nativePath(value));
   throw new Error(`Unknown project ${value}; add it with asset-browser projects add <file.uproject>`);
+}
+
+export function fetchChoices(db, { list, path, pack }, previewDir) {
+  if (list !== undefined) {
+    if (typeof list !== 'string' || !list.trim() || path !== undefined || pack !== undefined) throw new Error('Use either --list or --path with optional --pack');
+    const chosen = picks(db, list, previewDir);
+    if (!chosen.length) throw new Error(`No picks in list ${list}`);
+    return chosen;
+  }
+  if (path === undefined) throw new Error('Fetch needs --list or --path');
+  return resolveAssetPaths(db, typeof path === 'string' ? [path] : path, pack);
 }
 
 // Every package the roots need, by following hard dependencies. lookup(name) gives { bytes, uses } or nothing.
@@ -69,9 +80,6 @@ function closure(roots, lookup) {
 // Plans copying picked assets and every package they need into an Unreal project. Fab only downloads whole packs,
 // so each pack is downloaded, the closure copied, and the download evicted. Planning touches nothing.
 export function planFetch(db, picks, project) {
-  const known = db.prepare('SELECT 1 FROM assets WHERE pack = ? AND path = ?');
-  const unknown = picks.find(pick => !known.get(pick.pack, pick.path));
-  if (unknown) throw new Error(`Unknown asset: ${unknown.path} in pack ${unknown.pack}`);
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
   const owner = new Map();

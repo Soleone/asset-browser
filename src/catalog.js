@@ -754,14 +754,23 @@ export function picks(db, list, previewDir) {
     WHERE p.list = ? ORDER BY a.pack, a.path`).all(list).map(row => present(previewDir, row));
 }
 
+export function resolveAssetPaths(db, paths, pack) {
+  if (!Array.isArray(paths) || !paths.length || paths.some(path => !nonempty(path)) || (pack !== undefined && !nonempty(pack))) {
+    throw new Error('Expected one or more asset paths and an optional pack');
+  }
+  const find = db.prepare(pack ? 'SELECT pack FROM assets WHERE path = ? AND pack = ?' : 'SELECT pack FROM assets WHERE path = ? ORDER BY pack');
+  return [...new Set(paths)].map(path => {
+    const found = pack ? find.all(path, pack) : find.all(path);
+    if (!found.length) throw new Error(`Unknown asset: ${path}${pack ? ` in pack ${pack}` : ''}`);
+    if (found.length > 1) throw new Error(`${path} is in multiple packs: ${found.map(row => row.pack).join(', ')}. Choose one with --pack.`);
+    return { path, pack: found[0].pack };
+  });
+}
+
 // For agents: picks assets by path, with pack needed only when the path is in more than one pack.
-export function addPicks(db, list, paths, pack = null) {
-  const find = db.prepare('SELECT pack FROM assets WHERE path = ? AND (? IS NULL OR pack = ?)');
-  return transaction(db, () => paths.filter(path => {
-    const found = find.all(path, pack, pack);
-    if (found.length !== 1) throw new Error(found.length ? `${path} is in ${found.length} packs, so name one with --pack` : `Unknown asset: ${path}`);
-    return setPick(db, { list, pack: found[0].pack, path, picked: true });
-  }).length);
+export function addPicks(db, list, paths, pack) {
+  return transaction(db, () => resolveAssetPaths(db, paths, pack)
+    .filter(asset => setPick(db, { list, ...asset, picked: true })).length);
 }
 
 export function setPick(db, { list, pack, path, picked }) {

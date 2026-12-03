@@ -82,12 +82,14 @@ An agent can run `asset-browser selection` to read the latest selection as JSON 
 ```sh
 asset-browser projects add /mnt/d/path/to/Game/Game.uproject
 asset-browser fetch --list tavern --project Game
-asset-browser fetch --path /Game/Pack/SM_Crate.SM_Crate --pack <pack> --project Game
+asset-browser fetch --path /Game/Pack/SM_Crate.SM_Crate --path /Game/Pack/SM_Bench.SM_Bench --project Game
 ```
 
 `projects add` takes a `.uproject` file or its folder, as a WSL or Windows path, and lists it under its name; `projects` prints the list and `projects remove <name>` takes one off. `--project` takes a listed name or any `.uproject` path. The page has the same list in its header, and adds an asset or a pick list to the chosen project after showing the plan, when `serve` gets the same `--stage-worker`, `--scratch` and `--cache` as `--apply`. One add runs at a time, and the page shows its progress.
 
 Pass `--server 4317` to `fetch` or `picks` (including `picks --add`) to use the running server's catalog instead of opening the database. Don't combine it with `--db`. For `fetch --server`, use a listed project name. Add `--apply` to use the server's worker, scratch and cache; the CLI waits for any active page or CLI fetch, prints progress to stderr, and returns the result as JSON on stdout.
+
+Repeat `--path` to fetch several assets without a pick list. Each path is resolved independently, so one fetch can span several packs. If a path is shared by multiple packs, fetch lists the candidates. Use `--pack <pack>` to resolve all the paths in one pack, or use a pick list to mix and match ambiguous paths from different packs.
 
 `fetch` plans getting assets into an Unreal project. It works out every package the picks need from the stored dependency graph, then lists the packs to download, the files with their sizes, and conflicts with files already in the project or with the same package from two packs. It also lists blockers: packs exported without a dependency graph, packs that are not queued Fab listings, and projects on an older engine than the pack. It changes nothing.
 

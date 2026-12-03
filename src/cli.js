@@ -9,7 +9,7 @@ import { analyze } from './analyzer.js';
 import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search, searchTextFields } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, applyFetch, planFetch, projectFile, projects, removeProject } from './fetch.js';
+import { addProject, applyFetch, fetchChoices, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
@@ -28,7 +28,7 @@ const help = `Usage:
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser folders [add path | remove path] [--db path]
-  asset-browser fetch (--list name | --path /Game/... --pack pack) --project (name | path/Game.uproject)
+  asset-browser fetch (--list name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject)
                       [--apply [--stage-worker path --scratch dir --cache dir]] [--db path | --server port]
   asset-browser config
   asset-browser unreal-exporter
@@ -131,13 +131,6 @@ async function serverJson(port, route, body) {
   return result;
 }
 
-function fetchTarget({ project, list, path, pack }) {
-  if (!project || Boolean(list) === Boolean(path) || Boolean(path) !== Boolean(pack)) {
-    throw new Error('fetch needs --project and either --list or --path with --pack');
-  }
-  return { project, list, path, pack };
-}
-
 async function fetchOnServer(port, target, apply) {
   if (!apply) return serverJson(port, 'fetch/plan', target);
   let job;
@@ -184,14 +177,15 @@ async function main([command, ...args]) {
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
     options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
-      multiple: ['vision', 'add', 'redo', 'with-animation'].includes(name) }])) });
+      multiple: ['vision', 'add', 'redo', 'with-animation', 'path'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.skeleton && !values['min-animations'] && !values['with-animation']
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
-  const target = command === 'fetch' ? fetchTarget(values) : null;
+  const { project, list, path, pack } = values;
+  if (command === 'fetch' && !project) throw new Error('fetch needs --project');
   const config = readConfig(configFile());
   if (command === 'config') {
     console.log(JSON.stringify({ file: configFile(), settings: config }, null, 2));
@@ -226,7 +220,7 @@ async function main([command, ...args]) {
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
     if (command === 'fetch' || command === 'picks') {
-      const result = command === 'fetch' ? await fetchOnServer(port, target, values.apply) : await picksOnServer(port, positionals[0], values);
+      const result = command === 'fetch' ? await fetchOnServer(port, { project, list, path, pack }, values.apply) : await picksOnServer(port, positionals[0], values);
       console.log(JSON.stringify(result, null, 2));
       return;
     }
@@ -297,10 +291,7 @@ async function main([command, ...args]) {
       }
     }
     if (command === 'fetch') {
-      const { project, list, pack, path } = target;
-      const chosen = list ? picks(db, list, previews) : [{ pack, path }];
-      if (!chosen.length) throw new Error(`No picks in list ${list}`);
-      result = planFetch(db, chosen, projectFile(db, project));
+      result = planFetch(db, fetchChoices(db, { list, path, pack }, previews), projectFile(db, project));
       if (values.apply) {
         if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
         const stop = new AbortController();

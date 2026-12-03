@@ -6,7 +6,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { addList, addPicks, assetAt, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
+import { addProject, applyFetch, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
 
 // The page is the web/ app, built by `pnpm build`.
@@ -37,13 +37,10 @@ async function readJson(req) {
   return JSON.parse(raw);
 }
 
-// What a fetch from the page targets: a listed project, and a pick list or one asset.
-function fetchPlan(db, previewDir, { project, list, pack, path }) {
-  const target = projects(db).find(p => p.name === project);
-  if (!target) throw new Error(`Unknown project ${project}`);
-  const chosen = list ? picks(db, list, previewDir) : [{ pack, path }];
-  if (!chosen.length) throw new Error(`No picks in list ${list}`);
-  return planFetch(db, chosen, target.file);
+function fetchPlan(db, previewDir, input) {
+  const target = projects(db).find(p => p.name === input.project);
+  if (!target) throw new Error(`Unknown project ${input.project}`);
+  return planFetch(db, fetchChoices(db, input, previewDir), target.file);
 }
 
 async function route(db, previewDir, embedder, fetching, job, importing, selection, req, res) {
@@ -135,9 +132,6 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
   if (req.method === 'POST' && url.pathname === '/api/picks') {
     const change = await readJson(req);
     if (change.paths === undefined) return sendJson(res, 200, { changed: setPick(db, change) });
-    if (!Array.isArray(change.paths) || !change.paths.length || change.paths.some(path => typeof path !== 'string')) {
-      throw new Error('Expected an array of asset paths');
-    }
     return sendJson(res, 200, { added: addPicks(db, change.list, change.paths, change.pack) });
   }
   if (url.pathname === '/api/projects') {

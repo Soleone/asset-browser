@@ -501,6 +501,33 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
 });
 
+test('fetch accepts repeated paths and names ambiguous packs locally and through the server', async t => {
+  const f = fixture(t);
+  const pillar = mesh('SM_Pillar');
+  const crate = mesh('SM_Crate');
+  const bench = mesh('SM_Bench');
+  for (const [pack, assets] of [['Ruins', [pillar, crate]], ['Market', [bench, crate]]]) {
+    await f.cli('ingest', f.writeManifest(pack, assets, Object.fromEntries(assets.map(({ path }) =>
+      [path.split('.')[0], { uses: [], bytes: 1 }]))));
+  }
+  const project = join(f.dir, 'Game.uproject');
+  writeFileSync(project, '{"EngineAssociation":"5.9"}');
+  await f.cli('projects', 'add', project);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  for (const flags of [[], ['--server', new URL(url).port]]) {
+    const plan = (...args) => f.cli('fetch', '--project', 'Game', ...flags, ...args);
+    const multi = await plan('--path', pillar.path, '--path', bench.path, '--path', pillar.path);
+    assert.deepEqual(multi.packs.map(({ pack, picked }) => [pack, picked]), [['Ruins', [pillar.path]], ['Market', [bench.path]]]);
+    await assert.rejects(plan('--path', pillar.path, '--path', crate.path), /multiple packs: Market, Ruins.*--pack/);
+    assert.deepEqual((await plan('--pack', 'Ruins', '--path', pillar.path, '--path', crate.path)).packs[0].picked, [pillar.path, crate.path]);
+    await assert.rejects(plan('--pack', 'Ruins', '--path', bench.path), /Unknown asset: .* in pack Ruins/);
+    await assert.rejects(plan('--list', 'existing', '--path', pillar.path), /Use either --list or --path/);
+  }
+  assert.equal(existsSync(join(f.dir, 'Content')), false);
+});
+
 test('interrupts a direct or server fetch, waits for the worker and releases the lock',
   { timeout: 15_000, skip: process.platform === 'win32' && 'custom worker uses POSIX signals' }, async t => {
   const f = fixture(t);
