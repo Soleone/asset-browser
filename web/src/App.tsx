@@ -7,8 +7,10 @@ import {
   type FetchJob,
   type FetchTarget,
   type Projects,
+  type TagChange,
   SHOWCASE,
   assetKey,
+  changeTags,
   createList,
   loadCatalog,
   loadAsset,
@@ -30,6 +32,7 @@ import { FilterSelect } from "@/FilterSelect";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
 import { StepDot } from "@/Steps";
+import { TagFilter, TagsDialog } from "@/Tags";
 import { Clipped, IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 import { Badge } from "@/components/ui/badge";
@@ -58,7 +61,7 @@ const params = new URLSearchParams(location.search);
 const showcaseRepo = (showcase as { repo?: string }).repo;
 
 export function App() {
-  const [catalog, setCatalog] = useState<Catalog>({ packs: [], kinds: [], lists: [] });
+  const [catalog, setCatalog] = useState<Catalog>({ packs: [], kinds: [], lists: [], tags: [] });
   const [query, setQuery] = useState({
     q: params.get("q") ?? "",
     kind: params.get("kind") ?? "",
@@ -66,6 +69,7 @@ export function App() {
     skeleton: params.get("skeleton") ?? "",
     composites: params.get("composites") ?? "",
     in: params.get("in") ?? "",
+    tag: params.get("tag") ?? "",
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
@@ -94,6 +98,7 @@ export function App() {
   const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
   const [job, setJob] = useState<FetchJob | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [tagging, setTagging] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);
   const more = useRef<HTMLDivElement>(null);
@@ -236,6 +241,20 @@ export function App() {
     else await refreshPicks();
   };
 
+  // Only the changed assets' tags and agent text change, so an open preview doesn't reload.
+  const retag = async (assets: Asset[], change: TagChange) => {
+    const { tags, results } = await changeTags(assets, change);
+    const changed = new Map(results.map((asset) => [assetKey(asset), asset]));
+    const update = (asset: Asset) => {
+      const now = changed.get(assetKey(asset));
+      return now ? { ...asset, userTags: now.userTags, text: now.text } : asset;
+    };
+    setCatalog((c) => ({ ...c, tags }));
+    setPage((p) => ({ ...p, results: p.results.map(update) }));
+    setOpen((o) => o && update(o));
+  };
+  const selectedAssets = page.results.filter((asset) => selection.keys.has(assetKey(asset)));
+
   const chooseProject = (name: string) => {
     if (name === MANAGE_PROJECTS) return setManaging(true);
     localStorage.project = name === NO_PROJECT ? "" : name;
@@ -305,7 +324,7 @@ export function App() {
           onClick={() => {
             setOpen(null);
             setTyped("");
-            filter({ q: "", kind: "", pack: "", skeleton: "", composites: "", in: "" });
+            filter({ q: "", kind: "", pack: "", skeleton: "", composites: "", in: "", tag: "" });
           }}
         >
           Asset Browser
@@ -348,6 +367,9 @@ export function App() {
           value={query.pack}
           onChange={(pack) => filter({ pack })}
         />
+        {catalog.tags.length > 0 && (
+          <TagFilter tags={catalog.tags} value={query.tag} onChange={(tag) => filter({ tag })} />
+        )}
         {!SHOWCASE && (
           <>
             <FilterSelect
@@ -396,6 +418,20 @@ export function App() {
               <Copy data-icon="inline-start" />
               Copy references
             </Button>
+            {!SHOWCASE && (
+              <>
+                <Button variant="outline" size="sm" onClick={() => setTagging(true)}>
+                  Tag…
+                </Button>
+                <TagsDialog
+                  assets={selectedAssets}
+                  known={catalog.tags}
+                  open={tagging}
+                  onOpenChange={setTagging}
+                  onChange={(change) => retag(selectedAssets, change)}
+                />
+              </>
+            )}
             <Button variant="ghost" size="sm" onClick={selection.clear}>
               Clear selection
             </Button>
@@ -612,6 +648,12 @@ export function App() {
           setOpen(null);
           setTyped("");
           filter({ q: "", kind: "", pack: "", skeleton });
+        }}
+        tags={catalog.tags}
+        onRetag={(change) => retag(open ? [open] : [], change)}
+        onUserTag={(tag) => {
+          setOpen(null);
+          filter({ tag });
         }}
         onTag={(tag) => {
           setOpen(null);

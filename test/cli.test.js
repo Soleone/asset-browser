@@ -612,7 +612,7 @@ test('finds opaque mesh names from image captions, reuses unchanged previews, an
 
   const { results, coverage } = await f.cli('search', 'pots', '--with-coverage');
   assert.equal(results.length, 2);
-  assert.deepEqual(results[0].tags, ['pot', 'jar']);
+  assert.deepEqual(results[0].aiTags, ['pot', 'jar']);
   assert.deepEqual(coverage[0], { pack: 'Clutter', kind: 'static-mesh', total: 3, withPreviews: 2, analyzed: 2, unusable: 0 });
   assert.ok(existsSync(results[0].previews[0]));
 
@@ -726,6 +726,46 @@ test('searches for stock mannequin clips and opts into demo meshes locally and o
     assert.deepEqual(await names(...filtered), []);
     assert.deepEqual(await names(...filtered, '--include-mannequin'), ['SKM_Quinn']);
   }
+});
+
+test('your tags filter searches with AND, stay apart from AI tags and outlast relabeling, locally and over --server', async t => {
+  const f = fixture(t);
+  const names = ['SM_Pod_Lid', 'SM_Pod_Base', 'SM_Cargo'];
+  await f.cli('ingest', f.writeManifest('Orbital', names.map(name => mesh(name))));
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));
+  db.prepare(`UPDATE assets SET caption = 'A glass dome.', tags = '["glass","dome"]' WHERE name = 'SM_Pod_Lid'`).run();
+  db.close();
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const remote = ['--server', new URL(url).port];
+  const [lid, base, cargo] = names.map(name => mesh(name).path);
+
+  const tagged = await f.cli('tag', lid, base, '--add', 'Sci Fi', '--add', 'premium');
+  assert.deepEqual(tagged.results.map(a => a.userTags), [['premium', 'sci-fi'], ['premium', 'sci-fi']]);
+  await f.cli('tag', cargo, '--add', 'sci-fi', ...remote);
+  await f.cli('tag', base, '--remove', 'premium', ...remote);
+  await assert.rejects(f.cli('tag', '/Game/Missing.Missing', '--add', 'x'), /Unknown asset/);
+  await assert.rejects(f.cli('tag', lid), /Invalid arguments for tag/);
+  for (const flags of [[], remote]) {
+    const found = async (...args) => (await f.cli('search', ...flags, ...args)).results.map(a => a.name).sort();
+    assert.deepEqual(await found('--tag', 'sci-fi'), ['SM_Cargo', 'SM_Pod_Base', 'SM_Pod_Lid']);
+    assert.deepEqual(await found('--tag', 'sci-fi', '--tag', 'premium'), ['SM_Pod_Lid'], 'every tag must match');
+    assert.deepEqual(await found('pod', '--ai-tag', 'glass'), ['SM_Pod_Lid']);
+    assert.deepEqual(await found('premium', '--text-only'), ['SM_Pod_Lid'], 'words match your tags too');
+    assert.deepEqual((await f.cli('tags', ...flags)).tags, [{ tag: 'sci-fi', assets: 3 }, { tag: 'premium', assets: 1 }]);
+    assert.deepEqual((await f.cli('tags', '--ai', ...flags)).tags, [{ tag: 'dome', assets: 1 }, { tag: 'glass', assets: 1 }]);
+  }
+  const [found] = (await f.cli('search', '--tag', 'premium')).results;
+  assert.deepEqual([found.userTags, found.aiTags], [['premium', 'sci-fi'], ['glass', 'dome']]);
+  assert.match(found.text, /^Your tags: premium, sci-fi\nCaption: A glass dome\.\nAI tags: glass, dome$/m);
+
+  writeFileSync(join(f.dir, 'mesh.png'), tinyPng);
+  await f.cli('ingest', f.writeManifest('Orbital', [mesh('SM_Pod_Lid', ['mesh.png']), mesh('SM_Pod_Base'), mesh('SM_Cargo')]));
+  const [relabeled] = (await f.cli('search', '--tag', 'premium')).results;
+  assert.deepEqual([relabeled.userTags, relabeled.aiTags], [['premium', 'sci-fi'], []], 'a new picture clears only the AI tags');
 });
 
 test('serves the catalog to a browser and shares picked assets with agents', async t => {

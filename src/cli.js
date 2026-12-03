@@ -6,7 +6,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
-import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search, searchTextFields } from './catalog.js';
+import { addPicks, changeTags, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, resolveAssetPaths, search, searchTextFields,
+  tagCounts } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, fetchChoices, planFetch, projectFile, projects, removeProject } from './fetch.js';
@@ -18,13 +19,15 @@ import { steps } from './steps.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
-  asset-browser search <words> [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
+  asset-browser search <words> [--tag tag ...] [--ai-tag tag ...] [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
                        [--min-animations n] [--with-animation words ...] [--include-mannequin]
                        [--limit 30] [--offset 0] [--text-only] [--with-coverage] [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser selection [--server port]
+  asset-browser tags [--ai] [--db path | --server port]
+  asset-browser tag /Game/path ... [--add tag ...] [--remove tag ...] [--pack pack] [--db path | --server port]
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser folders [add path | remove path] [--db path]
@@ -45,7 +48,12 @@ not counted), in any pack; --with-animation keeps those whose skeleton has an an
 or tags, and repeats, e.g. --kind skeletal-mesh --min-animations 20 --with-animation hit --with-animation death.
 These animation filters hide stock mannequin meshes unless --include-mannequin is set. Other meshes on the same
 rigs still match. Skeletal mesh results include their skeleton's clip count and the animations matching each filter.
-With --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog counts.
+Your tags are the ones set by hand, on the page or with tag; AI tags come from labeling, and labeling again never changes yours.
+Each result's text and JSON keep them apart (userTags, aiTags). --tag keeps assets that have every given tag of yours, --ai-tag
+every given AI tag; both repeat, e.g. --tag premium --tag sci-fi. Words match both kinds of tag.
+Tags lists your tags with how many assets have each, most used first, or the AI's with --ai. Tag adds and removes your tags
+on the given asset paths; a tag is lowercase with dashes for spaces, so "Sci Fi" is sci-fi.
+With --tag, --ai-tag, --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog counts.
 --server <port> uses the catalog already open in a local serve process and reuses its warmed model for search.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
@@ -162,9 +170,9 @@ async function main([command, ...args]) {
     return;
   }
   const commandOptions = new Map([
-    ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
+    ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server']],
     ['status', ['vision']], ['config', []],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
   ]);
@@ -172,12 +180,13 @@ async function main([command, ...args]) {
   const options = [...commandOptions.get(command)];
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
-      multiple: ['vision', 'add', 'redo', 'with-animation', 'path'].includes(name) }])) });
+    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
+      multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
-  if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.skeleton && !values['min-animations'] && !values['with-animation']
+  if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation']
+    : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
-    : positionals.length > (command === 'picks' ? 1 : 0)) {
+    : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
   const { project, list, path, pack } = values;
@@ -220,11 +229,23 @@ async function main([command, ...args]) {
       console.log(JSON.stringify(result, null, 2));
       return;
     }
+    if (command === 'tags') {
+      const { tags } = await serverJson(port, `tags?${new URLSearchParams(values.ai ? { ai: '1' } : {})}`);
+      console.log(JSON.stringify({ tags }, null, 2));
+      return;
+    }
+    if (command === 'tag') {
+      const { results } = await serverJson(port, 'tags?format=cli', { paths: positionals, pack, add: values.add, remove: values.remove });
+      console.log(JSON.stringify({ results }, null, 2));
+      return;
+    }
     const params = new URLSearchParams({ q: positionals.join(' '), limit: String(limit), offset: String(offset), format: 'cli' });
     for (const name of ['kind', 'pack', 'skeleton']) if (values[name] !== undefined) params.set(name, values[name]);
     if (values['hide-composites']) params.set('composites', 'hidden');
     if (minAnimations !== null) params.set('minAnimations', String(minAnimations));
     for (const phrase of withAnimation) params.append('withAnimation', phrase);
+    for (const tag of values.tag ?? []) params.append('tag', tag);
+    for (const tag of values['ai-tag'] ?? []) params.append('aiTag', tag);
     if (includeMannequin) params.set('includeMannequin', '1');
     if (values['text-only']) params.set('in', searchTextFields.join(','));
     if (values['with-coverage']) params.set('coverage', '1');
@@ -318,9 +339,13 @@ async function main([command, ...args]) {
       const [action, value] = positionals;
       result = { folders: action === 'add' ? addFolder(db, value) : action === 'remove' ? removeFolder(db, value) : folders(db) };
     }
+    if (command === 'tags') result = { tags: tagCounts(db, { ai: values.ai }) };
+    if (command === 'tag') {
+      result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
+    }
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'search') {
-      result = await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'], minAnimations, withAnimation,
+      result = await search(db, positionals.join(' '), { ...values, tags: values.tag, aiTags: values['ai-tag'], composites: !values['hide-composites'], minAnimations, withAnimation,
         includeMannequin, fields: values['text-only'] ? searchTextFields : undefined, limit, offset }, previews, await loadEmbedder());
       if (values['with-coverage']) result.coverage = coverage(db, values);
     }

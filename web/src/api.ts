@@ -6,7 +6,10 @@ export type Asset = {
   name: string;
   kind: string;
   caption: string | null;
-  tags: string[];
+  /** The labeler's tags, replaced whenever the asset is labeled again. */
+  aiTags: string[];
+  /** Tags set by hand; labeling never changes them. */
+  userTags: string[];
   analyzer: string | null;
   match?: "direct" | "related";
   metadata: Record<string, unknown>;
@@ -44,7 +47,11 @@ export type Catalog = {
   packs: { pack: string; title: string; assets: number; withMedia: number }[];
   kinds: string[];
   lists: PickList[];
+  /** Tags set by hand, most used first. */
+  tags: TagCount[];
 };
+
+export type TagCount = { tag: string; assets: number };
 
 /** A linked package that is not a catalog asset (a skeleton, a material function) has no kind. */
 export type Linked = Asset | { path: string; name: string; kind?: undefined };
@@ -88,15 +95,21 @@ export const searchAssets = (
     skeleton: string;
     composites: string;
     in: string;
+    /** Tags of yours, comma-separated; results have every one. */
+    tag: string;
     offset: number;
   },
   signal: AbortSignal,
-) =>
-  api<{ results: Asset[]; nextOffset: number | null }>(
-    `/api/search?${new URLSearchParams({ ...query, offset: String(query.offset) })}`,
+) => {
+  const { tag, ...rest } = query;
+  const params = new URLSearchParams({ ...rest, offset: String(query.offset) });
+  for (const each of tag.split(",").filter(Boolean)) params.append("tag", each);
+  return api<{ results: Asset[]; nextOffset: number | null }>(
+    `/api/search?${params}`,
     undefined,
     signal,
   );
+};
 
 /** skeleton: the stored Skeleton value; animations: the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
 export const loadLinks = (asset: Asset) =>
@@ -316,6 +329,15 @@ export const redoImportStep = (step: string, pack: string) =>
   api<{ redone: number }>("/api/import/redo", { step, pack });
 
 export const createList = (list: string) => api<{ lists: PickList[] }>("/api/lists", { list });
+
+export type TagChange = { add?: string[]; remove?: string[] };
+
+/** Returns the catalog's tags and the changed assets as they are now. */
+export const changeTags = (assets: Asset[], change: TagChange) =>
+  api<{ tags: TagCount[]; results: Asset[] }>("/api/tags", {
+    assets: assets.map(({ pack, path }) => ({ pack, path })),
+    ...change,
+  });
 
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { addList, addPicks, assetAt, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
+import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
+  setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
@@ -89,7 +90,7 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
     return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
   }
-  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db) });
+  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db), tags: tagCounts(db) });
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
     const limit = Number(q.get('limit') ?? 60);
@@ -104,6 +105,7 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     const started = performance.now();
     const result = await search(db, q.get('q') ?? '', { ...filters, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
+      tags: q.getAll('tag'), aiTags: q.getAll('aiTag'),
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
     const timing = [started, performance.now()];
     if (q.get('format') === 'cli') {
@@ -159,6 +161,17 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     const change = await readJson(req);
     if (change.paths === undefined) return sendJson(res, 200, { changed: setPick(db, change) });
     return sendJson(res, 200, { added: addPicks(db, change.list, change.paths, change.pack) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/tags') {
+    return sendJson(res, 200, { tags: tagCounts(db, { ai: url.searchParams.get('ai') === '1' }) });
+  }
+  // The page names assets by pack and path; the CLI by paths, with a pack only when a path is in several.
+  if (req.method === 'POST' && url.pathname === '/api/tags') {
+    const { assets, paths, pack, add = [], remove = [] } = await readJson(req);
+    if (!paths && !Array.isArray(assets)) throw new Error('Expected assets or paths');
+    if (!Array.isArray(add) || !Array.isArray(remove)) throw new Error('add and remove must be lists of tags');
+    const results = changeTags(db, paths ? resolveAssetPaths(db, paths, pack) : assets, { add, remove }, previewDir);
+    return sendJson(res, 200, { tags: tagCounts(db), results: url.searchParams.get('format') === 'cli' ? results : results.map(forPage) });
   }
   if (url.pathname === '/api/projects') {
     const change = req.method === 'POST' ? await readJson(req) : {};
