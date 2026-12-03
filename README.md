@@ -1,0 +1,50 @@
+# Asset Browser
+
+Find the right prop in an Unreal asset library by what it looks like, not just what its file is called. Browse previews and searchable captions, inspect exact references, and collect picks for your game or coding agent.
+
+[Try it in your browser](https://asset-browser.soleone.xyz)
+
+![Asset Browser showcase: browsing two sample packs, searching for a jar, and inspecting its 3D preview](docs/media/showcase.webp)
+
+## Try the sample catalog
+
+From this checkout, with Node.js 24+ and pnpm:
+
+```sh
+pnpm demo
+```
+
+Open [127.0.0.1:4312](http://127.0.0.1:4312/). Browse **Harbor Workshop** and **Old Town Market**, try searching for `brass` or `"flared rim"`, then open a card to orbit the mesh or inspect a texture. Try the kind and pack filters or press `T` to change themes.
+
+The showcase is read-only and uses original sample meshes, textures, hand-written captions and fictional Unreal references. It runs the real browser UI with a bundled catalog instead of the local server. No account, Unreal, Fab library, models or project files are used. Pick lists, import, project actions and model-backed search are available only in the local app.
+
+## Use your own catalog
+
+```sh
+pnpm install
+pnpm build
+node src/cli.js --help
+node src/cli.js ingest /path/to/pack.json --db ./catalog.sqlite
+node src/cli.js serve --db ./catalog.sqlite
+```
+
+`serve` binds to loopback (port 4317 by default). The CLI also searches the SQLite catalog directly, without the web page. Add `--text-only` for word search, `--kind static-mesh` to narrow results, or `--with-coverage` to see what has actually been indexed.
+
+```sh
+node src/cli.js search 'stone doorway' --db ./catalog.sqlite --text-only
+node src/cli.js picks tavern --db ./catalog.sqlite
+```
+
+Use the browser to star assets in a named pick list. `picks` gives an agent those references in JSON. With an Unreal staging worker configured, `fetch` plans how to bring the chosen assets into a project, then copies them only when asked to apply. It never overwrites existing project files.
+
+The local catalog and preview cache stay on your machine. Semantic search can use a local embedding model; vision labels are optional, and providers you configure may receive preview images. See the [Asset Browser reference](docs/asset-browser-guide.md) for settings, Unreal export, model setup, and importing your Fab library.
+
+## Development
+
+```sh
+pnpm test
+pnpm build
+pnpm demo:build  # isolated static site in web/dist-showcase/
+```
+
+The [web app](web/README.md) uses Vite+, React, shadcn and the `@soleone` theme kit. See [showcase notes](docs/showcase.md) for what is simulated, sample asset provenance and how to regenerate the media.

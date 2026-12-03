@@ -1,0 +1,760 @@
+import { Bone, Check, Copy, FolderPlus, LayoutGrid, List, Rotate3d, Star, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import showcase from "../../showcase.json";
+import {
+  type Asset,
+  type Catalog,
+  type FetchJob,
+  type FetchTarget,
+  type Projects,
+  SHOWCASE,
+  assetKey,
+  createList,
+  loadCatalog,
+  loadAsset,
+  loadFetchJob,
+  loadPicks,
+  loadProjects,
+  searchAssets,
+  setPick,
+} from "@/api";
+import { AssetDetail } from "@/AssetDetail";
+import { BrowseThumb, has3d, useBrowsePreviews } from "@/BrowsePreview";
+import { useBoxSelection } from "@/box-selection";
+import { initialPreviewMode } from "@/browse-preview";
+import { referenceText, useAssetSelection } from "@/browse-selection";
+import { KindIcon } from "@/KindIcon";
+import { AddDialog, ProjectsDialog } from "@/Projects";
+import { FilterChecklist } from "@/FilterChecklist";
+import { FilterSelect } from "@/FilterSelect";
+import { DEFAULT_IN, SearchIn } from "@/SearchIn";
+import { ImportDialog } from "@/Import";
+import { StepDot } from "@/Steps";
+import { Clipped, IconButton, Tip } from "@/Tip";
+import { ThemePicker } from "@/components/soleone/theme-picker";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { AnchoredDialogContent } from "@/components/variants/dialog";
+
+const NEW_LIST = "new-list";
+const NO_PROJECT = "no-project";
+const MANAGE_PROJECTS = "manage-projects";
+const PREVIEW_MODES = [
+  { value: "thumbnails", label: "Thumbnails" },
+  { value: "hover", label: "3D on hover" },
+  { value: "live", label: "Live 3D" },
+];
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const params = new URLSearchParams(location.search);
+const showcaseRepo = (showcase as { repo?: string }).repo;
+
+export function App() {
+  const [catalog, setCatalog] = useState<Catalog>({ packs: [], kinds: [], lists: [] });
+  const [query, setQuery] = useState({
+    q: params.get("q") ?? "",
+    kind: params.get("kind") ?? "",
+    pack: params.get("pack") ?? "",
+    skeleton: params.get("skeleton") ?? "",
+    composites: params.get("composites") ?? "",
+    in: params.get("in") ?? "",
+  });
+  const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
+  const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
+  const [previewMode, setPreviewMode] = useState(() =>
+    initialPreviewMode(localStorage.getItem("previewMode"), SHOWCASE || reducedMotion()),
+  );
+  const [typed, setTyped] = useState(query.q);
+  const [list, setList] = useState(params.get("list") || localStorage.list || "favorites");
+  const [naming, setNaming] = useState(false);
+  const [showPicks, setShowPicks] = useState(!SHOWCASE && params.get("only") === "1");
+  const [page, setPage] = useState<{ results: Asset[]; nextOffset: number | null; error?: string }>(
+    { results: [], nextOffset: null },
+  );
+  const selection = useAssetSelection(page.results);
+  const { box, pointerHandlers } = useBoxSelection(selection.replace);
+  const [picked, setPicked] = useState(new Set<string>());
+  const [open, setOpen] = useState<Asset | null>(null);
+  const [openedFrom, setOpenedFrom] = useState<DOMRect | null>(null);
+  const { cards, layer, hover } = useBrowsePreviews(
+    open ? "thumbnails" : previewMode,
+    page.results,
+  );
+  const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
+  const [project, setProject] = useState<string>(localStorage.project ?? "");
+  const [managing, setManaging] = useState(false);
+  const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
+  const [job, setJob] = useState<FetchJob | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const hoverSound = useRef<HTMLAudioElement | null>(null);
+  const more = useRef<HTMLDivElement>(null);
+  // The offset last asked for, so scrolling and arrow keys don't load the same page twice.
+  const requested = useRef<number | null>(null);
+  const pendingPage = useRef<AbortController | null>(null);
+
+  const titles = Object.fromEntries(catalog.packs.map((p) => [p.pack, p.title]));
+  const packTitle = (pack: string) => titles[pack] ?? pack;
+
+  const refreshPicks = useCallback(
+    async (signal?: AbortSignal) => {
+      const { lists, results } = await loadPicks(list, signal);
+      signal?.throwIfAborted();
+      setCatalog((c) => ({ ...c, lists }));
+      setPicked(new Set(results.map(assetKey)));
+      return results;
+    },
+    [list],
+  );
+
+  const load = useCallback(
+    async (offset = 0) => {
+      requested.current = offset;
+      pendingPage.current?.abort();
+      const request = new AbortController();
+      pendingPage.current = request;
+      try {
+        const next = showPicks
+          ? { results: await refreshPicks(request.signal), nextOffset: null }
+          : await searchAssets({ ...query, in: query.in || DEFAULT_IN, offset }, request.signal);
+        if (request.signal.aborted) return;
+        setPage((prev) => ({
+          results: offset ? [...prev.results, ...next.results] : next.results,
+          nextOffset: next.nextOffset,
+        }));
+      } catch (error) {
+        if (!request.signal.aborted)
+          setPage({ results: [], nextOffset: null, error: (error as Error).message });
+      } finally {
+        if (pendingPage.current === request) pendingPage.current = null;
+      }
+    },
+    [query, showPicks, refreshPicks],
+  );
+
+  const loadMore = useCallback(() => {
+    if (!pendingPage.current && page.nextOffset !== null && requested.current !== page.nextOffset)
+      void load(page.nextOffset);
+  }, [page, load]);
+  useEffect(() => {
+    if (!more.current) return;
+    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && loadMore(), {
+      rootMargin: "800px",
+    });
+    observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [loadMore]);
+  const index = open ? page.results.findIndex((a) => assetKey(a) === assetKey(open)) : -1;
+  useEffect(() => {
+    if (index >= 0 && index >= page.results.length - 2) loadMore();
+  }, [index, page.results.length, loadMore]);
+  const step = (by: number) => (index >= 0 ? (page.results[index + by] ?? null) : null);
+
+  useEffect(() => {
+    void loadCatalog().then((c) =>
+      setCatalog((prev) => ({ ...c, lists: prev.lists.length ? prev.lists : c.lists })),
+    );
+  }, []);
+  useEffect(() => {
+    if (!SHOWCASE) void refreshPicks();
+  }, [refreshPicks]);
+  useEffect(() => {
+    if (SHOWCASE) return;
+    void loadProjects().then(setProjects);
+    void loadFetchJob().then((found) => setJob(found.job));
+  }, []);
+  useEffect(() => {
+    if (job?.state !== "running") return;
+    const id = setInterval(() => void loadFetchJob().then((found) => setJob(found.job)), 3000);
+    return () => clearInterval(id);
+  }, [job?.state]);
+  useEffect(() => {
+    void load();
+    return () => pendingPage.current?.abort();
+  }, [load]);
+  // The open asset is in the URL as its pack and path, so a copied URL opens it again.
+  useEffect(() => {
+    const asset = open ? open.pack + open.path : "";
+    const p = new URLSearchParams(
+      Object.entries({
+        ...query,
+        ...(!SHOWCASE && { list, only: showPicks ? "1" : "" }),
+        asset,
+      }).filter(([, v]) => v),
+    );
+    history.replaceState(null, "", p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname);
+  }, [query, list, showPicks, open]);
+  useEffect(() => {
+    const linked = params.get("asset");
+    if (!linked) return;
+    const split = linked.indexOf("/");
+    // An asset since removed from the catalog opens nothing.
+    loadAsset(linked.slice(0, split), linked.slice(split)).then(setOpen, () => {});
+  }, []);
+  useEffect(() => {
+    // A single letter can match most asset names, so give the next letter longer to arrive.
+    const pause = /^[\p{L}\p{N}]$/u.test(typed.trim()) ? 500 : 200;
+    const id = setTimeout(() => setQuery((q) => (q.q === typed ? q : { ...q, q: typed })), pause);
+    return () => clearTimeout(id);
+  }, [typed]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "/" && document.activeElement !== search.current) {
+        event.preventDefault();
+        search.current?.focus();
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+
+  const filter = (change: Partial<typeof query>) => {
+    setShowPicks(false);
+    setQuery((q) => ({ ...q, ...change }));
+  };
+  const chooseList = (name: string) => {
+    localStorage.list = name;
+    setList(name);
+    setNaming(false);
+  };
+  const makeList = async (name: string) => {
+    const { lists } = await createList(name);
+    setCatalog((c) => ({ ...c, lists }));
+    chooseList(name);
+  };
+  const togglePick = async (asset: Asset) => {
+    await setPick(list, asset, !picked.has(assetKey(asset)));
+    if (showPicks) await load();
+    else await refreshPicks();
+  };
+
+  const chooseProject = (name: string) => {
+    if (name === MANAGE_PROJECTS) return setManaging(true);
+    localStorage.project = name === NO_PROJECT ? "" : name;
+    setProject(localStorage.project);
+  };
+  // Without a project yet, adding opens the list of projects to add one.
+  const addToProject = (target: Omit<FetchTarget, "project">, label: string) => {
+    if (!projects.projects.some((p) => p.name === project)) return setManaging(true);
+    setAdding({ target: { ...target, project } as FetchTarget, label });
+  };
+
+  const chooseView = (next: "grid" | "list") => {
+    localStorage.view = next;
+    setView(next);
+  };
+  const toggleAutoplay = (on: boolean) => {
+    localStorage.autoplay = on ? "on" : "off";
+    setAutoplay(on);
+  };
+  const soundOptions =
+    query.kind === "sound" || page.results.some((asset) => asset.kind === "sound");
+  // Shown while sounds or animations can be listed, and while composites are hidden so they can come back.
+  const compositeOption =
+    soundOptions ||
+    Boolean(query.composites) ||
+    query.kind === "animation" ||
+    page.results.some((asset) => asset.kind === "animation");
+
+  const listNames = [...new Set([list, ...catalog.lists.map((l) => l.list)])].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const counts = Object.fromEntries(catalog.lists.map((l) => [l.list, l.assets]));
+  const kindItems = catalog.kinds.map((k) => ({ value: k, label: k }));
+  const packItems = catalog.packs.map((p) => ({
+    value: p.pack,
+    label: `${p.title} (${p.assets})${p.withMedia ? "" : " · thumbnails only"}`,
+  }));
+  const listItems = [
+    ...listNames.map((name) => ({ value: name, label: `List: ${name} (${counts[name] ?? 0})` })),
+    { value: NEW_LIST, label: "New list…" },
+  ];
+  const projectItems = [
+    { value: NO_PROJECT, label: "No project" },
+    ...projects.projects.map((p) => ({ value: p.name, label: `Project: ${p.name}` })),
+    { value: MANAGE_PROJECTS, label: "Manage projects…" },
+  ];
+  const plural = (n: number) => `${n} asset${n === 1 ? "" : "s"}`;
+  const jobStatus =
+    job &&
+    {
+      running: `Adding ${plural(job.assets)} to ${job.project}: downloading ${job.packs.join(", ")} in an Unreal editor window (started ${new Date(job.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`,
+      done: `Added ${plural(job.assets)} to ${job.project}, ${job.result?.copied.reduce((n, c) => n + c.files, 0)} files.${job.result?.warning ? ` ${job.result.warning}` : ""}`,
+      failed: `Adding to ${job.project} failed: ${job.error}`,
+    }[job.state];
+  const status =
+    page.error ??
+    (showPicks
+      ? `${page.results.length} assets in "${list}"`
+      : `${page.results.length}${page.nextOffset ? "+" : ""} ${page.results.length === 1 && !page.nextOffset ? "asset" : "assets"}`);
+
+  return (
+    <div className="flex min-h-svh flex-col">
+      <header className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-background p-3">
+        <button
+          type="button"
+          className="font-heading font-medium"
+          onClick={() => {
+            setOpen(null);
+            setTyped("");
+            filter({ q: "", kind: "", pack: "", skeleton: "", composites: "", in: "" });
+          }}
+        >
+          Asset Browser
+        </button>
+        {SHOWCASE && (
+          <p className="text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
+            Read-only showcase · Original sample assets and hand-written labels
+          </p>
+        )}
+        <Input
+          ref={search}
+          type="search"
+          aria-label="Search assets"
+          className="min-w-40 flex-1 sm:min-w-56"
+          placeholder={
+            SHOWCASE
+              ? "Search sample assets, e.g. brass or wood"
+              : "Search props, e.g. crate, torch, pot   ( / )"
+          }
+          autoComplete="off"
+          value={typed}
+          onChange={(event) => {
+            setShowPicks(false);
+            setTyped(event.target.value);
+          }}
+        />
+        <SearchIn
+          value={query.in || DEFAULT_IN}
+          onChange={(fields) => filter({ in: fields === DEFAULT_IN ? "" : fields })}
+        />
+        <FilterChecklist
+          noun="kinds"
+          items={kindItems}
+          value={query.kind}
+          onChange={(kind) => filter({ kind })}
+        />
+        <FilterChecklist
+          noun="packs"
+          items={packItems}
+          value={query.pack}
+          onChange={(pack) => filter({ pack })}
+        />
+        {!SHOWCASE && (
+          <>
+            <FilterSelect
+              items={listItems}
+              value={list}
+              onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
+            />
+            <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
+            <Button
+              variant={showPicks ? "secondary" : "outline"}
+              onClick={() => setShowPicks((s) => !s)}
+            >
+              Only this list
+            </Button>
+            <FilterSelect
+              items={projectItems}
+              value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
+              onChange={chooseProject}
+            />
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              Import
+            </Button>
+            <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
+          </>
+        )}
+        <ThemePicker />
+      </header>
+      {jobStatus && (
+        <div
+          className={`flex items-center gap-2 border-b px-4 py-2 text-sm ${job?.state === "failed" ? "text-destructive" : ""}`}
+        >
+          <p className="flex-1">{jobStatus}</p>
+          {job?.state !== "running" && (
+            <Button variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setJob(null)}>
+              <X />
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-4 px-4 pt-3 text-sm">
+        <p className="text-muted-foreground">{status}</p>
+        {selection.count > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span role="status">{selection.count} selected</span>
+            <Button variant="outline" size="sm" onClick={() => void selection.copy()}>
+              <Copy data-icon="inline-start" />
+              Copy references
+            </Button>
+            <Button variant="ghost" size="sm" onClick={selection.clear}>
+              Clear selection
+            </Button>
+            <span role="status" className="text-muted-foreground">
+              {selection.copyStatus}
+            </span>
+          </div>
+        ) : (
+          page.results.length > 0 && (
+            <p className="text-muted-foreground">
+              Drag a box from empty space, or Ctrl/Cmd-click the first asset and Shift-click the
+              last.
+            </p>
+          )
+        )}
+        {selection.syncFailed && (
+          <p role="status" className="text-destructive">
+            Selection not synced to CLI
+          </p>
+        )}
+        {query.skeleton && (
+          <Badge
+            variant="secondary"
+            render={<button type="button" onClick={() => filter({ skeleton: "" })} />}
+          >
+            <Bone />
+            On {skeletonName(query.skeleton)}
+            <X />
+          </Badge>
+        )}
+        {showPicks && page.results.length > 0 && (
+          <Button variant="outline" onClick={() => addToProject({ list }, `list "${list}"`)}>
+            Add list to {project || "a project"}…
+          </Button>
+        )}
+        {soundOptions && (
+          <label className="flex items-center gap-2">
+            <Checkbox checked={autoplay} onCheckedChange={toggleAutoplay} />
+            Auto-play sounds
+          </label>
+        )}
+        {compositeOption && (
+          <label className="flex items-center gap-2">
+            <Checkbox
+              checked={!query.composites}
+              onCheckedChange={(on) => filter({ composites: on ? "" : "hidden" })}
+            />
+            Cues, blends and montages
+          </label>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <FilterSelect
+            label="3D previews"
+            items={PREVIEW_MODES}
+            value={previewMode}
+            onChange={(value) => {
+              localStorage.setItem("previewMode", value);
+              setPreviewMode(initialPreviewMode(value, reducedMotion()));
+            }}
+          />
+          <IconButton
+            label="Grid"
+            variant={view === "grid" ? "secondary" : "ghost"}
+            onClick={() => chooseView("grid")}
+          >
+            <LayoutGrid />
+          </IconButton>
+          <IconButton
+            label="List"
+            variant={view === "list" ? "secondary" : "ghost"}
+            onClick={() => chooseView("list")}
+          >
+            <List />
+          </IconButton>
+        </div>
+      </div>
+      <main
+        ref={cards}
+        tabIndex={-1}
+        {...pointerHandlers}
+        className={`relative flex-1 p-4 outline-none ${
+          view === "grid"
+            ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] content-start gap-3"
+            : "flex flex-col gap-2"
+        }`}
+      >
+        {box && (
+          <svg aria-hidden="true" className="pointer-events-none absolute inset-0 z-2 size-full">
+            <rect {...box.rect} className="fill-primary/10 stroke-primary" />
+          </svg>
+        )}
+        {SHOWCASE &&
+          !page.error &&
+          !page.results.length &&
+          (query.q || query.pack || query.kind || query.skeleton) && (
+            <p className="col-span-full py-8 text-center text-sm text-muted-foreground">
+              No sample assets match. Try a different search or clear a filter.
+            </p>
+          )}
+        {page.results.map((asset) => (
+          <div key={assetKey(asset)} className="group relative">
+            <button
+              type="button"
+              aria-pressed={selection.keys.has(assetKey(asset))}
+              data-box-asset={assetKey(asset)}
+              data-highlighted={(box?.keys ?? selection.keys).has(assetKey(asset)) || undefined}
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.clearData();
+                event.dataTransfer.effectAllowed = "copy";
+                event.dataTransfer.setData(
+                  "text/plain",
+                  selection.keys.has(assetKey(asset)) ? selection.text : referenceText([asset]),
+                );
+              }}
+              onClick={(event) => {
+                if (event.shiftKey || event.ctrlKey || event.metaKey) {
+                  selection.select(asset, event.shiftKey);
+                  return;
+                }
+                selection.setAnchor(asset);
+                hover(null);
+                setOpenedFrom(event.currentTarget.getBoundingClientRect());
+                setOpen(asset);
+              }}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== "touch" && has3d(asset)) hover(assetKey(asset));
+              }}
+              onPointerLeave={() => hover(null)}
+              onMouseEnter={() => {
+                const audio = asset.media.find((entry) => entry.role === "audio");
+                if (!audio || !autoplay) return;
+                hoverSound.current = new Audio(audio.file);
+                // The browser blocks sound until the page's first click; hovering then stays silent.
+                hoverSound.current.play().catch(() => {});
+              }}
+              onMouseLeave={() => hoverSound.current?.pause()}
+              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? `flex items-center gap-3 p-2 ${SHOWCASE ? "pr-10" : "pr-28"}` : ""}`}
+            >
+              <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
+                <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />
+                {has3d(asset) && (
+                  <span className="size-5 rounded bg-background/80 p-0.5">
+                    <Rotate3d aria-label="3D preview" className="size-full" />
+                  </span>
+                )}
+              </span>
+              <div
+                className={view === "list" ? "w-16 shrink-0 overflow-hidden rounded-md" : undefined}
+              >
+                <BrowseThumb asset={asset} />
+              </div>
+              {view === "grid" ? (
+                <>
+                  <Clipped text={asset.name} className="block px-2 pt-1.5 text-sm" />
+                  <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
+                    <StepDot asset={asset} className="mr-1.5" />
+                    {asset.match === "related" ? "Related · " : ""}
+                    {packTitle(asset.pack)}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="font-medium break-all">{asset.name}</span>
+                    <span className="line-clamp-2 text-sm text-muted-foreground">
+                      {asset.caption || "Not analyzed yet."}
+                    </span>
+                  </div>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    <StepDot asset={asset} className="mr-1.5" />
+                    {asset.match === "related" ? "Related · " : ""}
+                    {packTitle(asset.pack)}
+                  </span>
+                </>
+              )}
+            </button>
+            <CardActions
+              picked={picked.has(assetKey(asset))}
+              list={list}
+              project={project}
+              path={asset.path}
+              className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-2 -translate-y-1/2"}
+              onTogglePick={() => void togglePick(asset)}
+              onAddToProject={() =>
+                addToProject({ pack: asset.pack, path: asset.path }, asset.name)
+              }
+            />
+          </div>
+        ))}
+      </main>
+      {layer}
+      <div ref={more} />
+      {SHOWCASE && showcaseRepo && (
+        <footer className="flex justify-end px-4 pb-4">
+          <a
+            className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            href={showcaseRepo}
+          >
+            Get the local app · Source ↗
+          </a>
+        </footer>
+      )}
+      <AssetDetail
+        asset={open}
+        from={openedFrom}
+        packTitle={packTitle}
+        list={list}
+        picked={open !== null && picked.has(assetKey(open))}
+        onTogglePick={togglePick}
+        project={project}
+        onAddToProject={(asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name)}
+        onSkeleton={(skeleton) => {
+          setOpen(null);
+          setTyped("");
+          filter({ q: "", kind: "", pack: "", skeleton });
+        }}
+        onTag={(tag) => {
+          setOpen(null);
+          setTyped(tag);
+          filter({ q: tag });
+        }}
+        onOpen={setOpen}
+        prev={step(-1)}
+        next={step(1)}
+        onClose={() => setOpen(null)}
+      />
+      {!SHOWCASE && (
+        <>
+          <ProjectsDialog
+            open={managing}
+            onOpenChange={setManaging}
+            projects={projects}
+            onChange={(next) => {
+              // A project just added becomes the one assets are added to.
+              const added = next.projects.find(
+                (p) => !projects.projects.some((known) => known.name === p.name),
+              );
+              setProjects(next);
+              if (added) chooseProject(added.name);
+            }}
+          />
+          <AddDialog
+            target={adding?.target ?? null}
+            label={adding?.label ?? ""}
+            canApply={projects.canApply}
+            onClose={() => setAdding(null)}
+            onStarted={() => {
+              setAdding(null);
+              void loadFetchJob().then((found) => setJob(found.job));
+            }}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+// A Skeleton value reads "/Script/Engine.Skeleton'/Game/Hero/Hero_Skeleton.Hero_Skeleton'".
+const skeletonName = (value: string) => value.replace(/'$/, "").split(".").at(-1);
+
+// Icon buttons that show while hovering a card, so common actions need no detour through the details.
+// The star stays visible while the asset is in the active list.
+function CardActions({
+  picked,
+  list,
+  project,
+  path,
+  className,
+  onTogglePick,
+  onAddToProject,
+}: {
+  picked: boolean;
+  list: string;
+  project: string;
+  path: string;
+  className: string;
+  onTogglePick: () => void;
+  onAddToProject: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const hover =
+    "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
+  const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
+  const action = "rounded bg-background/80 p-0.5 hover:bg-background";
+  return (
+    <span className={`absolute z-10 flex gap-1 ${className}`}>
+      <Tip label={copied ? "Copied" : "Copy path"}>
+        <button
+          type="button"
+          aria-label="Copy path"
+          className={`${action} ${hover}`}
+          onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true))}
+          onMouseLeave={() => setCopied(false)}
+        >
+          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+        </button>
+      </Tip>
+      {!SHOWCASE && (
+        <>
+          <Tip label={`Add to ${project || "a project"}…`}>
+            <button
+              type="button"
+              aria-label={`Add to ${project || "a project"}`}
+              className={`${action} ${hover}`}
+              onClick={onAddToProject}
+            >
+              <FolderPlus className="size-4" />
+            </button>
+          </Tip>
+          <Tip label={pickLabel}>
+            <button
+              type="button"
+              aria-label={pickLabel}
+              className={`${action} ${picked ? "" : hover}`}
+              onClick={onTogglePick}
+            >
+              <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
+            </button>
+          </Tip>
+        </>
+      )}
+    </span>
+  );
+}
+
+function NewListDialog({
+  open,
+  onOpenChange,
+  onCreate,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreate: (name: string) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <AnchoredDialogContent className="sm:max-w-sm">
+        <form
+          className="contents"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = (new FormData(event.currentTarget).get("name") as string).trim();
+            if (name) onCreate(name);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>New list</DialogTitle>
+            <DialogDescription>
+              It becomes the active list, and stars on the cards add to it. Agents read it with
+              asset-browser picks.
+            </DialogDescription>
+          </DialogHeader>
+          <Input name="name" autoFocus placeholder="List name" autoComplete="off" />
+          <DialogFooter>
+            <Button type="submit">Create</Button>
+          </DialogFooter>
+        </form>
+      </AnchoredDialogContent>
+    </Dialog>
+  );
+}

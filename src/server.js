@@ -1,0 +1,246 @@
+import { randomUUID } from 'node:crypto';
+import { createReadStream, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { basename, extname, join } from 'node:path';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
+import { addList, addPicks, assetAt, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
+import { addFolder, folders, removeFolder } from './folders.js';
+import { addProject, applyFetch, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
+import { importJob } from './importing.js';
+
+// The page is the web/ app, built by `pnpm build`.
+const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
+const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg' };
+const siteTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2' };
+
+// The page gets preview URLs, not paths on this machine.
+const pageUrl = file => file && `/previews/${basename(file)}`;
+const forPage = asset => ({ ...asset, facts: describe(asset).facts, previews: asset.previews.map(pageUrl),
+  media: asset.media.map(entry => ({ ...entry, file: pageUrl(entry.file) })) });
+
+function sendJson(res, status, body, catalogTiming) {
+  const payload = JSON.stringify(body);
+  if (catalogTiming) {
+    const [started, queried] = catalogTiming;
+    res.setHeader('Server-Timing', `catalog;dur=${(queried - started).toFixed(1)}, response;dur=${(performance.now() - queried).toFixed(1)}`);
+  }
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(payload);
+}
+
+async function readJson(req) {
+  let raw = '';
+  for await (const chunk of req) raw += chunk;
+  return JSON.parse(raw);
+}
+
+function fetchPlan(db, previewDir, input) {
+  const target = projects(db).find(p => p.name === input.project);
+  if (!target) throw new Error(`Unknown project ${input.project}`);
+  return planFetch(db, fetchChoices(db, input, previewDir), target.file);
+}
+
+function enqueueFetch(job, target, makePlan, fetching) {
+  const plan = makePlan();
+  const current = { id: randomUUID(), project: target.project, assets: plan.packs.flatMap(p => p.picked).length,
+    packs: plan.packs.map(p => p.title ?? p.pack), state: 'queued', progress: [] };
+  job.recent.set(current.id, current);
+  if (job.recent.size > 32) job.recent.delete(job.recent.keys().next().value);
+  const previous = job.active;
+  const task = (async () => {
+    if (previous) await previous;
+    job.current = current;
+    Object.assign(current, { state: 'running', startedAt: Date.now() });
+    try {
+      job.stop.signal.throwIfAborted();
+      // An earlier fetch can have copied some of the same packages while this job waited.
+      const result = await applyFetch(previous ? makePlan() : plan, { ...fetching, signal: job.stop.signal,
+        onProgress: line => current.progress.push(line) });
+      Object.assign(current, { state: 'done', result, endedAt: Date.now() });
+    } catch (error) {
+      Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() });
+    }
+  })();
+  job.active = task;
+  void task.then(() => { if (job.active === task) job.active = null; });
+  return current;
+}
+
+async function route(db, previewDir, embedder, fetching, job, importing, selection, req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
+  // browser ask before a cross-site POST, which this server never allows.
+  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return sendJson(res, 403, { error: 'Forbidden host' });
+  if (req.method === 'POST' && req.headers['content-type'] !== 'application/json') return sendJson(res, 415, { error: 'Send JSON' });
+  const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp|\.glb|\.ogg)$/);
+  const asset = url.pathname === '/' ? 'index.html' : url.pathname.match(/^\/((?:assets\/)?[\w.-]+)$/)?.[1];
+  if (req.method === 'GET' && asset && siteTypes[extname(asset)] && existsSync(join(site, asset))) {
+    res.writeHead(200, { 'Content-Type': siteTypes[extname(asset)] });
+    return createReadStream(join(site, asset)).pipe(res);
+  }
+  if (req.method === 'GET' && url.pathname === '/') {
+    res.writeHead(503, { 'Content-Type': 'text/plain' });
+    return res.end('The Asset Browser page is not built. Run pnpm build in the asset-browser checkout.');
+  }
+  if (req.method === 'GET' && preview) {
+    res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
+    return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
+  }
+  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db) });
+  if (req.method === 'GET' && url.pathname === '/api/search') {
+    const q = url.searchParams;
+    const limit = Number(q.get('limit') ?? 60);
+    const offset = Number(q.get('offset') ?? 0);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error('limit must be an integer from 1 to 1000');
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('offset must be a nonnegative integer');
+    const minAnimations = q.has('minAnimations') ? Number(q.get('minAnimations')) : null;
+    if (minAnimations !== null && !(Number.isInteger(minAnimations) && minAnimations >= 1)) throw new Error('minAnimations must be a positive integer');
+    const stop = new AbortController();
+    res.once('close', () => stop.abort());
+    const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
+    const started = performance.now();
+    const result = await search(db, q.get('q') ?? '', { ...filters, composites: q.get('composites') !== 'hidden',
+      minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
+      fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
+    const timing = [started, performance.now()];
+    if (q.get('format') === 'cli') {
+      if (q.get('coverage') === '1') result.coverage = coverage(db, filters);
+      return sendJson(res, 200, result, timing);
+    }
+    return sendJson(res, 200, { ...result, results: result.results.map(forPage) }, timing);
+  }
+  if (req.method === 'GET' && url.pathname === '/api/asset') {
+    return sendJson(res, 200, forPage(assetAt(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir)));
+  }
+  if (req.method === 'GET' && url.pathname === '/api/links') {
+    const found = links(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    const page = item => item.kind ? forPage(item) : item;
+    return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), animations: found.animations.map(forPage), uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/similar') {
+    const found = similar(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    return sendJson(res, 200, { sounds: found && found.map(forPage) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/scene') {
+    const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir,
+      { mesh: url.searchParams.get('mesh'), candidates: url.searchParams.getAll('candidate') });
+    const materials = Object.fromEntries(Object.entries(found.materials).map(([name, maps]) =>
+      [name, Object.fromEntries(Object.entries(maps).map(([map, file]) => [map, pageUrl(file)]))]));
+    return sendJson(res, 200, { ...found, model: pageUrl(found.model), animation: pageUrl(found.animation), materials });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/mannequin') return sendJson(res, 200, { model: pageUrl(mannequin(db, previewDir)) });
+  if (req.method === 'GET' && url.pathname === '/api/selection') {
+    res.setHeader('Cache-Control', 'no-store');
+    return sendJson(res, 200, { results: selection.current });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/selection') {
+    const { assets } = await readJson(req);
+    if (!Array.isArray(assets) || assets.some(asset => typeof asset?.pack !== 'string' || typeof asset.path !== 'string')) {
+      throw new Error('Selection needs an array of assets with pack and path');
+    }
+    selection.current = assets.map(({ pack, path }) => {
+      const { name } = assetAt(db, pack, path, previewDir);
+      return { pack, path, name };
+    });
+    return sendJson(res, 200, { results: selection.current });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/picks') {
+    const results = picks(db, url.searchParams.get('list') ?? '', previewDir);
+    return sendJson(res, 200, { lists: pickLists(db), results: url.searchParams.get('format') === 'cli' ? results : results.map(forPage) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/lists') {
+    addList(db, (await readJson(req)).list);
+    return sendJson(res, 200, { lists: pickLists(db) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/picks') {
+    const change = await readJson(req);
+    if (change.paths === undefined) return sendJson(res, 200, { changed: setPick(db, change) });
+    return sendJson(res, 200, { added: addPicks(db, change.list, change.paths, change.pack) });
+  }
+  if (url.pathname === '/api/projects') {
+    const change = req.method === 'POST' ? await readJson(req) : {};
+    const listed = change.add ? addProject(db, change.add) : change.remove ? removeProject(db, change.remove) : projects(db);
+    return sendJson(res, 200, { projects: listed, canApply: Boolean(fetching) });
+  }
+  if (url.pathname === '/api/folders') {
+    const change = req.method === 'POST' ? await readJson(req) : {};
+    return sendJson(res, 200, { folders: change.add ? addFolder(db, change.add) : change.remove ? removeFolder(db, change.remove) : folders(db) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/fetch/plan') return sendJson(res, 200, fetchPlan(db, previewDir, await readJson(req)));
+  if (req.method === 'GET' && url.pathname === '/api/fetch') {
+    const id = url.searchParams.get('id');
+    const found = id ? job.recent.get(id) : job.current;
+    return id && !found ? sendJson(res, 404, { error: 'Fetch job no longer available' }) : sendJson(res, 200, { job: found });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/fetch') {
+    if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to apply fetches');
+    const target = await readJson(req);
+    if ([...job.recent.values()].filter(entry => entry.state === 'running' || entry.state === 'queued').length >= 16) {
+      return sendJson(res, 429, { error: 'The fetch queue is full' });
+    }
+    return sendJson(res, 200, { job: enqueueFetch(job, target, () => fetchPlan(db, previewDir, target), fetching) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/import') return sendJson(res, 200, await importing.overview());
+  if (req.method === 'GET' && url.pathname === '/api/import/failures') return sendJson(res, 200, { failures: importing.failures(url.searchParams.get('pack') ?? '') });
+  if (req.method === 'GET' && url.pathname === '/api/import/events') return importing.follow(res);
+  if (req.method === 'POST' && url.pathname === '/api/import/start') return sendJson(res, 200, { job: importing.start(Boolean((await readJson(req)).stage)) });
+  if (req.method === 'POST' && url.pathname === '/api/import/stop') {
+    await importing.stop();
+    return sendJson(res, 200, { stopped: true });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/import/queue') return sendJson(res, 200, await importing.queue());
+  if (req.method === 'POST' && url.pathname === '/api/import/pack') {
+    const { action, pack, index } = await readJson(req);
+    importing.pack(action, String(pack), index);
+    return sendJson(res, 200, { changed: true });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/import/redo') {
+    const { step, pack } = await readJson(req);
+    return sendJson(res, 200, { redone: importing.redo(step, pack || null) });
+  }
+  sendJson(res, 404, { error: 'Not found' });
+}
+
+function profileServer(server) {
+  const lag = monitorEventLoopDelay({ resolution: 10 });
+  lag.enable();
+  let last = performance.eventLoopUtilization();
+  let lastCpu = process.threadCpuUsage();
+  const ms = ns => Math.round(ns / 1e6);
+  const timer = setInterval(() => {
+    const now = performance.eventLoopUtilization();
+    const cpu = process.threadCpuUsage();
+    const { active, idle } = performance.eventLoopUtilization(now, last);
+    console.error(`server profile ${JSON.stringify({ at: new Date().toISOString(), port: server.address().port,
+      windowMs: Math.round(active + idle), activeMs: Math.round(active), threadCpuMs: Math.round((cpu.user + cpu.system - lastCpu.user - lastCpu.system) / 1000),
+      lagP95Ms: ms(lag.percentile(95)), lagMaxMs: ms(lag.max) })}`);
+    last = now;
+    lastCpu = cpu;
+    lag.reset();
+  }, 10_000).unref();
+  server.once('close', () => { clearInterval(timer); lag.disable(); });
+}
+
+// fetching holds the stage worker, scratch and cache directories that adding to a project from the page needs, and the
+// catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
+// the import runs with when started from the page.
+export function serve(db, previewDir, port, embedder, fetching, importing) {
+  // One add runs at a time. Keep recent results so CLI polling cannot pick up another client's job.
+  const job = { current: null, recent: new Map(), stop: new AbortController() };
+  const selection = { current: [] };
+  const imports = importing && importJob(db, embedder, importing);
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, selection, req, res)
+    .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
+  return new Promise((done, fail) => {
+    server.once('error', fail).listen(port, '127.0.0.1', () => {
+      if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
+      done(Object.assign(server, { imports, stopFetch() {
+        job.stop.abort(new Error('Fetch interrupted by server shutdown'));
+        return job.active;
+      } }));
+    });
+  });
+}

@@ -1,0 +1,7 @@
+node_modules/
+*.tgz
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.previews/
+__pycache__/

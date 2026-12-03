@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { openCatalog, packs, search, workRevision } from '../src/catalog.js';
+import { redo } from '../src/steps.js';
+
+function catalog(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'asset-catalog-'));
+  const file = join(dir, 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const put = db.prepare(`INSERT INTO assets(pack,path,name,kind,source,previews,previewKey,media)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`);
+  const index = db.prepare(`INSERT INTO asset_search(rowid,name,source,caption,tags) VALUES (?,?,?,'','')`);
+  function add(name, { pack = 'A', kind = 'static-mesh', source = {}, preview = '', media = '[]' } = {}) {
+    const path = `/Game/${name}.${name}`;
+    const { id } = put.get(pack, path, name, kind, JSON.stringify(source), JSON.stringify(preview ? [preview] : []), preview, media);
+    index.run(id, name, path);
+    return id;
+  }
+  return { db, file, add };
+}
+
+test('browse pages in preview order with filters and keeps pack counts current', async t => {
+  const { db, add } = catalog(t);
+  add('Alpha');
+  const beta = add('Beta', { preview: 'beta.png', source: { fabTitle: 'Named pack', Skeleton: 'Rig' } });
+  add('Cue', { kind: 'sound', source: { unrealClass: 'SoundCue' } });
+  add('Elsewhere', { pack: 'B', preview: 'elsewhere.png' });
+  const browse = opts => search(db, '', { limit: 2, offset: 0, ...opts }, 'previews');
+  const names = page => page.results.map(asset => asset.name);
+  const first = await browse();
+  assert.deepEqual(names(first), ['Beta', 'Elsewhere']);
+  assert.deepEqual(names(await browse({ offset: first.nextOffset })), ['Alpha', 'Cue']);
+  assert.deepEqual(names(await browse({ pack: 'A,B', kind: '-sound,material', offset: 2 })), ['Alpha']);
+  assert.deepEqual(names(await browse({ pack: '-B', composites: false })), ['Beta', 'Alpha']);
+  assert.deepEqual(names(await browse({ pack: 'A', kind: 'static-mesh', skeleton: 'Rig' })), ['Beta']);
+  assert.deepEqual(packs(db).find(pack => pack.pack === 'A'), { pack: 'A', title: 'Named pack', assets: 3, withMedia: 0 });
+  db.prepare('UPDATE assets SET media = ? WHERE id = ?').run('[{"role":"model","file":"beta.glb"}]', beta);
+  assert.equal(packs(db).find(pack => pack.pack === 'A').withMedia, 1);
+});
+
+test('animation filters keep assets whose skeleton has enough clips and a matching one, and tell a mesh its clips', async t => {
+  const { db, add } = catalog(t);
+  const on = Skeleton => ({ source: { Skeleton } });
+  add('SK_Ogre', { kind: 'skeletal-mesh', ...on('Ogre') });
+  add('SK_Imp', { kind: 'skeletal-mesh', ...on('Imp') });
+  add('Ogre_Walk', { kind: 'animation', ...on('Ogre') });
+  add('Ogre_Hit_Front', { kind: 'animation', pack: 'B', ...on('Ogre') });
+  add('BS_Ogre_Move', { kind: 'animation', source: { Skeleton: 'Ogre', unrealClass: 'BlendSpace' } });
+  add('Imp_Walk', { kind: 'animation', ...on('Imp') });
+  add('Imp_Death', { kind: 'animation', ...on('Imp') });
+  const meshes = opts => search(db, '', { kind: 'skeletal-mesh', limit: 10, offset: 0, ...opts }, 'previews');
+  const names = page => page.results.map(asset => asset.name);
+  assert.deepEqual(names(await meshes({ minAnimations: 2 })), ['SK_Imp', 'SK_Ogre'], 'counts clips from every pack');
+  assert.deepEqual(names(await meshes({ minAnimations: 3 })), [], 'a blend space is not a clip');
+  const [ogre] = (await meshes({ withAnimation: ['hit front'] })).results;
+  assert.deepEqual([ogre.name, ogre.animations], ['SK_Ogre', { count: 2, matching: { 'hit front': ['Ogre_Hit_Front'] } }]);
+  assert.deepEqual(names(await meshes({ withAnimation: ['hit', 'death'] })), [], 'every phrase must match');
+  assert.deepEqual((await meshes({ withAnimation: ['death'] })).results[0].animations, { count: 2, matching: { death: ['Imp_Death'] } });
+  await assert.rejects(meshes({ withAnimation: ['-'] }), /needs at least one word/);
+});
+
+test('animation discovery hides stock mannequins but finds clips on their rigs across packs', async t => {
+  const { db, add } = catalog(t);
+  const mesh = (name, Skeleton) => add(name, { kind: 'skeletal-mesh', source: { Skeleton } });
+  const clip = (name, Skeleton) => add(name, { kind: 'animation', pack: 'B', source: { Skeleton } });
+  mesh('SK_Mannequin', '/Game/Demo/UE4Rig.UE4Rig');
+  mesh('SKM_Manny_Simple', '/Game/ThirdPerson/UE5Rig.UE5Rig');
+  mesh('SK_Mannequin_Guard', '/Game/Demo/UE4Rig.UE4Rig');
+  clip('UE4_Hit', '/Game/Demo/UE4Rig.UE4Rig');
+  clip('UE5_Hit', '/Game/ThirdPerson/UE5Rig.UE5Rig');
+  clip('Ogre_Hit', '/Game/Ogre/Rig.Rig');
+  const names = async (opts, query = '') => (await search(db, query,
+    { limit: 10, offset: 0, fields: ['name'], ...opts }, 'previews')).results.map(a => a.name);
+  const meshes = { kind: 'skeletal-mesh' };
+  assert.deepEqual(await names({ ...meshes, minAnimations: 1 }), ['SK_Mannequin_Guard']);
+  assert.deepEqual(await names({ ...meshes, withAnimation: ['hit'] }, 'mannequin'), ['SK_Mannequin_Guard']);
+  assert.deepEqual(await names({ ...meshes, withAnimation: ['hit'], includeMannequin: true }),
+    ['SKM_Manny_Simple', 'SK_Mannequin', 'SK_Mannequin_Guard']);
+  assert.deepEqual(await names({ ...meshes, skeleton: '/Game/Demo/UE4Rig.UE4Rig' }), ['SK_Mannequin', 'SK_Mannequin_Guard']);
+  assert.deepEqual(await names({ kind: 'animation', pack: 'B', skeleton: 'mannequin' }), ['UE4_Hit', 'UE5_Hit']);
+});
+
+function vectors(db) {
+  const update = db.prepare('UPDATE assets SET embedder = ?, embedding = ? WHERE id = ?');
+  return (id, values) => update.run('test:2', new Uint8Array(Float32Array.from(values).buffer), id);
+}
+
+test('only scores related matches when the direct hits cannot prove the page and its next offset', async t => {
+  const { db, add } = catalog(t);
+  const saveVector = vectors(db);
+  saveVector(add('PotA'), [1, 0]);
+  saveVector(add('PotB'), [1, 0]);
+  saveVector(add('Cauldron'), [1, 0]);
+  let calls = 0;
+  const embedder = { id: 'test:2', minScore: 0.4, embedQuery: async () => { calls++; return Float32Array.of(1, 0); } };
+  const page = (limit, offset) => search(db, 'pot', { limit, offset }, 'previews', embedder);
+  const first = await page(1, 0);
+  assert.equal(first.results[0].name, 'PotA');
+  assert.equal(first.nextOffset, 1);
+  assert.equal(calls, 0);
+  const second = await page(1, 1);
+  assert.equal(second.results[0].name, 'PotB');
+  assert.equal(second.nextOffset, 2, 'a remaining related hit makes another page');
+  const last = await page(1, 2);
+  assert.deepEqual(last.results.map(asset => [asset.name, asset.match]), [['Cauldron', 'related']]);
+  assert.equal(last.nextOffset, null);
+});
+
+test('semantic searches see vector changes made on either catalog connection', async t => {
+  const { db, file, add } = catalog(t);
+  const jar = add('Jar');
+  const box = add('Box', { pack: 'B' });
+  const write = vectors(db);
+  write(jar, [1, 0]);
+  write(box, [0, 1]);
+  const embedder = { id: 'test:2', minScore: 0.4, embedQuery: async () => Float32Array.of(1, 0) };
+  const meaning = async pack => (await search(db, 'container', { fields: ['meaning'], limit: 5, offset: 0, pack }, 'previews', embedder))
+    .results.map(asset => asset.name);
+  assert.deepEqual(await meaning(), ['Jar']);
+  assert.deepEqual(await meaning('B'), []);
+  write(box, [1, 0]);
+  assert.deepEqual(await meaning(), ['Jar', 'Box']);
+  const other = openCatalog(file);
+  try { other.prepare('DELETE FROM assets WHERE id = ?').run(jar); }
+  finally { other.close(); }
+  assert.deepEqual(await meaning(), ['Box']);
+  assert.deepEqual(await meaning('B'), ['Box']);
+});
+
+test('the work revision moves when assets arrive, their media change or a step is redone, not when labels are saved', t => {
+  const { db, add } = catalog(t);
+  const start = workRevision(db);
+  const id = add('Crate');
+  assert.equal(workRevision(db), start + 1);
+  db.prepare("UPDATE assets SET caption = 'A crate', tags = '[\"wood\"]' WHERE id = ?").run(id);
+  assert.equal(workRevision(db), start + 1);
+  db.prepare("UPDATE assets SET media = '[{\"role\":\"render\"}]' WHERE id = ?").run(id);
+  assert.equal(workRevision(db), start + 2);
+  db.prepare("INSERT INTO asset_steps(asset, step, input, producer) VALUES (?, 'render', '', '')").run(id);
+  redo(db, 'render');
+  assert.equal(workRevision(db), start + 3);
+});

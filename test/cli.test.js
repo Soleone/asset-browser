@@ -1,0 +1,765 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { once } from 'node:events';
+import { promisify } from 'node:util';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Document, NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { MeshoptDecoder } from 'meshoptimizer';
+import { DatabaseSync } from 'node:sqlite';
+import sharp from 'sharp';
+import { labelInput } from '../src/labelers.js';
+
+const run = promisify(execFile);
+// Tests never read the settings file of whoever runs them.
+process.env.XDG_CONFIG_HOME = join(tmpdir(), 'asset-browser-tests-no-config');
+const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
+const audioWorker = fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url));
+const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmioAAAAASUVORK5CYII=', 'base64');
+const mesh = (name, previews = []) => ({ path: `/Game/Props/${name}.${name}`, name, kind: 'static-mesh', previews });
+
+// A one-triangle model whose material carries an embedded texture.
+async function writeGlb(file, materialName) {
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#804020' } }).png().toBuffer();
+  const image = doc.createTexture('T_Baked').setImage(png).setMimeType('image/png');
+  const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer);
+  const uv = doc.createAccessor().setType('VEC2').setArray(new Float32Array([0, 0, 1, 0, 0, 1])).setBuffer(buffer);
+  const triangle = doc.createMesh().addPrimitive(doc.createPrimitive().setAttribute('POSITION', position).setAttribute('TEXCOORD_0', uv)
+    .setMaterial(doc.createMaterial(materialName).setBaseColorTexture(image)));
+  doc.createScene().addChild(doc.createNode().setMesh(triangle));
+  writeFileSync(file, await new NodeIO().writeBinary(doc));
+}
+
+// A rig of named bones, and an animation moving the first of them when animated is set.
+async function writeRig(file, bones, animated = false) {
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const nodes = bones.map(name => doc.createNode(name));
+  doc.createScene().addChild(nodes[0]);
+  nodes.slice(1).forEach(node => nodes[0].addChild(node));
+  // Media conversion prunes bones nothing uses, so a mesh is skinned to them.
+  const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer);
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const skin = doc.createSkin().setInverseBindMatrices(doc.createAccessor().setType('MAT4')
+    .setArray(new Float32Array(bones.flatMap(() => identity))).setBuffer(buffer));
+  nodes.forEach(node => skin.addJoint(node));
+  const joints = doc.createAccessor().setType('VEC4').setArray(new Uint16Array(12)).setBuffer(buffer);
+  const weights = doc.createAccessor().setType('VEC4').setArray(new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])).setBuffer(buffer);
+  doc.getRoot().listScenes()[0].addChild(doc.createNode('Body').setSkin(skin).setMesh(doc.createMesh().addPrimitive(doc.createPrimitive()
+    .setAttribute('POSITION', position).setAttribute('JOINTS_0', joints).setAttribute('WEIGHTS_0', weights))));
+  if (animated) {
+    const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 1])).setBuffer(buffer);
+    const moves = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 0, 1, 0])).setBuffer(buffer);
+    const sampler = doc.createAnimationSampler().setInput(times).setOutput(moves);
+    doc.createAnimation('Walk').addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(nodes[0])
+      .setTargetPath('translation').setSampler(sampler));
+  }
+  writeFileSync(file, await new NodeIO().writeBinary(doc));
+}
+
+function fixture(t, env = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manifest = join(dir, 'manifest.json');
+  return {
+    dir,
+    run(...args) {
+      return run(process.execPath, [cli, ...args], {
+        env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+      });
+    },
+    async cli(...args) {
+      return JSON.parse((await this.run(...args)).stdout);
+    },
+    writeManifest(pack, assets, packages) {
+      writeFileSync(manifest, JSON.stringify({ pack, assets, packages }));
+      return manifest;
+    },
+  };
+}
+
+test('searches pack snapshots across sources and paginates direct and related matches', async t => {
+  const f = fixture(t);
+  await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));
+  await f.cli('ingest', f.writeManifest('Market', [mesh('SM_FlowerPot'), mesh('SM_Apple')]));
+  const before = await f.cli('search', 'pots');
+  assert.equal(before.results.length, 2, 'related matches need embeddings');
+  assert.equal('coverage' in before, false, 'search does not scan coverage by default');
+  assert.deepEqual((await f.cli('import')).steps.embed, { done: 5 });
+  const page = await f.cli('search', 'pots', '--limit', '2');
+  assert.deepEqual(page.results.map(a => a.name).sort(), ['SM_CookingPot', 'SM_FlowerPot']);
+  assert.ok(page.results.every(a => a.match === 'direct'));
+  const last = await f.cli('search', 'pots', '--limit', '2', '--offset', String(page.nextOffset));
+  assert.deepEqual(last.results.map(a => [a.name, a.match]), [['SM_Iron_Cauldron', 'related']]);
+  assert.equal(last.nextOffset, null);
+  assert.equal((await f.cli('search', 'pots', '--kind', 'sound')).results.length, 0);
+
+  await assert.rejects(f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Duplicate'), mesh('SM_Duplicate')])), /Duplicate asset path/);
+  assert.equal((await f.cli('search', 'pots', '--pack', 'Dungeon')).results.length, 2);
+  assert.deepEqual((await f.cli('search', 'pots', '--pack=-Dungeon')).results.map(a => a.name), ['SM_FlowerPot']);
+  assert.equal((await f.cli('search', 'pots', '--pack', 'Dungeon,Market')).results.length, 3);
+  assert.equal((await f.cli('search', 'pots', '--kind=-sound')).results.length, 3);
+  assert.equal((await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Brick')]))).removed, 2);
+  assert.deepEqual((await f.cli('search', 'pots')).results.map(a => a.pack), ['Market']);
+});
+
+test('matches word prefixes and quoted phrases, and ranks assets with images, then name hits, above metadata-only hits', async t => {
+  const f = fixture(t);
+  writeFileSync(join(f.dir, 'mesh.png'), tinyPng);
+  const metadata = { fabTitle: 'Medieval Dinnerware Pack' };
+  await f.cli('ingest', f.writeManifest('Kitchen', [
+    { path: '/Game/T_Rim.T_Rim', name: 'T_Rim', kind: 'texture', metadata },
+    { path: '/Game/MI_Dinnerset.MI_Dinnerset', name: 'MI_Dinnerset', kind: 'material', metadata },
+    { ...mesh('SM_Bowl', ['mesh.png']), metadata },
+    { ...mesh('SM_Dinnerware', ['mesh.png']), metadata },
+  ]));
+  assert.deepEqual((await f.cli('search', 'dinner')).results.map(a => a.name), ['SM_Dinnerware', 'SM_Bowl', 'MI_Dinnerset', 'T_Rim']);
+  assert.deepEqual((await f.cli('search', '"dinner"')).results, [], 'a phrase matches whole words only');
+  assert.deepEqual((await f.cli('search', '"dinnerware pack"', 'bow')).results.map(a => a.name), ['SM_Bowl']);
+});
+
+test('import captions sounds and gives them a vector once, and again when the audio changes', async t => {
+  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  const ingest = async seconds => {
+    await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=duration=${seconds}`, join(f.dir, 'Door.wav')]);
+    await f.cli('ingest', f.writeManifest('Forest', [
+      { path: '/Game/Door.Door', name: 'Door', kind: 'sound', media: [{ role: 'audio', file: 'Door.wav' }] },
+      { path: '/Game/Door_Cue.Door_Cue', name: 'Door_Cue', kind: 'sound' },
+    ]));
+  };
+  await ingest(1);
+  const first = await f.cli('import');
+  assert.deepEqual(first.heard, { similar: { heard: 1, failed: 0 }, listen: { heard: 1, failed: 0 } });
+  assert.deepEqual([first.steps.listen, first.steps.similar], [{ none: 1, done: 1 }, { none: 1, done: 1 }], 'a cue has no audio of its own');
+  assert.deepEqual((await f.cli('search', 'creaks')).results.map(a => [a.name, a.caption]), [['Door', 'A wooden door creaks open.']]);
+  const states = async () => Object.fromEntries((await f.cli('search', '')).results.map(a => [a.name, Object.fromEntries(Object.entries(a.steps).map(([step, s]) => [step, s.state]))]));
+  assert.deepEqual(await states(), {
+    Door: { render: 'none', label: 'none', embed: 'done', similar: 'done', listen: 'done' },
+    Door_Cue: { render: 'none', label: 'none', embed: 'done', similar: 'none', listen: 'none' },
+  }, 'each result says which steps apply to it and how far they got');
+  const again = await f.cli('import', '--no-stage', '--stage-worker', '/nowhere', '--scratch', '/nowhere', '--cache', '/nowhere');
+  assert.equal(again.staging, 'worker-not-configured', '--no-stage opens no editor even with stage settings');
+  assert.equal(again.heard.listen.heard, 0);
+  await ingest(2);
+  assert.equal((await states()).Door.listen, 'stale');
+  assert.deepEqual((await f.cli('import')).heard.listen, { heard: 1, failed: 0 });
+});
+
+test('serve lists the sounds whose vectors lie closest, once a sound has one', async t => {
+  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  const sounds = [['Door', 1], ['Bell', 2], ['Gong', 9]];
+  for (const [name, seconds] of sounds) await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=duration=${seconds}`, join(f.dir, `${name}.wav`)]);
+  await f.cli('ingest', f.writeManifest('Forest', [...sounds.map(([name]) => ({ path: `/Game/${name}.${name}`, name, kind: 'sound', media: [{ role: 'audio', file: `${name}.wav` }] })),
+    { path: '/Game/Door_Cue.Door_Cue', name: 'Door_Cue', kind: 'sound' }]));
+  await f.cli('import');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const similar = async path => (await (await fetch(new URL(`/api/similar?${new URLSearchParams({ pack: 'Forest', path })}`, url))).json()).sounds;
+  assert.deepEqual((await similar('/Game/Door.Door')).map(a => a.name), ['Bell', 'Gong']);
+  assert.match((await similar('/Game/Door.Door'))[0].media[0].file, /^\/previews\//);
+  assert.equal(await similar('/Game/Door_Cue.Door_Cue'), null, 'a cue has no vector');
+});
+
+test('import.live-progress: streams the run and log separately from catalog details', async t => {
+  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', join(f.dir, 'Door.wav')]);
+  await f.cli('ingest', f.writeManifest('Forest', [{ path: '/Game/Door.Door', name: 'Door', kind: 'sound', media: [{ role: 'audio', file: 'Door.wav' }] }]));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'),
+    ASSET_BROWSER_EMBEDDER: embedder, ASSET_BROWSER_AUDIO_WORKER: audioWorker, ASSET_BROWSER_CODEX_USAGE_URL: 'http://127.0.0.1:9/' } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const get = async path => (await fetch(new URL(path, url))).json();
+  const post = async (path, body) => (await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) })).json();
+  const before = await get('/api/import');
+  assert.deepEqual(before.steps.listen, { missing: 1 });
+  assert.ok(before.at > 0);
+  const follow = async () => (await fetch(new URL('/api/import/events', url), { signal: AbortSignal.timeout(10_000) }))
+    .body.pipeThrough(new TextDecoderStream()).getReader();
+  const events = await follow();
+  assert.equal((await post('/api/import/start', { stage: false })).job.state, 'running');
+  let stream = '';
+  while (!/"state":"done"/.test(stream)) stream += (await events.read()).value;
+  events.cancel();
+  assert.match(stream, /event: snapshot\ndata: {"job":null,"canStage":false,"log":\[\]}/);
+  assert.match(stream, /event: log\ndata: "\d{4}-\d\d-\d\d asset-browser: \d\d:\d\d listen runs on 1 sounds/);
+  const completed = stream.split('\n').filter(line => line.startsWith('data: {"state":"done"')).map(line => JSON.parse(line.slice(6))).at(-1);
+  assert.ok(completed.updatedAt >= completed.startedAt);
+  assert.ok(completed.status.some(line => line.includes('1 captioned this run')));
+  const reopened = await follow();
+  const { value } = await reopened.read();
+  const snapshot = JSON.parse(value.split('\n')[1].slice(6));
+  await reopened.cancel();
+  assert.equal(snapshot.job.state, 'done');
+  assert.ok(snapshot.log.some(line => line.includes('listen runs on 1 sounds')));
+  assert.equal((await get('/api/import')).steps.listen.done, 1);
+  assert.equal((await post('/api/import/redo', { step: 'listen', pack: 'Forest' })).redone, 1);
+  assert.deepEqual((await get('/api/import')).steps.listen, { missing: 1 });
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));
+  db.prepare("INSERT INTO asset_steps SELECT id, 'listen', (SELECT m.value ->> '$.file' FROM json_each(media) m WHERE m.value ->> '$.role' = 'audio'), 'af-next-captioner-v1', 'no audio' FROM assets WHERE name = 'Door'").run();
+  db.close();
+  assert.deepEqual((await get('/api/import/failures?pack=Forest')).failures, [{ step: 'listen', path: '/Game/Door.Door', name: 'Door', error: 'no audio' }]);
+});
+
+test('converts exported media into small web formats in the preview store', async t => {
+  const f = fixture(t);
+  await sharp({ create: { width: 2048, height: 1024, channels: 3, background: '#804020' } }).png().toFile(join(f.dir, 'T_Bark.png'));
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', join(f.dir, 'Hit.wav')]);
+  // A packed mask whose alpha is not opacity: its color must survive the transparent pixels.
+  await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 200, g: 100, b: 50, alpha: 0 } } }).png()
+    .toFile(join(f.dir, 'T_Bark_ORM.png'));
+  await writeGlb(join(f.dir, 'SM_Log.glb'), 'MI_Bark');
+  await writeGlb(join(f.dir, 'MI_Bark.glb'), 'MI_Bark');
+  // A BMP as Unreal writes one: bottom-up BGR rows, 27 bytes padded to 28. Its top half is red, its bottom half green.
+  const bmp = Buffer.alloc(54 + 16 * 28);
+  bmp.write('BM');
+  bmp.writeUInt32LE(54, 10);
+  bmp.writeInt32LE(9, 18);
+  bmp.writeInt32LE(16, 22);
+  bmp.writeUInt16LE(24, 28);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 9; x++) bmp[54 + y * 28 + x * 3 + (y < 8 ? 1 : 2)] = 255;
+  writeFileSync(join(f.dir, 'T_Rock.bmp'), bmp);
+  const ingested = await f.cli('ingest', f.writeManifest('Forest', [
+    { ...mesh('SM_Log'), media: [{ role: 'model', file: 'SM_Log.glb' }] },
+    { path: '/Game/MI_Bark.MI_Bark', name: 'MI_Bark', kind: 'material', media: [{ role: 'material', file: 'MI_Bark.glb' }] },
+    { path: '/Game/T_Bark.T_Bark', name: 'T_Bark', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark.png' }] },
+    { path: '/Game/T_Bark_ORM.T_Bark_ORM', name: 'T_Bark_ORM', kind: 'texture', media: [{ role: 'texture', file: 'T_Bark_ORM.png' }] },
+    { path: '/Game/T_Rock.T_Rock', name: 'T_Rock', kind: 'texture', media: [{ role: 'texture', file: 'T_Rock.bmp' }] },
+    { path: '/Game/Hit.Hit', name: 'Hit', kind: 'sound', media: [{ role: 'audio', file: 'Hit.wav' }] },
+    { path: '/Game/Hit_Cue.Hit_Cue', name: 'Hit_Cue', kind: 'sound', metadata: { unrealClass: 'SoundCue', durationSeconds: 10000 } },
+    { path: '/Game/Hit_Blend.Hit_Blend', name: 'Hit_Blend', kind: 'animation', metadata: { unrealClass: 'BlendSpace' } },
+  ], { '/Game/Hit_Cue': { uses: ['/Game/Hit'], bytes: 1 }, '/Game/Hit': { uses: [], bytes: 1 } }));
+  const found = await Promise.all(['SM_Log', 'MI_Bark', 'T_Bark', 'T_Bark_ORM', 'T_Rock', 'Hit'].map(name => f.cli('search', name)));
+  const media = Object.fromEntries(found.map(({ results: [a] }) => [a.name, a.media[0]]));
+  assert.deepEqual(Object.values(media).map(m => [m.role, extname(m.file)]).sort(),
+    [['audio', '.ogg'], ['material', '.glb'], ['model', '.glb'], ['texture', '.webp'], ['texture', '.webp'], ['texture', '.webp']]);
+  assert.equal(ingested.mediaBytes, Object.values(media).reduce((sum, m) => sum + m.bytes, 0));
+  assert.deepEqual(await sharp(media.T_Bark.file).metadata().then(m => [m.width, m.height, m.format]), [1024, 512, 'webp']);
+  const orm = (await sharp(media.T_Bark_ORM.file).raw().toBuffer()).subarray(0, 3);
+  assert.ok([200, 100, 50].every((value, i) => Math.abs(orm[i] - value) <= 3), `ORM color kept, got ${[...orm]}`);
+  const rock = await sharp(media.T_Rock.file).raw().toBuffer({ resolveWithObject: true });
+  const pixel = y => [...rock.data.subarray(y * 9 * rock.info.channels, y * 9 * rock.info.channels + 3)];
+  const near = (y, rgb) => pixel(y).every((value, i) => Math.abs(value - rgb[i]) <= 16);
+  assert.deepEqual([rock.info.width, rock.info.height], [9, 16]);
+  assert.ok(near(0, [255, 0, 0]) && near(15, [0, 255, 0]), `BMP rows and channels in order, got ${pixel(0)} and ${pixel(15)}`);
+  assert.equal(readFileSync(media.Hit.file).subarray(0, 4).toString(), 'OggS');
+  const [cue] = (await f.cli('search', 'Hit_Cue')).results;
+  assert.deepEqual(cue.media, [media.Hit], 'a cue plays the wave it uses');
+  assert.equal(cue.text, 'Name: Hit_Cue\nPath: /Game/Hit_Cue.Hit_Cue\nCaption: not analyzed yet\nKind: sound\nPack: Forest\nType: SoundCue\nLength: loops');
+  assert.deepEqual((await f.cli('search', 'hit', '--hide-composites')).results.map(a => a.name), ['Hit'], 'hiding composites leaves each sound and clip once');
+  await MeshoptDecoder.ready;
+  const model = await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder }).read(media.SM_Log.file);
+  assert.deepEqual([model.getRoot().listTextures().length, model.getRoot().listMaterials().map(m => m.getName())], [0, ['MI_Bark']]);
+  assert.ok(model.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute('TEXCOORD_0'), 'UVs stay for the viewer to bind textures');
+  const baked = await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder }).read(media.MI_Bark.file);
+  assert.deepEqual(baked.getRoot().listTextures().map(texture => texture.getMimeType()), ['image/webp'], 'a baked material keeps its textures, as WebP');
+});
+
+test('tells the viewer which mesh an animation plays on and which textures fill each material slot', async t => {
+  const f = fixture(t);
+  await writeGlb(join(f.dir, 'SK_Ogre.glb'), 'MI_Skin');
+  await writeGlb(join(f.dir, 'SK_Chief.glb'), 'MI_Chief');
+  await writeGlb(join(f.dir, 'MI_Baked.glb'), 'MI_Baked');
+  await writeRig(join(f.dir, 'A_Walk.glb'), ['pelvis', 'spine'], true);
+  await writeRig(join(f.dir, 'SK_Human.glb'), ['pelvis', 'spine']);
+  await writeRig(join(f.dir, 'SK_Crate.glb'), ['lid']);
+  await f.cli('ingest', f.writeManifest('Humans', [
+    { path: '/Game/SK_Human.SK_Human', name: 'SK_Human', kind: 'skeletal-mesh', media: [{ role: 'model', file: 'SK_Human.glb' }] },
+    { path: '/Game/SK_Crate.SK_Crate', name: 'SK_Crate', kind: 'skeletal-mesh', media: [{ role: 'model', file: 'SK_Crate.glb' }] },
+  ]));
+  for (const name of ['T_Skin', 'T_Skin_N']) {
+    await sharp({ create: { width: 4, height: 4, channels: 3, background: '#808080' } }).png().toFile(join(f.dir, `${name}.png`));
+  }
+  const texture = name => ({ path: `/Game/${name}.${name}`, name, kind: 'texture', media: [{ role: 'texture', file: `${name}.png` }] });
+  const skeleton = "/Script/Engine.Skeleton'/Game/S_Ogre.S_Ogre'";
+  await f.cli('ingest', f.writeManifest('Ogres', [
+    // A pack that forbids exporting textures has only the thumbnail, which stands in for the full image.
+    texture('T_Skin'), { path: '/Game/T_Skin_N.T_Skin_N', name: 'T_Skin_N', kind: 'texture', previews: ['T_Skin_N.png'] },
+    { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin', normal: '/Game/T_Skin.T_Skin' } } },
+    { path: '/Game/MI_Skin.MI_Skin', name: 'MI_Skin', kind: 'material', metadata: { parent: '/Game/M_Skin.M_Skin', textureMaps: { normal: '/Game/T_Skin_N.T_Skin_N' } } },
+    { path: '/Game/MI_Baked.MI_Baked', name: 'MI_Baked', kind: 'material', metadata: { parent: '/Game/M_Skin.M_Skin', textureMaps: { normal: '/Game/T_Skin_N.T_Skin_N' } },
+      media: [{ role: 'material', file: 'MI_Baked.glb' }] },
+    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh',
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin', null], Triangles: 1000 }, media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
+    { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
+    { path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton },
+      media: [{ role: 'model', file: 'SK_Chief.glb' }] },
+    { path: '/Game/BS_Walk.BS_Walk', name: 'BS_Walk', kind: 'animation', metadata: { unrealClass: 'BlendSpace', Skeleton: skeleton } },
+    // First by path, but a part, a skin, a mesh without textures and a demo mannequin don't play animations by default.
+    { path: '/Game/Arms/SK_Arms.SK_Arms', name: 'SK_Arms', kind: 'skeletal-mesh',
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'], Triangles: 100 }, media: [{ role: 'model', file: 'SK_Chief.glb' }] },
+    { path: '/Game/Frost/SK_Ogre_Frost.SK_Ogre_Frost', name: 'SK_Ogre_Frost', kind: 'skeletal-mesh',
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'], Triangles: 1100 }, media: [{ role: 'model', file: 'SK_Chief.glb' }] },
+    { path: '/Game/Base/SK_Ogre_Base.SK_Ogre_Base', name: 'SK_Ogre_Base', kind: 'skeletal-mesh', metadata: { Skeleton: skeleton },
+      media: [{ role: 'model', file: 'SK_Chief.glb' }] },
+    { path: '/Game/Demo/SK_Mannequin.SK_Mannequin', name: 'SK_Mannequin', kind: 'skeletal-mesh',
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'] }, media: [{ role: 'model', file: 'SK_Chief.glb' }] },
+  ], { '/Game/BS_Walk': { uses: ['/Game/A_Walk'], bytes: 1 }, '/Game/A_Walk': { uses: [], bytes: 1 } }));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const scene = async (path, mesh = '', candidates = []) => (await fetch(new URL(`/api/scene?${new URLSearchParams([
+    ['pack', 'Ogres'], ['path', path], ['mesh', mesh], ...candidates.map(c => ['candidate', c])])}`, url))).json();
+  const file = async name => {
+    const asset = (await f.cli('search', name)).results.find(a => a.name === name);
+    return (asset.media[0]?.file ?? asset.previews[0]).replace(/.*[\\/]/, '/previews/');
+  };
+
+  const walk = await scene('/Game/A_Walk.A_Walk');
+  assert.deepEqual(walk, {
+    model: await file('SK_Ogre'),
+    animation: await file('A_Walk'),
+    materials: { MI_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin_N') } },
+    mesh: { pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' },
+    meshes: [{ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' },
+      { pack: 'Ogres', path: '/Game/Arms/SK_Arms.SK_Arms', name: 'SK_Arms' },
+      { pack: 'Ogres', path: '/Game/Frost/SK_Ogre_Frost.SK_Ogre_Frost', name: 'SK_Ogre_Frost' },
+      { pack: 'Ogres', path: '/Game/Base/SK_Ogre_Base.SK_Ogre_Base', name: 'SK_Ogre_Base' },
+      { pack: 'Ogres', path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief' },
+      { pack: 'Ogres', path: '/Game/Demo/SK_Mannequin.SK_Mannequin', name: 'SK_Mannequin' }],
+  });
+  assert.deepEqual(await scene('/Game/BS_Walk.BS_Walk'), walk, 'a blend space plays the clip it uses');
+  const links = await (await fetch(new URL(`/api/links?${new URLSearchParams({ pack: 'Ogres', path: '/Game/A_Walk.A_Walk' })}`, url))).json();
+  assert.equal(links.skeleton, skeleton);
+  assert.deepEqual(links.animations.map(a => a.name), ['BS_Walk'], 'an animation lists the others on its skeleton');
+  assert.equal(links.mesh.path, '/Game/SK_Ogre.SK_Ogre', 'an animation links to the mesh it plays on');
+  const opened = await (await fetch(new URL(`/api/asset?${new URLSearchParams({ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre' })}`, url))).json();
+  assert.deepEqual([opened.name, opened.facts[0]], ['SK_Ogre', ['Kind', 'skeletal mesh']], 'a link opens an asset by pack and path');
+  assert.deepEqual((await f.cli('search', '--skeleton', skeleton)).results.map(a => a.name).sort(), ['A_Walk', 'BS_Walk', 'SK_Arms', 'SK_Mannequin', 'SK_Ogre', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Ogre_Frost']);
+  const chief = await scene('/Game/A_Walk.A_Walk', 'Ogres\n/Game/SK_Ogre_Chief.SK_Ogre_Chief');
+  assert.deepEqual([chief.mesh.name, chief.model], ['SK_Ogre_Chief', await file('SK_Ogre_Chief')], 'the chosen mesh plays it');
+  const human = await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human',
+    ['Humans\n/Game/SK_Human.SK_Human', 'Humans\n/Game/SK_Crate.SK_Crate']);
+  assert.deepEqual(human.meshes.map(m => m.name), ['SK_Ogre', 'SK_Arms', 'SK_Ogre_Frost', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Mannequin', 'SK_Human'], 'a candidate with the bones joins, one without does not');
+  assert.deepEqual([human.mesh.name, human.model], ['SK_Human', await file('SK_Human')]);
+  assert.deepEqual((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a mesh from another pack plays only as a candidate');
+  assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
+  assert.deepEqual((await scene('/Game/MI_Baked.MI_Baked')).materials, { MI_Baked: { material: await file('MI_Baked') } }, 'a baked material replaces its texture maps');
+  assert.deepEqual(await (await fetch(new URL('/api/mannequin', url))).json(), { model: await file('SK_Mannequin') }, 'the mannequin stands in for a person');
+});
+
+test('renders models, animations and textured materials into pictures once',
+  { skip: !process.env.ASSET_BROWSER_CHROME && process.platform !== 'win32' && 'set ASSET_BROWSER_CHROME to a Chromium' }, async t => {
+  const f = fixture(t);
+  await writeGlb(join(f.dir, 'SK_Ogre.glb'), 'M_Skin');
+  await writeRig(join(f.dir, 'A_Walk.glb'), ['pelvis', 'spine'], true);
+  await sharp({ create: { width: 4, height: 4, channels: 3, background: '#a04020' } }).png().toFile(join(f.dir, 'T_Skin.png'));
+  // Thumbnails: one Unreal drew with its grey stand-in material, and one with the real material.
+  await sharp({ create: { width: 8, height: 8, channels: 3, background: '#808080' } }).png().toFile(join(f.dir, 'grey.png'));
+  await sharp({ create: { width: 8, height: 8, channels: 3, background: '#b03020' } }).png().toFile(join(f.dir, 'red.png'));
+  const skeleton = "/Script/Engine.Skeleton'/Game/S_Ogre.S_Ogre'";
+  await f.cli('ingest', f.writeManifest('Ogres', [
+    { path: '/Game/T_Skin.T_Skin', name: 'T_Skin', kind: 'texture', media: [{ role: 'texture', file: 'T_Skin.png' }] },
+    { path: '/Game/M_Skin.M_Skin', name: 'M_Skin', kind: 'material', previews: ['red.png'], metadata: { textureMaps: { baseColor: '/Game/T_Skin.T_Skin' } } },
+    { path: '/Game/M_Bare.M_Bare', name: 'M_Bare', kind: 'material' },
+    { path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre', kind: 'skeletal-mesh', previews: ['grey.png'],
+      metadata: { Skeleton: skeleton, materialSlots: ['/Game/M_Skin.M_Skin'] }, media: [{ role: 'model', file: 'SK_Ogre.glb' }] },
+    { path: '/Game/A_Walk.A_Walk', name: 'A_Walk', kind: 'animation', previews: ['red.png'], metadata: { Skeleton: skeleton }, media: [{ role: 'animation', file: 'A_Walk.glb' }] },
+  ]));
+  const first = await f.cli('import');
+  assert.deepEqual(first.rendered, { rendered: 3, failed: 0 }, 'a material without textures keeps its thumbnail');
+  assert.deepEqual(first.steps.render, { none: 1, done: 4 });
+  assert.deepEqual((await f.cli('import')).rendered, { rendered: 0, failed: 0 }, 'rendered assets are not drawn again');
+  const shown = async name => (await f.cli('search', name)).results.find(a => a.name === name).previews.map(p => extname(p));
+  assert.deepEqual(await shown('SK_Ogre'), ['.webp', '.png'], 'a grey thumbnail gives way to the colored render');
+  assert.deepEqual(await shown('M_Skin'), ['.png'], 'a thumbnail with its material stays');
+  assert.deepEqual(await shown('A_Walk'), ['.webp', '.png'], 'an animation shows the render, even over a colored thumbnail');
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'), { readOnly: true });
+  t.after(() => db.close());
+  const row = db.prepare("SELECT * FROM assets WHERE name = 'A_Walk'").get();
+  const input = labelInput(row);
+  assert.deepEqual([input.image, row.previewKey], [JSON.parse(row.media)[2].file, JSON.parse(row.media)[2].file], 'labeled from its poses');
+  assert.match(input.subject, /^animation named "A_Walk", in place, shown as six poses .*describe the motion/);
+  const [walk] = (await f.cli('search', 'A_Walk')).results;
+  assert.deepEqual(walk.media.map(m => [m.role, extname(m.file)]), [['animation', '.glb'], ['render', '.webp'], ['poses', '.webp']]);
+  assert.equal(typeof walk.media[2].travel, 'number');
+  const sheet = await sharp(walk.media[2].file).metadata();
+  assert.equal(sheet.width / sheet.height, 3 / 2, 'six poses in three columns');
+  const [ogre] = (await f.cli('search', 'SK_Ogre')).results;
+  const { channels } = await sharp(ogre.media[1].file).stats();
+  assert.ok(channels[0].max > channels[2].max, 'the mesh is drawn with its reddish texture');
+});
+
+test('finds a mesh by the names of what it uses and lists uses and used-by links', async t => {
+  const f = fixture(t);
+  const material = { path: '/Game/Props/MI_Moss.MI_Moss', name: 'MI_Moss', kind: 'material' };
+  await f.cli('ingest', f.writeManifest('Ruins', [mesh('SM_Pillar'), material], {
+    '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 900 },
+    '/Game/Props/MI_Moss': { uses: ['/Game/Props/MF_Blend'], bytes: 200 },
+    '/Game/Props/MF_Blend': { uses: [], bytes: 50 },
+  }));
+  assert.deepEqual((await f.cli('search', 'moss')).results.map(a => a.name), ['MI_Moss', 'SM_Pillar']);
+
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const links = await (await fetch(new URL(`/api/links?${new URLSearchParams({ pack: 'Ruins', path: material.path })}`, url))).json();
+  assert.deepEqual(links.uses, [{ path: '/Game/Props/MF_Blend', name: 'MF_Blend' }]);
+  assert.deepEqual(links.usedBy.map(a => [a.name, a.kind]), [['SM_Pillar', 'static-mesh']]);
+
+  await f.cli('ingest', f.writeManifest('Ruins', [mesh('SM_Pillar'), material]));
+  assert.deepEqual((await f.cli('search', 'moss')).results.map(a => a.name), ['MI_Moss']);
+});
+
+test('plans a fetch of picked assets with their dependency closure, conflicts and engine checks', async t => {
+  const f = fixture(t);
+  const metadata = { fabTitle: 'Ruins', fabUrl: 'https://www.fab.com/listings/ruins', fabEngineVersion: 'UE_5.8' };
+  await f.cli('ingest', f.writeManifest('Ruins', [{ ...mesh('SM_Pillar'), metadata }, { ...mesh('SM_Loose'), metadata }], {
+    '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 900 },
+    '/Game/Props/MI_Moss': { uses: ['/Game/Props/T_Moss'], bytes: 200 },
+    '/Game/Props/T_Moss': { uses: [], bytes: 5000 },
+  }));
+  const project = join(f.dir, 'Game', 'Game.uproject');
+  mkdirSync(join(f.dir, 'Game', 'Content', 'Props'), { recursive: true });
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  assert.deepEqual((await f.cli('projects', 'add', join(f.dir, 'Game'))).projects, [{ name: 'Game', file: project, engine: '5.9' }]);
+  await assert.rejects(f.cli('projects', 'add', join(f.dir, 'Nowhere.uproject')), /No Unreal project/);
+  const plan = (...args) => f.cli('fetch', '--project', 'Game', '--pack', 'Ruins', '--path', ...args);
+
+  const planned = await plan('/Game/Props/SM_Pillar.SM_Pillar');
+  assert.deepEqual(planned.blockers, []);
+  assert.deepEqual(planned.packs[0].packages.map(p => p.package), ['/Game/Props/SM_Pillar', '/Game/Props/MI_Moss', '/Game/Props/T_Moss']);
+  assert.equal(planned.packs[0].bytes, 6100);
+  assert.equal(planned.packs[0].engineVersion, 'UE_5.8');
+
+  writeFileSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'), '');
+  assert.deepEqual((await plan('/Game/Props/SM_Pillar.SM_Pillar')).conflicts.map(c => c.package), ['/Game/Props/T_Moss']);
+  assert.match((await plan('/Game/Props/SM_Loose.SM_Loose')).blockers[0], /no dependency graph/);
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.7' }));
+  assert.match((await plan('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /needs Unreal 5.8 or newer/);
+  await assert.rejects(plan('/Game/Props/SM_Nope.SM_Nope'), /Unknown asset/);
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+
+  // The staged pack is authoritative: here the texture also needs a mask the catalog did not know about.
+  const worker = join(f.dir, 'stage.mjs');
+  writeFileSync(worker, `#!${process.execPath}
+import { mkdirSync, writeFileSync } from 'node:fs';
+const { manifest } = JSON.parse(process.argv[2]);
+console.error('progress: fake export ready');
+await new Promise(done => setTimeout(done, 250));
+mkdirSync('Content/Props', { recursive: true });
+for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'T_Moss.uasset', 'T_Moss.ubulk', 'T_Mask.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
+writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
+  '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 1 }, '/Game/Props/MI_Moss': { uses: ['/Game/Props/T_Moss'], bytes: 1 },
+  '/Game/Props/T_Moss': { uses: ['/Game/Props/T_Mask'], bytes: 1 }, '/Game/Props/T_Mask': { uses: [], bytes: 1 } } }));
+`, { mode: 0o700 });
+  rmSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'));
+  const scratch = join(f.dir, 'scratch');
+  const applied = await plan('/Game/Props/SM_Pillar.SM_Pillar', '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', join(f.dir, 'cache'));
+  assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 4, files: 5 }]);
+  assert.deepEqual(readdirSync(join(f.dir, 'Game', 'Content', 'Props')).sort(),
+    ['MI_Moss.uasset', 'SM_Pillar.uasset', 'T_Mask.uasset', 'T_Moss.uasset', 'T_Moss.ubulk']);
+  assert.deepEqual(readdirSync(scratch), []);
+  assert.match((await plan('/Game/Props/SM_Pillar.SM_Pillar')).blockers.join(), /already exist/);
+
+  // The page plans and adds to listed projects only, one add at a time in the background.
+  const other = join(f.dir, 'Other', 'Other.uproject');
+  mkdirSync(join(f.dir, 'Other', 'Content'), { recursive: true });
+  writeFileSync(other, JSON.stringify({ EngineAssociation: '5.9' }));
+  // The settings file supplies what adding needs, so serve takes no flags for it.
+  const settings = { XDG_CONFIG_HOME: join(f.dir, 'config') };
+  mkdirSync(join(f.dir, 'config', 'asset-browser'), { recursive: true });
+  writeFileSync(join(f.dir, 'config', 'asset-browser', 'config.json'), JSON.stringify({ stageWorker: worker, scratch, cache: join(f.dir, 'cache') }));
+  const config = await run(process.execPath, [cli, 'config'], { env: { ...process.env, ...settings } });
+  assert.equal(JSON.parse(config.stdout).settings.scratch, scratch);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'],
+    { env: { ...process.env, ...settings, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const post = async (path, body) => (await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) })).json();
+  const target = { project: 'Other', pack: 'Ruins', path: '/Game/Props/SM_Pillar.SM_Pillar' };
+  assert.match((await post('/api/fetch/plan', { ...target, project: 'Nope' })).error, /Unknown project/);
+  assert.equal((await post('/api/projects', { add: other })).canApply, true);
+  assert.deepEqual((await post('/api/fetch/plan', target)).blockers, []);
+  assert.equal((await fetch(new URL('/api/fetch', url), { method: 'POST', body: JSON.stringify(target) })).status, 415);
+  const first = (await post('/api/fetch', target)).job;
+  assert.equal(first.state, 'running');
+  const second = (await post('/api/fetch', target)).job;
+  assert.equal(second.state, 'queued');
+  const jobAt = async id => (await (await fetch(new URL(`/api/fetch?id=${id}`, url))).json()).job;
+  let job;
+  do {
+    await sleep(50);
+    job = await jobAt(second.id);
+  } while (job.state === 'queued' || job.state === 'running');
+  assert.equal(job.state, 'failed');
+  assert.match(job.error, /Fetch blocked: .*already exist/);
+  assert.equal((await jobAt(first.id)).result.copied[0].files, 5);
+  rmSync(join(f.dir, 'Other', 'Content', 'Props'), { recursive: true });
+  const remote = ['fetch', '--server', new URL(url).port, '--project', 'Other', '--pack', 'Ruins', '--path', target.path];
+  assert.deepEqual(await f.cli(...remote), { ...planned, project: other, content: join(f.dir, 'Other', 'Content') });
+  await assert.rejects(f.cli(...remote, '--db', 'unused'), /Use --server or --db/);
+  const { stdout, stderr } = await f.run(...remote, '--apply');
+  assert.deepEqual(JSON.parse(stdout), { ...applied, project: other });
+  assert.match(stderr, /Ruins: fake export ready/);
+  assert.match(stderr, /Ruins: copying 5 files/);
+  await assert.rejects(f.cli(...remote, '--apply'), /Fetch blocked: .*already exist/);
+  assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
+});
+
+test('fetch accepts repeated paths and names ambiguous packs locally and through the server', async t => {
+  const f = fixture(t);
+  const pillar = mesh('SM_Pillar');
+  const crate = mesh('SM_Crate');
+  const bench = mesh('SM_Bench');
+  for (const [pack, assets] of [['Ruins', [pillar, crate]], ['Market', [bench, crate]]]) {
+    await f.cli('ingest', f.writeManifest(pack, assets, Object.fromEntries(assets.map(({ path }) =>
+      [path.split('.')[0], { uses: [], bytes: 1 }]))));
+  }
+  const project = join(f.dir, 'Game.uproject');
+  writeFileSync(project, '{"EngineAssociation":"5.9"}');
+  await f.cli('projects', 'add', project);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  for (const flags of [[], ['--server', new URL(url).port]]) {
+    const plan = (...args) => f.cli('fetch', '--project', 'Game', ...flags, ...args);
+    const multi = await plan('--path', pillar.path, '--path', bench.path, '--path', pillar.path);
+    assert.deepEqual(multi.packs.map(({ pack, picked }) => [pack, picked]), [['Ruins', [pillar.path]], ['Market', [bench.path]]]);
+    await assert.rejects(plan('--path', pillar.path, '--path', crate.path), /multiple packs: Market, Ruins.*--pack/);
+    assert.deepEqual((await plan('--pack', 'Ruins', '--path', pillar.path, '--path', crate.path)).packs[0].picked, [pillar.path, crate.path]);
+    await assert.rejects(plan('--pack', 'Ruins', '--path', bench.path), /Unknown asset: .* in pack Ruins/);
+    await assert.rejects(plan('--list', 'existing', '--path', pillar.path), /Use either --list or --path/);
+  }
+  assert.equal(existsSync(join(f.dir, 'Content')), false);
+});
+
+test('interrupts a direct or server fetch, waits for the worker and releases the lock',
+  { timeout: 15_000, skip: process.platform === 'win32' && 'custom worker uses POSIX signals' }, async t => {
+  const f = fixture(t);
+  const metadata = { fabTitle: 'Ruins', fabUrl: 'https://www.fab.com/listings/ruins', fabEngineVersion: 'UE_5.8' };
+  const asset = mesh('SM_Pillar');
+  await f.cli('ingest', f.writeManifest('Ruins', [{ ...asset, metadata }], { '/Game/Props/SM_Pillar': { uses: [], bytes: 1 } }));
+  const project = join(f.dir, 'Game.uproject');
+  writeFileSync(project, '{"EngineAssociation":"5.9"}');
+  await f.cli('projects', 'add', project);
+  const worker = join(f.dir, 'stage.mjs');
+  const ready = join(f.dir, 'ready');
+  const closed = join(f.dir, 'closed');
+  writeFileSync(worker, `#!${process.execPath}
+import { writeFileSync } from 'node:fs';
+process.once('SIGTERM', () => setTimeout(() => {
+  writeFileSync(${JSON.stringify(closed)}, 'closed');
+  process.exit(130);
+}, 200));
+writeFileSync(${JSON.stringify(ready)}, 'ready');
+setInterval(() => {}, 1000);
+`, { mode: 0o700 });
+  const target = ['--project', 'Game', '--path', asset.path, '--pack', 'Ruins', '--apply'];
+  const stage = ['--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache')];
+  const file = join(f.dir, 'catalog.sqlite');
+  const env = { ...process.env, ASSET_BROWSER_DB: file, ASSET_BROWSER_EMBEDDER: embedder };
+  for (const mode of ['direct', 'server']) {
+    const child = spawn(process.execPath, [cli, ...(mode === 'direct' ? ['fetch', ...target] : ['serve', '--port', '0']), ...stage], { env });
+    t.after(() => child.kill());
+    const exited = once(child, 'close');
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    if (mode === 'server') {
+      const { url } = JSON.parse((await once(child.stdout, 'data'))[0]);
+      const response = await fetch(new URL('/api/fetch', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project: 'Game', pack: 'Ruins', path: asset.path }) });
+      assert.equal((await response.json()).job.state, 'running');
+    }
+    while (!existsSync(ready) && child.exitCode === null) await sleep(25, undefined, { signal: t.signal });
+    assert.ok(existsSync(ready), stderr);
+    await assert.rejects(f.cli('fetch', ...target, ...stage), new RegExp(`scratch editor \\(PID ${child.pid}: .*${mode === 'direct' ? 'fetch' : 'serve'}`));
+    child.kill(mode === 'direct' ? 'SIGINT' : 'SIGTERM');
+    await exited;
+    if (mode === 'direct') assert.match(stderr, /Fetch interrupted/);
+    assert.equal(readFileSync(closed, 'utf8'), 'closed');
+    assert.equal(existsSync(`${file}.queue-lock.owner`), false);
+    assert.equal(existsSync(join(f.dir, 'Content')), false);
+    rmSync(ready);
+    rmSync(closed);
+  }
+});
+
+test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {
+  const received = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    received.push([req.url, JSON.parse(raw)]);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ message: { content: JSON.stringify({ caption: 'Round terracotta planter.', tags: [' Pot ', 'pot', 'Jar'] }) } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const f = fixture(t, { ASSET_BROWSER_OLLAMA_URL: `http://127.0.0.1:${server.address().port}` });
+  const preview = join(f.dir, 'mesh.png');
+  writeFileSync(preview, tinyPng);
+  const record = mesh('SM_Prop_047', ['mesh.png']);
+  await f.cli('ingest', f.writeManifest('Clutter', [record, mesh('SM_Prop_048', ['mesh.png']), mesh('SM_NoPreview')]));
+  assert.equal((await f.cli('search', 'pots')).results.length, 0);
+  const analysis = await f.cli('analyze', '--model', 'test-vision');
+  assert.equal(analysis.analyzed, 2);
+  assert.equal(analysis.reused, 1);
+  assert.equal(received.length, 1);
+  assert.equal(received[0][0], '/api/chat');
+  assert.deepEqual(received[0][1].messages[0].images, [tinyPng.toString('base64')]);
+
+  const { results, coverage } = await f.cli('search', 'pots', '--with-coverage');
+  assert.equal(results.length, 2);
+  assert.deepEqual(results[0].tags, ['pot', 'jar']);
+  assert.deepEqual(coverage[0], { pack: 'Clutter', kind: 'static-mesh', total: 3, withPreviews: 2, analyzed: 2, unusable: 0 });
+  assert.ok(existsSync(results[0].previews[0]));
+
+  await f.cli('ingest', f.writeManifest('Clutter', [record]));
+  assert.equal((await f.cli('analyze', '--model', 'test-vision')).selected, 0);
+  writeFileSync(preview, Buffer.concat([tinyPng, Buffer.from([0])]));
+  await f.cli('ingest', f.writeManifest('Clutter', [record]));
+  assert.equal((await f.cli('search', 'pots')).results.length, 0);
+  await f.cli('analyze', '--model', 'test-vision');
+  assert.equal(received.length, 2);
+});
+
+test('sends retained previews to an OpenAI-compatible server after staging is removed', async t => {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    requests.push({ url: req.url, body: JSON.parse(raw) });
+    const content = JSON.stringify({ caption: 'A clay pot with a narrow mouth.', tags: ['pot'] });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const endpoint = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+  const f = fixture(t);
+  const preview = join(f.dir, 'mesh.png');
+  writeFileSync(preview, tinyPng);
+  const manifest = f.writeManifest('Scratch Pack', [mesh('SM_Prop_047', ['mesh.png'])]);
+  await f.cli('ingest', manifest);
+  rmSync(manifest);
+  rmSync(preview);
+
+  const analysis = await f.cli('analyze', '--openai-url', endpoint, '--model', 'flash-next-q4');
+  assert.equal(analysis.analyzed, 1);
+  assert.equal(analysis.analyzer, 'openai:flash-next-q4:mesh-v1');
+  assert.equal(requests[0].url, '/v1/chat/completions');
+  assert.equal(requests[0].body.model, 'flash-next-q4');
+  assert.equal(requests[0].body.response_format.type, 'json_schema');
+  assert.deepEqual(requests[0].body.messages[0].content[1], {
+    type: 'image_url', image_url: { url: `data:image/png;base64,${tinyPng.toString('base64')}` },
+  });
+  assert.equal((await f.cli('search', 'pots')).results[0].name, 'SM_Prop_047');
+});
+
+test('serves searches limited to the chosen fields, with related matches only when meaning is one', async t => {
+  const f = fixture(t);
+  await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));
+  await f.cli('import');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const search = async query => (await (await fetch(new URL(`/api/search?${new URLSearchParams(query)}`, url))).json())
+    .results.map(a => [a.name, a.match]);
+
+  assert.deepEqual(await search({ q: 'pots', in: 'name,caption,tags,source' }), [['SM_CookingPot', 'direct']]);
+  assert.deepEqual(await search({ q: 'pots', in: 'name,meaning' }), [['SM_CookingPot', 'direct'], ['SM_Iron_Cauldron', 'related']]);
+  assert.deepEqual(await search({ q: 'pots', in: 'meaning' }), [['SM_CookingPot', 'related'], ['SM_Iron_Cauldron', 'related']]);
+
+  const port = new URL(url).port;
+  const flags = ['--pack', 'Dungeon', '--kind', 'static-mesh', '--limit', '1', '--offset', '1', '--with-coverage'];
+  assert.deepEqual(await f.cli('search', 'pots', '--server', port, ...flags), await f.cli('search', 'pots', ...flags));
+  const text = await f.cli('search', 'pots', '--server', port, '--text-only');
+  assert.deepEqual(text, await f.cli('search', 'pots', '--text-only'));
+  assert.deepEqual(text.results.map(asset => asset.match), ['direct']);
+  await assert.rejects(f.cli('search', 'pots', '--server', port, '--db', 'unused'), /Use --server or --db/);
+});
+
+test('browse.selection-cli: reads and clears the browser selection without changing picks', async t => {
+  const f = fixture(t);
+  const { path, name } = mesh('SM_Crate');
+  for (const pack of ['Market', 'Dungeon']) await f.cli('ingest', f.writeManifest(pack, [mesh(name)]));
+  await f.cli('picks', 'tavern', '--add', path, '--pack', 'Market');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const selection = () => f.cli('selection', '--server', new URL(url).port);
+  const publish = assets => fetch(new URL('/api/selection', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assets }) });
+  assert.deepEqual(await selection(), { results: [] });
+  const assets = [{ pack: 'Dungeon', path }, { pack: 'Market', path }];
+  assert.equal((await publish(assets)).status, 200);
+  assert.equal((await publish([{ pack: 'Missing', path }])).status, 400);
+  assert.deepEqual(await selection(), { results: assets.map(asset => ({ ...asset, name })) });
+  assert.equal((await publish([])).status, 200);
+  assert.deepEqual(await selection(), { results: [] });
+  assert.deepEqual((await f.cli('picks', 'tavern')).results.map(asset => asset.pack), ['Market']);
+});
+
+test('searches for stock mannequin clips and opts into demo meshes locally and over --server', async t => {
+  const f = fixture(t);
+  const metadata = { Skeleton: '/Game/Demo/UE5Rig.UE5Rig' };
+  await f.cli('ingest', f.writeManifest('Demo', [
+    { path: '/Game/SKM_Quinn.SKM_Quinn', name: 'SKM_Quinn', kind: 'skeletal-mesh', metadata },
+    { path: '/Game/Hit.Hit', name: 'Hit', kind: 'animation', metadata },
+  ]));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const port = new URL(url).port;
+  for (const flags of [[], ['--server', port]]) {
+    const names = async (...args) => (await f.cli('search', ...flags, ...args)).results.map(a => a.name);
+    assert.deepEqual(await names('--kind', 'animation', '--skeleton', 'mannequin'), ['Hit']);
+    const filtered = ['--kind', 'skeletal-mesh', '--min-animations', '1', '--with-animation', 'hit'];
+    assert.deepEqual(await names(...filtered), []);
+    assert.deepEqual(await names(...filtered, '--include-mannequin'), ['SKM_Quinn']);
+  }
+});
+
+test('serves the catalog to a browser and shares picked assets with agents', async t => {
+  const f = fixture(t);
+  writeFileSync(join(f.dir, 'mesh.png'), tinyPng);
+  await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Prop_001', ['mesh.png']), mesh('SM_Prop_002')]));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+
+  assert.match(await (await fetch(url)).text(), /Asset Browser/);
+  const response = await fetch(new URL('/api/search?q=', url));
+  assert.match(response.headers.get('server-timing'), /^catalog;dur=\d+\.\d, response;dur=\d+\.\d$/);
+  const browse = await response.json();
+  assert.deepEqual(browse.results.map(a => a.name), ['SM_Prop_001', 'SM_Prop_002']);
+  const image = await fetch(new URL(browse.results[0].previews[0], url));
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), tinyPng);
+
+  const pick = body => fetch(new URL('/api/picks', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await pick({ list: 'tavern', pack: 'Dungeon', path: browse.results[0].path, picked: true })).status, 200);
+  assert.equal((await pick({ list: 'tavern', pack: 'Dungeon', path: '/Game/Missing', picked: true })).status, 400);
+  const made = await fetch(new URL('/api/lists', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ list: 'empty' }) });
+  assert.deepEqual((await made.json()).lists, [{ list: 'empty', assets: 0 }, { list: 'tavern', assets: 1 }], 'a new list is kept before it has picks');
+  assert.deepEqual((await f.cli('picks')).lists, [{ list: 'empty', assets: 0 }, { list: 'tavern', assets: 1 }]);
+  const picked = await f.cli('picks', 'tavern');
+  assert.deepEqual(picked.results.map(a => a.path), [browse.results[0].path]);
+  assert.equal(picked.results[0].previews[0], join(f.dir, 'catalog.sqlite.previews', `${browse.results[0].previews[0].split('/').pop()}`));
+  const shared = await f.cli('picks', 'for-review', '--add', browse.results[0].path, '--add', browse.results[1].path);
+  assert.deepEqual([shared.added, shared.results.length, shared.url], [2, 2, 'http://127.0.0.1:4317/?list=for-review&only=1'], 'an agent makes a list and gets a link to it');
+  const remote = ['--server', new URL(url).port];
+  assert.deepEqual(await f.cli('picks', 'tavern', ...remote), picked);
+  assert.deepEqual(await f.cli('picks', ...remote), await f.cli('picks'));
+  const remotePick = await f.cli('picks', 'remote', ...remote, '--add', browse.results[0].path, '--add', browse.results[1].path);
+  assert.deepEqual(remotePick, { ...shared, list: 'remote', url: new URL('/?list=remote&only=1', url).href });
+  await assert.rejects(f.cli('picks', ...remote, '--db', 'unused'), /Use --server or --db/);
+  await assert.rejects(f.cli('fetch', ...remote, '--list', 'remote', '--project', 'Game', '--apply'), /Start serve with --stage-worker, --scratch and --cache/);
+});

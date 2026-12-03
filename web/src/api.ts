@@ -1,0 +1,321 @@
+export const SHOWCASE = import.meta.env.MODE === "showcase";
+
+export type Asset = {
+  pack: string;
+  path: string;
+  name: string;
+  kind: string;
+  caption: string | null;
+  tags: string[];
+  analyzer: string | null;
+  match?: "direct" | "related";
+  metadata: Record<string, unknown>;
+  previews: string[];
+  /** render and poses are drawn by the render command: a picture, and an animation's sheet of poses. */
+  media: {
+    role: "model" | "animation" | "texture" | "audio" | "render" | "poses";
+    file: string;
+    bytes: number;
+  }[];
+  /** Everything known about the asset as label and value, and as the text agents read in CLI search results. */
+  facts: [string, string][];
+  text: string;
+  /** How far each import step got; error is set when it ran and failed. */
+  steps: Record<string, { state: StepState; error: string | null }>;
+};
+
+/** none: the step doesn't apply to the asset; stale: it ran on an older input or version, so it runs again. */
+export type StepState = "none" | "missing" | "stale" | "failed" | "done";
+
+type MeshRef = { pack: string; path: string; name: string };
+
+/** For each material slot name: its baked material ("material", a glTF), or else texture URLs by map ("baseColor", "normal", "orm"). */
+export type Scene = {
+  model: string | null;
+  animation: string | null;
+  /** For an animation: the skeletal meshes it can play on, and the one it does. */
+  mesh: MeshRef | null;
+  meshes: MeshRef[];
+  materials: Record<string, Record<string, string>>;
+};
+
+export type Catalog = {
+  /** withMedia counts assets with more than a thumbnail: a 3D model, full texture or sound. */
+  packs: { pack: string; title: string; assets: number; withMedia: number }[];
+  kinds: string[];
+  lists: PickList[];
+};
+
+/** A linked package that is not a catalog asset (a skeleton, a material function) has no kind. */
+export type Linked = Asset | { path: string; name: string; kind?: undefined };
+
+export type PickList = { list: string; assets: number };
+
+export const assetKey = (asset: { pack: string; path: string }) => `${asset.pack}\n${asset.path}`;
+
+async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  if (import.meta.env.MODE === "showcase") {
+    const { showcaseRequest } = await import("./showcase/catalog");
+    signal?.throwIfAborted();
+    return showcaseRequest(path, body) as T;
+  }
+  const res = await fetch(
+    path,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal,
+        }
+      : { signal },
+  );
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error);
+  return json;
+}
+
+export const loadCatalog = () => api<Catalog>("/api/packs");
+
+export const publishSelection = (assets: { pack: string; path: string }[]) =>
+  api("/api/selection", { assets: assets.map(({ pack, path }) => ({ pack, path })) });
+
+export const searchAssets = (
+  query: {
+    q: string;
+    kind: string;
+    pack: string;
+    skeleton: string;
+    composites: string;
+    in: string;
+    offset: number;
+  },
+  signal: AbortSignal,
+) =>
+  api<{ results: Asset[]; nextOffset: number | null }>(
+    `/api/search?${new URLSearchParams({ ...query, offset: String(query.offset) })}`,
+    undefined,
+    signal,
+  );
+
+/** skeleton: the stored Skeleton value; animations: the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
+export const loadLinks = (asset: Asset) =>
+  api<{
+    uses: Linked[];
+    usedBy: Linked[];
+    skeleton: string | null;
+    animations: Asset[];
+    mesh: Asset | null;
+  }>(`/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
+
+/** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */
+export const loadSimilar = (asset: Asset) =>
+  api<{ sounds: Asset[] | null }>(
+    `/api/similar?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
+  );
+
+export const loadAsset = (pack: string, path: string) =>
+  api<Asset>(`/api/asset?${new URLSearchParams({ pack, path })}`);
+
+// Kept per URL, so stepping back to an asset, or to one loaded ahead, reuses the same scene.
+const scenes = new Map<string, Promise<Scene>>();
+// mesh and candidates are asset keys: the mesh to play an animation on, and meshes from other packs it may play on.
+export const loadScene = (
+  asset: { pack: string; path: string },
+  mesh: string | null,
+  candidates: string[],
+) => {
+  const url = `/api/scene?${new URLSearchParams([
+    ["pack", asset.pack],
+    ["path", asset.path],
+    ["mesh", mesh ?? ""],
+    ...candidates.map((key) => ["candidate", key]),
+  ])}`;
+  let scene = scenes.get(url);
+  if (!scene) scenes.set(url, (scene = api<Scene>(url)));
+  return scene;
+};
+
+let mannequin: Promise<string | null> | undefined;
+/** Epic's mannequin model from any pack, null when no pack has one. */
+export const loadMannequin = () =>
+  (mannequin ??= api<{ model: string | null }>("/api/mannequin").then((r) => r.model));
+
+export const loadPicks = (list: string, signal?: AbortSignal) =>
+  api<{ lists: PickList[]; results: Asset[] }>(
+    `/api/picks?${new URLSearchParams({ list })}`,
+    undefined,
+    signal,
+  );
+
+/** engine is null when the .uproject file is gone. */
+type Project = { name: string; file: string; engine: string | null };
+/** canApply: serve was started with what adding needs (stage worker, scratch and cache). */
+export type Projects = { projects: Project[]; canApply: boolean };
+
+/** found is false when the folder can't be reached, such as a network drive that is offline. */
+export type Folder = { path: string; found: boolean };
+
+export const changeFolders = (change: { add: string } | { remove: string }) =>
+  api<{ folders: Folder[] }>("/api/folders", change);
+
+export const loadProjects = () => api<Projects>("/api/projects");
+export const changeProjects = (change: { add: string } | { remove: string }) =>
+  api<Projects>("/api/projects", change);
+
+/** What gets added: a whole pick list or one asset. */
+export type FetchTarget = { project: string } & ({ list: string } | { pack: string; path: string });
+
+export type FetchPlan = {
+  engine: string;
+  packs: {
+    pack: string;
+    title: string | null;
+    engineVersion: string | null;
+    picked: string[];
+    packages: { package: string; bytes: number }[];
+    bytes: number;
+  }[];
+  conflicts: { package: string; file?: string; packs?: string[] }[];
+  blockers: string[];
+};
+
+export type FetchJob = {
+  project: string;
+  assets: number;
+  packs: string[];
+  state: "running" | "done" | "failed";
+  startedAt: number;
+  endedAt?: number;
+  result?: { copied: { pack: string; files: number }[]; warning?: string };
+  error?: string;
+};
+
+export const planFetch = (target: FetchTarget) => api<FetchPlan>("/api/fetch/plan", target);
+export const startFetch = (target: FetchTarget) => api<{ job: FetchJob }>("/api/fetch", target);
+export const loadFetchJob = () => api<{ job: FetchJob | null }>("/api/fetch");
+
+/** The import as started from the page; status holds the lines its terminal would show, refreshed each second. */
+export type ImportJob = {
+  state: "running" | "stopping" | "done" | "stopped" | "failed";
+  stage: boolean;
+  startedAt: number;
+  endedAt?: number;
+  error?: string;
+  status: string[];
+  live?: ImportLive;
+  updatedAt?: number;
+  fab?: "checking" | "running" | "done" | "partial" | "failed";
+};
+
+export type ImportSnapshot = { job: ImportJob | null; canStage: boolean; log: string[] };
+
+export type UsageWindow = { name: string; used: number; resetAt: number };
+
+/** One pack an editor or the catalog works on, and since when it is in this step; an idle editor has only a step. */
+type LivePack = {
+  id?: string;
+  title?: string;
+  step: string;
+  detail?: string;
+  since?: number;
+};
+
+/** The run as values: what each editor and the catalog work on, and the steps after import. */
+export type ImportLive = {
+  imported: number;
+  waiting: number;
+  retries: number;
+  /** Time left for the waiting packs, once a few packs give a pace; failed ones go last and aren't counted. */
+  eta: number | null;
+  editors: (LivePack & { editor: number })[];
+  catalog: LivePack[];
+  labeled: number;
+  perMinute: number;
+  labelsWaiting: number;
+  rendered: number;
+  renderFailed: number;
+  embedded: number;
+  lanes: { provider: string; text: string }[];
+  quota: Record<string, UsageWindow[]>;
+};
+
+/** A Fab pack's place in the import, named by the server; the live run says which ones are working. */
+export type PackPhase =
+  | "waiting"
+  | "interrupted"
+  | "retry"
+  | "left-out"
+  | "imported"
+  | "unsupported";
+
+/** A Fab pack in the queue: those in line come first, in the order import takes them. */
+export type QueuePack = {
+  id: string;
+  title: string;
+  fabUrl: string;
+  phase: PackPhase;
+  error: string | null;
+  /** It keeps a download or export in scratch, which its next try uses. */
+  kept: boolean;
+  /** The step it is at, for every pack not imported and importable. */
+  stage?: StageProgress;
+};
+
+export type ImportQueue = { packs: QueuePack[]; quota: Record<string, UsageWindow[] | null> };
+
+/** An on-demand snapshot of catalog totals, per-pack status and vision quota. */
+export type ImportOverview = {
+  at: number;
+  quota: Record<string, UsageWindow[] | null>;
+  summary: { packs: number; imported: number; failed: number; listingOnly: number };
+  steps: StepCounts;
+  vision: { analyzer: string; pause: { resetAt: number | null; reason: string } | null }[];
+  /** Fab packs; state is listing-only, listed (not downloaded), staging, indexed, imported, unavailable (gone from Fab) or crashed (crashed Unreal on export; redo tries again). */
+  packs: {
+    listingId: string;
+    title: string;
+    state: string;
+    phase: PackPhase;
+    error: string | null;
+    assets: number;
+    steps: StepCounts;
+    /** Where a pack being downloaded and exported is; exported and total once its export has finished an asset. */
+    stage?: StageProgress;
+  }[];
+  folders: (Folder & {
+    packs: { pack: string; title: string; assets: number; steps: StepCounts }[];
+  })[];
+};
+
+export type StageProgress = {
+  step: "downloading" | "exporting" | "importing";
+  exported?: number;
+  total?: number;
+};
+
+/** How many assets are in each state, per step. */
+export type StepCounts = Record<string, Partial<Record<StepState, number>>>;
+export type StepFailure = { step: string; path: string; name: string; error: string };
+
+export const loadImportDetails = () => api<ImportOverview>("/api/import");
+export const startImport = (stage: boolean) =>
+  api<{ job: ImportJob }>("/api/import/start", { stage });
+export const loadFailures = (pack: string) =>
+  api<{ failures: StepFailure[] }>(`/api/import/failures?${new URLSearchParams({ pack })}`);
+export const loadImportQueue = () => api<ImportQueue>("/api/import/queue");
+/** first puts a pack first in line, retrying it if it failed or was left out; skip leaves it out; discard deletes what it kept. */
+export const changePack = (action: "first" | "skip" | "discard", pack: string) =>
+  api<{ changed: true }>("/api/import/pack", { action, pack });
+/** Moves a waiting pack to index among the waiting packs no editor has. */
+export const movePack = (pack: string, index: number) =>
+  api<{ changed: true }>("/api/import/pack", { action: "move", pack, index });
+export const stopImport = () => api<{ stopped: true }>("/api/import/stop", {});
+/** step is an import step or "stage", which downloads and exports packs again; pack limits it to one pack. */
+export const redoImportStep = (step: string, pack: string) =>
+  api<{ redone: number }>("/api/import/redo", { step, pack });
+
+export const createList = (list: string) => api<{ lists: PickList[] }>("/api/lists", { list });
+
+export const setPick = (list: string, asset: Asset, picked: boolean) =>
+  api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

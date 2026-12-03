@@ -1,0 +1,418 @@
+import {
+  Bot,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  File,
+  Folder,
+  FolderPlus,
+  Info,
+  Star,
+  X,
+} from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { type Asset, type Linked, SHOWCASE, loadLinks, loadSimilar } from "@/api";
+import { KindIcon, kindOf } from "@/KindIcon";
+import { Thumb } from "@/Thumb";
+import { Clipped, IconButton, Tip } from "@/Tip";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { GrowingDialogContent } from "@/components/variants/dialog";
+import { StepList } from "@/Steps";
+import { SoundView } from "@/viewers/SoundView";
+import { TextureView } from "@/viewers/TextureView";
+
+const ModelView = lazy(() => import("@/viewers/ModelView"));
+
+type Props = {
+  asset: Asset | null;
+  /** Where the card that opened the asset sits on screen, so the popup grows out of it. */
+  from: DOMRect | null;
+  packTitle: (pack: string) => string;
+  list: string;
+  picked: boolean;
+  onTogglePick: (asset: Asset) => void;
+  /** The project chosen in the header, empty when none. */
+  project: string;
+  onAddToProject: (asset: Asset) => void;
+  onTag: (tag: string) => void;
+  /** Lists everything on a skeleton, given as its stored Skeleton value. */
+  onSkeleton: (skeleton: string) => void;
+  onOpen: (asset: Asset) => void;
+  /** The assets before and after this one in the results: null at either end, or for an asset opened from a link. */
+  prev: Asset | null;
+  next: Asset | null;
+  onClose: () => void;
+};
+
+// Facts the header, the badge and the footer already show.
+const placed = new Set(["Kind", "Pack", "Length", "Fab page", "Fab NoAI"]);
+
+export function AssetDetail({
+  asset,
+  from,
+  packTitle,
+  list,
+  picked,
+  onTogglePick,
+  project,
+  onAddToProject,
+  onTag,
+  onSkeleton,
+  onOpen,
+  prev,
+  next,
+  onClose,
+}: Props) {
+  // Which of the asset's path or text was copied last, so its button says so.
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = async (value: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopied(value);
+  };
+  const [links, setLinks] = useState<{
+    path: string;
+    uses: Linked[];
+    usedBy: Linked[];
+    skeleton: string | null;
+    animations: Asset[];
+    mesh: Asset | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!asset) return;
+    let current = true;
+    void loadLinks(asset).then((found) => current && setLinks({ path: asset.path, ...found }));
+    return () => {
+      current = false;
+    };
+  }, [asset]);
+  const neighbours = useMemo(
+    () => [prev, next].filter((a) => a !== null).filter(shows3d),
+    [prev, next],
+  );
+  const shown = links && asset && links.path === asset.path ? links : null;
+  const file = typeof asset?.metadata.file === "string" ? asset.metadata.file : undefined;
+  const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
+  const length = fact("Length");
+  const fab = fact("Fab page");
+  const popup = useRef<HTMLDivElement>(null);
+  const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
+  return (
+    <Dialog open={asset !== null} onOpenChange={(open) => open || onClose()}>
+      <GrowingDialogContent
+        from={from}
+        showCloseButton={false}
+        ref={popup}
+        // Focusing the first button by mouse would pop its tooltip on every open; the keyboard still gets it.
+        initialFocus={(type) => type === "keyboard" || popup.current}
+        className="sm:max-w-4xl"
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft" && prev) onOpen(prev);
+          if (event.key === "ArrowRight" && next) onOpen(next);
+        }}
+      >
+        {asset && (
+          <>
+            <div className="flex min-w-0 flex-wrap items-center gap-3 sm:flex-nowrap">
+              <KindIcon asset={asset} tip className="size-10 shrink-0 rounded-lg bg-muted p-2.5" />
+              <div className="flex min-w-0 flex-1 basis-2/3 flex-col gap-0.5 sm:basis-auto">
+                <DialogTitle>
+                  <Clipped text={asset.name} className="inline-block max-w-full align-top" />
+                </DialogTitle>
+                <DialogDescription>
+                  <span className="block truncate">
+                    {packTitle(asset.pack)}
+                    {length && ` · ${length}`}
+                  </span>
+                </DialogDescription>
+              </div>
+              {fact("Fab NoAI") === "yes" && (
+                <Tip label="The seller opted out of AI training on Fab">
+                  <Badge variant="outline">NoAI</Badge>
+                </Tip>
+              )}
+              <div className="flex shrink-0 items-center justify-end gap-0.5 max-sm:w-full">
+                {!SHOWCASE && (
+                  <IconButton label={pickLabel} onClick={() => onTogglePick(asset)}>
+                    <Star className={picked ? "fill-primary text-primary" : ""} />
+                  </IconButton>
+                )}
+                {/* An asset from a folder source is a file to use as is, not an Unreal asset to fetch. */}
+                {!SHOWCASE && !file && (
+                  <IconButton
+                    label={`Add to ${project || "a project"}…`}
+                    onClick={() => onAddToProject(asset)}
+                  >
+                    <FolderPlus />
+                  </IconButton>
+                )}
+                <IconButton
+                  label={copied === (file ?? asset.path) ? "Copied" : "Copy path"}
+                  onClick={() => void copy(file ?? asset.path)}
+                >
+                  {copied === (file ?? asset.path) ? <Check /> : <Copy />}
+                </IconButton>
+                <IconButton
+                  label={
+                    copied === asset.text
+                      ? "Copied"
+                      : SHOWCASE
+                        ? "Copy sample asset summary"
+                        : "Copy as text for agents, the same text search returns"
+                  }
+                  onClick={() => void copy(asset.text)}
+                >
+                  {copied === asset.text ? <Check /> : <Bot />}
+                </IconButton>
+                <span className="mx-1 h-5 w-px bg-border" />
+                <IconButton
+                  label="Previous (←)"
+                  disabled={!prev}
+                  onClick={() => prev && onOpen(prev)}
+                >
+                  <ChevronLeft />
+                </IconButton>
+                <IconButton label="Next (→)" disabled={!next} onClick={() => next && onOpen(next)}>
+                  <ChevronRight />
+                </IconButton>
+                <IconButton label="Close" onClick={onClose}>
+                  <X />
+                </IconButton>
+              </div>
+            </div>
+            <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
+              <div className="relative min-w-0">
+                <Preview asset={asset} neighbours={neighbours} />
+                {asset.media.length === 0 && asset.kind !== "material" && (
+                  <Tip label="Only a thumbnail so far: this pack was cataloged before 3D models, full textures and sounds were saved. Staging the pack again adds them.">
+                    <span className="absolute bottom-2 left-2 rounded-md bg-background/80 p-1">
+                      <Info aria-label="Only a thumbnail" className="size-4" />
+                    </span>
+                  </Tip>
+                )}
+              </div>
+              <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                <p className={asset.caption ? "" : "text-muted-foreground"}>
+                  {asset.caption || "Not analyzed yet."}
+                </p>
+                {asset.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {asset.tags.map((tag) => (
+                      <Badge
+                        key={tag}
+                        variant="outline"
+                        render={<button type="button" onClick={() => onTag(tag)} />}
+                      >
+                        {tag}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                  {shown?.mesh && (
+                    <>
+                      <dt className="text-muted-foreground">Mesh</dt>
+                      <dd className="min-w-0">
+                        <MeshLink mesh={shown.mesh} onOpen={onOpen} />
+                      </dd>
+                    </>
+                  )}
+                  {asset.facts
+                    .filter(([label]) => !placed.has(label))
+                    .map(([label, value]) => (
+                      <div key={label} className="contents">
+                        <dt className="text-muted-foreground">{label}</dt>
+                        <dd className="line-clamp-2 break-words">{value}</dd>
+                      </div>
+                    ))}
+                </dl>
+                <div className="flex max-w-full items-center gap-1.5 self-start text-xs text-muted-foreground">
+                  <Folder className="size-3.5 shrink-0" />
+                  <Clipped text={asset.path} />
+                </div>
+                {shown?.skeleton && (
+                  <LinkList
+                    key={asset.path + "animations"}
+                    title="Animations"
+                    onTitle={() => onSkeleton(shown.skeleton!)}
+                    items={shown.animations}
+                    onOpen={onOpen}
+                  />
+                )}
+                {media(asset, "audio") && (
+                  <SimilarSounds key={asset.pack + asset.path} asset={asset} onOpen={onOpen} />
+                )}
+                {shown && (
+                  <LinkList
+                    key={asset.path + "uses"}
+                    title="Uses"
+                    items={shown.uses}
+                    onOpen={onOpen}
+                  />
+                )}
+                {shown && (
+                  <LinkList
+                    key={asset.path + "usedBy"}
+                    title="Used by"
+                    items={shown.usedBy}
+                    onOpen={onOpen}
+                  />
+                )}
+                <StepList asset={asset} />
+                <p className="mt-auto text-xs text-muted-foreground">
+                  {SHOWCASE && "Fictional Unreal reference · Not a downloadable Unreal asset"}
+                  {asset.analyzer && (
+                    <Tip label={`Labeled by ${asset.analyzer}`}>
+                      <span>Described by AI</span>
+                    </Tip>
+                  )}
+                  {asset.analyzer && fab && " · "}
+                  {fab && (
+                    <a
+                      className="underline-offset-4 hover:text-foreground hover:underline"
+                      href={fab}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open on Fab ↗
+                    </a>
+                  )}
+                </p>
+              </aside>
+            </div>
+          </>
+        )}
+      </GrowingDialogContent>
+    </Dialog>
+  );
+}
+
+const media = (asset: Asset, role: Asset["media"][number]["role"]) =>
+  asset.media.find((entry) => entry.role === role)?.file;
+const shows3d = (asset: Asset) =>
+  Boolean(media(asset, "model") ?? media(asset, "animation")) || asset.kind === "material";
+
+function Preview({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
+  const audio = media(asset, "audio");
+  const texture = media(asset, "texture");
+  if (audio) return <SoundView key={audio} src={audio} />;
+  if (texture) return <TextureView key={texture} src={texture} />;
+  const thumb = (
+    <div className="overflow-hidden rounded-lg">
+      <Thumb asset={asset} />
+    </div>
+  );
+  if (!shows3d(asset)) return thumb;
+  return (
+    <Suspense fallback={thumb}>
+      <ModelView asset={asset} neighbours={neighbours} />
+    </Suspense>
+  );
+}
+
+// Long lists show their first few, so the popup never scrolls until asked.
+const SHOWN_LINKS = 4;
+
+function LinkList({
+  title,
+  onTitle,
+  items,
+  onOpen,
+}: {
+  title: string;
+  /** Makes the title a button, for a list that has a page of its own. */
+  onTitle?: () => void;
+  items: Linked[];
+  onOpen: (asset: Asset) => void;
+}) {
+  const [all, setAll] = useState(false);
+  if (!items.length) return null;
+  const visible = all ? items : items.slice(0, SHOWN_LINKS);
+  return (
+    <section className="flex flex-col gap-1">
+      <h3 className="text-xs text-muted-foreground">
+        {onTitle ? (
+          <button
+            type="button"
+            className="underline-offset-4 hover:text-foreground hover:underline"
+            onClick={onTitle}
+          >
+            {title} ({items.length}) →
+          </button>
+        ) : (
+          `${title} (${items.length})`
+        )}
+      </h3>
+      <ul className="flex flex-col gap-0.5">
+        {visible.map((item) => {
+          const Icon = item.kind ? kindOf(item)[0] : File;
+          return (
+            <li key={item.path} className="min-w-0">
+              {item.kind ? (
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-1.5 text-left hover:underline"
+                  onClick={() => onOpen(item)}
+                >
+                  <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <Clipped text={item.name} />
+                </button>
+              ) : (
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Icon className="size-3.5 shrink-0" />
+                  <Clipped text={item.name} />
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {items.length > SHOWN_LINKS && !all && (
+        <button
+          type="button"
+          className="self-start text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setAll(true)}
+        >
+          +{items.length - SHOWN_LINKS} more
+        </button>
+      )}
+    </section>
+  );
+}
+
+// Asked for, not loaded with every sound, since it compares against every sound in the catalog.
+function SimilarSounds({ asset, onOpen }: { asset: Asset; onOpen: (asset: Asset) => void }) {
+  const [sounds, setSounds] = useState<Asset[] | null | undefined>(undefined);
+  if (sounds === undefined)
+    return (
+      <button
+        type="button"
+        className="self-start text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        onClick={() => void loadSimilar(asset).then((found) => setSounds(found.sounds))}
+      >
+        Find similar sounds
+      </button>
+    );
+  if (sounds === null)
+    return (
+      <p className="text-xs text-muted-foreground">
+        Similar sounds show once the import has heard this one.
+      </p>
+    );
+  return <LinkList title="Similar sounds" items={sounds} onOpen={onOpen} />;
+}
+
+function MeshLink({ mesh, onOpen }: { mesh: Asset; onOpen: (asset: Asset) => void }) {
+  const [Icon] = kindOf(mesh);
+  return (
+    <button
+      type="button"
+      className="flex max-w-full items-center gap-1.5 text-left underline-offset-4 hover:underline"
+      onClick={() => onOpen(mesh)}
+    >
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+      <Clipped text={mesh.name} />
+    </button>
+  );
+}

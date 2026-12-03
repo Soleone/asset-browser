@@ -1,0 +1,221 @@
+import { execFile, execFileSync } from 'node:child_process';
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { packageOf, picks, resolveAssetPaths } from './catalog.js';
+import { editorLock } from './queue.js';
+import { connectPython } from './unreal-mcp.js';
+import { nativePath, workerCommand } from './windows.js';
+
+const exec = promisify(execFile);
+const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
+const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
+const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+const relative = name => name.replace(/^\/Game\//, '');
+
+// Projects assets are fetched into, listed by hand so nothing writes to a project nobody chose.
+export function projects(db) {
+  return db.prepare('SELECT name, file FROM projects ORDER BY name COLLATE NOCASE').all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file }) => ({ name, file,
+    engine: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).EngineAssociation ?? '' : null }));
+}
+
+// Takes a .uproject file or its folder, as a WSL path or a Windows one such as D:\Games\Game.
+export function addProject(db, input) {
+  let file = resolve(nativePath(input));
+  if (existsSync(file) && statSync(file).isDirectory()) {
+    const found = readdirSync(file).filter(name => name.endsWith('.uproject'));
+    if (found.length !== 1) throw new Error(`${file} has ${found.length} .uproject files; give the file itself`);
+    file = join(file, found[0]);
+  }
+  if (!file.endsWith('.uproject') || !existsSync(file)) throw new Error(`No Unreal project at ${file}`);
+  JSON.parse(readFileSync(file, 'utf8'));
+  const name = basename(file, '.uproject');
+  const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(name);
+  if (listed && nativePath(listed.file) !== file) throw new Error(`A project named ${name} is already listed at ${listed.file}`);
+  db.prepare('INSERT OR IGNORE INTO projects(name, file) VALUES (?, ?)').run(name, file);
+  return projects(db);
+}
+
+export function removeProject(db, name) {
+  db.prepare('DELETE FROM projects WHERE name = ?').run(name);
+  return projects(db);
+}
+
+// A listed project's name, or a path to any .uproject file.
+export function projectFile(db, value) {
+  const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(value);
+  if (listed) return nativePath(listed.file);
+  if (value.endsWith('.uproject')) return resolve(nativePath(value));
+  throw new Error(`Unknown project ${value}; add it with asset-browser projects add <file.uproject>`);
+}
+
+export function fetchChoices(db, { list, path, pack }, previewDir) {
+  if (list !== undefined) {
+    if (typeof list !== 'string' || !list.trim() || path !== undefined || pack !== undefined) throw new Error('Use either --list or --path with optional --pack');
+    const chosen = picks(db, list, previewDir);
+    if (!chosen.length) throw new Error(`No picks in list ${list}`);
+    return chosen;
+  }
+  if (path === undefined) throw new Error('Fetch needs --list or --path');
+  return resolveAssetPaths(db, typeof path === 'string' ? [path] : path, pack);
+}
+
+// Every package the roots need, by following hard dependencies. lookup(name) gives { bytes, uses } or nothing.
+function closure(roots, lookup) {
+  const found = new Map();
+  const missing = new Set();
+  const visit = name => {
+    if (found.has(name) || missing.has(name)) return;
+    const entry = lookup(name);
+    if (!entry) return missing.add(name);
+    found.set(name, entry.bytes);
+    entry.uses.forEach(visit);
+  };
+  roots.forEach(visit);
+  return { found, missing: [...missing] };
+}
+
+// Plans copying picked assets and every package they need into an Unreal project. Fab only downloads whole packs,
+// so each pack is downloaded, the closure copied, and the download evicted. Planning touches nothing.
+export function planFetch(db, picks, project) {
+  const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
+  const content = join(dirname(project), 'Content');
+  const owner = new Map();
+  const conflicts = [];
+  const blockers = [];
+  const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?');
+  const size = db.prepare('SELECT bytes FROM packages WHERE pack = ? AND package = ?');
+  const packs = [...Map.groupBy(picks, pick => pick.pack)].map(([pack, picked]) => {
+    const info = db.prepare(`SELECT max(json_extract(source, '$.fabTitle')) AS title, max(json_extract(source, '$.fabUrl')) AS fabUrl,
+      max(json_extract(source, '$.fabEngineVersion')) AS engineVersion FROM assets WHERE pack = ?`).get(pack);
+    const label = info.title ?? pack;
+    const { found, missing } = closure(picked.map(pick => packageOf(pick.path)), name => {
+      const row = size.get(pack, name);
+      return row && { bytes: row.bytes, uses: uses.all(pack, name).map(r => r.uses) };
+    });
+    for (const name of found.keys()) {
+      const file = join(content, relative(name));
+      const existing = ['.uasset', '.umap'].map(ext => file + ext).find(existsSync);
+      if (existing) conflicts.push({ package: name, file: existing });
+      else if (owner.has(name)) conflicts.push({ package: name, packs: [owner.get(name), pack] });
+      else owner.set(name, pack);
+    }
+    if (missing.length) blockers.push(`${label}: ${missing.length} packages have no dependency graph; ingest a newer export of this pack`);
+    if (!info.fabUrl || !info.engineVersion) blockers.push(`${label}: not a queued Fab pack, so it cannot be downloaded`);
+    if (version(engine) && version(info.engineVersion) && older(version(engine), version(info.engineVersion))) {
+      blockers.push(`${label}: needs Unreal ${info.engineVersion.replace('UE_', '')} or newer, the project uses ${engine}`);
+    }
+    return { pack, ...info, picked: picked.map(pick => pick.path), missing,
+      packages: [...found].map(([name, bytes]) => ({ package: name, bytes })),
+      bytes: found.values().reduce((sum, bytes) => sum + bytes, 0) };
+  });
+  if (conflicts.length) blockers.push(`${conflicts.length} packages already exist in the project or come from two packs`);
+  return { project, engine, content, packs, conflicts, blockers };
+}
+
+// shortcut: only discovers Windows editors for projects on a Windows drive.
+async function rescanEditor(project, roots) {
+  const windows = process.platform === 'win32';
+  if (!windows && !/^\/mnt\/[a-z]\//i.test(project)) return;
+  try {
+    const file = (windows ? project : execFileSync('wslpath', ['-w', project], { encoding: 'utf8', timeout: 5_000 }).trim()).replaceAll('/', '\\');
+    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress`],
+    { timeout: 10_000 });
+    const processes = stdout.trim() ? [JSON.parse(stdout)].flat() : [];
+    const editor = processes.find(({ CommandLine }) => CommandLine?.replaceAll('/', '\\').toLowerCase().includes(file.toLowerCase()));
+    if (!editor) return;
+    const settings = ['Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini', 'Config/DefaultEditorPerProjectUserSettings.ini', 'Config/DefaultEngine.ini']
+      .filter(path => existsSync(join(dirname(project), path))).map(path => readFileSync(join(dirname(project), path), 'utf8')).join('\n');
+    const port = Number(/-ModelContextProtocolPort=(\d+)\b/i.exec(editor.CommandLine)?.[1] ?? /^\s*ServerPortNumber\s*=\s*(\d+)\s*$/im.exec(settings)?.[1] ?? 8000);
+    const path = /^\s*ServerUrlPath\s*=\s*(\/[\w/-]*)\s*$/im.exec(settings)?.[1] ?? '/mcp';
+    try {
+      const python = await connectPython(`http://127.0.0.1:${port}${path}`, { file, name: basename(project, '.uproject'), pid: editor.ProcessId }, 'project');
+      await python(`import unreal\nunreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous(${JSON.stringify([...roots])}, True)\n{'scanned': True}`, 90_000);
+    } catch (error) {
+      return `Restart Unreal Editor (PID ${editor.ProcessId}) to see the new assets; MCP rescan failed: ${error.message}`;
+    }
+  } catch (error) {
+    return `If the project is open in Unreal Editor, restart it to see the new assets; editor discovery failed: ${error.message}`;
+  }
+}
+
+// Stages each pack with the queue's worker, then copies the closure from the fresh export: the live asset registry
+// is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
+export async function applyFetch(plan, { worker, scratch, cache, catalog, signal, onProgress }) {
+  signal?.throwIfAborted();
+  if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
+  const lock = editorLock(catalog);
+  try {
+    mkdirSync(scratch, { recursive: true });
+    const bundled = realpathSync(worker) === realpathSync(fabWorker);
+    if (bundled) await exec(...workerCommand(worker, ['close-fetch-editors', scratch]));
+    return await copyPacks(plan, { worker, scratch, cache, signal, onProgress, bundled });
+  } finally { lock.close(); }
+}
+
+async function stageFetch(worker, request, signal, onLine, bundled) {
+  const timeout = AbortSignal.timeout(2 * 3600_000);
+  const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  stop.throwIfAborted();
+  const staged = exec(...workerCommand(worker, [JSON.stringify(request)]), { cwd: request.workspace,
+    ...(bundled && { env: { ...process.env, ASSET_BROWSER_FETCH_PARENT: '1' } }) });
+  if (onLine) createInterface({ input: staged.child.stderr }).on('line', onLine);
+  let kill;
+  const interrupt = () => {
+    if (bundled) {
+      // EOF works even if the parent is killed and on Windows, where Node cannot deliver a graceful POSIX signal.
+      staged.child.stdin.on('error', () => {}); // The worker may already have exited.
+      staged.child.stdin.end();
+    } else staged.child.kill('SIGTERM');
+    kill = setTimeout(() => staged.child.kill('SIGKILL'), 60_000).unref();
+  };
+  stop.addEventListener('abort', interrupt, { once: true });
+  try { await staged; }
+  catch (error) { stop.throwIfAborted(); throw error; }
+  finally {
+    stop.removeEventListener('abort', interrupt);
+    clearTimeout(kill);
+  }
+  stop.throwIfAborted();
+}
+
+async function copyPacks(plan, { worker, scratch, cache, signal, onProgress, bundled }) {
+  const copied = [];
+  const roots = new Set();
+  for (const { pack, title, fabUrl, engineVersion, picked } of plan.packs) {
+    const workspace = mkdtempSync(join(scratch, `fetch-${pack}-`));
+    const manifest = join(workspace, 'manifest.json');
+    const label = title ?? pack;
+    onProgress?.(`${label}: staging`);
+    await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest }, signal,
+      onProgress && (line => {
+        if (/^(progress|status): /.test(line)) onProgress(`${label}: ${line.replace(/^\w+: /, '')}`);
+      }), bundled);
+    const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
+    const { found, missing } = closure(picked.map(packageOf), name => packages[name]);
+    if (missing.length) throw new Error(`${pack}: the staged pack lacks ${missing.join(', ')}; workspace kept at ${workspace}`);
+    const files = [...found.keys()].flatMap(name => {
+      const from = join(workspace, 'Content', dirname(relative(name)));
+      const parts = readdirSync(from).filter(file => file.startsWith(`${basename(name)}.`));
+      if (!parts.length) throw new Error(`${pack}: no files for ${name}; workspace kept at ${workspace}`);
+      return parts.map(file => join(dirname(relative(name)), file));
+    });
+    onProgress?.(`${label}: copying ${files.length} files`);
+    for (const name of found.keys()) {
+      const folders = relative(name).split('/');
+      roots.add(folders.length === 1 ? '/Game' : `/Game/${folders[0]}`);
+    }
+    for (const file of files) {
+      mkdirSync(dirname(join(plan.content, file)), { recursive: true });
+      copyFileSync(join(workspace, 'Content', file), join(plan.content, file), constants.COPYFILE_EXCL);
+    }
+    rmSync(workspace, { recursive: true });
+    copied.push({ pack, assets: picked, packages: found.size, files: files.length });
+  }
+  const warning = await rescanEditor(plan.project, roots);
+  if (warning) onProgress?.(warning);
+  return { project: plan.project, copied, ...(warning && { warning }) };
+}

@@ -1,0 +1,204 @@
+{
+  "packs": {
+    "harbor": "Harbor Workshop",
+    "market": "Old Town Market"
+  },
+  "assets": [
+    {
+      "pack": "harbor",
+      "name": "SM_Signal_Lantern",
+      "kind": "static-mesh",
+      "caption": "A square brass signal lantern with amber panes, a sloped hood and a hanging ring.",
+      "tags": ["brass", "lighting", "dock"],
+      "file": "SM_Signal_Lantern.glb",
+      "preview": "SM_Signal_Lantern.webp",
+      "bytes": 21920,
+      "facts": [
+        ["Triangles", "352"],
+        ["Size (W × H × D)", "82 × 99 × 82 cm"]
+      ]
+    },
+    {
+      "pack": "harbor",
+      "name": "SM_Cargo_Crate",
+      "kind": "static-mesh",
+      "caption": "A square shipping crate made of oak slats, with reinforced edges and a diagonal brace.",
+      "tags": ["wood", "shipping", "storage"],
+      "file": "SM_Cargo_Crate.glb",
+      "preview": "SM_Cargo_Crate.webp",
+      "bytes": 17712,
+      "facts": [
+        ["Triangles", "108"],
+        ["Size (W × H × D)", "95 × 91 × 97 cm"]
+      ]
+    },
+    {
+      "pack": "harbor",
+      "name": "SM_Mooring_Bollard",
+      "kind": "static-mesh",
+      "caption": "A cast iron dock bollard with a broad cap and four brass mounting bolts.",
+      "tags": ["iron", "dock", "mooring"],
+      "file": "SM_Mooring_Bollard.glb",
+      "preview": "SM_Mooring_Bollard.webp",
+      "bytes": 19252,
+      "facts": [
+        ["Triangles", "332"],
+        ["Size (W × H × D)", "48 × 69 × 48 cm"]
+      ]
+    },
+    {
+      "pack": "harbor",
+      "name": "SM_Rope_Coil",
+      "kind": "static-mesh",
+      "caption": "A squat coil of golden hemp rope with a loose end curled around the base.",
+      "tags": ["rope", "hemp", "mooring"],
+      "file": "SM_Rope_Coil.glb",
+      "preview": "SM_Rope_Coil.webp",
+      "bytes": 71816,
+      "facts": [
+        ["Triangles", "2376"],
+        ["Size (W × H × D)", "80 × 24 × 79 cm"]
+      ]
+    },
+    {
+      "pack": "harbor",
+      "name": "SM_Channel_Buoy",
+      "kind": "static-mesh",
+      "caption": "A teal channel buoy with a faded cream stripe and an iron lifting loop.",
+      "tags": ["painted", "marker", "marine"],
+      "file": "SM_Channel_Buoy.glb",
+      "preview": "SM_Channel_Buoy.webp",
+      "bytes": 19752,
+      "facts": [
+        ["Triangles", "552"],
+        ["Size (W × H × D)", "77 × 98 × 77 cm"]
+      ]
+    },
+    {
+      "pack": "harbor",
+      "name": "SM_Dock_Handcart",
+      "kind": "static-mesh",
+      "caption": "A low plank handcart with twin spoked wheels and a long pull handle.",
+      "tags": ["wood", "shipping", "wheels"],
+      "file": "SM_Dock_Handcart.glb",
+      "preview": "SM_Dock_Handcart.webp",
+      "bytes": 45596,
+      "facts": [
+        ["Triangles", "708"],
+        ["Size (W × H × D)", "176 × 58 × 76 cm"]
+      ]
+    },
+    {
+      "pack": "market",
+      "name": "SM_Terracotta_Jar",
+      "kind": "static-mesh",
+      "caption": "A wide terracotta storage jar with a flared rim and incised rings around its shoulder.",
+      "tags": ["clay", "storage", "vessel"],
+      "file": "SM_Terracotta_Jar.glb",
+      "preview": "SM_Terracotta_Jar.webp",
+      "bytes": 35364,
+      "facts": [
+        ["Triangles", "1208"],
+        ["Size (W × H × D)", "80 × 84 × 80 cm"]
+      ]
+    },
+    {
+      "pack": "market",
+      "name": "SM_Olive_Amphora",
+      "kind": "static-mesh",
+      "caption": "A tall olive-green amphora with two curved handles and a narrow foot.",
+      "tags": ["ceramic", "storage", "vessel"],
+      "file": "SM_Olive_Amphora.glb",
+      "preview": "SM_Olive_Amphora.webp",
+      "bytes": 35288,
+      "facts": [
+        ["Triangles", "1208"],
+        ["Size (W × H × D)", "78 × 90 × 64 cm"]
+      ]
+    },
+    {
+      "pack": "market",
+      "name": "SM_Glazed_Bowl",
+      "kind": "static-mesh",
+      "caption": "A shallow turquoise serving bowl with a foot ring and an ochre rim.",
+      "tags": ["ceramic", "dish", "vessel"],
+      "file": "SM_Glazed_Bowl.glb",
+      "preview": "SM_Glazed_Bowl.webp",
+      "bytes": 17252,
+      "facts": [
+        ["Triangles", "584"],
+        ["Size (W × H × D)", "86 × 34 × 86 cm"]
+      ]
+    },
+    {
+      "pack": "market",
+      "name": "SM_Counter_Scale",
+      "kind": "static-mesh",
+      "caption": "A brass balance scale with two suspended weighing pans and a dark wood base.",
+      "tags": ["brass", "shop", "weights"],
+      "file": "SM_Counter_Scale.glb",
+      "preview": "SM_Counter_Scale.webp",
+      "bytes": 27836,
+      "facts": [
+        ["Triangles", "240"],
+        ["Size (W × H × D)", "108 × 63 × 34 cm"]
+      ]
+    },
+    {
+      "pack": "market",
+      "name": "SM_Canvas_Awning",
+      "kind": "static-mesh",
+      "caption": "A timber produce stall with a rust-and-cream striped canvas canopy.",
+      "tags": ["canvas", "shop", "wood"],
+      "file": "SM_Canvas_Awning.glb",
+      "preview": "SM_Canvas_Awning.webp",
+      "bytes": 28216,
+      "facts": [
+        ["Triangles", "168"],
+        ["Size (W × H × D)", "108 × 129 × 66 cm"]
+      ]
+    },
+    {
+      "pack": "market",
+      "name": "SM_Street_Bench",
+      "kind": "static-mesh",
+      "caption": "A slatted park bench with cast iron legs and an angled backrest.",
+      "tags": ["wood", "iron", "seating"],
+      "file": "SM_Street_Bench.glb",
+      "preview": "SM_Street_Bench.webp",
+      "bytes": 25908,
+      "facts": [
+        ["Triangles", "156"],
+        ["Size (W × H × D)", "118 × 76 × 51 cm"]
+      ]
+    },
+    {
+      "pack": "harbor",
+      "name": "T_Painted_Planks",
+      "kind": "texture",
+      "caption": "A seamless swatch of weathered teal planks, with dark seams and worn grain.",
+      "tags": ["wood", "painted", "tileable"],
+      "file": "T_Painted_Planks.webp",
+      "preview": "T_Painted_Planks.webp",
+      "bytes": 1628,
+      "facts": [
+        ["Resolution", "384 × 384 px"],
+        ["Channels", "RGB"]
+      ]
+    },
+    {
+      "pack": "market",
+      "name": "T_Terracotta_Pavers",
+      "kind": "texture",
+      "caption": "A tileable swatch of staggered clay pavers with warm tonal variation and recessed joints.",
+      "tags": ["clay", "floor", "tileable"],
+      "file": "T_Terracotta_Pavers.webp",
+      "preview": "T_Terracotta_Pavers.webp",
+      "bytes": 6076,
+      "facts": [
+        ["Resolution", "384 × 384 px"],
+        ["Channels", "RGB"]
+      ]
+    }
+  ]
+}

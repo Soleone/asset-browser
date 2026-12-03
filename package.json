@@ -1,0 +1,32 @@
+{
+  "name": "asset-browser",
+  "version": "0.1.0",
+  "description": "An agent-friendly local catalog for Unreal assets",
+  "type": "module",
+  "bin": {
+    "asset-browser": "src/cli.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "src",
+    "unreal",
+    "web/dist"
+  ],
+  "scripts": {
+    "build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build",
+    "demo:build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build --mode showcase",
+    "demo": "pnpm demo:build && pnpm --dir web preview --mode showcase --host 127.0.0.1 --port 4312 --strictPort",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "meshoptimizer": "^1.3.0",
+    "node-llama-cpp": "^3.22.4",
+    "playwright-core": "^1.65.1",
+    "sharp": "^0.35.6"
+  }
+}

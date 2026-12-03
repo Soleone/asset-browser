@@ -1,0 +1,43 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Soleone/showcase/main/schema/showcase.schema.json",
+  "title": "Asset Browser",
+  "pitch": "Find the right prop in an Unreal asset library by what it looks like, not just what its file is called.",
+  "description": "Preview meshes and textures in the browser, inspect exact Unreal references, and export pick lists for a game or coding agent. The read-only showcase uses two fictional packs.",
+  "kind": "local-web-app",
+  "stage": "prototype",
+  "year": 2026,
+  "repo": "https://github.com/Soleone/asset-browser",
+  "live": "https://asset-browser.soleone.xyz",
+  "brand": { "icon": "web/public/favicon.svg" },
+  "media": {
+    "motion": "docs/media/showcase.webp",
+    "capture": "bash docs/media/capture-showcase.sh"
+  },
+  "demo": {
+    "strategy": "replay",
+    "local": "pnpm demo",
+    "externals": [
+      {
+        "name": "Local SQLite catalog and asset library",
+        "type": "data",
+        "seam": "Vite showcase build mode at the browser catalog API",
+        "standIn": "simulated",
+        "note": "Browse bundled original sample models and textures with fictional Unreal paths and hand-written labels."
+      },
+      {
+        "name": "Labeling and semantic search models",
+        "type": "model",
+        "seam": "Browser catalog search and sample caption fields",
+        "standIn": "omitted",
+        "note": "The sample only searches text; it does not generate labels or ask a model."
+      },
+      {
+        "name": "Unreal Editor and signed-in Fab library",
+        "type": "app",
+        "seam": "Local import and project actions",
+        "standIn": "omitted",
+        "note": "The read-only sample cannot import packs, save pick lists, or copy assets into Unreal projects."
+      }
+    ]
+  }
+}
