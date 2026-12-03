@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { packageOf } from './catalog.js';
 import { editorLock } from './queue.js';
@@ -116,22 +117,28 @@ function openInEditor(project) {
 
 // Stages each pack with the queue's worker, then copies the closure from the fresh export: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
-export async function applyFetch(plan, { worker, scratch, cache, catalog, signal }) {
+export async function applyFetch(plan, { worker, scratch, cache, catalog, signal, onProgress }) {
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
   if (openInEditor(plan.project)) throw new Error(`Close the editor that has ${plan.project} open, then fetch again`);
   const lock = editorLock(catalog);
-  try { return await copyPacks(plan, { worker, scratch, cache, signal }); }
+  try { return await copyPacks(plan, { worker, scratch, cache, signal, onProgress }); }
   finally { lock.close(); }
 }
 
-async function copyPacks(plan, { worker, scratch, cache, signal }) {
+async function copyPacks(plan, { worker, scratch, cache, signal, onProgress }) {
   mkdirSync(scratch, { recursive: true });
   const copied = [];
   for (const { pack, title, fabUrl, engineVersion, picked } of plan.packs) {
     const workspace = mkdtempSync(join(scratch, `fetch-${pack}-`));
     const manifest = join(workspace, 'manifest.json');
-    await exec(...workerCommand(worker, [JSON.stringify({ listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest })]),
+    const label = title ?? pack;
+    onProgress?.(`${label}: staging`);
+    const staged = exec(...workerCommand(worker, [JSON.stringify({ listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest })]),
       { cwd: workspace, signal, timeout: 2 * 3600_000 });
+    if (onProgress) createInterface({ input: staged.child.stderr }).on('line', line => {
+      if (/^(progress|status): /.test(line)) onProgress(`${label}: ${line.replace(/^\w+: /, '')}`);
+    });
+    await staged;
     const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
     const { found, missing } = closure(picked.map(packageOf), name => packages[name]);
     if (missing.length) throw new Error(`${pack}: the staged pack lacks ${missing.join(', ')}; workspace kept at ${workspace}`);
@@ -141,6 +148,7 @@ async function copyPacks(plan, { worker, scratch, cache, signal }) {
       if (!parts.length) throw new Error(`${pack}: no files for ${name}; workspace kept at ${workspace}`);
       return parts.map(file => join(dirname(relative(name)), file));
     });
+    onProgress?.(`${label}: copying ${files.length} files`);
     for (const file of files) {
       mkdirSync(dirname(join(plan.content, file)), { recursive: true });
       copyFileSync(join(workspace, 'Content', file), join(plan.content, file), constants.COPYFILE_EXCL);

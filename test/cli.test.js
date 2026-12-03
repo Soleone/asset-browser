@@ -71,11 +71,13 @@ function fixture(t, env = {}) {
   const manifest = join(dir, 'manifest.json');
   return {
     dir,
-    async cli(...args) {
-      const { stdout } = await run(process.execPath, [cli, ...args], {
+    run(...args) {
+      return run(process.execPath, [cli, ...args], {
         env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
       });
-      return JSON.parse(stdout);
+    },
+    async cli(...args) {
+      return JSON.parse((await this.run(...args)).stdout);
     },
     writeManifest(pack, assets, packages) {
       writeFileSync(manifest, JSON.stringify({ pack, assets, packages }));
@@ -442,6 +444,7 @@ test('plans a fetch of picked assets with their dependency closure, conflicts an
   writeFileSync(worker, `#!${process.execPath}
 import { mkdirSync, writeFileSync } from 'node:fs';
 const { manifest } = JSON.parse(process.argv[2]);
+console.error('progress: fake export ready');
 mkdirSync('Content/Props', { recursive: true });
 for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'T_Moss.uasset', 'T_Moss.ubulk', 'T_Mask.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
 writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
@@ -485,6 +488,15 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
     job = (await (await fetch(new URL('/api/fetch', url))).json()).job;
   } while (job.state === 'running');
   assert.deepEqual([job.state, job.result.copied[0].files], ['done', 5]);
+  rmSync(join(f.dir, 'Other', 'Content', 'Props'), { recursive: true });
+  const remote = ['fetch', '--server', new URL(url).port, '--project', 'Other', '--pack', 'Ruins', '--path', target.path];
+  assert.deepEqual(await f.cli(...remote), { ...planned, project: other, content: join(f.dir, 'Other', 'Content') });
+  await assert.rejects(f.cli(...remote, '--db', 'unused'), /Use --server or --db/);
+  const { stdout, stderr } = await f.run(...remote, '--apply');
+  assert.deepEqual(JSON.parse(stdout), { ...applied, project: other });
+  assert.match(stderr, /Ruins: fake export ready/);
+  assert.match(stderr, /Ruins: copying 5 files/);
+  await assert.rejects(f.cli(...remote, '--apply'), /Fetch blocked: .*already exist/);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
 });
 
@@ -657,4 +669,11 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   assert.equal(picked.results[0].previews[0], join(f.dir, 'catalog.sqlite.previews', `${browse.results[0].previews[0].split('/').pop()}`));
   const shared = await f.cli('picks', 'for-review', '--add', browse.results[0].path, '--add', browse.results[1].path);
   assert.deepEqual([shared.added, shared.results.length, shared.url], [2, 2, 'http://127.0.0.1:4317/?list=for-review&only=1'], 'an agent makes a list and gets a link to it');
+  const remote = ['--server', new URL(url).port];
+  assert.deepEqual(await f.cli('picks', 'tavern', ...remote), picked);
+  assert.deepEqual(await f.cli('picks', ...remote), await f.cli('picks'));
+  const remotePick = await f.cli('picks', 'remote', ...remote, '--add', browse.results[0].path, '--add', browse.results[1].path);
+  assert.deepEqual(remotePick, { ...shared, list: 'remote', url: new URL('/?list=remote&only=1', url).href });
+  await assert.rejects(f.cli('picks', ...remote, '--db', 'unused'), /Use --server or --db/);
+  await assert.rejects(f.cli('fetch', ...remote, '--list', 'remote', '--project', 'Game', '--apply'), /Start serve with --stage-worker, --scratch and --cache/);
 });

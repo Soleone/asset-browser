@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
 import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search, searchTextFields } from './catalog.js';
@@ -24,11 +25,11 @@ const help = `Usage:
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser selection [--server port]
-  asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path]
+  asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser folders [add path | remove path] [--db path]
   asset-browser fetch (--list name | --path /Game/... --pack pack) --project (name | path/Game.uproject)
-                      [--apply --stage-worker path --scratch dir --cache dir] [--db path]
+                      [--apply [--stage-worker path --scratch dir --cache dir]] [--db path | --server port]
   asset-browser config
   asset-browser unreal-exporter
   asset-browser import [--redo step ... [--pack listingId]] [--no-stage | --stage-worker path --scratch dir --cache dir]
@@ -45,12 +46,12 @@ or tags, and repeats, e.g. --kind skeletal-mesh --min-animations 20 --with-anima
 These animation filters hide stock mannequin meshes unless --include-mannequin is set. Other meshes on the same
 rigs still match. Skeletal mesh results include their skeleton's clip count and the animations matching each filter.
 With --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog counts.
---server <port> searches the catalog already open in a local serve process and reuses its warmed model.
+--server <port> uses the catalog already open in a local serve process and reuses its warmed model for search.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
 the files into the project's Content without overwriting, and removes the download.
 Projects lists the projects fetch can add to by name; the page offers the same list. Serve with --stage-worker,
---scratch and --cache to add assets to a project from the page.
+--scratch and --cache to apply from the page or with fetch --server. Server fetches use a listed project name.
 Folders lists the folders of sounds and pictures from outside Fab that import brings in; the page's Import offers the
 same list. Each subfolder is a pack. Files are only read: import converts new and changed ones into the catalog's
 previews, then captions, labels and embeds them like Fab assets. Remove takes the folder's assets out of the catalog.
@@ -122,6 +123,50 @@ function integer(value, fallback, name, min, max) {
   return Number(value);
 }
 
+async function serverJson(port, route, body) {
+  const response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { redirect: 'error', signal: AbortSignal.timeout(60_000),
+    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error ?? `Server returned ${response.status}`), { status: response.status });
+  return result;
+}
+
+function fetchTarget({ project, list, path, pack }) {
+  if (!project || Boolean(list) === Boolean(path) || Boolean(path) !== Boolean(pack)) {
+    throw new Error('fetch needs --project and either --list or --path with --pack');
+  }
+  return { project, list, path, pack };
+}
+
+async function fetchOnServer(port, target, apply) {
+  if (!apply) return serverJson(port, 'fetch/plan', target);
+  let job;
+  while (!job) {
+    try { ({ job } = await serverJson(port, 'fetch', target)); }
+    catch (error) {
+      if (error.status !== 409) throw error;
+      await sleep(500);
+    }
+  }
+  const route = `fetch?id=${job.id}`;
+  let printed = 0;
+  while (true) {
+    while (printed < job.progress.length) console.error(job.progress[printed++]);
+    if (job.state === 'done') return job.result;
+    if (job.state === 'failed') throw new Error(job.error);
+    await sleep(500);
+    ({ job } = await serverJson(port, route));
+  }
+}
+
+async function picksOnServer(port, list, { add, pack }) {
+  if (add && !list) throw new Error('picks --add needs a list name');
+  const added = add ? (await serverJson(port, 'picks', { list, paths: add, pack })).added : undefined;
+  const { lists, results } = await serverJson(port, `picks?${new URLSearchParams({ format: 'cli', ...(list && { list }) })}`);
+  const url = add ? `http://127.0.0.1:${port}/?${new URLSearchParams({ list, only: '1' })}` : undefined;
+  return list ? { list, added, url, results } : { lists };
+}
+
 async function main([command, ...args]) {
   if (!command || command === '--help' || command === 'help' || args.includes('--help')) {
     console.log(help);
@@ -130,7 +175,7 @@ async function main([command, ...args]) {
   const commandOptions = new Map([
     ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
     ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server']],
     ['status', ['vision']], ['config', []],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
   ]);
@@ -146,6 +191,7 @@ async function main([command, ...args]) {
     : positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
+  const target = command === 'fetch' ? fetchTarget(values) : null;
   const config = readConfig(configFile());
   if (command === 'config') {
     console.log(JSON.stringify({ file: configFile(), settings: config }, null, 2));
@@ -179,6 +225,11 @@ async function main([command, ...args]) {
   const includeMannequin = values['include-mannequin'];
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
+    if (command === 'fetch' || command === 'picks') {
+      const result = command === 'fetch' ? await fetchOnServer(port, target, values.apply) : await picksOnServer(port, positionals[0], values);
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     const params = new URLSearchParams({ q: positionals.join(' '), limit: String(limit), offset: String(offset), format: 'cli' });
     for (const name of ['kind', 'pack', 'skeleton']) if (values[name] !== undefined) params.set(name, values[name]);
     if (values['hide-composites']) params.set('composites', 'hidden');
@@ -244,12 +295,10 @@ async function main([command, ...args]) {
       }
     }
     if (command === 'fetch') {
-      if (!values.project || Boolean(values.list) === Boolean(values.path) || Boolean(values.path) !== Boolean(values.pack)) {
-        throw new Error('fetch needs --project and either --list or --path with --pack');
-      }
-      const chosen = values.list ? picks(db, values.list, previews) : [{ pack: values.pack, path: values.path }];
-      if (!chosen.length) throw new Error(`No picks in list ${values.list}`);
-      result = planFetch(db, chosen, projectFile(db, values.project));
+      const { project, list, pack, path } = target;
+      const chosen = list ? picks(db, list, previews) : [{ pack, path }];
+      if (!chosen.length) throw new Error(`No picks in list ${list}`);
+      result = planFetch(db, chosen, projectFile(db, project));
       if (values.apply) {
         if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
         result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file });

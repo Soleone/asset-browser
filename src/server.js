@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { addList, assetAt, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
+import { addList, addPicks, assetAt, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
@@ -124,13 +125,21 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     return sendJson(res, 200, { results: selection.current });
   }
   if (req.method === 'GET' && url.pathname === '/api/picks') {
-    return sendJson(res, 200, { lists: pickLists(db), results: picks(db, url.searchParams.get('list') ?? '', previewDir).map(forPage) });
+    const results = picks(db, url.searchParams.get('list') ?? '', previewDir);
+    return sendJson(res, 200, { lists: pickLists(db), results: url.searchParams.get('format') === 'cli' ? results : results.map(forPage) });
   }
   if (req.method === 'POST' && url.pathname === '/api/lists') {
     addList(db, (await readJson(req)).list);
     return sendJson(res, 200, { lists: pickLists(db) });
   }
-  if (req.method === 'POST' && url.pathname === '/api/picks') return sendJson(res, 200, { changed: setPick(db, await readJson(req)) });
+  if (req.method === 'POST' && url.pathname === '/api/picks') {
+    const change = await readJson(req);
+    if (change.paths === undefined) return sendJson(res, 200, { changed: setPick(db, change) });
+    if (!Array.isArray(change.paths) || !change.paths.length || change.paths.some(path => typeof path !== 'string')) {
+      throw new Error('Expected an array of asset paths');
+    }
+    return sendJson(res, 200, { added: addPicks(db, change.list, change.paths, change.pack) });
+  }
   if (url.pathname === '/api/projects') {
     const change = req.method === 'POST' ? await readJson(req) : {};
     const listed = change.add ? addProject(db, change.add) : change.remove ? removeProject(db, change.remove) : projects(db);
@@ -141,16 +150,22 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     return sendJson(res, 200, { folders: change.add ? addFolder(db, change.add) : change.remove ? removeFolder(db, change.remove) : folders(db) });
   }
   if (req.method === 'POST' && url.pathname === '/api/fetch/plan') return sendJson(res, 200, fetchPlan(db, previewDir, await readJson(req)));
-  if (req.method === 'GET' && url.pathname === '/api/fetch') return sendJson(res, 200, { job: job.current });
+  if (req.method === 'GET' && url.pathname === '/api/fetch') {
+    const id = url.searchParams.get('id');
+    const found = id ? job.recent.get(id) : job.current;
+    return id && !found ? sendJson(res, 404, { error: 'Fetch job no longer available' }) : sendJson(res, 200, { job: found });
+  }
   if (req.method === 'POST' && url.pathname === '/api/fetch') {
-    if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to add assets from the page');
-    if (job.current?.state === 'running') return sendJson(res, 409, { error: 'An add to a project is already running' });
+    if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to apply fetches');
     const target = await readJson(req);
+    if (job.current?.state === 'running') return sendJson(res, 409, { error: 'An add to a project is already running' });
     const plan = fetchPlan(db, previewDir, target);
-    job.current = { project: target.project, assets: plan.packs.flatMap(p => p.picked).length, packs: plan.packs.map(p => p.title ?? p.pack),
-      state: 'running', startedAt: Date.now() };
-    const current = job.current;
-    applyFetch(plan, fetching).then(result => Object.assign(current, { state: 'done', result, endedAt: Date.now() }),
+    const current = job.current = { id: randomUUID(), project: target.project, assets: plan.packs.flatMap(p => p.picked).length,
+      packs: plan.packs.map(p => p.title ?? p.pack), state: 'running', startedAt: Date.now(), progress: [] };
+    job.recent.set(current.id, current);
+    if (job.recent.size > 32) job.recent.delete(job.recent.keys().next().value);
+    applyFetch(plan, { ...fetching, onProgress: line => current.progress.push(line) })
+      .then(result => Object.assign(current, { state: 'done', result, endedAt: Date.now() }),
       error => Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() }));
     return sendJson(res, 200, { job: current });
   }
@@ -199,8 +214,8 @@ function profileServer(server) {
 // catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
 // the import runs with when started from the page.
 export function serve(db, previewDir, port, embedder, fetching, importing) {
-  // The last add to a project; one runs at a time, since each can download a whole pack.
-  const job = { current: null };
+  // One add runs at a time. Keep recent results so CLI polling cannot pick up another client's job.
+  const job = { current: null, recent: new Map() };
   const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
   const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, selection, req, res)
