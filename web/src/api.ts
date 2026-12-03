@@ -1,3 +1,5 @@
+export const SHOWCASE = import.meta.env.MODE === "showcase";
+
 export type Asset = {
   pack: string;
   path: string;
@@ -52,6 +54,11 @@ export type PickList = { list: string; assets: number };
 export const assetKey = (asset: { pack: string; path: string }) => `${asset.pack}\n${asset.path}`;
 
 async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  if (import.meta.env.MODE === "showcase") {
+    const { showcaseRequest } = await import("./showcase/catalog");
+    signal?.throwIfAborted();
+    return showcaseRequest(path, body) as T;
+  }
   const res = await fetch(
     path,
     body

@@ -1,3 +1,4 @@
+import { SHOWCASE } from "@/api";
 import { Select, SelectItem, SelectValue } from "@/components/ui/select";
 import { AnchoredSelectContent, FixedSelectTrigger } from "@/components/variants/select";
 
@@ -6,7 +7,7 @@ const fields = [
   { value: "caption", label: "Description" },
   { value: "tags", label: "Tags" },
   { value: "source", label: "Pack and details" },
-  { value: "meaning", label: "Similar meaning" },
+  ...(SHOWCASE ? [] : [{ value: "meaning", label: "Similar meaning" }]),
 ];
 const words = fields.filter((field) => field.value !== "meaning").map((field) => field.value);
 /** Where words are searched until something else is chosen: every text, without similar-meaning matches. */

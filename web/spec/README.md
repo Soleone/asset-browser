@@ -21,12 +21,13 @@ Rules live in one file per area, listed here. This README only explains the form
 
 ## Areas
 
-| Area                  | Covers                                       |
-| --------------------- | -------------------------------------------- |
-| [Browse](browse.md)   | Searching, filtering, details and pick lists |
-| [Preview](preview.md) | 3D, texture and sound previews in the panel  |
-| [Import](import.md)   | Live progress and catalog details            |
-| [Theme](theme.md)     | Picking a theme                              |
+| Area                    | Covers                                        |
+| ----------------------- | --------------------------------------------- |
+| [Browse](browse.md)     | Searching, filtering, details and pick lists  |
+| [Preview](preview.md)   | 3D, texture and sound previews in the panel   |
+| [Import](import.md)     | Live progress and catalog details             |
+| [Theme](theme.md)       | Picking a theme                               |
+| [Showcase](showcase.md) | Public sample catalog without a local service |
 
 ## Glossary
 

@@ -1,0 +1,224 @@
+# Asset Browser reference
+
+A local asset search CLI for people and agents. Catalog Unreal packs in one SQLite file, search across them, and use image captions to find meshes whose names tell you nothing. No service or UI is needed to search. Vision analysis is a separate, optional offline indexing step when using a local model.
+
+## Install
+
+Requires Node.js 24 or later. From this checkout:
+
+```sh
+pnpm install
+pnpm build       # the web page
+pnpm add -g .
+asset-browser --help
+```
+
+You can also run `node src/cli.js`. Runtime dependencies are [node-llama-cpp](https://node-llama-cpp.withcat.ai/), which runs the semantic search model in-process, and sharp, gltf-transform and meshoptimizer for preview media. Ingesting sounds needs `ffmpeg` with libopus on the `PATH`. The package is not yet published. The default catalog is `$XDG_DATA_HOME/asset-browser/catalog.sqlite` (falling back to `~/.local/share`). Use `--db <path>` or `ASSET_BROWSER_DB` to select another. Keep the adjacent `catalog.sqlite.previews` directory if you move a closed catalog.
+
+## Index and search
+
+```sh
+asset-browser ingest /path/to/pack.json
+asset-browser coverage --kind static-mesh
+asset-browser import
+asset-browser search pots --kind static-mesh --limit 30
+```
+
+Search emits JSON with exact Unreal paths, source packs, captions, and preview paths. Add `--with-coverage` if you also need catalog counts. For repeated searches, `asset-browser search 'stone doorway' --server 4317` uses the catalog and warmed model of a running `asset-browser serve` on that port instead of opening a catalog in each process. Use `--text-only` when related matches are not needed. Use `nextOffset` with `--offset` to read the next page and `--pack` to narrow results. Search includes names, paths, metadata, captions, and tags, matching words by their start (`dinner` finds "Dinnerware"). Assets with images rank first, and a hit in a name, caption or tag beats one only in metadata such as the pack title. Word matches come first (`"match": "direct"`), then assets with a similar meaning (`"related"`), so `jar` also finds pots and `seat` finds a bench. Quote words to match them as an exact phrase, with no related matches: `'"rectangular opening"'` skips assets that only say "rectangular" or "open".
+
+To find characters with enough animations, such as enemies with hit reactions, filter by what their skeleton has: `search --kind skeletal-mesh --min-animations 20 --with-animation hit --with-animation death` keeps meshes whose skeleton has at least 20 clips (blend spaces and montages not counted), from any pack, and for each `--with-animation` an animation with all its words in its name or tags (`hit react` finds `HitReact_Back`). Words are optional with these filters. Stock mannequin meshes are hidden unless you pass `--include-mannequin`; other characters sharing their rigs still appear. Each skeletal mesh result has `animations`: its skeleton's clip count and, per `--with-animation`, the animations that match.
+
+Use `search --kind animation --skeleton mannequin --hide-composites` to browse clips on rigs used by cataloged stock mannequins (UE4 Mannequin and UE5 Manny/Quinn) across packs. To find clips or meshes on one exact rig, pass its `Skeleton` metadata value to `--skeleton` instead. The mannequin search groups stock rigs for discovery; it does not verify that clips can be swapped between them. Separate skeleton assets may need Unreal's Compatible Skeletons setup or IK retargeting.
+
+Related matches need the embed step of `import`, which stores a vector per asset from its name, caption and tags using [EmbeddingGemma](https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF) running locally. The first run downloads the model (about 330 MB) to `~/.node-llama-cpp/models`. Rerun `import` after `ingest` or `analyze`; it only embeds assets whose text changed. Search loads the model only when the catalog has embeddings; nothing leaves your machine. Coverage only counts ingested packs; no matches does not rule out assets in packs that were never ingested or meshes with no usable preview.
+
+The render step of `import` draws each model, animation and textured material from its exported files with the page's own 3D viewer in a headless browser (Edge on Windows, otherwise the Chromium named by `ASSET_BROWSER_CHROME`), with no Unreal and no download. Each gets a 512 px picture with a transparent background, and each animation also a sheet of six poses spread over its clip, with how far it travels on the ground. They are added to the asset's `media` as `render` and `poses`. Labels wait for an asset's render, since the render may become the picture to label.
+
+Sounds get two steps of their own, from their audio alone: `similar` stores a [CLAP2](https://huggingface.co/laion/clap2-large-audioxl-s1B) vector to find sounds that sound alike, and `listen` writes an [Audio Flamingo Next](https://huggingface.co/nvidia/audio-flamingo-next-captioner-hf) caption ("A sharp metallic squeak followed by a resonant clank") as the sound's caption, so search finds it by what it sounds like. Both run on an NVIDIA GPU through `audio/worker.py`, in the Python environment `audio/README.md` sets up in the folder the `audioModels` setting names; without it the sound steps wait. Captions take about 1.5 s a sound in bf16 with 19 GiB of video memory free, or 7 s in 8-bit with 10 GiB, so for a long run close games and run `import --no-stage`, which opens no editor.
+
+Each step (stage, render, label, embed, similar, listen) records what it made each result from, so `import` only does what is missing: a step runs again when its input changes (a re-exported model, a new thumbnail, an edited caption) or the step itself improves, and a failed render waits for `--redo`. `asset-browser status` counts, per step, the assets that are done, missing, stale or failed, and `none` where the step doesn't apply. `import --redo render` (or `label`, `embed`, `similar`, `listen`, `stage`) does a step again for every asset, and `--pack <listingId>` limits it to one pack; `--redo stage` downloads and exports the pack again, keeping labels whose thumbnail is unchanged.
+
+Unreal sometimes draws a thumbnail while shaders still compile, so the asset shows in its grey stand-in material. When the render is clearly colored and the thumbnail is a third as colorful or less (or there is no thumbnail), the render goes first in `previews`, so the page and the labelers use it. Animations are labeled from their sheet of poses with their name, length and whether they move or stay in place, so the label describes the motion rather than the character. Either change gives the asset a new label input, so the vision lanes label it again on their next run.
+
+Each manifest is a **complete snapshot for one pack key**; re-importing that key removes missing rows. Use distinct keys for different packs or partial exports. Preview files are copied into the catalog's content-addressed cache. Keep a separate project for staging packs, and migrate only selected assets into your game.
+
+### Settings
+
+`asset-browser config` prints where the settings file is (`~/.config/asset-browser/config.json`, or under `$XDG_CONFIG_HOME`) and what it holds. Put the values you would otherwise type on every run there, as absolute paths:
+
+```json
+{
+  "db": "/mnt/d/workspace/asset-browser/catalog.sqlite",
+  "port": 4318,
+  "stageWorker": "/path/to/asset-browser/unreal/fab-windows.mjs",
+  "scratch": "/mnt/d/workspace/asset-browser/scratch",
+  "cache": "/mnt/d/workspace/asset-browser/cache",
+  "unrealExe": "/mnt/d/path/to/UnrealEditor.exe",
+  "audioModels": "/mnt/d/path/to/audio-models",
+  "vision": ["codex:gpt-6-luna:medium", "claude:claude-haiku-5-5:medium"],
+  "limits": { "codex": { "windows": 2, "reserve": 10 }, "claude": { "windows": 2 } }
+}
+```
+
+`vision` lists the labeling lanes. `limits` sets, per provider, how many 5-hour usage windows a lane may use in one run (`windows`; 1 stops at the first limit, unset waits for every reset) and the percent of each window left for other apps on the same account (`reserve`), read from the same usage numbers Codex and Claude Code show. The reserve covers the weekly window too, scaled by the time left in the week (10 with half the week left keeps 5%), so the quota of a week about to reset is used; a lane held by it stops for the run, since that reset is days away. `parallel` (default 1) is how many batches a lane sends at once: a lane mostly waits on the model's reply, so 3 labels about three times as fast until the quota runs out. Every command then uses them, so `asset-browser serve` alone opens the page ready to add assets to projects, and `import` stages with that worker. A flag still wins for one run, and `ASSET_BROWSER_DB` wins over `db`.
+
+Quota reads are shared within each `asset-browser` process and refreshed on demand per provider after 60 seconds plus 0–10 seconds of random delay. On HTTP 429, the app waits for `Retry-After` (at least 60 seconds), or backs off from 10 minutes to an hour if the header is missing or invalid, then adds a random 5–15 seconds. During the cooldown, the last successful quota reading is used if available.
+
+### Browse and pick in a web page
+
+```sh
+asset-browser serve --db /path/to/catalog.sqlite   # http://127.0.0.1:4317/
+asset-browser picks tavern --db /path/to/catalog.sqlite
+```
+
+`serve` opens a local page (bound to 127.0.0.1) showing a themed thumbnail grid (press `T` for themes) with search, kind and pack filters. An empty search lists everything, meshes with images first, so packs without captions can still be browsed by eye. Click an asset to see its caption, tags, exact Unreal path and Fab link, and add it to a named pick list. `picks <list>` prints that list in the same JSON shape as `search`, so you can tell an agent "use the assets in my tavern list". `picks` alone lists the lists.
+
+For a temporary selection in Grid or List, drag a box from a gap or margin. For a range, Ctrl-click the first asset (Cmd-click on Mac), then Shift-click the last. Ctrl/Cmd-click also adds or removes individual assets. Use **Copy references** or Ctrl+C / Cmd+C to copy one path and pack key per line. You can also drag any selected card into a prompt that accepts text drops. None of this changes your pick lists.
+
+An agent can run `asset-browser selection` to read the latest selection as JSON (`pack`, `path`, `name`). It uses the configured port or 4317; pass `--server <port>` for a different running server. The server keeps the most recent update from any tab in memory. Opening or reloading the browser page starts with an empty selection.
+
+### Fetch picked assets into a project
+
+Use `fetch --apply` to copy an asset into a game project. The `import` command builds the asset catalog; it does not add assets to your game.
+
+From WSL, if `asset-browser serve` already has the catalog open, use the server instead of opening the database yourself:
+
+```sh
+asset-browser fetch --server 4317 --project Game --path '/Game/Pack/SM_Crate.SM_Crate' --apply
+```
+
+Use the project name registered on the server. Leave off `--apply` to preview the copy first.
+
+```sh
+asset-browser projects add /mnt/d/path/to/Game/Game.uproject
+asset-browser fetch --list tavern --project Game
+asset-browser fetch --path /Game/Pack/SM_Crate.SM_Crate --path /Game/Pack/SM_Bench.SM_Bench --project Game
+```
+
+`projects add` takes a `.uproject` file or its folder, as a WSL or Windows path, and lists it under its name; `projects` prints the list and `projects remove <name>` takes one off. `--project` takes a listed name or any `.uproject` path. The page has the same list in its header, and adds an asset or a pick list to the chosen project after showing the plan, when `serve` gets the same `--stage-worker`, `--scratch` and `--cache` as `--apply`. One add runs at a time, and the page shows its progress.
+
+Pass `--server 4317` to `fetch` or `picks` (including `picks --add`) to use the running server's catalog instead of opening the database. Don't combine it with `--db`. For `fetch --server`, use a listed project name. Add `--apply` to use the server's worker, scratch and cache; the CLI waits for any active page or CLI fetch, prints progress to stderr, and returns the result as JSON on stdout.
+
+Repeat `--path` to fetch several assets without a pick list. Each path is resolved independently, so one fetch can span several packs. If a path is shared by multiple packs, fetch lists the candidates. Use `--pack <pack>` to resolve all the paths in one pack, or use a pick list to mix and match ambiguous paths from different packs.
+
+`fetch` plans getting assets into an Unreal project. It works out every package the picks need from the stored dependency graph, then lists the packs to download, the files with their sizes, and conflicts with files already in the project or with the same package from two packs. It also lists blockers: packs exported without a dependency graph, packs that are not queued Fab listings, and projects on an older engine than the pack. It changes nothing.
+
+Add `--apply --stage-worker <worker> --scratch <dir> --cache <dir>` (the same worker and directories as `import`) to do it. Each pack is downloaded into a new scratch workspace, the closure is worked out again from that fresh export, and its package files (`.uasset`, `.uexp`, `.ubulk` and so on) are copied into the project's `Content` folder at the same paths. Nothing in the project is ever overwritten, and the workspace is removed afterwards. You can leave a Windows Unreal Editor open. After copying, fetch asks the project's MCP Python tools to rescan the copied folders. If MCP is unavailable or the rescan fails, fetch still reports the copy as successful and tells you to restart the editor to see the files. The result lists the copied packs and assets.
+
+Ctrl-C or SIGTERM stops a direct fetch, or stops the active fetch when sent to `serve`, and the bundled Windows worker closes its scratch editor. Stopping a CLI that is only polling with `--server` leaves the server's fetch running. If an interrupted fetch leaves an editor behind, the next apply using that scratch directory closes it before staging. A busy scratch lock reports the PID and command holding it; failed workspaces are kept for inspection.
+
+### Export a pack from Unreal
+
+`asset-browser unreal-exporter` gives the path of the bundled Python adapter for an editor with Unreal MCP. Run its contents using `editor_toolset.toolsets.python_scripting.PythonScriptingTools.execute_python` after `read_me`. Append an awaited call like this as the final line:
+
+```python
+await export_catalog('Market Props', '/Game/MarketProps', r'D:\Shared\market.json')
+```
+
+The path is on the **Unreal editor host**. For Windows Unreal and a WSL CLI, write to a shared Windows drive, then ingest the corresponding `/mnt/...` path. The exporter reads the Asset Registry and copies the editor thumbnail of every supported asset except sounds, whose thumbnail is a generic icon. Materials show on a preview shape, textures as themselves. It also records facts (size in cm, LODs, material slots and their texture maps, texture format, sound length), every package's hard `/Game` dependencies, and exports full previews next to the manifest: meshes and animations as `.glb`, textures as BMP (8-bit ones; others as PNG) and sounds as WAV (the glTF Exporter plugin must be enabled). It does not download packs or modify Unreal assets. Missing thumbnails are counted as gaps.
+
+Other exporters can produce the same manifest directly. For example:
+
+```json
+{
+  "pack": "Market Props",
+  "assets": [
+    {
+      "path": "/Game/Market/SM_Prop_047.SM_Prop_047",
+      "name": "SM_Prop_047",
+      "kind": "static-mesh",
+      "previews": ["mesh-047-front.png", "mesh-047-top.png"],
+      "metadata": { "triangles": 1200 }
+    }
+  ]
+}
+```
+
+`previews` and `metadata` are optional. An optional top-level `packages` map gives each package's hard dependencies and file size (`"/Game/Market/SM_Prop_047": { "uses": ["/Game/Market/MI_Wood"], "bytes": 51200 }`). Search then also finds an asset by the names of what it uses (a mesh by its mossy material), and the page shows what each asset uses and what uses it. An optional `media` list per asset holds full previews as `{ "role": "model" | "animation" | "texture" | "audio", "file": "..." }`. Ingest converts them for the page: models and animations get meshopt compression and lose embedded images (the page binds each material's `textureMaps` from the catalog, following `parent` materials), textures become WebP at most 1024 px with color kept under transparent pixels, sounds become Opus. The side panel shows models in 3D, plays animations on a mesh of the pack that shares their `Skeleton` (a picker switches between such meshes, and skeletal meshes marked as animation candidates join it from any pack when they have at least half the bones an animation moves), and shows materials on a sphere, textures by channel and sounds as a waveform. The results go into the previews directory, and `status` reports `mediaBytes` per pack. An image path can be absolute or relative to the manifest. PNG, JPEG, and WebP are supported, and BMP for `texture` media. Import only manifests you trust: ingest reads the image paths they provide.
+
+### Analyze static-mesh previews
+
+Use a running [Ollama](https://ollama.com/) server and an installed vision model. For example:
+
+```sh
+ollama pull qwen2.5vl:3b
+asset-browser analyze --model qwen2.5vl:3b --pack 'Market Props' --limit 50
+asset-browser search pots --kind static-mesh
+```
+
+`ASSET_BROWSER_MODEL` can set the model and `ASSET_BROWSER_OLLAMA_URL` can point to a different Ollama host (default: `http://127.0.0.1:11434`). Analyze sends preview image bytes to the configured endpoint, so keep it local if those assets should stay on your machine. Captions and tags are inferred, not technical facts. The analyzer skips unchanged work for the same model, reuses identical previews across packs, and saves progress one asset at a time. Run additional batches until `selected` is zero. A mesh with a preview the model deems unusable is counted separately; supply a better preview and ingest again to retry it.
+
+### Use a local OpenAI-compatible vision server
+
+If your vision model is served by a runner such as [Gufo](https://github.com/gufo-org/gufo/blob/main/docs/server.md), pass the full Chat Completions URL and the model ID reported by the server. The server must support image data URLs and JSON-schema output. For Flash-Next Q4, check that the vision projector is loaded; turn thinking off on the server for this short labeling task.
+
+```sh
+curl -fsS http://127.0.0.1:8080/v1/models
+asset-browser analyze --openai-url http://127.0.0.1:8080/v1/chat/completions \
+  --model flash-next-q4 --limit 5
+```
+
+Use `ASSET_BROWSER_OPENAI_URL` to persist the endpoint choice for your shell. This mode works with servers that do not require authentication. For an honest model comparison, use separate catalogs populated with the same manifests; the newest analysis replaces the prior label per asset.
+
+### Rotate larger packs through scratch storage
+
+Start with already-local content. For a Fab download, stage one pack in a separate scratch Unreal project, with room for both the download cache and staged copy. Export and check coverage while you still have the pack, since a missing or unusable thumbnail might need a fresh render. Ingest the manifest into a catalog **outside** scratch storage. Once the catalog has what you need, remove only the new scratch copy and, if needed, use the Launcher's **Remove Local Content** for that pack. Analysis reads the copied previews, so it can run after cleanup. The standalone `ingest` and `analyze` commands do not download, render, or remove pack files.
+
+### Import the whole Fab library
+
+```sh
+asset-browser import   # sync the library, then download, export, render, label and embed until done
+asset-browser status   # progress: summary, steps, lane pauses, every pack
+```
+
+`import` reads the signed-in Fab library (a short editor window), queues every pack it hasn't seen, and puts imported packs whose Fab build changed back in line to be exported again. Then it works the queue with the settings above: one pack at a time in a scratch editor that opens and closes per pack, while renders are drawn and the lanes label. Downloads never wait for labels. Stop it with Ctrl-C whenever you need the machine: the editor closes too, finished packs and labels are kept, and the next `import` goes on, starting over only the pack that was downloading; a pack stopped while exporting goes on from the last asset it finished. A pack that fails is skipped for the rest of the run and retried on the next; three failures in a row stop the downloads. While an import runs, adding to a project from the page waits for it to stop, since both need the scratch editor. Browsing works throughout. `"editors": 3` in the settings (or `--editors 3`) stages three packs at once, each in its own scratch editor on MCP ports 8016 and up, so three windows come and go. The log, also appended to `<db>.queue.log`, shows each pack's editor start, download size and speed, export time, and every 10 minutes how many assets were labeled and how full each provider's windows are. In a terminal, a live block under the log shows what each editor is doing (starting, downloading with the GB so far, exporting, importing), packs left with an estimate of the time to go, the labeling pace, and each lane's batches, waits and quota.
+
+In the page's Import dialog, live progress shows each editor's phase and counts when a total is known, along with render, audio, embedding and vision activity. The catalog report is a snapshot: select **Load details** for totals, per-pack status and redo controls, and **Refresh details** when you need current totals. A saved staging checkpoint does not mean an editor is still running. The log records time spent in Unreal's registry scan, animation prep, asset export and thumbnail retrieval, and in catalog conversion, writing and verification.
+
+For a diagnostic run, set `ASSET_BROWSER_PROFILE_IMPORT=1` before launching `serve` or `import`. The Windows Fab worker logs package lookup time, asset load/metadata/media/journal time by kind, and the five slowest assets from that export attempt. A stopped export keeps completed asset timings (`profileMs`) in its scratch `exported-done.jsonl`; a resumed run reports new work separately. `serve` logs server event-loop delay, active time, and thread CPU time to stderr every ten seconds. `/api/search` returns `Server-Timing` for catalog work and JSON response preparation. Compare those durations with client round-trip time and event-loop delay: the header does not measure time waiting for Node to handle the request or for the client to receive it.
+
+### Run on Windows
+
+From WSL, every catalog query and preview write crosses to the Windows drive and is about 50 times slower, so a long import runs faster with Windows Node (24 or newer). Sync the repository (for example with `win-sync` to `D:\src\wsl\asset-browser`), then in that folder on Windows run `pnpm install`, `pnpm build` and `pnpm add -g .` (pnpm 11 has no global `pnpm link`). The settings file is `%USERPROFILE%\.config\asset-browser\config.json`, with Windows paths. The same catalog works from both sides: queue workspaces and project files that one side stored are read as the other's paths (`/mnt/d/x` is `D:\x`). Run it from one side at a time, the page included, since SQLite can't share its lock between WSL and Windows. The labeling CLIs must be signed in on Windows, and `ffmpeg` must be on the path for sounds. The Codex and Claude installers put real `.exe` files on the path; Node can't start an npm `.cmd` shim, so with an npm install point `ASSET_BROWSER_CODEX` (or `ASSET_BROWSER_CLAUDE`) at its `.exe` instead.
+
+### Resumable Fab queue
+
+The worker's inventory lists owned Fab listings with `listingId`, `title`, the exact `fabUrl`, and for an installable Unreal **asset pack** its Fab `engineVersion` (e.g. `UE_5.8`) and optionally `estimatedBytes`. A listing without `engineVersion` is tracked as listing-only with a `reason`. A pack is listed, then staging, then imported once its workspace is removed. Existing listing IDs are skipped on repeat imports unless their engineVersion changed, which exports an imported pack again. Use the listing ID with `search --pack` for queued packs; each result includes the title, Fab link, build, and editor version in its metadata.
+
+The included Windows Fab adapter runs from WSL or Windows and launches the installed Windows editor. It requires a signed-in Fab session and Unreal with the Fab, Model Context Protocol, All Toolsets, and Python Script plugins. It uses a separate editor on port 8016 (`ASSET_BROWSER_UNREAL_PORT` to override) and checks the project path and PID before sending it commands. Use dedicated scratch and cache directories, never a game project or the Launcher vault.
+
+```sh
+worker="$(dirname "$(asset-browser unreal-exporter | jq -r .script)")/fab-windows.mjs"
+export ASSET_BROWSER_UNREAL_EXE='/mnt/d/path/to/UnrealEditor.exe'
+base=/mnt/d/workspace/asset-browser
+mkdir -p "$base"
+asset-browser import --db "$base/catalog.sqlite" \
+  --stage-worker "$worker" --scratch "$base/scratch" --cache "$base/cache"
+asset-browser status --db "$base/catalog.sqlite"
+```
+
+The adapter pages through the signed-in library without downloading anything during `inventory`. Add listing IDs after the two directories to emit only those owned listings; one whose Fab details can't be read stays listing-only with the reason, because staging needs them. NoAI packs are staged like any other; the worker records Fab's flag as `fabNoAI` in each asset's metadata. It writes a project-specific Fab cache setting (and uses the private cache for the scratch editor's Windows temp files), and uses the editor's Fab workflow and asset registry to export. The queue checks free space before starting a download: 10 GiB per side by default, or the pack estimate if larger. When both paths are on one filesystem, it checks for both copies there. This is a preflight check, not a filesystem quota. The queue never removes shared cache files. If an in-progress download loses its scratch editor and there is no completed export, the worker exits with code 75 and the queue stages the pack again in a fresh workspace.
+
+The Windows Fab adapter defaults its scratch editors to DirectX 12 and Shader Model 6 so Unreal can use Nanite on supported hardware. This applies on editor startup, including when redoing a pack's stage. It does not refresh previews already in the catalog or change the settings of the game project receiving the assets.
+
+**Worker contract:** the trusted executable gets one JSON argument with `listingId`, `title`, `fabUrl`, `engineVersion`, `workspace`, `cacheRoot` and `manifest`. It has the workspace as its working directory. Stage all project files there, verify Fab completed, export with `unreal-exporter` and put the running Unreal version in `unrealVersion`. Preview files must be inside the workspace. Optionally set a boolean `fabNoAI` next to `unrealVersion`. Close the scratch editor before atomically publishing `manifest`, then exit zero. A rerun can get the same workspace after interruption; recover or safely finish the previous download instead of blindly starting a second one. A published `manifest` is the handoff that tells the queue it no longer needs the worker for that pack. After verifying retained rows and preview hashes, the queue removes only that workspace. A missing or bad manifest stops staging and keeps the workspace for inspection.
+
+**Vision:** the queue labels retained thumbnails through subscription CLIs, in batches of up to six, with no project files or original asset names in the prompt. The prompt says what kind each thumbnail is (a 3D model, a material on a preview shape, a texture and so on). Textures Unreal stores as linear data (normal, mask, roughness and similar maps) skip vision: they get a plain label such as "A normal map." from their texture settings, under the analyzer `local:channel-map`. The default is Codex with GPT-6 Luna at Medium: log in with a ChatGPT subscription (`codex login status` should say `Logged in using ChatGPT`). To add Claude Haiku 5.5 from a Claude subscription (`claude auth status` should show `"authMethod": "claude.ai"`), list both providers. Each gets its own lane, and they share the backlog:
+
+```sh
+asset-browser import --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium --db "$base/catalog.sqlite"
+```
+
+Claude runs headless in safe, restricted mode with only the Read tool, in a directory holding just the batch. An asset counts as analyzed once any configured provider labeled it, and its `analyzer` records which one did. `status` takes the same `--vision` flags and shows per-provider counts and pauses. Each provider pauses on its own usage limit while the other keeps going. Staging goes on while vision waits for a usage reset. The queue records pauses in SQLite. An unknown reset stops that lane for the run; another error is retried after 10 minutes, and the third in a row stops the lane. The next run tries a stopped lane again; `--retry-vision` also skips a known reset's wait, and `--no-wait` exits a lane rather than sleeping for one. Run without `--stage-worker` to do the steps for retained packs without Unreal.
+
+## Development
+
+```sh
+pnpm test
+pnpm build
+pnpm pack --dry-run
+```
+
+The page is a kit `web` app in [web/](../web/README.md) (Vite+, React, shadcn and the `@soleone` theme kit); `serve` only exposes a JSON API to it.
+
+The CLI tests simulate Ollama, OpenAI-compatible responses, Codex and Claude usage limits, the embedding model, and an Unreal staging worker. No editor, account, model download or network is needed. They test the pipeline, not model accuracy, real Fab completion behavior, or the shapes of live quota errors.

@@ -1,11 +1,13 @@
 import { Bone, Check, Copy, FolderPlus, LayoutGrid, List, Rotate3d, Star, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import showcase from "../../showcase.json";
 import {
   type Asset,
   type Catalog,
   type FetchJob,
   type FetchTarget,
   type Projects,
+  SHOWCASE,
   assetKey,
   createList,
   loadCatalog,
@@ -53,6 +55,7 @@ const PREVIEW_MODES = [
 ];
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const params = new URLSearchParams(location.search);
+const showcaseRepo = (showcase as { repo?: string }).repo;
 
 export function App() {
   const [catalog, setCatalog] = useState<Catalog>({ packs: [], kinds: [], lists: [] });
@@ -67,12 +70,12 @@ export function App() {
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
   const [previewMode, setPreviewMode] = useState(() =>
-    initialPreviewMode(localStorage.getItem("previewMode"), reducedMotion()),
+    initialPreviewMode(localStorage.getItem("previewMode"), SHOWCASE || reducedMotion()),
   );
   const [typed, setTyped] = useState(query.q);
   const [list, setList] = useState(params.get("list") || localStorage.list || "favorites");
   const [naming, setNaming] = useState(false);
-  const [showPicks, setShowPicks] = useState(params.get("only") === "1");
+  const [showPicks, setShowPicks] = useState(!SHOWCASE && params.get("only") === "1");
   const [page, setPage] = useState<{ results: Asset[]; nextOffset: number | null; error?: string }>(
     { results: [], nextOffset: null },
   );
@@ -161,9 +164,10 @@ export function App() {
     );
   }, []);
   useEffect(() => {
-    void refreshPicks();
+    if (!SHOWCASE) void refreshPicks();
   }, [refreshPicks]);
   useEffect(() => {
+    if (SHOWCASE) return;
     void loadProjects().then(setProjects);
     void loadFetchJob().then((found) => setJob(found.job));
   }, []);
@@ -180,9 +184,13 @@ export function App() {
   useEffect(() => {
     const asset = open ? open.pack + open.path : "";
     const p = new URLSearchParams(
-      Object.entries({ ...query, list, only: showPicks ? "1" : "", asset }).filter(([, v]) => v),
+      Object.entries({
+        ...query,
+        ...(!SHOWCASE && { list, only: showPicks ? "1" : "" }),
+        asset,
+      }).filter(([, v]) => v),
     );
-    history.replaceState(null, "", `?${p}`.replaceAll("%2F", "/"));
+    history.replaceState(null, "", p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname);
   }, [query, list, showPicks, open]);
   useEffect(() => {
     const linked = params.get("asset");
@@ -286,7 +294,7 @@ export function App() {
     page.error ??
     (showPicks
       ? `${page.results.length} assets in "${list}"`
-      : `${page.results.length}${page.nextOffset ? "+" : ""} assets`);
+      : `${page.results.length}${page.nextOffset ? "+" : ""} ${page.results.length === 1 && !page.nextOffset ? "asset" : "assets"}`);
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -302,11 +310,21 @@ export function App() {
         >
           Asset Browser
         </button>
+        {SHOWCASE && (
+          <p className="text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
+            Read-only showcase · Original sample assets and hand-written labels
+          </p>
+        )}
         <Input
           ref={search}
           type="search"
-          className="min-w-56 flex-1"
-          placeholder="Search props, e.g. crate, torch, pot   ( / )"
+          aria-label="Search assets"
+          className="min-w-40 flex-1 sm:min-w-56"
+          placeholder={
+            SHOWCASE
+              ? "Search sample assets, e.g. brass or wood"
+              : "Search props, e.g. crate, torch, pot   ( / )"
+          }
           autoComplete="off"
           value={typed}
           onChange={(event) => {
@@ -330,27 +348,31 @@ export function App() {
           value={query.pack}
           onChange={(pack) => filter({ pack })}
         />
-        <FilterSelect
-          items={listItems}
-          value={list}
-          onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
-        />
-        <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
-        <Button
-          variant={showPicks ? "secondary" : "outline"}
-          onClick={() => setShowPicks((s) => !s)}
-        >
-          Only this list
-        </Button>
-        <FilterSelect
-          items={projectItems}
-          value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
-          onChange={chooseProject}
-        />
-        <Button variant="outline" onClick={() => setImportOpen(true)}>
-          Import
-        </Button>
-        <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
+        {!SHOWCASE && (
+          <>
+            <FilterSelect
+              items={listItems}
+              value={list}
+              onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
+            />
+            <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
+            <Button
+              variant={showPicks ? "secondary" : "outline"}
+              onClick={() => setShowPicks((s) => !s)}
+            >
+              Only this list
+            </Button>
+            <FilterSelect
+              items={projectItems}
+              value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
+              onChange={chooseProject}
+            />
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              Import
+            </Button>
+            <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
+          </>
+        )}
         <ThemePicker />
       </header>
       {jobStatus && (
@@ -465,6 +487,14 @@ export function App() {
             <rect {...box.rect} className="fill-primary/10 stroke-primary" />
           </svg>
         )}
+        {SHOWCASE &&
+          !page.error &&
+          !page.results.length &&
+          (query.q || query.pack || query.kind || query.skeleton) && (
+            <p className="col-span-full py-8 text-center text-sm text-muted-foreground">
+              No sample assets match. Try a different search or clear a filter.
+            </p>
+          )}
         {page.results.map((asset) => (
           <div key={assetKey(asset)} className="group relative">
             <button
@@ -503,7 +533,7 @@ export function App() {
                 hoverSound.current.play().catch(() => {});
               }}
               onMouseLeave={() => hoverSound.current?.pause()}
-              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? "flex items-center gap-3 p-2 pr-28" : ""}`}
+              className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? `flex items-center gap-3 p-2 ${SHOWCASE ? "pr-10" : "pr-28"}` : ""}`}
             >
               <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
                 <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />
@@ -559,6 +589,16 @@ export function App() {
       </main>
       {layer}
       <div ref={more} />
+      {SHOWCASE && showcaseRepo && (
+        <footer className="flex justify-end px-4 pb-4">
+          <a
+            className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            href={showcaseRepo}
+          >
+            Get the local app · Source ↗
+          </a>
+        </footer>
+      )}
       <AssetDetail
         asset={open}
         from={openedFrom}
@@ -583,29 +623,33 @@ export function App() {
         next={step(1)}
         onClose={() => setOpen(null)}
       />
-      <ProjectsDialog
-        open={managing}
-        onOpenChange={setManaging}
-        projects={projects}
-        onChange={(next) => {
-          // A project just added becomes the one assets are added to.
-          const added = next.projects.find(
-            (p) => !projects.projects.some((known) => known.name === p.name),
-          );
-          setProjects(next);
-          if (added) chooseProject(added.name);
-        }}
-      />
-      <AddDialog
-        target={adding?.target ?? null}
-        label={adding?.label ?? ""}
-        canApply={projects.canApply}
-        onClose={() => setAdding(null)}
-        onStarted={() => {
-          setAdding(null);
-          void loadFetchJob().then((found) => setJob(found.job));
-        }}
-      />
+      {!SHOWCASE && (
+        <>
+          <ProjectsDialog
+            open={managing}
+            onOpenChange={setManaging}
+            projects={projects}
+            onChange={(next) => {
+              // A project just added becomes the one assets are added to.
+              const added = next.projects.find(
+                (p) => !projects.projects.some((known) => known.name === p.name),
+              );
+              setProjects(next);
+              if (added) chooseProject(added.name);
+            }}
+          />
+          <AddDialog
+            target={adding?.target ?? null}
+            label={adding?.label ?? ""}
+            canApply={projects.canApply}
+            onClose={() => setAdding(null)}
+            onStarted={() => {
+              setAdding(null);
+              void loadFetchJob().then((found) => setJob(found.job));
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -650,26 +694,30 @@ function CardActions({
           {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
         </button>
       </Tip>
-      <Tip label={`Add to ${project || "a project"}…`}>
-        <button
-          type="button"
-          aria-label={`Add to ${project || "a project"}`}
-          className={`${action} ${hover}`}
-          onClick={onAddToProject}
-        >
-          <FolderPlus className="size-4" />
-        </button>
-      </Tip>
-      <Tip label={pickLabel}>
-        <button
-          type="button"
-          aria-label={pickLabel}
-          className={`${action} ${picked ? "" : hover}`}
-          onClick={onTogglePick}
-        >
-          <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
-        </button>
-      </Tip>
+      {!SHOWCASE && (
+        <>
+          <Tip label={`Add to ${project || "a project"}…`}>
+            <button
+              type="button"
+              aria-label={`Add to ${project || "a project"}`}
+              className={`${action} ${hover}`}
+              onClick={onAddToProject}
+            >
+              <FolderPlus className="size-4" />
+            </button>
+          </Tip>
+          <Tip label={pickLabel}>
+            <button
+              type="button"
+              aria-label={pickLabel}
+              className={`${action} ${picked ? "" : hover}`}
+              onClick={onTogglePick}
+            >
+              <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
+            </button>
+          </Tip>
+        </>
+      )}
     </span>
   );
 }

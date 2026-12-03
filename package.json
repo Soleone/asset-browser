@@ -16,6 +16,8 @@
   ],
   "scripts": {
     "build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build",
+    "demo:build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build --mode showcase",
+    "demo": "pnpm demo:build && pnpm --dir web preview --mode showcase --host 127.0.0.1 --port 4312 --strictPort",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

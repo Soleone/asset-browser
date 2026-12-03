@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { type Asset, type Linked, loadLinks, loadSimilar } from "@/api";
+import { type Asset, type Linked, SHOWCASE, loadLinks, loadSimilar } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
@@ -114,9 +114,9 @@ export function AssetDetail({
       >
         {asset && (
           <>
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3 sm:flex-nowrap">
               <KindIcon asset={asset} tip className="size-10 shrink-0 rounded-lg bg-muted p-2.5" />
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <div className="flex min-w-0 flex-1 basis-2/3 flex-col gap-0.5 sm:basis-auto">
                 <DialogTitle>
                   <Clipped text={asset.name} className="inline-block max-w-full align-top" />
                 </DialogTitle>
@@ -132,12 +132,14 @@ export function AssetDetail({
                   <Badge variant="outline">NoAI</Badge>
                 </Tip>
               )}
-              <div className="flex shrink-0 items-center gap-0.5">
-                <IconButton label={pickLabel} onClick={() => onTogglePick(asset)}>
-                  <Star className={picked ? "fill-primary text-primary" : ""} />
-                </IconButton>
+              <div className="flex shrink-0 items-center justify-end gap-0.5 max-sm:w-full">
+                {!SHOWCASE && (
+                  <IconButton label={pickLabel} onClick={() => onTogglePick(asset)}>
+                    <Star className={picked ? "fill-primary text-primary" : ""} />
+                  </IconButton>
+                )}
                 {/* An asset from a folder source is a file to use as is, not an Unreal asset to fetch. */}
-                {!file && (
+                {!SHOWCASE && !file && (
                   <IconButton
                     label={`Add to ${project || "a project"}…`}
                     onClick={() => onAddToProject(asset)}
@@ -155,7 +157,9 @@ export function AssetDetail({
                   label={
                     copied === asset.text
                       ? "Copied"
-                      : "Copy as text for agents, the same text search returns"
+                      : SHOWCASE
+                        ? "Copy sample asset summary"
+                        : "Copy as text for agents, the same text search returns"
                   }
                   onClick={() => void copy(asset.text)}
                 >
@@ -177,8 +181,8 @@ export function AssetDetail({
                 </IconButton>
               </div>
             </div>
-            <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
-              <div className="relative">
+            <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
+              <div className="relative min-w-0">
                 <Preview asset={asset} neighbours={neighbours} />
                 {asset.media.length === 0 && asset.kind !== "material" && (
                   <Tip label="Only a thumbnail so far: this pack was cataloged before 3D models, full textures and sounds were saved. Staging the pack again adds them.">
@@ -257,6 +261,7 @@ export function AssetDetail({
                 )}
                 <StepList asset={asset} />
                 <p className="mt-auto text-xs text-muted-foreground">
+                  {SHOWCASE && "Fictional Unreal reference · Not a downloadable Unreal asset"}
                   {asset.analyzer && (
                     <Tip label={`Labeled by ${asset.analyzer}`}>
                       <span>Described by AI</span>

@@ -28,7 +28,8 @@ const noCva = {
     "Variants live in src/components/variants: wrap the primitive there and import the wrapper.",
 };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  build: { outDir: mode === "showcase" ? "dist-showcase" : "dist" },
   plugins: lazyPlugins(() => [
     react(),
     tailwindcss(),
@@ -40,7 +41,10 @@ export default defineConfig({
   ]),
   resolve: { alias: { "@": resolve(import.meta.dirname, "./src") } },
   // `vp dev` talks to a running `asset-browser serve` on its default port.
-  server: { proxy: { "/api": "http://127.0.0.1:4317", "/previews": "http://127.0.0.1:4317" } },
+  server:
+    mode === "showcase"
+      ? {}
+      : { proxy: { "/api": "http://127.0.0.1:4317", "/previews": "http://127.0.0.1:4317" } },
   staged: { "*": "vp check --fix" },
   fmt: { ignorePatterns: vendored },
   lint: {
@@ -80,4 +84,4 @@ export default defineConfig({
       },
     ],
   },
-});
+}));

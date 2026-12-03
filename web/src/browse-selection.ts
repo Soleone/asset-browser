@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { assetKey, publishSelection } from "@/api";
+import { SHOWCASE, assetKey, publishSelection } from "@/api";
 
 type Reference = { pack: string; path: string };
 
@@ -28,6 +28,7 @@ export function useAssetSelection(results: Reference[]) {
   const text = referenceText(selected);
 
   useEffect(() => {
+    if (SHOWCASE) return;
     let current = true;
     // Serialize updates so a slow request cannot overwrite a later selection from this tab.
     sync.current = sync.current.then(async () => {
