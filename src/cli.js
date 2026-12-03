@@ -302,6 +302,7 @@ async function main([command, ...args]) {
       if (values.apply) {
         if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
         result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file });
+        if (result.warning) console.error(result.warning);
       }
     }
     if (command === 'ingest') result = await ingest(db, resolve(positionals[0]), previews);

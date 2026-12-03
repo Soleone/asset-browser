@@ -180,7 +180,7 @@ export type FetchJob = {
   state: "running" | "done" | "failed";
   startedAt: number;
   endedAt?: number;
-  result?: { copied: { pack: string; files: number }[] };
+  result?: { copied: { pack: string; files: number }[]; warning?: string };
   error?: string;
 };
 

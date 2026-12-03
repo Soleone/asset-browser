@@ -279,7 +279,7 @@ export function App() {
     job &&
     {
       running: `Adding ${plural(job.assets)} to ${job.project}: downloading ${job.packs.join(", ")} in an Unreal editor window (started ${new Date(job.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`,
-      done: `Added ${plural(job.assets)} to ${job.project}, ${job.result?.copied.reduce((n, c) => n + c.files, 0)} files. Open the project in Unreal to use them.`,
+      done: `Added ${plural(job.assets)} to ${job.project}, ${job.result?.copied.reduce((n, c) => n + c.files, 0)} files.${job.result?.warning ? ` ${job.result.warning}` : ""}`,
       failed: `Adding to ${job.project} failed: ${job.error}`,
     }[job.state];
   const status =

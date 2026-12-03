@@ -1,17 +1,15 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { request as httpRequest } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import sharp from 'sharp';
 import { readBmp } from '../src/media.js';
+import { connectPython, pythonToolset } from '../src/unreal-mcp.js';
 
 const engine = process.env.ASSET_BROWSER_UNREAL_EXE;
-// The first of ten MCP ports this worker may use; withProject picks one and sets url.
+// The first of ten MCP ports this worker may use.
 const port = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
-let url;
-const pythonToolset = 'editor_toolset.toolsets.python_scripting.PythonScriptingTools';
 const exporter = readFileSync(new URL('./export_catalog.py', import.meta.url), 'utf8');
 // The exit code that asks the queue to discard this workspace and stage the pack again from scratch.
 const startOver = 75;
@@ -81,62 +79,6 @@ async function poll(run, timeout, message) {
   throw new Error(message);
 }
 
-// Not fetch: its built-in 5 minute wait for response headers cuts off a long media export.
-function post(headers, body, timeout) {
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(url, { method: 'POST', headers, signal: AbortSignal.timeout(timeout) }, response => {
-      let text = '';
-      response.setEncoding('utf8');
-      response.on('data', chunk => { text += chunk; });
-      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, text }));
-      response.on('error', reject);
-    });
-    req.on('error', error => {
-      if (error.name === 'AbortError') error.message = `The scratch editor did not answer within ${timeout < 60_000 ? `${timeout / 1000} seconds` : `${timeout / 60_000} minutes`}`;
-      reject(error);
-    });
-    req.end(body);
-  });
-}
-
-async function connect({ name, file }, pid) {
-  let session;
-  let id = 0;
-  async function request(method, params, timeout = 10_000) {
-    const notifications = method.startsWith('notifications/');
-    const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
-    if (session) Object.assign(headers, { 'Mcp-Session-Id': session, 'MCP-Protocol-Version': '2025-11-25' });
-    const response = await post(headers, JSON.stringify({ jsonrpc: '2.0', ...(notifications ? {} : { id: ++id }), method, params }), timeout);
-    if (response.status < 200 || response.status > 299) throw new Error(`Scratch MCP HTTP ${response.status}`);
-    if (notifications) return;
-    session ??= response.headers['mcp-session-id'];
-    const body = JSON.parse(response.text);
-    if (body.error || body.result?.isError) throw new Error(body.error?.message ?? body.result.content[0].text);
-    return body.result;
-  }
-  const identity = await request('initialize', { protocolVersion: '2025-11-25', capabilities: {},
-    clientInfo: { name: 'asset-browser', version: '0.1' } }, 1500);
-  const instance = identity._meta?.['com.epicgames.unrealengine/instance'];
-  if (instance?.projectName !== name || instance.processId !== pid || instance.projectFile?.replaceAll('/', '\\').toLowerCase() !== file.toLowerCase() || !session) {
-    throw new Error('MCP endpoint does not belong to the queue-owned scratch editor');
-  }
-  await request('notifications/initialized', {});
-  async function call(tool_name, args = {}, timeout) {
-    const result = await request('tools/call', { name: 'call_tool', arguments: { toolset_name: pythonToolset, tool_name, arguments: args } }, timeout);
-    const data = JSON.parse(result.content[0].text);
-    if (!Object.hasOwn(data, 'returnValue')) throw new Error(`Scratch Python failed: ${JSON.stringify(data).slice(0, 500)}`);
-    return data.returnValue;
-  }
-  await call('read_me');
-  return async (content, timeout) => {
-    const result = await poll(async () => {
-      try { return { value: await call('execute_python', { script: { language: 'Python', content } }, timeout) }; }
-      catch (error) { if (!error.message.startsWith('Not run: the Unreal Editor is running a slow task')) throw error; }
-    }, 120_000, 'Scratch editor remained busy');
-    return typeof result.value === 'string' ? JSON.parse(result.value) : result.value;
-  };
-}
-
 function running({ file }) {
   return Number(powershell(`$f=${quote(file)}; $p=@(Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Where-Object {
     $_.CommandLine -and $_.CommandLine.IndexOf($f,[StringComparison]::OrdinalIgnoreCase) -ge 0 });
@@ -195,7 +137,7 @@ async function withProject(info, cache, run) {
   const crashesBefore = crashCount();
   let pid = running(info);
   const editor = await editorPort(pid);
-  url = `http://127.0.0.1:${editor}/mcp`;
+  const url = `http://127.0.0.1:${editor}/mcp`;
   // -NoTextureStreaming: baking a material whose textures are still streaming in crashes the editor (an IsValid assert).
   if (!pid) {
     pid = Number(powershell(`$env:TMP=${quote(cacheWin)}; $env:TEMP=$env:TMP;
@@ -207,8 +149,8 @@ async function withProject(info, cache, run) {
   const stop = () => { try { closeProject(info, pid); } finally { process.exit(130); } };
   process.once('SIGINT', stop).once('SIGTERM', stop);
   try {
-    const python = await poll(async () => {
-      try { return await connect(info, pid); }
+    const executePython = await poll(async () => {
+      try { return await connectPython(url, { ...info, pid }, 'scratch'); }
       catch (error) {
         if (['TypeError', 'TimeoutError', 'AbortError'].includes(error.name) || ['ECONNREFUSED', 'ECONNRESET'].includes(error.code) || error.message.startsWith('Not run: the Unreal Editor is running a slow task')
           || error.message.startsWith(`Toolset '${pythonToolset}' not found`)) return;
@@ -216,7 +158,13 @@ async function withProject(info, cache, run) {
       }
     }, 120_000, `Scratch editor did not become ready: ${info.log}`);
     progress(`editor ready in ${since(started)}`);
-    const result = await run(python);
+    const result = await run(async (content, timeout) => {
+      const { value } = await poll(async () => {
+        try { return { value: await executePython(content, timeout) }; }
+        catch (error) { if (!error.message.startsWith('Not run: the Unreal Editor is running a slow task')) throw error; }
+      }, 120_000, 'Scratch editor remained busy');
+      return value;
+    });
     closeProject(info, pid);
     return result;
   } catch (error) {

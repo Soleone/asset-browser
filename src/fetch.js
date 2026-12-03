@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { packageOf } from './catalog.js';
 import { editorLock } from './queue.js';
+import { connectPython } from './unreal-mcp.js';
 import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
@@ -104,22 +105,37 @@ export function planFetch(db, picks, project) {
   return { project, engine, content, packs, conflicts, blockers };
 }
 
-// shortcut: only sees Windows editors, for projects on a Windows drive; add a native process check when someone runs
-// Unreal on Linux or macOS.
-function openInEditor(project) {
+// shortcut: only discovers Windows editors for projects on a Windows drive.
+async function rescanEditor(project, roots) {
   const windows = process.platform === 'win32';
-  if (!windows && !project.startsWith('/mnt/')) return false;
-  const target = (windows ? project : execFileSync('wslpath', ['-w', project], { encoding: 'utf8' }).trim()).replaceAll('\\', '/').toLowerCase();
-  const lines = execFileSync('powershell.exe', ['-NoProfile', '-Command',
-    "Get-CimInstance Win32_Process -Filter \"Name like 'UnrealEditor%'\" | ForEach-Object CommandLine"], { encoding: 'utf8' });
-  return lines.replaceAll('\\', '/').toLowerCase().includes(target);
+  if (!windows && !/^\/mnt\/[a-z]\//i.test(project)) return;
+  try {
+    const file = (windows ? project : execFileSync('wslpath', ['-w', project], { encoding: 'utf8', timeout: 5_000 }).trim()).replaceAll('/', '\\');
+    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress`],
+    { timeout: 10_000 });
+    const processes = stdout.trim() ? [JSON.parse(stdout)].flat() : [];
+    const editor = processes.find(({ CommandLine }) => CommandLine?.replaceAll('/', '\\').toLowerCase().includes(file.toLowerCase()));
+    if (!editor) return;
+    const settings = ['Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini', 'Config/DefaultEditorPerProjectUserSettings.ini', 'Config/DefaultEngine.ini']
+      .filter(path => existsSync(join(dirname(project), path))).map(path => readFileSync(join(dirname(project), path), 'utf8')).join('\n');
+    const port = Number(/-ModelContextProtocolPort=(\d+)\b/i.exec(editor.CommandLine)?.[1] ?? /^\s*ServerPortNumber\s*=\s*(\d+)\s*$/im.exec(settings)?.[1] ?? 8000);
+    const path = /^\s*ServerUrlPath\s*=\s*(\/[\w/-]*)\s*$/im.exec(settings)?.[1] ?? '/mcp';
+    try {
+      const python = await connectPython(`http://127.0.0.1:${port}${path}`, { file, name: basename(project, '.uproject'), pid: editor.ProcessId }, 'project');
+      await python(`import unreal\nunreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous(${JSON.stringify([...roots])}, True)\n{'scanned': True}`, 90_000);
+    } catch (error) {
+      return `Restart Unreal Editor (PID ${editor.ProcessId}) to see the new assets; MCP rescan failed: ${error.message}`;
+    }
+  } catch (error) {
+    return `If the project is open in Unreal Editor, restart it to see the new assets; editor discovery failed: ${error.message}`;
+  }
 }
 
 // Stages each pack with the queue's worker, then copies the closure from the fresh export: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
 export async function applyFetch(plan, { worker, scratch, cache, catalog, signal, onProgress }) {
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
-  if (openInEditor(plan.project)) throw new Error(`Close the editor that has ${plan.project} open, then fetch again`);
   const lock = editorLock(catalog);
   try { return await copyPacks(plan, { worker, scratch, cache, signal, onProgress }); }
   finally { lock.close(); }
@@ -128,6 +144,7 @@ export async function applyFetch(plan, { worker, scratch, cache, catalog, signal
 async function copyPacks(plan, { worker, scratch, cache, signal, onProgress }) {
   mkdirSync(scratch, { recursive: true });
   const copied = [];
+  const roots = new Set();
   for (const { pack, title, fabUrl, engineVersion, picked } of plan.packs) {
     const workspace = mkdtempSync(join(scratch, `fetch-${pack}-`));
     const manifest = join(workspace, 'manifest.json');
@@ -149,6 +166,10 @@ async function copyPacks(plan, { worker, scratch, cache, signal, onProgress }) {
       return parts.map(file => join(dirname(relative(name)), file));
     });
     onProgress?.(`${label}: copying ${files.length} files`);
+    for (const name of found.keys()) {
+      const folders = relative(name).split('/');
+      roots.add(folders.length === 1 ? '/Game' : `/Game/${folders[0]}`);
+    }
     for (const file of files) {
       mkdirSync(dirname(join(plan.content, file)), { recursive: true });
       copyFileSync(join(workspace, 'Content', file), join(plan.content, file), constants.COPYFILE_EXCL);
@@ -156,5 +177,7 @@ async function copyPacks(plan, { worker, scratch, cache, signal, onProgress }) {
     rmSync(workspace, { recursive: true });
     copied.push({ pack, assets: picked, packages: found.size, files: files.length });
   }
-  return { project: plan.project, copied };
+  const warning = await rescanEditor(plan.project, roots);
+  if (warning) onProgress?.(warning);
+  return { project: plan.project, copied, ...(warning && { warning }) };
 }
