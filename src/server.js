@@ -43,6 +43,32 @@ function fetchPlan(db, previewDir, input) {
   return planFetch(db, fetchChoices(db, input, previewDir), target.file);
 }
 
+function enqueueFetch(job, target, makePlan, fetching) {
+  const plan = makePlan();
+  const current = { id: randomUUID(), project: target.project, assets: plan.packs.flatMap(p => p.picked).length,
+    packs: plan.packs.map(p => p.title ?? p.pack), state: 'queued', progress: [] };
+  job.recent.set(current.id, current);
+  if (job.recent.size > 32) job.recent.delete(job.recent.keys().next().value);
+  const previous = job.active;
+  const task = (async () => {
+    if (previous) await previous;
+    job.current = current;
+    Object.assign(current, { state: 'running', startedAt: Date.now() });
+    try {
+      job.stop.signal.throwIfAborted();
+      // An earlier fetch can have copied some of the same packages while this job waited.
+      const result = await applyFetch(previous ? makePlan() : plan, { ...fetching, signal: job.stop.signal,
+        onProgress: line => current.progress.push(line) });
+      Object.assign(current, { state: 'done', result, endedAt: Date.now() });
+    } catch (error) {
+      Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() });
+    }
+  })();
+  job.active = task;
+  void task.then(() => { if (job.active === task) job.active = null; });
+  return current;
+}
+
 async function route(db, previewDir, embedder, fetching, job, importing, selection, req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
@@ -152,16 +178,10 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
   if (req.method === 'POST' && url.pathname === '/api/fetch') {
     if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to apply fetches');
     const target = await readJson(req);
-    if (job.current?.state === 'running') return sendJson(res, 409, { error: 'An add to a project is already running' });
-    const plan = fetchPlan(db, previewDir, target);
-    const current = job.current = { id: randomUUID(), project: target.project, assets: plan.packs.flatMap(p => p.picked).length,
-      packs: plan.packs.map(p => p.title ?? p.pack), state: 'running', startedAt: Date.now(), progress: [] };
-    job.recent.set(current.id, current);
-    if (job.recent.size > 32) job.recent.delete(job.recent.keys().next().value);
-    job.active = applyFetch(plan, { ...fetching, signal: job.stop.signal, onProgress: line => current.progress.push(line) })
-      .then(result => Object.assign(current, { state: 'done', result, endedAt: Date.now() }),
-      error => Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() }));
-    return sendJson(res, 200, { job: current });
+    if ([...job.recent.values()].filter(entry => entry.state === 'running' || entry.state === 'queued').length >= 16) {
+      return sendJson(res, 429, { error: 'The fetch queue is full' });
+    }
+    return sendJson(res, 200, { job: enqueueFetch(job, target, () => fetchPlan(db, previewDir, target), fetching) });
   }
   if (req.method === 'GET' && url.pathname === '/api/import') return sendJson(res, 200, await importing.overview());
   if (req.method === 'GET' && url.pathname === '/api/import/failures') return sendJson(res, 200, { failures: importing.failures(url.searchParams.get('pack') ?? '') });

@@ -139,8 +139,8 @@ export function AddDialog({
           <DialogDescription>
             Fab only downloads whole packs, so each pack below is downloaded in an Unreal editor
             window, the files these assets need are copied into the project's Content folder, and
-            the download is removed. Nothing in the project is overwritten. Close the project in
-            Unreal first.
+            the download is removed. Nothing in the project is overwritten. You can leave Unreal
+            open. Fetches run one at a time.
           </DialogDescription>
         </DialogHeader>
         {!shown && <p className="text-muted-foreground">Working out what is needed…</p>}

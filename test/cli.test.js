@@ -446,6 +446,7 @@ test('plans a fetch of picked assets with their dependency closure, conflicts an
 import { mkdirSync, writeFileSync } from 'node:fs';
 const { manifest } = JSON.parse(process.argv[2]);
 console.error('progress: fake export ready');
+await new Promise(done => setTimeout(done, 250));
 mkdirSync('Content/Props', { recursive: true });
 for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'T_Moss.uasset', 'T_Moss.ubulk', 'T_Mask.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
 writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
@@ -482,13 +483,19 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
   assert.equal((await post('/api/projects', { add: other })).canApply, true);
   assert.deepEqual((await post('/api/fetch/plan', target)).blockers, []);
   assert.equal((await fetch(new URL('/api/fetch', url), { method: 'POST', body: JSON.stringify(target) })).status, 415);
-  assert.equal((await post('/api/fetch', target)).job.state, 'running');
+  const first = (await post('/api/fetch', target)).job;
+  assert.equal(first.state, 'running');
+  const second = (await post('/api/fetch', target)).job;
+  assert.equal(second.state, 'queued');
+  const jobAt = async id => (await (await fetch(new URL(`/api/fetch?id=${id}`, url))).json()).job;
   let job;
   do {
-    await new Promise(done => setTimeout(done, 50));
-    job = (await (await fetch(new URL('/api/fetch', url))).json()).job;
-  } while (job.state === 'running');
-  assert.deepEqual([job.state, job.result.copied[0].files], ['done', 5]);
+    await sleep(50);
+    job = await jobAt(second.id);
+  } while (job.state === 'queued' || job.state === 'running');
+  assert.equal(job.state, 'failed');
+  assert.match(job.error, /Fetch blocked: .*already exist/);
+  assert.equal((await jobAt(first.id)).result.copied[0].files, 5);
   rmSync(join(f.dir, 'Other', 'Content', 'Props'), { recursive: true });
   const remote = ['fetch', '--server', new URL(url).port, '--project', 'Other', '--pack', 'Ruins', '--path', target.path];
   assert.deepEqual(await f.cli(...remote), { ...planned, project: other, content: join(f.dir, 'Other', 'Content') });

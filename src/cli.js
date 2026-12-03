@@ -127,20 +127,14 @@ async function serverJson(port, route, body) {
   const response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { redirect: 'error', signal: AbortSignal.timeout(60_000),
     ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
   const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error ?? `Server returned ${response.status}`), { status: response.status });
+  if (!response.ok) throw new Error(result.error ?? `Server returned ${response.status}`);
   return result;
 }
 
 async function fetchOnServer(port, target, apply) {
   if (!apply) return serverJson(port, 'fetch/plan', target);
-  let job;
-  while (!job) {
-    try { ({ job } = await serverJson(port, 'fetch', target)); }
-    catch (error) {
-      if (error.status !== 409) throw error;
-      await sleep(500);
-    }
-  }
+  let { job } = await serverJson(port, 'fetch', target);
+  if (job.state === 'queued') console.error('Fetch queued behind another job');
   const route = `fetch?id=${job.id}`;
   let printed = 0;
   while (true) {
