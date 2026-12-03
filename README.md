@@ -79,6 +79,16 @@ An agent can run `asset-browser selection` to read the latest selection as JSON 
 
 ### Fetch picked assets into a project
 
+Use `fetch --apply` to copy an asset into a game project. The `import` command builds the asset catalog; it does not add assets to your game.
+
+From WSL, if `asset-browser serve` already has the catalog open, use the server instead of opening the database yourself:
+
+```sh
+asset-browser fetch --server 4317 --project Game --path '/Game/Pack/SM_Crate.SM_Crate' --apply
+```
+
+Use the project name registered on the server. Leave off `--apply` to preview the copy first.
+
 ```sh
 asset-browser projects add /mnt/d/path/to/Game/Game.uproject
 asset-browser fetch --list tavern --project Game

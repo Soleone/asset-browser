@@ -49,7 +49,9 @@ With --skeleton, --min-animations or --with-animation, the words are optional. -
 --server <port> uses the catalog already open in a local serve process and reuses its warmed model for search.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
-the files into the project's Content without overwriting, and removes the download.
+the files into the project's Content without overwriting, and removes the download. Use fetch, not import, to add to a game project.
+From WSL with a running server:
+  asset-browser fetch --server 4317 --project Game --path '/Game/Pack/SM_Crate.SM_Crate' --apply
 Projects lists the projects fetch can add to by name; the page offers the same list. Serve with --stage-worker,
 --scratch and --cache to apply from the page or with fetch --server. Server fetches use a listed project name.
 Folders lists the folders of sounds and pictures from outside Fab that import brings in; the page's Import offers the
