@@ -738,7 +738,9 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
     animation,
     mesh: asset.kind === 'animation' ? named(mesh) ?? null : null,
     meshes: meshes.map(named),
-    materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(mesh?.pack ?? pack, slot)])),
+    // With no replacement media, let the viewer keep the material that came with the primitive.
+    materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(mesh?.pack ?? pack, slot)])
+      .filter(([, maps]) => Object.keys(maps).length)),
   };
 }
 

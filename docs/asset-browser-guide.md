@@ -44,6 +44,19 @@ Unreal sometimes draws a thumbnail while shaders still compile, so the asset sho
 
 Each manifest is a **complete snapshot for one pack key**; re-importing that key removes missing rows. Use distinct keys for different packs or partial exports. Preview files are copied into the catalog's content-addressed cache. Keep a separate project for staging packs, and migrate only selected assets into your game.
 
+### Audit 3D material coverage
+
+```sh
+asset-browser audit-materials > material-audit.json
+asset-browser audit-materials --pack <listingId> --path '/Game/Pack/SM_Prop.SM_Prop'
+```
+
+This reads the catalog and stored GLB headers, not Unreal. The report counts meshes per pack as covered, partial, uncovered, without a model or unreadable. Findings name the affected bindings, such as a missing bake, missing catalog material, ambiguous material name, an engine material or a slot without color media. Specifying exact paths includes findings for those meshes even when covered. Counts under `reasons` count meshes, not primitives, and can overlap. Covered means a color source is present, not that the pixels match Unreal. Intentionally grey materials and FX meshes colored by a component or particle-system override need visual review, not blanket re-export.
+
+The next export change to test is a GLB baked on the actual mesh (`USE_MESH_DATA`), with its material bindings and textures kept through ingest. Compare that with the shared sphere bakes on static and skeletal meshes before making it the default. If a scene needs Unreal-only lighting or an FX override, preserve the thumbnail rather than treating a neutral fallback as a faithful export.
+
+For a backfill, start with a few affected packs in a separate catalog. Confirm a color or fidelity improvement in the actual web viewer before touching the live catalog. Reuse existing baked media for binding-only repairs. Repairs that need Unreal should use local source where available, otherwise restage only the confirmed packs. `import --redo stage --pack <listingId>` is a **full** restage and re-export; never ingest a targeted partial export under an existing pack key. For a targeted media backfill, update existing rows by `(pack, path)` without pruning or replacing thumbnails, and invalidate renders for the changed material, its meshes and the animations using those meshes. The current render step keys off mesh or animation media, not its material dependencies, so changing only a bake does not automatically rerender its consumers. Rerun the audit and compare real renders before expanding to another batch.
+
 ### Settings
 
 `asset-browser config` prints where the settings file is (`~/.config/asset-browser/config.json`, or under `$XDG_CONFIG_HOME`) and what it holds. Put the values you would otherwise type on every run there, as absolute paths:

@@ -12,6 +12,7 @@ import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, fetchChoices, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
+import { auditMaterials } from './material-audit.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
 import { serve } from './server.js';
@@ -23,6 +24,7 @@ const help = `Usage:
                        [--min-animations n] [--with-animation words ...] [--include-mannequin]
                        [--limit 30] [--offset 0] [--text-only] [--with-coverage] [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
+  asset-browser audit-materials [--pack pack] [--path /Game/... ...] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser selection [--server port]
@@ -90,7 +92,8 @@ once (default 1), e.g. "limits": {"codex": {"windows": 2, "reserve": 10, "parall
 is how many scratch editors stage packs at once, on MCP ports 8016 and up (default 1). The log is also appended to
 <db>.queue.log.
 Status counts each pack's state and each step's done, missing, stale and failed assets; it includes listing-only packs.
-Commands return JSON on stdout. Coverage counts ingested assets.
+Commands return JSON on stdout. Coverage counts ingested assets. Audit-materials checks stored 3D material bindings without
+changing the catalog; --pack takes an exact pack ID and repeated --path selects exact asset paths.
 Search --pack and --kind take a comma-separated list, or one to leave out after a dash, e.g. --pack=-Forest,Market.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Kinds: ${kinds.join(', ')}
@@ -173,7 +176,7 @@ async function main([command, ...args]) {
   }
   const commandOptions = new Map([
     ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
-    ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
+    ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server']],
     ['status', ['vision']], ['config', []],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
@@ -261,7 +264,7 @@ async function main([command, ...args]) {
   if (command === 'analyze' && !model) throw new Error('Set --model or ASSET_BROWSER_MODEL to a served vision model');
   const file = resolve(values.db ?? defaultDb());
   const previews = `${file}.previews`;
-  const db = openCatalog(file);
+  const db = openCatalog(file, { readOnly: command === 'audit-materials' });
   if (command === 'serve') {
     const stage = values['stage-worker'] || values.scratch || values.cache;
     if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
@@ -346,6 +349,7 @@ async function main([command, ...args]) {
       result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
     }
     if (command === 'coverage') result = { packs: coverage(db, values) };
+    if (command === 'audit-materials') result = auditMaterials(db, previews, { pack, paths: path });
     if (command === 'search') {
       result = await search(db, positionals.join(' '), { ...values, tags: values.tag, aiTags: values['ai-tag'], composites: !values['hide-composites'], minAnimations, withAnimation,
         includeMannequin, fields: values['text-only'] ? searchTextFields : undefined, limit, offset }, previews, await loadEmbedder());

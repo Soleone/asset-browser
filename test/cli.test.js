@@ -87,6 +87,27 @@ function fixture(t, env = {}) {
   };
 }
 
+test('audits model bindings, distinguishing an available bake, a missing bake and a name mismatch', async t => {
+  const f = fixture(t);
+  const material = { path: '/Game/Materials/M_Stone.M_Stone', name: 'M_Stone', kind: 'material',
+    media: [{ role: 'material', file: 'bake.glb' }] };
+  const model = (name, file) => ({ ...mesh(name), metadata: { materialSlots: [material.path] }, media: [{ role: 'model', file }] });
+  await writeGlb(join(f.dir, 'bake.glb'), material.name);
+  await writeGlb(join(f.dir, 'model.glb'), material.name);
+  await writeGlb(join(f.dir, 'mismatch.glb'), 'M_Other');
+  const good = model('Good', 'model.glb');
+  const mismatch = model('Mismatch', 'mismatch.glb');
+  await f.cli('ingest', f.writeManifest('Stone', [material, good, mismatch]));
+  const report = await f.cli('audit-materials');
+  assert.deepEqual(report.status, { covered: 1, uncovered: 1 });
+  assert.deepEqual(report.findings.map(row => [row.path, row.bindings[0].reason]), [[mismatch.path, 'no-slot-binding']]);
+  const selected = await f.cli('audit-materials', '--pack', 'Stone', '--path', good.path);
+  assert.equal(selected.findings[0].bindings[0].reason, 'baked-color');
+  rmSync(join(f.dir, 'catalog.sqlite.previews', selected.findings[0].bindings[0].bake));
+  const missing = await f.cli('audit-materials', '--path', good.path);
+  assert.equal(missing.findings[0].bindings[0].reason, 'unreadable-bake');
+});
+
 test('searches pack snapshots across sources and paginates direct and related matches', async t => {
   const f = fixture(t);
   await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));

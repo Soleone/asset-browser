@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openCatalog, packs, search, workRevision } from '../src/catalog.js';
+import { openCatalog, packs, scene, search, workRevision } from '../src/catalog.js';
 import { redo } from '../src/steps.js';
 
 function catalog(t) {
@@ -25,6 +25,15 @@ function catalog(t) {
   }
   return { db, file, add };
 }
+
+test('a slot without preview media does not override the model material', t => {
+  const { db, add } = catalog(t);
+  add('SM_Sword', { source: { materialSlots: ['/Game/M_Empty.M_Empty', '/Game/M_Baked.M_Baked'] } });
+  add('M_Empty', { kind: 'material' });
+  add('M_Baked', { kind: 'material', media: '[{"role":"material","file":"baked.glb"}]' });
+  assert.deepEqual(scene(db, 'A', '/Game/SM_Sword.SM_Sword', 'previews').materials,
+    { M_Baked: { material: join('previews', 'baked.glb') } });
+});
 
 test('browse pages in preview order with filters and keeps pack counts current', async t => {
   const { db, add } = catalog(t);
