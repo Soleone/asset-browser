@@ -24,8 +24,19 @@ const progress = message => console.error(`progress: ${message}`);
 // Lines starting with "status: " only replace this pack's line in the import's live status.
 const status = message => console.error(`status: ${message}`);
 const since = start => `${Math.round((Date.now() - start) / 1000)}s`;
-const bytesIn = directory => readdirSync(directory, { recursive: true, withFileTypes: true })
-  .reduce((sum, entry) => sum + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0);
+// Fab can remove Content/Collections (or an intermediate file) during the download. Progress must not stop it.
+function bytesIn(path) {
+  try {
+    const info = statSync(path, { throwIfNoEntry: false });
+    if (info?.isFile()) return info.size;
+    if (info?.isDirectory()) return readdirSync(path, { withFileTypes: true }).reduce((sum, entry) =>
+      sum + (entry.isFile() || entry.isDirectory() ? bytesIn(join(path, entry.name)) : 0), 0);
+    return 0;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return 0;
+  }
+}
 // Unreal exports most textures as BMPs, over twice the size of a PNG, so each becomes a PNG while the export goes on and
 // a big pack's textures don't fill the disk. Level 2 makes PNGs as small as Unreal's own; level 1 was a quarter bigger.
 async function pngFromBmp(bmp) {
@@ -257,7 +268,7 @@ r = unpack(await call_tool('FabToolset.FabToolset.GetFabListingDetails', listing
   return detail.aiTrainingForbidden;
 }
 
-async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest }) {
+async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest, materialBackfill = false }) {
   if (!/^[0-9a-f-]{36}$/.test(listingId) || !(/^UE_\d+\.\d+$/.test(engineVersion) || fileFormats.includes(engineVersion)) || workspace !== process.cwd()
     || manifest !== join(workspace, 'manifest.json')) throw new Error('Expected a queue-owned workspace');
   const info = project(workspace);
@@ -277,7 +288,10 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
   if (existsSync(pending)) {
     closeProject(info, running(info));
     const data = JSON.parse(readFileSync(pending, 'utf8'));
-    if (data.unrealVersion && data.assets?.length) { await publish(pending, manifest); return; }
+    if (data.unrealVersion && (materialBackfill ? data.materialBackfill === true : data.assets?.length)) {
+      await publish(pending, manifest);
+      return;
+    }
   }
   const inFlight = existsSync(marker);
   const stageFinished = inFlight && completed();
@@ -344,7 +358,8 @@ registry.scan_paths_synchronous(['/Game'], force_rescan=True)
 scan_seconds = round(monotonic() - scan_started)
 path = ${JSON.stringify(windows(pending))}
 result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path, report_progress=True,
-                              profile=${process.env.ASSET_BROWSER_PROFILE_IMPORT === '1' ? 'True' : 'False'})
+                              profile=${process.env.ASSET_BROWSER_PROFILE_IMPORT === '1' ? 'True' : 'False'},
+                              material_paths=${materialBackfill ? 'json.loads(Path(path).with_name("material-paths.json").read_text(encoding="utf-8"))' : 'None'})
 result['seconds']['registry scan'] = scan_seconds
 p = Path(path)
 data = json.loads(p.read_text(encoding='utf-8'))

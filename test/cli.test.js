@@ -108,6 +108,70 @@ test('audits model bindings, distinguishing an available bake, a missing bake an
   assert.equal(missing.findings[0].bindings[0].reason, 'unreadable-bake');
 });
 
+test('material backfill plans without writes, patches only verified meshes and resumes without rebaking them', async t => {
+  const f = fixture(t);
+  const pack = 'Stone';
+  const good = { ...mesh('Good', ['thumb.png']), metadata: { materialSlots: ['/Game/M.M'] }, media: [{ role: 'model', file: 'baked.glb' }] };
+  const broken = { ...good, ...mesh('Broken', ['thumb.png']), media: good.media };
+  const fx = mesh('FX');
+  const report = join(f.dir, 'audit.json');
+  writeFileSync(report, JSON.stringify({ findings: [good, broken, fx].map(({ path }) => ({ pack, path,
+    bindings: [{ reason: path === fx.path ? 'engine-material' : 'no-color-media' }] })) }));
+  await writeGlb(join(f.dir, 'baked.glb'), 'M');
+  writeFileSync(join(f.dir, 'thumb.png'), tinyPng);
+  await f.cli('ingest', f.writeManifest(pack, [good, broken, fx], { '/Game/Props/Good': { uses: [], bytes: 9 } }));
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));
+  t.after(() => db.close());
+  const { initQueue } = await import('../src/queue.js');
+  initQueue(db);
+  db.prepare(`INSERT INTO fab_queue (id,title,url,engine,estimatedBytes,state) VALUES (?,?,'url','UE_5.9',0,'imported')`).run(pack, pack);
+  db.prepare("UPDATE assets SET caption = 'retained' WHERE pack = ?").run(pack);
+  const saved = path => db.prepare('SELECT media, previews, previewKey, caption FROM assets WHERE pack = ? AND path = ?').get(pack, path);
+  const before = saved(good.path);
+  const failedBefore = saved(broken.path);
+  const plan = await f.cli('backfill-materials', report);
+  assert.deepEqual(plan.queued[0].paths, [good.path, broken.path]);
+  assert.equal(plan.review[0].path, fx.path);
+  assert.deepEqual(saved(good.path), before);
+
+  const worker = join(f.dir, 'worker.mjs');
+  const calls = join(f.dir, 'bakes.jsonl');
+  writeFileSync(worker, `#!/usr/bin/env node
+import { appendFileSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
+const request = JSON.parse(process.argv[2]);
+if (!request.materialBackfill) throw new Error('expected targeted mode');
+const paths = JSON.parse(readFileSync('material-paths.json', 'utf8'));
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify(paths) + '\\n');
+copyFileSync(${JSON.stringify(join(f.dir, 'baked.glb'))}, 'preview.glb');
+copyFileSync(${JSON.stringify(join(f.dir, 'catalog.sqlite.previews', JSON.parse(failedBefore.media)[0].file))}, 'no-color.glb');
+const assets = paths.map(path => ({ path, kind: 'static-mesh', media: [{ role: 'model', file: path === ${JSON.stringify(good.path)} ? 'preview.glb' : 'no-color.glb' }] }));
+writeFileSync(request.manifest, JSON.stringify({ pack: request.listingId, materialBackfill: true, assets }));`, { mode: 0o755 });
+  const cache = join(f.dir, 'cache');
+  mkdirSync(cache);
+  const args = ['backfill-materials', report, '--apply', '--stage-worker', worker, '--cache', cache,
+    '--scratch', join(f.dir, 'scratch'), '--min-free-gib', '1'];
+  await assert.rejects(f.run(...args), error => {
+    const applied = JSON.parse(error.stdout);
+    assert.deepEqual(applied.applied, [{ pack, path: good.path }]);
+    assert.equal(applied.failed[0].path, broken.path);
+    assert.match(applied.failed[0].error, /kept the previous model/);
+    return error.code === 1;
+  });
+  const after = saved(good.path);
+  assert.notEqual(after.media, before.media);
+  assert.deepEqual({ ...after, media: before.media }, { ...before });
+  assert.deepEqual(saved(broken.path), failedBefore);
+  assert.equal(db.prepare('SELECT bytes FROM packages WHERE pack = ?').get(pack).bytes, 9);
+  const checked = await f.cli('audit-materials', '--path', good.path);
+  assert.equal(checked.findings[0].bindings[0].reason, 'embedded-color');
+  const resumed = await f.cli('backfill-materials', report);
+  assert.equal(resumed.alreadyApplied, 1);
+  assert.deepEqual(resumed.queued[0].paths, [broken.path]);
+  await assert.rejects(f.run(...args), { code: 1 });
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
+    [[broken.path, good.path], [broken.path]]);
+});
+
 test('searches pack snapshots across sources and paginates direct and related matches', async t => {
   const f = fixture(t);
   await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));

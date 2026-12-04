@@ -53,9 +53,20 @@ asset-browser audit-materials --pack <listingId> --path '/Game/Pack/SM_Prop.SM_P
 
 This reads the catalog and stored GLB headers, not Unreal. The report counts meshes per pack as covered, partial, uncovered, without a model or unreadable. Findings name the affected bindings, such as a missing bake, missing catalog material, ambiguous material name, an engine material or a slot without color media. Specifying exact paths includes findings for those meshes even when covered. Counts under `reasons` count meshes, not primitives, and can overlap. Covered means a color source is present, not that the pixels match Unreal. Intentionally grey materials and FX meshes colored by a component or particle-system override need visual review, not blanket re-export.
 
-The next export change to test is a GLB baked on the actual mesh (`USE_MESH_DATA`), with its material bindings and textures kept through ingest. Compare that with the shared sphere bakes on static and skeletal meshes before making it the default. If a scene needs Unreal-only lighting or an FX override, preserve the thumbnail rather than treating a neutral fallback as a faithful export.
+### Backfill existing mesh previews
 
-For a backfill, start with a few affected packs in a separate catalog. Confirm a color or fidelity improvement in the actual web viewer before touching the live catalog. Reuse existing baked media for binding-only repairs. Repairs that need Unreal should use local source where available, otherwise restage only the confirmed packs. `import --redo stage --pack <listingId>` is a **full** restage and re-export; never ingest a targeted partial export under an existing pack key. For a targeted media backfill, update existing rows by `(pack, path)` without pruning or replacing thumbnails, and invalidate renders for the changed material, its meshes and the animations using those meshes. The current render step keys off mesh or animation media, not its material dependencies, so changing only a bake does not automatically rerender its consumers. Rerun the audit and compare real renders before expanding to another batch.
+```sh
+asset-browser audit-materials > material-audit.json
+asset-browser backfill-materials material-audit.json                         # read-only plan
+asset-browser backfill-materials material-audit.json --limit 2 --apply       # two packs, not two meshes
+asset-browser backfill-materials material-audit.json --apply                 # all remaining eligible packs
+```
+
+Use the updated `unreal/fab-windows.mjs` worker and the usual `stageWorker`, `scratch`, `cache`, and `unrealExe` settings. Use Windows Node on a Windows catalog. The backfill takes the import's scratch-editor lock and works only from the supplied report: it does not sync Fab or start normal imports or labeling. It still needs to install each selected pack in scratch, but exports only the selected meshes, baking on the mesh (`USE_MESH_DATA`). It does not change the default exporter used for new imports.
+
+Start in a separate catalog with an exact `--pack` or repeated `--path` to select known examples. To opt in a covered or manual-review mesh, request it explicitly in both the audit and the backfill via `--path`. Engine-material references, meshes without a model in the audit, and non-Fab sources are not automatically queued. A bake must supply color evidence for every primitive before it replaces the old model. This protects existing partial coverage, but is not proof of visual fidelity. Compare browser renders with Unreal's thumbnails before expanding the batch. FX overrides and Unreal-only shading may still need manual review.
+
+The command changes model previews by `(pack, path)` and preserves asset rows, thumbnails, labels, and the dependency graph. It marks renders for patched meshes and same-pack animations on their skeletons for the next normal import (`asset-browser import --no-stage` if no downloads are wanted). It reports successes and failures as JSON. Keep the same report and rerun to resume after interruption; already-applied meshes are skipped and failures keep their previous models. If a failed pack keeps taking a slot in a limited batch, use `--pack` to continue with another pack. An ordinary full restage replaces the model from the ordinary exporter, so rerun the backfill if the gap returns. Never ingest a targeted export as a complete pack manifest.
 
 ### Settings
 

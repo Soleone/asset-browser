@@ -13,6 +13,7 @@ import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, fetchChoices, planFetch, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
+import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
 import { serve } from './server.js';
@@ -25,6 +26,8 @@ const help = `Usage:
                        [--limit 30] [--offset 0] [--text-only] [--with-coverage] [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser audit-materials [--pack pack] [--path /Game/... ...] [--db path]
+  asset-browser backfill-materials <audit.json> [--pack listingId] [--path /Game/... ...] [--limit packs] [--apply]
+                        [--stage-worker path --scratch dir --cache dir] [--min-free-gib 10] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
   asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
   asset-browser selection [--server port]
@@ -179,6 +182,7 @@ async function main([command, ...args]) {
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server']],
     ['status', ['vision']], ['config', []],
+    ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
@@ -188,7 +192,7 @@ async function main([command, ...args]) {
     options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
-  if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation']
+  if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation']
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
@@ -264,7 +268,7 @@ async function main([command, ...args]) {
   if (command === 'analyze' && !model) throw new Error('Set --model or ASSET_BROWSER_MODEL to a served vision model');
   const file = resolve(values.db ?? defaultDb());
   const previews = `${file}.previews`;
-  const db = openCatalog(file, { readOnly: command === 'audit-materials' });
+  const db = openCatalog(file, { readOnly: command === 'audit-materials' || (command === 'backfill-materials' && !values.apply) });
   if (command === 'serve') {
     const stage = values['stage-worker'] || values.scratch || values.cache;
     if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
@@ -284,6 +288,27 @@ async function main([command, ...args]) {
   }
   try {
     let result;
+    if (command === 'backfill-materials') {
+      const report = JSON.parse(readFileSync(positionals[0], 'utf8'));
+      const { jobs, ...details } = backfillPlan(db, report, { pack, paths: path, limit: values.limit ? limit : Infinity });
+      result = { ...details, queued: jobs.map(({ listing, targets }) => ({ pack: listing.id, title: listing.title,
+        paths: [...targets.keys()].filter(key => !targets.get(key).done) })) };
+      if (values.apply && jobs.length) {
+        const stop = new AbortController();
+        const interrupt = () => stop.abort(new Error('Backfill interrupted; rerun the same command to resume'));
+        process.once('SIGINT', interrupt);
+        process.once('SIGTERM', interrupt);
+        try {
+          Object.assign(result, await runMaterialBackfill(db, file, jobs, { signal: stop.signal,
+            stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache,
+            minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000), log: message => console.error(message) }));
+          if (result.failed.length) process.exitCode = 1;
+        } finally {
+          process.off('SIGINT', interrupt);
+          process.off('SIGTERM', interrupt);
+        }
+      }
+    }
     if (command === 'status' || command === 'import') {
       initQueue(db);
       const visions = visionsOf(values.vision);

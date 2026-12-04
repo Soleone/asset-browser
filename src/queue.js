@@ -209,7 +209,7 @@ export function queueStatus(db, analyzers, embedder) {
   return { summary, steps, vision, packs, folders: sources };
 }
 
-function contained(root, path) {
+export function contained(root, path) {
   const part = relative(root, path);
   return part !== '..' && !part.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(part);
 }
@@ -217,7 +217,7 @@ function contained(root, path) {
 // A full disk isn't the pack's or the editor's fault, so the editor waits for space instead of failing packs.
 class NoSpace extends Error {}
 
-function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
+export function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
   const required = Math.max(minFree, estimatedBytes);
   const shared = statSync(scratch).dev === statSync(cache).dev;
   for (const path of shared ? [scratch] : [scratch, cache]) {
@@ -267,6 +267,24 @@ function verifyRetained(db, previewDir, listingId) {
   }
 }
 
+export async function runStageWorker(row, workspace, options, extra = {}) {
+  checkSpace(options, 0);
+  const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
+    workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json'), ...extra };
+  // Room for the worker's 90 minute download and 90 minute export.
+  const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 4 * 3600_000,
+    env: { ...process.env, ASSET_BROWSER_UNREAL_PORT: String(options.port) } });
+  createInterface({ input: worker.child.stderr }).on('line', line => {
+    if (line.startsWith('progress: ')) (options.log ?? log)(line.slice(10));
+    else if (line.startsWith('status: ')) {
+      const text = line.slice(8);
+      const comma = text.indexOf(', ');
+      options.onStatus(...(comma === -1 ? [text] : [text.slice(0, comma), text.slice(comma + 2)]));
+    }
+  });
+  await worker;
+}
+
 // Downloads and exports a pack in a scratch editor, unless an earlier run did; resolves the workspace to import from.
 async function exportPack(db, row, options) {
   let workspace = row.workspace && nativePath(row.workspace);
@@ -278,23 +296,7 @@ async function exportPack(db, row, options) {
   checkWorkspace(options.scratch, row.id, workspace);
   if (row.state !== 'indexed') {
     if (!existsSync(join(workspace, 'manifest.json'))) {
-      checkSpace(options, 0);
-      const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
-        workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      // Room for the worker's 90 minute download and 90 minute export.
-      const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 4 * 3600_000,
-        env: { ...process.env, ASSET_BROWSER_UNREAL_PORT: String(options.port) } });
-      // The worker's progress lines, such as download speed and export time, join the import's log; its status lines
-      // only update the live status.
-      createInterface({ input: worker.child.stderr }).on('line', line => {
-        if (line.startsWith('progress: ')) log(line.slice(10));
-        else if (line.startsWith('status: ')) {
-          const text = line.slice(8);
-          const comma = text.indexOf(', ');
-          options.onStatus(...(comma === -1 ? [text] : [text.slice(0, comma), text.slice(comma + 2)]));
-        }
-      });
-      try { await worker; }
+      try { await runStageWorker(row, workspace, options); }
       catch (error) {
         if (error.code !== startOver) throw error;
         rmSync(workspace, { recursive: true, force: true });
@@ -427,6 +429,18 @@ const clock = time => new Date(time).toTimeString().slice(0, 5);
 
 const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
 
+export function stagePaths(file, { stageWorker, scratchRoot, cacheRoot, minFreeGib, signal }) {
+  if (!stageWorker || !scratchRoot || !cacheRoot) throw new Error('Staging requires --stage-worker, --scratch and --cache');
+  const worker = realpathSync(resolve(stageWorker));
+  mkdirSync(scratchRoot, { recursive: true });
+  const scratch = realpathSync(scratchRoot);
+  const cache = realpathSync(cacheRoot);
+  const previewDir = `${file}.previews`;
+  if ([realpathSync(file), previewDir, ...(existsSync(previewDir) ? [realpathSync(previewDir)] : []), cache, worker]
+    .some(path => contained(scratch, path))) throw new Error('Catalog, previews, cache and worker must be outside scratch');
+  return { worker, scratch, cache, previewDir, minFree: minFreeGib * gib, signal };
+}
+
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
   noWait, retryVision, sync, editors = 1, executablePath, signal, onLog, onStatus, busy = new Set() }) {
   const lock = editorLock(file);
@@ -437,16 +451,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
   try {
     const previewDir = `${file}.previews`;
     let options;
-    if (stageWorker) {
-      if (!scratchRoot || !cacheRoot) throw new Error('Staging requires --scratch and --cache');
-      const worker = realpathSync(resolve(stageWorker));
-      mkdirSync(scratchRoot, { recursive: true });
-      const scratch = realpathSync(scratchRoot);
-      const cache = realpathSync(cacheRoot);
-      if ([realpathSync(file), previewDir, ...(existsSync(previewDir) ? [realpathSync(previewDir)] : []), cache, worker]
-        .some(path => contained(scratch, path))) throw new Error('Catalog, previews, cache and worker must be outside scratch');
-      options = { worker, scratch, cache, previewDir, minFree: minFreeGib * gib, signal };
-    }
+    if (stageWorker) options = stagePaths(file, { stageWorker, scratchRoot, cacheRoot, minFreeGib, signal });
     let synced;
     if (sync) {
       onStatus?.({ lines: ['Fab: checking your library for new and updated packs'], fab: 'checking' });

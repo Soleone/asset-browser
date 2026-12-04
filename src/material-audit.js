@@ -28,6 +28,13 @@ function color(doc, material = {}, attributes = {}) {
     || material.emissiveFactor?.some(value => value > 0) || attributes.COLOR_0 !== undefined;
 }
 
+export function bakedMeshCoverage(file) {
+  const doc = glbJson(file);
+  const primitives = (doc.meshes ?? []).flatMap(mesh => mesh.primitives);
+  return { total: primitives.length, covered: primitives.filter(primitive =>
+    color(doc, doc.materials?.[primitive.material], primitive.attributes)).length };
+}
+
 const covered = new Set(['baked-color', 'base-color-fallback', 'embedded-color']);
 const count = (counts, key) => { counts[key] = (counts[key] ?? 0) + 1; };
 
@@ -52,7 +59,7 @@ export function auditMaterials(db, previewDir, { pack = null, paths = [] } = {})
   const totals = {}, packs = new Map(), findings = [];
   for (const row of rows.iterate(pack, pack, ...(paths.length ? [JSON.stringify(paths)] : []))) {
     const { source, ...asset } = row;
-    const { materialSlots = [], exportError } = JSON.parse(source);
+    const { materialSlots = [], exportError, embeddedMaterials } = JSON.parse(source);
     const summary = packs.get(row.pack) ?? { pack: row.pack, meshes: 0, status: {}, reasons: {} };
     packs.set(row.pack, summary);
     summary.meshes++;
@@ -71,7 +78,8 @@ export function auditMaterials(db, previewDir, { pack = null, paths = [] } = {})
       const slot = candidates[0];
       const maps = Object.hasOwn(materials, name) ? materials[name] : {};
       let reason;
-      if (candidates.length > 1) reason = 'ambiguous-material-name';
+      if (embeddedMaterials) reason = color(doc, own, primitive.attributes) ? 'embedded-color' : 'no-color-media';
+      else if (candidates.length > 1) reason = 'ambiguous-material-name';
       else if (maps.material) reason = bakeReason(maps.material);
       else if (maps.baseColor && existsSync(maps.baseColor)) reason = 'base-color-fallback';
       else if (slot?.startsWith('/Engine/')) reason = 'engine-material';
