@@ -362,11 +362,36 @@ result
   await publish(pending, manifest);
 }
 
+// Moves staged packages to new paths, such as the folder a project keeps its packs in. The editor rewrites the paths
+// they store of each other, then saves them; their old paths keep redirectors, which fetch does not copy.
+async function move({ workspace, cacheRoot, move: moves }) {
+  if (workspace !== process.cwd() || !Object.keys(moves ?? {}).length) throw new Error('Expected a queue-owned workspace and packages to move');
+  await withProject(project(workspace), cacheRoot, async python => {
+    status(`moving ${Object.keys(moves).length} packages`);
+    const { missing } = await python(`${unpack}
+moves = json.loads(${JSON.stringify(JSON.stringify(moves))})
+registry = unreal.AssetRegistryHelpers.get_asset_registry()
+registry.scan_paths_synchronous(['/Game'], force_rescan=True)
+renames = []
+for old, new in moves.items():
+    found = registry.get_assets_by_package_name(old)
+    if not found: raise RuntimeError('No asset in package ' + old)
+    renames.extend(unreal.AssetRenameData(data.get_asset(), new.rsplit('/', 1)[0], str(data.asset_name)) for data in found)
+if not unreal.AssetToolsHelpers.get_asset_tools().rename_assets(renames): raise RuntimeError('Unreal could not move the packages')
+unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+{'missing': [new for new in moves.values() if not registry.get_assets_by_package_name(new)]}
+`, 30 * 60_000);
+    if (missing.length) throw new Error(`Unreal did not move ${missing.join(', ')}`);
+    progress(`moved ${Object.keys(moves).length} packages`);
+  });
+}
+
 async function main(args) {
   if (args[0] === 'close-fetch-editors') return closeFetchEditors(resolve(args[1]));
   if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65526 || (port <= 8000 && port + 9 >= 8000)) {
     throw new Error('Set ASSET_BROWSER_UNREAL_EXE to Windows UnrealEditor.exe (its /mnt path under WSL); use a dedicated scratch MCP port (default 8016)');
   }
+  if (args[0] !== 'inventory' && JSON.parse(args[0]).move) return move(JSON.parse(args[0]));
   if (args[0] !== 'inventory') {
     // A crash can come from Unreal still building data it then has cached, and a big pack can outlast the export's
     // 90 minutes, so a fresh editor gets one more try. The download is kept and the export goes on where it stopped.

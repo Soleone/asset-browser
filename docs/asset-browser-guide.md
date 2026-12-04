@@ -105,7 +105,15 @@ Repeat `--path` to fetch several assets without a pick list. Each path is resolv
 
 `fetch` plans getting assets into an Unreal project. It works out every package the picks need from the stored dependency graph, then lists the packs to download, the files with their sizes, and conflicts with files already in the project or with the same package from two packs. It also lists blockers: packs exported without a dependency graph, packs that are not queued Fab listings, and projects on an older engine than the pack. It changes nothing.
 
-Add `--apply --stage-worker <worker> --scratch <dir> --cache <dir>` (the same worker and directories as `import`) to do it. Each pack is downloaded into a new scratch workspace, the closure is worked out again from that fresh export, and its package files (`.uasset`, `.uexp`, `.ubulk` and so on) are copied into the project's `Content` folder at the same paths. Nothing in the project is ever overwritten, and the workspace is removed afterwards. You can leave a Windows Unreal Editor open. After copying, fetch asks the project's MCP Python tools to rescan the copied folders. If MCP is unavailable or the rescan fails, fetch still reports the copy as successful and tells you to restart the editor to see the files. The result lists the copied packs and assets.
+Add `--apply --stage-worker <worker> --scratch <dir> --cache <dir>` (the same worker and directories as `import`) to do it. Each pack is downloaded into a new scratch workspace, the closure is worked out again from that fresh export, and its package files (`.uasset`, `.uexp`, `.ubulk` and so on) are copied into the project's `Content` folder at the same paths. Nothing in the project is ever overwritten, and the workspace is removed afterwards.
+
+To keep every fetched pack under one folder instead of at the top of `Content`, put an `asset-browser.json` beside the project's `.uproject`:
+
+```json
+{ "packsFolder": "/Game/Packs" }
+```
+
+Then `/Game/DarkRuins/SM_Wall` arrives as `/Game/Packs/DarkRuins/SM_Wall`. The plan lists each package's new path (`to`) and checks conflicts there. Package files store the paths of the packages they use, so a plain copy to another folder would break them: after staging, the worker opens the scratch editor again and moves the picked packages there, which rewrites those paths, and fetch copies the moved files. Two fetches from one pack land in the same folder. You can leave a Windows Unreal Editor open. After copying, fetch asks the project's MCP Python tools to rescan the copied folders. If MCP is unavailable or the rescan fails, fetch still reports the copy as successful and tells you to restart the editor to see the files. The result lists the copied packs and assets.
 
 Ctrl-C or SIGTERM stops a direct fetch, or stops the active fetch when sent to `serve`, and the bundled Windows worker closes its scratch editor. Stopping a CLI that is only polling with `--server` leaves the server's fetch running. If an interrupted fetch leaves an editor behind, the next apply using that scratch directory closes it before staging. A busy scratch lock reports the PID and command holding it; failed workspaces are kept for inspection.
 

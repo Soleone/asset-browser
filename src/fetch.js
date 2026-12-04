@@ -15,6 +15,17 @@ const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Numb
 const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 const relative = name => name.replace(/^\/Game\//, '');
 
+// A project can keep every fetched pack under one folder: asset-browser.json beside the .uproject holding
+// {"packsFolder": "/Game/Packs"} puts /Game/DarkRuins/SM_Wall at /Game/Packs/DarkRuins/SM_Wall.
+function packsFolder(project) {
+  const settings = join(dirname(project), 'asset-browser.json');
+  if (!existsSync(settings)) return undefined;
+  const { packsFolder: folder } = JSON.parse(readFileSync(settings, 'utf8'));
+  if (folder !== undefined && !/^\/Game(\/\w+)+$/.test(folder)) throw new Error(`${settings}: packsFolder must be a folder under /Game, such as /Game/Packs`);
+  return folder;
+}
+const placed = (name, folder) => folder ? name.replace(/^\/Game(?=\/)/, folder) : name;
+
 // Projects assets are fetched into, listed by hand so nothing writes to a project nobody chose.
 export function projects(db) {
   return db.prepare('SELECT name, file FROM projects ORDER BY name COLLATE NOCASE').all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file }) => ({ name, file,
@@ -82,6 +93,7 @@ function closure(roots, lookup) {
 export function planFetch(db, picks, project) {
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
+  const folder = packsFolder(project);
   const owner = new Map();
   const conflicts = [];
   const blockers = [];
@@ -96,11 +108,12 @@ export function planFetch(db, picks, project) {
       return row && { bytes: row.bytes, uses: uses.all(pack, name).map(r => r.uses) };
     });
     for (const name of found.keys()) {
-      const file = join(content, relative(name));
+      const to = placed(name, folder);
+      const file = join(content, relative(to));
       const existing = ['.uasset', '.umap'].map(ext => file + ext).find(existsSync);
-      if (existing) conflicts.push({ package: name, file: existing });
-      else if (owner.has(name)) conflicts.push({ package: name, packs: [owner.get(name), pack] });
-      else owner.set(name, pack);
+      if (existing) conflicts.push({ package: to, file: existing });
+      else if (owner.has(to)) conflicts.push({ package: to, packs: [owner.get(to), pack] });
+      else owner.set(to, pack);
     }
     if (missing.length) blockers.push(`${label}: ${missing.length} packages have no dependency graph; ingest a newer export of this pack`);
     if (!info.fabUrl || !info.engineVersion) blockers.push(`${label}: not a queued Fab pack, so it cannot be downloaded`);
@@ -108,11 +121,11 @@ export function planFetch(db, picks, project) {
       blockers.push(`${label}: needs Unreal ${info.engineVersion.replace('UE_', '')} or newer, the project uses ${engine}`);
     }
     return { pack, ...info, picked: picked.map(pick => pick.path), missing,
-      packages: [...found].map(([name, bytes]) => ({ package: name, bytes })),
+      packages: [...found].map(([name, bytes]) => ({ package: name, ...(folder && { to: placed(name, folder) }), bytes })),
       bytes: found.values().reduce((sum, bytes) => sum + bytes, 0) };
   });
   if (conflicts.length) blockers.push(`${conflicts.length} packages already exist in the project or come from two packs`);
-  return { project, engine, content, packs, conflicts, blockers };
+  return { project, engine, content, ...(folder && { packsFolder: folder }), packs, conflicts, blockers };
 }
 
 // shortcut: only discovers Windows editors for projects on a Windows drive.
@@ -190,21 +203,28 @@ async function copyPacks(plan, { worker, scratch, cache, signal, onProgress, bun
     const manifest = join(workspace, 'manifest.json');
     const label = title ?? pack;
     onProgress?.(`${label}: staging`);
-    await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest }, signal,
-      onProgress && (line => {
-        if (/^(progress|status): /.test(line)) onProgress(`${label}: ${line.replace(/^\w+: /, '')}`);
-      }), bundled);
+    const onLine = onProgress && (line => {
+      if (/^(progress|status): /.test(line)) onProgress(`${label}: ${line.replace(/^\w+: /, '')}`);
+    });
+    await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest }, signal, onLine, bundled);
     const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
     const { found, missing } = closure(picked.map(packageOf), name => packages[name]);
     if (missing.length) throw new Error(`${pack}: the staged pack lacks ${missing.join(', ')}; workspace kept at ${workspace}`);
-    const files = [...found.keys()].flatMap(name => {
+    const names = [...found.keys()].map(name => placed(name, plan.packsFolder));
+    if (plan.packsFolder) {
+      // Only the editor can move packages: each one stores the paths of those it uses, which a plain copy would break.
+      onProgress?.(`${label}: moving ${found.size} packages into ${plan.packsFolder}`);
+      await stageFetch(worker, { workspace, cacheRoot: cache, move: Object.fromEntries([...found.keys()].map((name, i) => [name, names[i]])) },
+        signal, onLine, bundled);
+    }
+    const files = names.flatMap(name => {
       const from = join(workspace, 'Content', dirname(relative(name)));
       const parts = readdirSync(from).filter(file => file.startsWith(`${basename(name)}.`));
       if (!parts.length) throw new Error(`${pack}: no files for ${name}; workspace kept at ${workspace}`);
       return parts.map(file => join(dirname(relative(name)), file));
     });
     onProgress?.(`${label}: copying ${files.length} files`);
-    for (const name of found.keys()) {
+    for (const name of names) {
       const folders = relative(name).split('/');
       roots.add(folders.length === 1 ? '/Game' : `/Game/${folders[0]}`);
     }

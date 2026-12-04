@@ -508,6 +508,55 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
 });
 
+test('fetch puts packs under the folder a project keeps them in, moved by the worker', async t => {
+  const f = fixture(t);
+  const metadata = { fabTitle: 'Ruins', fabUrl: 'https://www.fab.com/listings/ruins', fabEngineVersion: 'UE_5.8' };
+  await f.cli('ingest', f.writeManifest('Ruins', [{ ...mesh('SM_Pillar'), metadata }], {
+    '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 1 },
+    '/Game/Props/MI_Moss': { uses: [], bytes: 1 },
+  }));
+  const content = join(f.dir, 'Game', 'Content');
+  mkdirSync(join(content, 'Packs', 'Props'), { recursive: true });
+  writeFileSync(join(f.dir, 'Game', 'Game.uproject'), JSON.stringify({ EngineAssociation: '5.9' }));
+  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
+  await f.cli('projects', 'add', join(f.dir, 'Game'));
+  const plan = (...args) => f.cli('fetch', '--project', 'Game', '--pack', 'Ruins', '--path', '/Game/Props/SM_Pillar.SM_Pillar', ...args);
+
+  const planned = await plan();
+  assert.equal(planned.packsFolder, '/Game/Packs');
+  assert.deepEqual(planned.packs[0].packages.map(p => [p.package, p.to]),
+    [['/Game/Props/SM_Pillar', '/Game/Packs/Props/SM_Pillar'], ['/Game/Props/MI_Moss', '/Game/Packs/Props/MI_Moss']]);
+  writeFileSync(join(content, 'Packs', 'Props', 'MI_Moss.uasset'), '');
+  assert.deepEqual((await plan()).conflicts.map(c => c.package), ['/Game/Packs/Props/MI_Moss']);
+  rmSync(join(content, 'Packs', 'Props', 'MI_Moss.uasset'));
+
+  // The fake editor moves files; the real one also rewrites the paths the packages store.
+  const worker = join(f.dir, 'stage.mjs');
+  writeFileSync(worker, `#!${process.execPath}
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+const request = JSON.parse(process.argv[2]);
+if (request.move) {
+  for (const [from, to] of Object.entries(request.move)) {
+    mkdirSync('Content/' + to.slice(6, to.lastIndexOf('/')), { recursive: true });
+    renameSync('Content/' + from.slice(6) + '.uasset', 'Content/' + to.slice(6) + '.uasset');
+  }
+  console.error('progress: moved');
+} else {
+  mkdirSync('Content/Props', { recursive: true });
+  for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
+  writeFileSync(request.manifest, JSON.stringify({ assets: [], packages: {
+    '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 1 }, '/Game/Props/MI_Moss': { uses: [], bytes: 1 } } }));
+}
+`, { mode: 0o700 });
+  const applied = await plan('--apply', '--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache'));
+  assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 2, files: 2 }]);
+  assert.deepEqual(readdirSync(join(content, 'Packs', 'Props')).sort(), ['MI_Moss.uasset', 'SM_Pillar.uasset']);
+  assert.equal(existsSync(join(content, 'Props')), false);
+
+  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ packsFolder: 'Packs' }));
+  await assert.rejects(plan(), /packsFolder must be a folder under \/Game/);
+});
+
 test('fetch accepts repeated paths and names ambiguous packs locally and through the server', async t => {
   const f = fixture(t);
   const pillar = mesh('SM_Pillar');
