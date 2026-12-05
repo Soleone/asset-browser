@@ -71,8 +71,9 @@ An asset-browser.json beside the .uproject with {"packsFolder": "/Game/Packs"} p
 (/Game/DarkRuins/SM_Wall arrives as /Game/Packs/DarkRuins/SM_Wall): the scratch editor moves the packages before they are copied.
 From WSL with a running server:
   asset-browser fetch --server 4317 --project Game --path '/Game/Pack/SM_Crate.SM_Crate' --apply
-Projects lists the projects fetch can add to by name; the page offers the same list. Serve with --stage-worker,
---scratch and --cache to apply from the page or with fetch --server. Server fetches use a listed project name.
+Projects lists the projects fetch can add to by name; the page offers the same list. Fetch prefers the configured
+server and falls back to the local catalog only if it is not listening. Use --db to choose a local catalog explicitly.
+Serve with --stage-worker, --scratch and --cache to apply. Server fetches use a listed project name.
 Folders lists the folders of sounds and pictures from outside Fab that import brings in; the page's Import offers the
 same list. Each subfolder is a pack. Files are only read: import converts new and changed ones into the catalog's
 previews, then captions, labels and embeds them like Fab assets. Remove takes the folder's assets out of the catalog.
@@ -156,6 +157,17 @@ async function serverJson(port, route, body) {
   return result;
 }
 
+async function fetchServerAvailable(port) {
+  const response = await fetch(`http://127.0.0.1:${port}/api/fetch`, { redirect: 'error', signal: AbortSignal.timeout(5_000) })
+    .catch(error => {
+      if (error.cause?.code === 'ECONNREFUSED') return null;
+      throw new Error(`Could not check Asset Browser on port ${port}`, { cause: error });
+    });
+  if (!response) return false;
+  if (!response.ok || !Object.hasOwn(await response.json(), 'job')) throw new Error(`Expected Asset Browser on port ${port}`);
+  return true;
+}
+
 async function fetchOnServer(port, target, apply) {
   if (!apply) return serverJson(port, 'fetch/plan', target);
   let { job } = await serverJson(port, 'fetch', target);
@@ -220,6 +232,11 @@ async function main([command, ...args]) {
   if (command === 'config') {
     console.log(JSON.stringify({ file: configFile(), settings: config }, null, 2));
     return;
+  }
+  if (command === 'fetch' && values.server === undefined && values.db === undefined) {
+    const port = integer(String(config.port ?? 4317), null, 'server', 1, 65535);
+    if (await fetchServerAvailable(port)) values.server = String(port);
+    else console.error(`No Asset Browser server on port ${port}; using the local catalog.`);
   }
   if (config.unrealExe) process.env.ASSET_BROWSER_UNREAL_EXE ??= config.unrealExe;
   if (config.audioModels) process.env.ASSET_BROWSER_AUDIO_MODELS ??= config.audioModels;

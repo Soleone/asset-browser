@@ -73,6 +73,7 @@ function fixture(t, env = {}) {
   return {
     dir,
     run(...args) {
+      if (args[0] === 'fetch' && !args.some(arg => /^--(server|db)(=|$)/.test(arg))) args.push('--db', join(dir, 'catalog.sqlite'));
       return run(process.execPath, [cli, ...args], {
         env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
       });
@@ -646,6 +647,12 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   assert.match(stderr, /Ruins: fake dependencies ready/);
   assert.match(stderr, /Ruins: copying 5 files/);
   await assert.rejects(f.cli(...remote, '--apply'), /Fetch blocked: .*already exist/);
+  rmSync(join(f.dir, 'Other', 'Content', 'Props'), { recursive: true });
+  writeFileSync(join(settings.XDG_CONFIG_HOME, 'asset-browser', 'config.json'), JSON.stringify({ port: Number(new URL(url).port) }));
+  const defaultFetch = (...args) => run(process.execPath, [cli, 'fetch', '--project', 'Other', '--pack', 'Ruins', '--path', target.path, ...args],
+    { env: { ...process.env, ...settings, ASSET_BROWSER_DB: join(f.dir, 'nonexistent', 'catalog.sqlite') } });
+  assert.equal(JSON.parse((await defaultFetch()).stdout).project, other);
+  assert.deepEqual(JSON.parse((await defaultFetch('--apply')).stdout), { ...applied, project: other });
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
 });
 
@@ -751,7 +758,7 @@ setInterval(() => {}, 1000);
   const file = join(f.dir, 'catalog.sqlite');
   const env = { ...process.env, ASSET_BROWSER_DB: file, ASSET_BROWSER_EMBEDDER: embedder };
   for (const mode of ['direct', 'server']) {
-    const child = spawn(process.execPath, [cli, ...(mode === 'direct' ? ['fetch', ...target] : ['serve', '--port', '0']), ...stage], { env });
+    const child = spawn(process.execPath, [cli, ...(mode === 'direct' ? ['fetch', '--db', file, ...target] : ['serve', '--port', '0']), ...stage], { env });
     t.after(() => child.kill());
     const exited = once(child, 'close');
     let stderr = '';
