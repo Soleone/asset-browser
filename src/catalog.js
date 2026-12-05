@@ -9,7 +9,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 3;
+const schemaVersion = 4;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -65,6 +65,12 @@ function migrate(db) {
     CREATE INDEX IF NOT EXISTS user_tag_assets ON user_tags(tag, pack, path);
     CREATE TABLE IF NOT EXISTS lists (
       list TEXT PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS pack_preferences (
+      pack TEXT NOT NULL PRIMARY KEY,
+      favorite INTEGER NOT NULL DEFAULT 0,
+      hidden INTEGER NOT NULL DEFAULT 0,
+      keep INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS projects (
       name TEXT PRIMARY KEY,
@@ -428,8 +434,23 @@ const mannequinMesh = alias => `${alias}.kind = 'skeletal-mesh' AND replace(lowe
   'skmannequin', 'skmmannequin', 'skmannequinfemale', 'skmanny', 'skmmanny', 'skmannysimple', 'skmmannysimple',
   'skquinn', 'skmquinn', 'skquinnsimple', 'skmquinnsimple')`;
 
+// Shared by asset search and the inventory. Pack IDs are always bound, never interpolated.
+export function packScopeFilter(scope = 'all', downloaded = []) {
+  const wherePreference = (key, exclude = false) => `a.pack ${exclude ? 'NOT IN' : 'IN'} (SELECT pack FROM pack_preferences WHERE ${key} = 1)`;
+  const visible = wherePreference('hidden', true);
+  switch (scope) {
+    case 'all': return { predicate: visible, args: [] };
+    case 'including-hidden': return { predicate: '1', args: [] };
+    case 'hidden': return { predicate: wherePreference('hidden'), args: [] };
+    case 'favorites': return { predicate: `${visible} AND ${wherePreference('favorite')}`, args: [] };
+    case 'pinned': return { predicate: `${visible} AND ${wherePreference('keep')}`, args: [] };
+    case 'downloaded': return { predicate: `${visible} AND a.pack IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(downloaded)] };
+    default: throw new Error(`Unknown pack scope: ${scope}`);
+  }
+}
+
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter({ pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags }) {
+function searchFilter({ pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded }) {
   const clauses = [];
   const args = [];
   for (const [column, list] of [['pack', pack], ['kind', kind]]) {
@@ -468,7 +489,8 @@ function searchFilter({ pack, kind, skeleton, composites, minAnimations, withAni
     clauses.push('EXISTS (SELECT 1 FROM json_each(a.tags) WHERE value = ?)');
     args.push(tag.trim().toLowerCase());
   }
-  return { predicate: clauses.join(' AND ') || '1', args };
+  const scope = packScopeFilter(packScope, downloaded);
+  return { predicate: [...clauses, scope.predicate].join(' AND '), args: [...args, ...scope.args] };
 }
 
 export const searchTextFields = ['name', 'source', 'caption', 'tags'];
@@ -551,11 +573,12 @@ async function related(db, embedder, query, filter, direct, signal) {
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
 export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
-  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, limit, offset, signal }, previewDir, embedder) {
+  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
+  if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filter = searchFilter({ pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags });
+  const filter = searchFilter({ pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded });
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
   const count = db.prepare(`SELECT count(*) AS n FROM assets b WHERE b.kind = 'animation'
     AND json_extract(b.source, '$.Skeleton') = ? AND ${notComposite('b')}`);
@@ -755,9 +778,10 @@ export function mannequin(db, previewDir) {
   return model ? join(previewDir, model.file) : null;
 }
 
-export function packs(db) {
-  return db.prepare(`SELECT pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets,
-    sum(media != '[]') AS withMedia FROM assets INDEXED BY asset_pack_summary GROUP BY pack`).all()
+export function packs(db, scope, downloaded) {
+  const filter = packScopeFilter(scope ?? 'including-hidden', downloaded);
+  return db.prepare(`SELECT a.pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets,
+    sum(media != '[]') AS withMedia FROM assets a INDEXED BY asset_pack_summary WHERE ${filter.predicate} GROUP BY a.pack`).all(...filter.args)
     .map(row => ({ pack: row.pack, title: packTitle(row.pack, row.path, row.title), assets: row.assets, withMedia: row.withMedia }))
     .sort((a, b) => a.title.localeCompare(b.title));
 }

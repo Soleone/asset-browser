@@ -1,4 +1,4 @@
-import { ChevronDown, type LucideIcon } from "lucide-react";
+import { ChevronDown, Settings2, Star, type LucideIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,7 +8,13 @@ import { FacetContent } from "@/components/variants/facet";
 
 const format = new Intl.NumberFormat();
 
-type Item = { value: string; label: string; count?: number; thumbnailsOnly?: boolean };
+type Item = {
+  value: string;
+  label: string;
+  count?: number;
+  thumbnailsOnly?: boolean;
+  favorite?: boolean;
+};
 
 /** Names replace the selection; checkboxes edit it without closing the menu. */
 export function Facet({
@@ -17,12 +23,20 @@ export function Facet({
   items,
   value,
   onChange,
+  packActions,
 }: {
   label: "Packs" | "Kinds" | "Search in";
   icon?: LucideIcon;
   items: Item[];
   value: string;
   onChange: (value: string) => void;
+  packActions?: {
+    scopeLabel: string;
+    favorites: boolean;
+    toggleFavorites: () => void;
+    clear: () => void;
+    manage: () => void;
+  };
 }) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
@@ -37,7 +51,7 @@ export function Facet({
     ? items.filter((item) => !listed.includes(item.value)).map((item) => item.value)
     : listed;
   const summary = !selected.length
-    ? undefined
+    ? packActions?.scopeLabel || undefined
     : selected.length === 1
       ? (items.find((item) => item.value === selected[0])?.label ?? selected[0])
       : `${selected.length} selected`;
@@ -57,17 +71,18 @@ export function Facet({
         ref={trigger}
         render={
           <Button
-            variant={!scope && value ? "secondary" : "outline"}
+            variant={!scope && (value || packActions?.scopeLabel) ? "secondary" : "outline"}
             className={scope ? "w-36 justify-between" : undefined}
           />
         }
         aria-label={`${menuLabel}: ${summary ?? (scope ? "All text" : value ? "none" : "all")}`}
         title={
-          summary &&
-          `${label}: ${items
-            .filter((item) => selected.includes(item.value))
-            .map((item) => item.label)
-            .join(", ")}`
+          selected.length
+            ? `${label}: ${items
+                .filter((item) => selected.includes(item.value))
+                .map((item) => item.label)
+                .join(", ")}`
+            : summary
         }
       >
         {scope ? (
@@ -100,10 +115,37 @@ export function Facet({
               onChange={(event) => setTerm(event.currentTarget.value)}
             />
           )}
-          <Button variant="ghost" size="sm" disabled={!value} onClick={() => onChange("")}>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!value && !packActions?.scopeLabel}
+            onClick={packActions?.clear ?? (() => onChange(""))}
+          >
             {scope ? "Reset to all text" : "Show all"}
           </Button>
         </div>
+        {packActions && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+            <Button
+              size="sm"
+              variant={packActions.favorites ? "default" : "outline"}
+              aria-pressed={packActions.favorites}
+              onClick={packActions.toggleFavorites}
+            >
+              <Star data-icon="inline-start" /> Favorites only
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setOpen(false);
+                packActions.manage();
+              }}
+            >
+              <Settings2 data-icon="inline-start" /> Manage packs
+            </Button>
+          </div>
+        )}
         <div className="flex flex-wrap justify-between gap-x-3 px-1 text-xs text-muted-foreground">
           {!scope && (
             <span>
@@ -114,9 +156,13 @@ export function Facet({
         </div>
         <ul
           aria-label={label}
-          className="max-h-[min(28rem,calc(var(--available-height)-7rem))] min-h-0 overflow-y-auto overscroll-contain px-1"
+          className={
+            packActions
+              ? "max-h-[min(28rem,calc(var(--available-height)-10rem))] min-h-0 overflow-y-auto overscroll-contain px-1"
+              : "max-h-[min(28rem,calc(var(--available-height)-7rem))] min-h-0 overflow-y-auto overscroll-contain px-1"
+          }
         >
-          {visible.map(({ value: id, label: name, count, thumbnailsOnly }) => {
+          {visible.map(({ value: id, label: name, count, thumbnailsOnly, favorite }) => {
             const checked = selected.includes(id);
             return (
               <li key={id} className="flex min-w-0 items-center gap-2">
@@ -145,6 +191,7 @@ export function Facet({
                   }}
                 >
                   <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+                  {favorite && <Star className="text-muted-foreground" aria-label="Favorite" />}
                   {thumbnailsOnly && (
                     <span className="hidden shrink-0 text-xs text-muted-foreground lg:inline">
                       Thumbnails only

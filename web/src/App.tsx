@@ -19,6 +19,8 @@ import {
   type Catalog,
   type FetchJob,
   type FetchTarget,
+  type PackPreference,
+  type PackScope,
   type Projects,
   type TagChange,
   SHOWCASE,
@@ -32,6 +34,7 @@ import {
   loadPicks,
   loadProjects,
   searchAssets,
+  savePackPreference,
   setPick,
 } from "@/api";
 import { AssetDetail } from "@/AssetDetail";
@@ -40,6 +43,7 @@ import { useBoxSelection } from "@/box-selection";
 import { initialPreviewMode } from "@/browse-preview";
 import { referenceText, useAssetSelection } from "@/browse-selection";
 import { KindIcon } from "@/KindIcon";
+import { PackManager, packInScope, packScopeLabels } from "@/PackManager";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
 import { FilterSelect } from "@/FilterSelect";
@@ -82,6 +86,7 @@ export function App() {
     q: params.get("q") ?? "",
     kind: params.get("kind") ?? "",
     pack: params.get("pack") ?? "",
+    packScope: SHOWCASE ? "" : (params.get("packScope") ?? ""),
     skeleton: params.get("skeleton") ?? "",
     composites: params.get("composites") ?? "",
     in: params.get("in") ?? "",
@@ -111,6 +116,7 @@ export function App() {
   const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
   const [project, setProject] = useState<string>(localStorage.project ?? "");
   const [managing, setManaging] = useState(false);
+  const [managingPacks, setManagingPacks] = useState(false);
   const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
   const [job, setJob] = useState<FetchJob | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -179,11 +185,12 @@ export function App() {
   }, [index, page.results.length, loadMore]);
   const step = (by: number) => (index >= 0 ? (page.results[index + by] ?? null) : null);
 
-  useEffect(() => {
-    void loadCatalog().then((c) =>
-      setCatalog((prev) => ({ ...c, lists: prev.lists.length ? prev.lists : c.lists })),
-    );
+  const applyCatalog = useCallback((next: Catalog) => {
+    setCatalog((prev) => ({ ...next, lists: prev.lists.length ? prev.lists : next.lists }));
   }, []);
+  useEffect(() => {
+    void loadCatalog().then(applyCatalog);
+  }, [applyCatalog]);
   useEffect(() => {
     if (!SHOWCASE) void refreshPicks();
   }, [refreshPicks]);
@@ -304,12 +311,27 @@ export function App() {
   );
   const counts = Object.fromEntries(catalog.lists.map((l) => [l.list, l.assets]));
   const kindItems = catalog.kinds.map((k) => ({ value: k, label: k }));
-  const packItems = catalog.packs.map((p) => ({
-    value: p.pack,
-    label: p.title,
-    count: p.assets,
-    thumbnailsOnly: !p.withMedia,
-  }));
+  const packItems = catalog.packs
+    .filter(({ pack }) => packInScope(catalog, pack, query.packScope))
+    .map((p) => ({
+      value: p.pack,
+      label: p.title,
+      count: p.assets,
+      thumbnailsOnly: !p.withMedia,
+      favorite: catalog.packPreferences?.[p.pack]?.favorite,
+    }));
+  const changePackPreference = async (pack: string, key: keyof PackPreference, value: boolean) => {
+    const { preferences } = await savePackPreference(pack, key, value);
+    setCatalog((previous) => ({
+      ...previous,
+      packPreferences: { ...previous.packPreferences, [pack]: preferences },
+    }));
+    if (!showPicks) void load();
+  };
+  const browsePacks = (scope: PackScope, pack: string) => {
+    filter({ packScope: scope === "all" ? "" : scope, pack });
+    setManagingPacks(false);
+  };
   const listItems = [
     ...listNames.map((name) => ({ value: name, label: `List: ${name} (${counts[name] ?? 0})` })),
     { value: NEW_LIST, label: "New list…" },
@@ -342,7 +364,16 @@ export function App() {
           onClick={() => {
             setOpen(null);
             setTyped("");
-            filter({ q: "", kind: "", pack: "", skeleton: "", composites: "", in: "", tag: "" });
+            filter({
+              q: "",
+              kind: "",
+              pack: "",
+              packScope: "",
+              skeleton: "",
+              composites: "",
+              in: "",
+              tag: "",
+            });
           }}
         >
           Asset Browser
@@ -374,6 +405,29 @@ export function App() {
             items={packItems}
             value={query.pack}
             onChange={(pack) => filter({ pack })}
+            packActions={
+              SHOWCASE
+                ? undefined
+                : {
+                    scopeLabel:
+                      !query.packScope || query.packScope === "all"
+                        ? ""
+                        : (packScopeLabels[query.packScope as PackScope] ?? "Including hidden"),
+                    favorites: query.packScope === "favorites",
+                    toggleFavorites: () =>
+                      filter({
+                        packScope: query.packScope === "favorites" ? "" : "favorites",
+                        pack: "",
+                      }),
+                    clear: () => filter({ packScope: "", pack: "" }),
+                    manage: () => {
+                      setManagingPacks(true);
+                      void loadCatalog()
+                        .then(applyCatalog)
+                        .catch(() => {});
+                    },
+                  }
+            }
           />
           <Facet
             label="Kinds"
@@ -426,6 +480,15 @@ export function App() {
           <ThemePicker />
         </div>
       </header>
+      {!SHOWCASE && (
+        <PackManager
+          catalog={catalog}
+          open={managingPacks}
+          onOpenChange={setManagingPacks}
+          onChange={changePackPreference}
+          onBrowse={browsePacks}
+        />
+      )}
       {jobStatus && (
         <div
           className={`flex items-center gap-2 border-b px-4 py-2 text-sm ${job?.state === "failed" ? "text-destructive" : ""}`}

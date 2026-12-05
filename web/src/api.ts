@@ -49,6 +49,29 @@ export type Catalog = {
   lists: PickList[];
   /** Tags set by hand, most used first. */
   tags: TagCount[];
+  packPreferences?: Record<string, PackPreference>;
+  downloadedPacks?: string[];
+};
+
+export type PackPreference = { favorite: boolean; hidden: boolean; keep: boolean };
+export type PackScope = "all" | "favorites" | "downloaded" | "pinned" | "hidden";
+export type PackInventory = {
+  packs: (Catalog["packs"][number] & {
+    download: {
+      status: "cached" | "not-in-cache" | "unknown";
+      path: string | null;
+      bytes: number | null;
+    };
+    extracted: { path: string; bytes: number; missingFiles: number };
+  })[];
+  canOpenFolders: boolean;
+  totals: {
+    packs: number;
+    downloadBytes: number;
+    downloadMeasured: number;
+    extractedBytes: number;
+    extractedMeasured: number;
+  };
 };
 
 export type TagCount = { tag: string; assets: number };
@@ -86,6 +109,20 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
 }
 
 export const loadCatalog = () => api<Catalog>("/api/packs");
+export const loadPackInventory = (scope: PackScope, q: string, signal: AbortSignal) =>
+  api<PackInventory>(
+    `/api/packs/inventory?${new URLSearchParams({ scope, q })}`,
+    undefined,
+    signal,
+  );
+export const savePackPreference = (pack: string, key: keyof PackPreference, value: boolean) =>
+  api<{ pack: string; preferences: PackPreference }>("/api/packs/preferences", {
+    pack,
+    key,
+    value,
+  });
+export const openPackFolder = (pack: string, kind: "download" | "extracted") =>
+  api<{ opened: true }>("/api/packs/open-folder", { pack, kind });
 
 export const publishSelection = (assets: { pack: string; path: string }[]) =>
   api("/api/selection", { assets: assets.map(({ pack, path }) => ({ pack, path })) });
@@ -95,6 +132,7 @@ export const searchAssets = (
     q: string;
     kind: string;
     pack: string;
+    packScope?: string;
     skeleton: string;
     composites: string;
     in: string;

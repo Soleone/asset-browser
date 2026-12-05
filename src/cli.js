@@ -14,6 +14,7 @@ import { addProject, applyFetch, fetchChoices, planFetch, projectFile, projects,
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
 import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
+import { downloadedPackIds, packInventory, setPackPreference } from './pack-management.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
 import { serve } from './server.js';
@@ -23,7 +24,10 @@ const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
   asset-browser search <words> [--tag tag ...] [--ai-tag tag ...] [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
                        [--min-animations n] [--with-animation words ...] [--include-mannequin]
-                       [--limit 30] [--offset 0] [--text-only] [--with-coverage] [--db path | --server port]
+                       [--pack-scope scope] [--in fields | --text-only] [--limit 30] [--offset 0]
+                       [--with-coverage] [--cache path] [--db path | --server port]
+  asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
+  asset-browser packs set <pack-id> <favorite|hidden|keep> <true|false> [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser audit-materials [--pack pack] [--path /Game/... ...] [--db path]
   asset-browser backfill-materials <audit.json> [--pack listingId] [--path /Game/... ...] [--limit packs] [--apply]
@@ -98,6 +102,9 @@ Status counts each pack's state and each step's done, missing, stale and failed 
 Commands return JSON on stdout. Coverage counts ingested assets. Audit-materials checks stored 3D material bindings without
 changing the catalog; --pack takes an exact pack ID and repeated --path selects exact asset paths.
 Search --pack and --kind take a comma-separated list, or one to leave out after a dash, e.g. --pack=-Forest,Market.
+Pack scopes: all (excludes hidden), favorites, downloaded, pinned, hidden, including-hidden. Downloaded checks
+for files in the configured Fab cache; it does not guarantee offline staging. Search --in takes comma-separated
+name, caption, tags, source, meaning. Packs prints JSON with preferences, verified storage and filtered totals.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
@@ -178,7 +185,8 @@ async function main([command, ...args]) {
     return;
   }
   const commandOptions = new Map([
-    ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
+    ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'with-coverage', 'server']],
+    ['packs', ['scope', 'query', 'cache', 'server']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server']],
     ['status', ['vision']], ['config', []],
@@ -192,13 +200,21 @@ async function main([command, ...args]) {
     options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
-  if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation']
+  if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
+    : command === 'packs' ? (positionals[0] === 'set' ? positionals.length !== 4 || !['true', 'false'].includes(positionals[3]) : positionals.length > 1)
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
   const { project, list, path, pack } = values;
+  if (values.in !== undefined && values['text-only']) throw new Error('Use --in or --text-only, not both');
+  const fields = values.in?.split(',') ?? (values['text-only'] ? searchTextFields : undefined);
+  const packScope = values['pack-scope'];
+  const packChange = command === 'packs' && positionals[0] === 'set'
+    ? { pack: positionals[1], key: positionals[2], value: positionals[3] === 'true' } : null;
+  const inventoryFilters = command === 'packs' && !packChange
+    ? { scope: values.scope ?? (positionals[0] ? 'including-hidden' : 'all'), q: values.query ?? '', ...(positionals[0] && { pack: positionals[0] }) } : null;
   if (command === 'fetch' && !project) throw new Error('fetch needs --project');
   const config = readConfig(configFile());
   if (command === 'config') {
@@ -233,6 +249,12 @@ async function main([command, ...args]) {
   const includeMannequin = values['include-mannequin'];
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
+    if (command === 'packs') {
+      const result = packChange ? await serverJson(port, 'packs/preferences', packChange)
+        : await serverJson(port, `packs/inventory?${new URLSearchParams(inventoryFilters)}`);
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     if (command === 'fetch' || command === 'picks') {
       const result = command === 'fetch' ? await fetchOnServer(port, { project, list, path, pack }, values.apply) : await picksOnServer(port, positionals[0], values);
       console.log(JSON.stringify(result, null, 2));
@@ -256,7 +278,8 @@ async function main([command, ...args]) {
     for (const tag of values.tag ?? []) params.append('tag', tag);
     for (const tag of values['ai-tag'] ?? []) params.append('aiTag', tag);
     if (includeMannequin) params.set('includeMannequin', '1');
-    if (values['text-only']) params.set('in', searchTextFields.join(','));
+    if (fields) params.set('in', fields.join(','));
+    if (packScope) params.set('packScope', packScope);
     if (values['with-coverage']) params.set('coverage', '1');
     const response = await fetch(`http://127.0.0.1:${port}/api/search?${params}`, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
     const result = await response.json();
@@ -373,11 +396,14 @@ async function main([command, ...args]) {
     if (command === 'tag') {
       result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
     }
+    if (command === 'packs') result = packChange ? setPackPreference(db, packChange)
+      : await packInventory(db, previews, values.cache && resolve(values.cache), inventoryFilters);
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'audit-materials') result = auditMaterials(db, previews, { pack, paths: path });
     if (command === 'search') {
       result = await search(db, positionals.join(' '), { ...values, tags: values.tag, aiTags: values['ai-tag'], composites: !values['hide-composites'], minAnimations, withAnimation,
-        includeMannequin, fields: values['text-only'] ? searchTextFields : undefined, limit, offset }, previews, await loadEmbedder());
+        includeMannequin, fields, packScope, downloaded: packScope === 'downloaded' ? await downloadedPackIds(values.cache && resolve(values.cache)) : undefined,
+        limit, offset }, previews, await loadEmbedder());
       if (values['with-coverage']) result.coverage = coverage(db, values);
     }
     if (command === 'analyze') {

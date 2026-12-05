@@ -9,6 +9,7 @@ import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, link
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, applyFetch, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
 import { importJob } from './importing.js';
+import { downloadedPackIds, openPackFolder, packInventory, packPreferences, setPackPreference } from './pack-management.js';
 
 // The page is the web/ app, built by `pnpm build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
@@ -90,7 +91,16 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
     return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
   }
-  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db), tags: tagCounts(db) });
+  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db), tags: tagCounts(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(fetching?.cache) });
+  if (req.method === 'GET' && url.pathname === '/api/packs/inventory') {
+    const stop = new AbortController();
+    res.once('close', () => stop.abort());
+    return sendJson(res, 200, await packInventory(db, previewDir, fetching?.cache, {
+      scope: url.searchParams.get('scope') ?? undefined, pack: url.searchParams.get('pack'), q: url.searchParams.get('q') ?? '', signal: stop.signal,
+    }));
+  }
+  if (req.method === 'POST' && url.pathname === '/api/packs/preferences') return sendJson(res, 200, setPackPreference(db, await readJson(req)));
+  if (req.method === 'POST' && url.pathname === '/api/packs/open-folder') return sendJson(res, 200, await openPackFolder(db, previewDir, fetching?.cache, await readJson(req)));
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
     const limit = Number(q.get('limit') ?? 60);
@@ -102,8 +112,10 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     const stop = new AbortController();
     res.once('close', () => stop.abort());
     const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
+    const packScope = q.get('packScope') || undefined;
+    const downloaded = packScope === 'downloaded' ? await downloadedPackIds(fetching?.cache) : undefined;
     const started = performance.now();
-    const result = await search(db, q.get('q') ?? '', { ...filters, composites: q.get('composites') !== 'hidden',
+    const result = await search(db, q.get('q') ?? '', { ...filters, packScope, downloaded, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
       tags: q.getAll('tag'), aiTags: q.getAll('aiTag'),
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);

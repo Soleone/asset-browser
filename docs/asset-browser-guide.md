@@ -103,6 +103,24 @@ For a temporary selection in Grid or List, drag a box from a gap or margin. For 
 
 An agent can run `asset-browser selection` to read the latest selection as JSON (`pack`, `path`, `name`). It uses the configured port or 4317; pass `--server <port>` for a different running server. The server keeps the most recent update from any tab in memory. Opening or reloading the browser page starts with an empty selection.
 
+### Manage packs and inspect storage
+
+Open **Packs → Manage packs** to star, hide, or pin a pack. Favorites are independent of asset pick lists. Hidden packs are excluded from normal search, but remain in the **Hidden** view and can be unhidden. A pin records what you want to keep; it does not download the pack or stop Fab's own cache eviction. **Search these packs** uses the current view (and, if entered, the pack-name filter) for asset browsing.
+
+```sh
+asset-browser packs --scope downloaded --server 4317
+asset-browser packs --query 'old town' --server 4317
+asset-browser packs '<pack-id>' --server 4317
+asset-browser packs set '<pack-id>' favorite true --server 4317
+asset-browser packs set '<pack-id>' hidden false --server 4317
+asset-browser packs set '<pack-id>' keep true --server 4317
+asset-browser search 'crate' --pack-scope favorites --kind static-mesh --in name,caption --server 4317
+```
+
+`packs --scope` and `search --pack-scope` accept `all`, `favorites`, `downloaded`, `pinned`, `hidden`, and `including-hidden`. `search --in` takes `name`, `caption`, `tags`, `source`, and `meaning` as a comma-separated list; `--text-only` still selects all non-semantic fields. A scope composes with `--pack` and `--kind`. For a direct CLI run without a server, use the same `--db` and configured cache (or `--cache`) as the app.
+
+The inventory recognizes non-empty ZIP files in Fab's listing-ID cache folders. It measures those folders separately from the app's referenced thumbnails and preview media. A cached pack is not a guarantee of offline staging; other cache formats, locations, or unreadable files can be unknown. List totals count shared referenced previews once, exclude unreferenced files and the shared database, and report the number of fully measured packs. The Windows app can open verified folders in Explorer. No files are deleted by the inventory.
+
 ### Fetch picked assets into a project
 
 Use `fetch --apply` to copy an asset into a game project. The `import` command builds the asset catalog; it does not add assets to your game.

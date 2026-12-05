@@ -87,6 +87,61 @@ function fixture(t, env = {}) {
   };
 }
 
+test('browse.pack-management: CLI and browser share pack settings, scopes and deduplicated storage', async t => {
+  const f = fixture(t);
+  const a = '11111111-1111-1111-1111-111111111111';
+  const b = '22222222-2222-2222-2222-222222222222';
+  const c = 'folder:Market';
+  writeFileSync(join(f.dir, 'preview.png'), tinyPng);
+  for (const [id, name] of [[a, 'Crate'], [b, 'Cart'], [c, 'Table']]) {
+    await f.cli('ingest', f.writeManifest(id, [mesh(name, ['preview.png'])]));
+  }
+  const cache = join(f.dir, 'cache');
+  const original = join(cache, a);
+  mkdirSync(original, { recursive: true });
+  writeFileSync(join(original, 'pack.zip'), Buffer.alloc(50, 1));
+  const initial = await f.cli('packs', '--cache', cache);
+  assert.deepEqual(initial.totals, {
+    packs: 3, downloadBytes: 50, downloadMeasured: 2, extractedBytes: tinyPng.length, extractedMeasured: 3,
+  });
+  assert.equal(initial.packs.find(row => row.pack === b).download.bytes, 0);
+  assert.equal(initial.packs.find(row => row.pack === c).download.bytes, null);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--cache', cache, '--scratch', join(f.dir, 'scratch'), '--stage-worker', cli], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const [out] = await once(server.stdout, 'data');
+  const { url } = JSON.parse(out);
+  const flag = ['--server', new URL(url).port];
+  const api = async (path, body) => {
+    const res = await fetch(`${url}api/${path}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  await f.cli('packs', 'set', a, 'favorite', 'true', ...flag);
+  await f.cli('packs', 'set', a, 'favorite', 'true', ...flag);
+  assert.equal((await api('packs')).packPreferences[a].favorite, true);
+  await api('packs/preferences', { pack: b, key: 'keep', value: true });
+  await api('packs/preferences', { pack: b, key: 'hidden', value: true });
+  assert.equal((await f.cli('packs', b, ...flag)).packs[0].preferences.keep, true);
+  const found = async (...args) => (await f.cli('search', ...args, ...flag)).results.map(({ pack }) => pack);
+  assert.deepEqual(await found('--pack-scope', 'favorites', '--kind', 'static-mesh', '--in', 'name'), [a]);
+  assert.deepEqual(await found('--pack-scope', 'favorites', `--pack=-${a}`), []);
+  assert.deepEqual(await found('crate', '--pack-scope', 'downloaded', '--in', 'caption'), []);
+  assert.deepEqual(await found('--pack-scope', 'downloaded'), [a]);
+  assert.deepEqual(await found('--pack-scope', 'hidden'), [b]);
+  assert.deepEqual(await found('--pack-scope', 'pinned'), []);
+  assert.deepEqual(await found(`--pack=${b}`), []);
+  assert.deepEqual(await found(`--pack=${b}`, '--pack-scope', 'including-hidden'), [b]);
+  assert.deepEqual((await f.cli('packs', '--scope', 'downloaded', ...flag)).totals,
+    (await api('packs/inventory?scope=downloaded')).totals);
+  const [stored] = readdirSync(join(f.dir, 'catalog.sqlite.previews'));
+  rmSync(join(f.dir, 'catalog.sqlite.previews', stored));
+  const partial = await f.cli('packs', '--scope', 'including-hidden', ...flag);
+  assert.equal(partial.totals.extractedMeasured, 0);
+  assert.equal(partial.packs[0].extracted.missingFiles, 1);
+});
+
 test('audits model bindings, distinguishing an available bake, a missing bake and a name mismatch', async t => {
   const f = fixture(t);
   const material = { path: '/Game/Materials/M_Stone.M_Stone', name: 'M_Stone', kind: 'material',
