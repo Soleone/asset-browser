@@ -60,6 +60,9 @@ export type PickList = { list: string; assets: number };
 
 export const assetKey = (asset: { pack: string; path: string }) => `${asset.pack}\n${asset.path}`;
 
+export const assetCopyPath = ({ path, metadata }: Pick<Asset, "path" | "metadata">) =>
+  typeof metadata.file === "string" && metadata.file ? metadata.file : path;
+
 async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   if (import.meta.env.MODE === "showcase") {
     const { showcaseRequest } = await import("./showcase/catalog");

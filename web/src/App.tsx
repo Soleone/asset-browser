@@ -9,6 +9,7 @@ import {
   type Projects,
   type TagChange,
   SHOWCASE,
+  assetCopyPath,
   assetKey,
   changeTags,
   createList,
@@ -613,7 +614,7 @@ export function App() {
               picked={picked.has(assetKey(asset))}
               list={list}
               project={project}
-              path={asset.path}
+              path={assetCopyPath(asset)}
               className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-2 -translate-y-1/2"}
               onTogglePick={() => void togglePick(asset)}
               onAddToProject={() =>

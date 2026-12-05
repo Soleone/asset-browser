@@ -18,6 +18,7 @@ import {
   type TagChange,
   type TagCount,
   SHOWCASE,
+  assetCopyPath,
   loadLinks,
   loadSimilar,
 } from "@/api";
@@ -111,6 +112,7 @@ export function AssetDetail({
   );
   const shown = links && asset && links.path === asset.path ? links : null;
   const file = typeof asset?.metadata.file === "string" ? asset.metadata.file : undefined;
+  const copyPath = asset ? assetCopyPath(asset) : "";
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const length = fact("Length");
   const fab = fact("Fab page");
@@ -166,10 +168,10 @@ export function AssetDetail({
                   </IconButton>
                 )}
                 <IconButton
-                  label={copied === (file ?? asset.path) ? "Copied" : "Copy path"}
-                  onClick={() => void copy(file ?? asset.path)}
+                  label={copied === copyPath ? "Copied" : "Copy path"}
+                  onClick={() => void copy(copyPath)}
                 >
-                  {copied === (file ?? asset.path) ? <Check /> : <Copy />}
+                  {copied === copyPath ? <Check /> : <Copy />}
                 </IconButton>
                 <IconButton
                   label={
