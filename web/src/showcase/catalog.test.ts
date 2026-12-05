@@ -35,6 +35,22 @@ test("showcase.search: prefix, phrase, selected fields and kind/pack filters wor
   expect(names({ q: "no such asset" })).toEqual([]);
 });
 
+test("browse.in: one or several selected fields restrict text search", () => {
+  expect(names({ q: "vessel", in: "name" })).toEqual([]);
+  expect(names({ q: "vessel", in: "name,tags" })).toEqual(names({ q: "vessel", in: "tags" }));
+  expect(names({ q: "vessel", in: "name,tags" })).toHaveLength(3);
+});
+
+test("browse.filter: one pack or kind narrows results and clearing includes both", () => {
+  const all = search();
+  for (const key of ["pack", "kind"] as const) {
+    const first = all[0][key];
+    expect(search({ [key]: first })).toEqual(all.filter((asset) => asset[key] === first));
+    expect(search({ [key]: [...new Set(all.map((asset) => asset[key]))].join(",") })).toEqual(all);
+    expect(search({ [key]: "" })).toEqual(all);
+  }
+});
+
 test("showcase.inspect: stable references resolve to real bundled viewer media", () => {
   const [asset] = search({ q: "signal" });
   expect(showcaseRequest(`/api/asset?${reference(asset)}`)).toMatchObject({

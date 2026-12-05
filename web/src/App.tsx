@@ -1,4 +1,17 @@
-import { Bone, Check, Copy, FolderPlus, LayoutGrid, List, Rotate3d, Star, X } from "lucide-react";
+import {
+  Bone,
+  Check,
+  Copy,
+  FolderPlus,
+  Layers,
+  LayoutGrid,
+  List,
+  ListFilter,
+  Package,
+  Rotate3d,
+  Star,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import showcase from "../../showcase.json";
 import {
@@ -28,7 +41,7 @@ import { initialPreviewMode } from "@/browse-preview";
 import { referenceText, useAssetSelection } from "@/browse-selection";
 import { KindIcon } from "@/KindIcon";
 import { AddDialog, ProjectsDialog } from "@/Projects";
-import { FilterChecklist } from "@/FilterChecklist";
+import { Facet } from "@/Facet";
 import { FilterSelect } from "@/FilterSelect";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
@@ -38,6 +51,7 @@ import { Clipped, IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -48,6 +62,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
+import { ListScopeButton } from "@/components/variants/facet";
 
 const NEW_LIST = "new-list";
 const NO_PROJECT = "no-project";
@@ -291,7 +306,9 @@ export function App() {
   const kindItems = catalog.kinds.map((k) => ({ value: k, label: k }));
   const packItems = catalog.packs.map((p) => ({
     value: p.pack,
-    label: `${p.title} (${p.assets})${p.withMedia ? "" : " · thumbnails only"}`,
+    label: p.title,
+    count: p.assets,
+    thumbnailsOnly: !p.withMedia,
   }));
   const listItems = [
     ...listNames.map((name) => ({ value: name, label: `List: ${name} (${counts[name] ?? 0})` })),
@@ -335,68 +352,79 @@ export function App() {
             Read-only showcase · Original sample assets and hand-written labels
           </p>
         )}
-        <Input
-          ref={search}
-          type="search"
-          aria-label="Search assets"
-          className="min-w-40 flex-1 sm:min-w-56"
-          placeholder={
-            SHOWCASE
-              ? "Search sample assets, e.g. brass or wood"
-              : "Search props, e.g. crate, torch, pot   ( / )"
-          }
-          autoComplete="off"
-          value={typed}
-          onChange={(event) => {
-            setShowPicks(false);
-            setTyped(event.target.value);
-          }}
-        />
-        <SearchIn
-          value={query.in || DEFAULT_IN}
-          onChange={(fields) => filter({ in: fields === DEFAULT_IN ? "" : fields })}
-        />
-        <FilterChecklist
-          noun="kinds"
-          items={kindItems}
-          value={query.kind}
-          onChange={(kind) => filter({ kind })}
-        />
-        <FilterChecklist
-          noun="packs"
-          items={packItems}
-          value={query.pack}
-          onChange={(pack) => filter({ pack })}
-        />
-        {catalog.tags.length > 0 && (
-          <TagFilter tags={catalog.tags} value={query.tag} onChange={(tag) => filter({ tag })} />
-        )}
+        <ButtonGroup className="w-full sm:w-88" aria-label="Asset search">
+          <Input
+            ref={search}
+            type="search"
+            aria-label="Search assets"
+            placeholder={SHOWCASE ? "Search sample assets…" : "Search assets…"}
+            autoComplete="off"
+            value={typed}
+            onChange={(event) => {
+              setShowPicks(false);
+              setTyped(event.target.value);
+            }}
+          />
+          <SearchIn value={query.in} onChange={(fields) => filter({ in: fields })} />
+        </ButtonGroup>
+        <div role="group" aria-label="Asset filters" className="flex flex-wrap items-center gap-2">
+          <Facet
+            label="Packs"
+            icon={Package}
+            items={packItems}
+            value={query.pack}
+            onChange={(pack) => filter({ pack })}
+          />
+          <Facet
+            label="Kinds"
+            icon={Layers}
+            items={kindItems}
+            value={query.kind}
+            onChange={(kind) => filter({ kind })}
+          />
+          {catalog.tags.length > 0 && (
+            <TagFilter tags={catalog.tags} value={query.tag} onChange={(tag) => filter({ tag })} />
+          )}
+        </div>
         {!SHOWCASE && (
           <>
-            <FilterSelect
-              items={listItems}
-              value={list}
-              onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
-            />
+            <ButtonGroup aria-label="Pick list controls">
+              <FilterSelect
+                label="Pick list"
+                items={listItems}
+                value={list}
+                onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
+              />
+              <Tip label="Only this list">
+                <ListScopeButton
+                  aria-label="Only this list"
+                  aria-pressed={showPicks}
+                  onClick={() => setShowPicks((s) => !s)}
+                >
+                  <ListFilter />
+                </ListScopeButton>
+              </Tip>
+            </ButtonGroup>
             <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
-            <Button
-              variant={showPicks ? "secondary" : "outline"}
-              onClick={() => setShowPicks((s) => !s)}
-            >
-              Only this list
-            </Button>
-            <FilterSelect
-              items={projectItems}
-              value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
-              onChange={chooseProject}
-            />
-            <Button variant="outline" onClick={() => setImportOpen(true)}>
-              Import
-            </Button>
             <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
           </>
         )}
-        <ThemePicker />
+        <div className="flex items-center gap-2 sm:ml-auto" role="group" aria-label="Workspace">
+          {!SHOWCASE && (
+            <>
+              <FilterSelect
+                label="Target project"
+                items={projectItems}
+                value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
+                onChange={chooseProject}
+              />
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                Import
+              </Button>
+            </>
+          )}
+          <ThemePicker />
+        </div>
       </header>
       {jobStatus && (
         <div

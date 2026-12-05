@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Tag, X } from "lucide-react";
 import { useState } from "react";
 import type { Asset, TagChange, TagCount } from "@/api";
 import { Badge } from "@/components/ui/badge";
@@ -178,6 +178,7 @@ export function TagFilter({
         aria-label="Filter by your tags"
         title={summary}
       >
+        <Tag data-icon="inline-start" />
         <span className="truncate">{summary}</span>
       </ComboboxTrigger>
       <WideComboboxContent>
