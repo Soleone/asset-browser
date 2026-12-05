@@ -153,12 +153,44 @@ FACTS = {"static-mesh": mesh_facts, "skeletal-mesh": mesh_facts, "material": mat
          "texture": texture_facts, "sound": sound_facts}
 
 
-async def export_catalog(pack, root, output_path, media=True, report_progress=False, profile=False, material_paths=None):
-    registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    output = Path(output_path)
+def package_reader(registry):
     content = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()))
     hard = unreal.AssetRegistryDependencyOptions(include_soft_package_references=False, include_hard_package_references=True,
                                                  include_searchable_names=False, include_hard_management_references=False)
+
+    def read(package):
+        stem = content / package[len('/Game/'):]
+        files = [stem.with_name(stem.name + ext) for ext in ('.uasset', '.umap', '.ubulk', '.uexp', '.uptnl')]
+        if not any(path.is_file() for path in files[:2]):
+            return None
+        uses = sorted({str(name) for name in registry.get_dependencies(package, hard) or [] if str(name).startswith('/Game/')})
+        return {"uses": uses, "bytes": sum(path.stat().st_size for path in files if path.is_file())}
+
+    return read
+
+
+def export_fetch_packages(registry, picked, output_path):
+    read = package_reader(registry)
+    pending = [path.split('.', 1)[0] for path in picked]
+    packages = {}
+    visited = set()
+    while pending:
+        package = pending.pop()
+        if package in visited:
+            continue
+        visited.add(package)
+        entry = read(package)
+        if entry is not None:
+            packages[package] = entry
+            pending.extend(entry['uses'])
+    Path(output_path).write_text(json.dumps({'packages': packages}), encoding='utf-8')
+    return {'packages': len(packages)}
+
+
+async def export_catalog(pack, root, output_path, media=True, report_progress=False, profile=False, material_paths=None):
+    registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    output = Path(output_path)
+    read_package = package_reader(registry)
     media_dir = output.parent / (output.stem + "-media")
     progress_file = output.parent / (output.stem + "-progress.json")
     last_phase = None
@@ -227,9 +259,9 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
         if material_paths is None and package not in packages:
             lookup_started = perf_counter() if profile else 0
             # Fetch copies a picked asset with every /Game package it needs, so record the whole graph, not just catalog rows.
-            uses = sorted({str(name) for name in registry.get_dependencies(package, hard) or [] if str(name).startswith("/Game/")})
-            files = [path for path in content.glob(package[len("/Game/"):] + ".*") if path.suffix in (".uasset", ".umap", ".ubulk", ".uexp", ".uptnl")]
-            packages[package] = {"uses": uses, "bytes": sum(path.stat().st_size for path in files)}
+            entry = read_package(package)
+            if entry is not None:
+                packages[package] = entry
             if profile:
                 package_seconds += perf_counter() - lookup_started
         asset_class = str(asset.asset_class_path.asset_name)

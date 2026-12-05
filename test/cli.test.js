@@ -584,12 +584,13 @@ test('plans a fetch of picked assets with their dependency closure, conflicts an
   const worker = join(f.dir, 'stage.mjs');
   writeFileSync(worker, `#!${process.execPath}
 import { mkdirSync, writeFileSync } from 'node:fs';
-const { manifest } = JSON.parse(process.argv[2]);
-console.error('progress: fake export ready');
+const { manifest, purpose, picked } = JSON.parse(process.argv[2]);
+if (purpose !== 'fetch' || JSON.stringify(picked) !== '["/Game/Props/SM_Pillar.SM_Pillar"]') throw new Error('Expected a fetch-only stage for the picked asset');
+console.error('progress: fake dependencies ready');
 await new Promise(done => setTimeout(done, 250));
 mkdirSync('Content/Props', { recursive: true });
 for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'T_Moss.uasset', 'T_Moss.ubulk', 'T_Mask.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
-writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
+writeFileSync(manifest, JSON.stringify({ packages: {
   '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 1 }, '/Game/Props/MI_Moss': { uses: ['/Game/Props/T_Moss'], bytes: 1 },
   '/Game/Props/T_Moss': { uses: ['/Game/Props/T_Mask'], bytes: 1 }, '/Game/Props/T_Mask': { uses: [], bytes: 1 } } }));
 `, { mode: 0o700 });
@@ -642,7 +643,7 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
   await assert.rejects(f.cli(...remote, '--db', 'unused'), /Use --server or --db/);
   const { stdout, stderr } = await f.run(...remote, '--apply');
   assert.deepEqual(JSON.parse(stdout), { ...applied, project: other });
-  assert.match(stderr, /Ruins: fake export ready/);
+  assert.match(stderr, /Ruins: fake dependencies ready/);
   assert.match(stderr, /Ruins: copying 5 files/);
   await assert.rejects(f.cli(...remote, '--apply'), /Fetch blocked: .*already exist/);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);

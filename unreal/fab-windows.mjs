@@ -268,9 +268,12 @@ r = unpack(await call_tool('FabToolset.FabToolset.GetFabListingDetails', listing
   return detail.aiTrainingForbidden;
 }
 
-async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest, materialBackfill = false }) {
+async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest, materialBackfill = false, purpose, picked }) {
   if (!/^[0-9a-f-]{36}$/.test(listingId) || !(/^UE_\d+\.\d+$/.test(engineVersion) || fileFormats.includes(engineVersion)) || workspace !== process.cwd()
     || manifest !== join(workspace, 'manifest.json')) throw new Error('Expected a queue-owned workspace');
+  if (purpose === 'fetch' && (!Array.isArray(picked) || !picked.length || picked.some(path => typeof path !== 'string' || !/^\/Game\/(?:[^/\\.]+\/)*[^/\\.]+\.[^/\\.]+$/.test(path)))) {
+    throw new Error('Expected picked Unreal asset paths under /Game');
+  }
   const info = project(workspace);
   const pending = join(workspace, 'exported.json');
   const marker = join(workspace, 'install-request.json');
@@ -285,7 +288,7 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
     writeFileSync(done, '', { flag: 'wx' });
     return true;
   };
-  if (existsSync(pending)) {
+  if (purpose !== 'fetch' && existsSync(pending)) {
     closeProject(info, running(info));
     const data = JSON.parse(readFileSync(pending, 'utf8'));
     if (data.unrealVersion && (materialBackfill ? data.materialBackfill === true : data.assets?.length)) {
@@ -332,6 +335,17 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
       // Interchange leaves the assets it imports from model files unsaved, and the export finds assets on disk.
       if (fileFormats.includes(engineVersion)) await python(`${unpack}\nunreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)\nTrue`);
     }
+    if (purpose === 'fetch') {
+      status('reading dependencies');
+      const { packages } = await python(`${unpack}
+${exporter}
+registry = unreal.AssetRegistryHelpers.get_asset_registry()
+registry.scan_paths_synchronous(['/Game'], force_rescan=True)
+export_fetch_packages(registry, ${JSON.stringify(picked)}, ${JSON.stringify(windows(manifest))})
+`, 15 * 60_000);
+      progress(`read dependencies for ${packages} packages`);
+      return;
+    }
     status('scanning Unreal asset registry');
     // Large packs build meshes for longer than 20 minutes, more so while other editors share the GPU.
     const exportStarted = Date.now();
@@ -374,7 +388,7 @@ result
     progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)} (${phases.join(', ')})`);
     if (exported.profile) progress(`export profile ${JSON.stringify({ title, ...exported.profile })}`);
   });
-  await publish(pending, manifest);
+  if (purpose !== 'fetch') await publish(pending, manifest);
 }
 
 // Moves staged packages to new paths, such as the folder a project keeps its packs in. The editor rewrites the paths
@@ -410,13 +424,15 @@ async function main(args) {
   if (args[0] !== 'inventory') {
     // A crash can come from Unreal still building data it then has cached, and a big pack can outlast the export's
     // 90 minutes, so a fresh editor gets one more try. The download is kept and the export goes on where it stopped.
-    try { return await stage(JSON.parse(args[0])); }
+    const request = JSON.parse(args[0]);
+    try { return await stage(request); }
     catch (error) {
+      if (request.purpose === 'fetch') throw error;
       const crashed = error.message.startsWith('Unreal crashed');
       if (!crashed && !error.message.endsWith('did not answer within 90 minutes')) throw error;
       progress(`${crashed ? 'Unreal crashed' : 'the export took over 90 minutes'}, so it goes on in a new editor`);
       status(`retrying export, ${crashed ? 'Unreal crashed' : 'previous editor timed out'}`);
-      return stage(JSON.parse(args[0]));
+      return stage(request);
     }
   }
   const [, scratch, cache, ...ids] = args;

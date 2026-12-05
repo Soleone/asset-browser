@@ -155,7 +155,7 @@ async function rescanEditor(project, roots) {
   }
 }
 
-// Stages each pack with the queue's worker, then copies the closure from the fresh export: the live asset registry
+// Stages each pack with the queue's worker, then copies the closure from its fresh manifest: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
 export async function applyFetch(plan, { worker, scratch, cache, catalog, signal, onProgress }) {
   signal?.throwIfAborted();
@@ -206,7 +206,7 @@ async function copyPacks(plan, { worker, scratch, cache, signal, onProgress, bun
     const onLine = onProgress && (line => {
       if (/^(progress|status): /.test(line)) onProgress(`${label}: ${line.replace(/^\w+: /, '')}`);
     });
-    await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest }, signal, onLine, bundled);
+    await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest, purpose: 'fetch', picked }, signal, onLine, bundled);
     const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
     const { found, missing } = closure(picked.map(packageOf), name => packages[name]);
     if (missing.length) throw new Error(`${pack}: the staged pack lacks ${missing.join(', ')}; workspace kept at ${workspace}`);
