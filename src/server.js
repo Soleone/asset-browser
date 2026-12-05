@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
@@ -7,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
   setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, applyFetch, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
+import { addProject, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
+import { fetchJobs } from './fetch-jobs.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, setPackPreference } from './pack-management.js';
 
@@ -45,33 +45,7 @@ function fetchPlan(db, previewDir, input) {
   return planFetch(db, fetchChoices(db, input, previewDir), target.file);
 }
 
-function enqueueFetch(job, target, makePlan, fetching) {
-  const plan = makePlan();
-  const current = { id: randomUUID(), project: target.project, assets: plan.packs.flatMap(p => p.picked).length,
-    packs: plan.packs.map(p => p.title ?? p.pack), state: 'queued', progress: [] };
-  job.recent.set(current.id, current);
-  if (job.recent.size > 32) job.recent.delete(job.recent.keys().next().value);
-  const previous = job.active;
-  const task = (async () => {
-    if (previous) await previous;
-    job.current = current;
-    Object.assign(current, { state: 'running', startedAt: Date.now() });
-    try {
-      job.stop.signal.throwIfAborted();
-      // An earlier fetch can have copied some of the same packages while this job waited.
-      const result = await applyFetch(previous ? makePlan() : plan, { ...fetching, signal: job.stop.signal,
-        onProgress: line => current.progress.push(line) });
-      Object.assign(current, { state: 'done', result, endedAt: Date.now() });
-    } catch (error) {
-      Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() });
-    }
-  })();
-  job.active = task;
-  void task.then(() => { if (job.active === task) job.active = null; });
-  return current;
-}
-
-async function route(db, previewDir, embedder, fetching, job, importing, selection, req, res) {
+async function route(db, previewDir, embedder, fetching, adds, importing, selection, req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
   // browser ask before a cross-site POST, which this server never allows.
@@ -195,18 +169,21 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     return sendJson(res, 200, { folders: change.add ? addFolder(db, change.add) : change.remove ? removeFolder(db, change.remove) : folders(db) });
   }
   if (req.method === 'POST' && url.pathname === '/api/fetch/plan') return sendJson(res, 200, fetchPlan(db, previewDir, await readJson(req)));
+  if (req.method === 'GET' && url.pathname === '/api/fetch/events') return adds.follow(res);
   if (req.method === 'GET' && url.pathname === '/api/fetch') {
+    if (url.searchParams.get('recent') === '1') return sendJson(res, 200, adds.list());
     const id = url.searchParams.get('id');
-    const found = id ? job.recent.get(id) : job.current;
-    return id && !found ? sendJson(res, 404, { error: 'Fetch job no longer available' }) : sendJson(res, 200, { job: found });
+    const job = adds.get(id);
+    return id && !job ? sendJson(res, 404, { error: 'Fetch job no longer available' }) : sendJson(res, 200, { job });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/fetch/stop') {
+    adds.stop((await readJson(req)).id);
+    return sendJson(res, 200, { stopping: true });
   }
   if (req.method === 'POST' && url.pathname === '/api/fetch') {
-    if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to apply fetches');
     const target = await readJson(req);
-    if ([...job.recent.values()].filter(entry => entry.state === 'running' || entry.state === 'queued').length >= 16) {
-      return sendJson(res, 429, { error: 'The fetch queue is full' });
-    }
-    return sendJson(res, 200, { job: enqueueFetch(job, target, () => fetchPlan(db, previewDir, target), fetching) });
+    const job = adds.enqueue(target, () => fetchPlan(db, previewDir, target));
+    return job ? sendJson(res, 200, { job }) : sendJson(res, 429, { error: 'The fetch queue is full' });
   }
   if (req.method === 'GET' && url.pathname === '/api/import') return sendJson(res, 200, await importing.overview());
   if (req.method === 'GET' && url.pathname === '/api/import/failures') return sendJson(res, 200, { failures: importing.failures(url.searchParams.get('pack') ?? '') });
@@ -253,19 +230,15 @@ function profileServer(server) {
 // catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
 // the import runs with when started from the page.
 export function serve(db, previewDir, port, embedder, fetching, importing) {
-  // One add runs at a time. Keep recent results so CLI polling cannot pick up another client's job.
-  const job = { current: null, recent: new Map(), stop: new AbortController() };
+  const adds = fetchJobs(fetching);
   const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, selection, req, res)
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
       if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
-      done(Object.assign(server, { imports, stopFetch() {
-        job.stop.abort(new Error('Fetch interrupted by server shutdown'));
-        return job.active;
-      } }));
+      done(Object.assign(server, { imports, stopFetch: adds.shutdown }));
     });
   });
 }

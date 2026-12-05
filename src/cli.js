@@ -42,6 +42,7 @@ const help = `Usage:
   asset-browser folders [add path | remove path] [--db path]
   asset-browser fetch (--list name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject)
                       [--apply [--stage-worker path --scratch dir --cache dir]] [--db path | --server port]
+  asset-browser fetch --status [--server port]
   asset-browser config
   asset-browser unreal-exporter
   asset-browser import [--redo step ... [--pack listingId]] [--no-stage | --stage-worker path --scratch dir --cache dir]
@@ -168,16 +169,23 @@ async function fetchServerAvailable(port) {
   return true;
 }
 
+function phaseLine(phase, since) {
+  const labels = { queued: 'Queued', starting: 'Starting editor', downloading: 'Downloading with Fab', dependencies: 'Reading dependencies',
+    moving: `Moving into ${phase.folder}`, copying: `Copying ${phase.files} files`, rescanning: 'Rescanning editor', done: 'Done' };
+  console.error(`[+${Math.floor((phase.startedAt - since) / 1000)}s] ${phase.title ? `${phase.title}: ` : ''}${labels[phase.name]}`);
+}
+
 async function fetchOnServer(port, target, apply) {
   if (!apply) return serverJson(port, 'fetch/plan', target);
-  let { job } = await serverJson(port, 'fetch', target);
-  if (job.state === 'queued') console.error('Fetch queued behind another job');
+  let { job } = await serverJson(port, 'fetch', { ...target, source: 'cli' });
   const route = `fetch?id=${job.id}`;
   let printed = 0;
+  let phases = 0;
   while (true) {
+    while (phases < (job.phases?.length ?? 0)) phaseLine(job.phases[phases++], job.phases[0].startedAt);
     while (printed < job.progress.length) console.error(job.progress[printed++]);
     if (job.state === 'done') return job.result;
-    if (job.state === 'failed') throw new Error(job.error);
+    if (job.state === 'failed' || job.state === 'stopped') throw new Error(job.error);
     await sleep(500);
     ({ job } = await serverJson(port, route));
   }
@@ -200,7 +208,7 @@ async function main([command, ...args]) {
     ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'with-coverage', 'server']],
     ['packs', ['scope', 'query', 'cache', 'server']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
@@ -209,7 +217,7 @@ async function main([command, ...args]) {
   const options = [...commandOptions.get(command)];
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
@@ -227,10 +235,18 @@ async function main([command, ...args]) {
     ? { pack: positionals[1], key: positionals[2], value: positionals[3] === 'true' } : null;
   const inventoryFilters = command === 'packs' && !packChange
     ? { scope: values.scope ?? (positionals[0] ? 'including-hidden' : 'all'), q: values.query ?? '', ...(positionals[0] && { pack: positionals[0] }) } : null;
-  if (command === 'fetch' && !project) throw new Error('fetch needs --project');
+  if (command === 'fetch' && !project && !values.status) throw new Error('fetch needs --project or --status');
+  if (values.status && Object.keys(values).some(key => !['status', 'server'].includes(key))) throw new Error('fetch --status only accepts --server');
   const config = readConfig(configFile());
   if (command === 'config') {
     console.log(JSON.stringify({ file: configFile(), settings: config }, null, 2));
+    return;
+  }
+  if (command === 'fetch' && values.status) {
+    const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
+    const result = await serverJson(port, 'fetch?recent=1');
+    if (!Array.isArray(result.jobs)) throw new Error('This server does not support fetch --status');
+    console.log(JSON.stringify(result, null, 2));
     return;
   }
   if (command === 'fetch' && values.server === undefined && values.db === undefined) {
@@ -385,9 +401,16 @@ async function main([command, ...args]) {
         const interrupt = () => stop.abort(new Error('Fetch interrupted'));
         process.once('SIGINT', interrupt).once('SIGTERM', interrupt);
         try {
+          const startedAt = Date.now();
+          let last;
           result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch),
-            cache: resolve(values.cache), catalog: file, signal: stop.signal });
-          if (result.warning) console.error(result.warning);
+            cache: resolve(values.cache), catalog: file, signal: stop.signal, onProgress: line => console.error(line),
+            onPhase: (name, details) => {
+              if (last?.name === name && last?.pack === details?.pack) return;
+              last = { name, ...details };
+              phaseLine({ ...last, startedAt: Date.now() }, startedAt);
+            } });
+          phaseLine({ name: 'done', startedAt: Date.now() }, startedAt);
         } finally {
           process.off('SIGINT', interrupt).off('SIGTERM', interrupt);
         }

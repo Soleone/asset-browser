@@ -552,7 +552,7 @@ test('finds a mesh by the names of what it uses and lists uses and used-by links
   assert.deepEqual((await f.cli('search', 'moss')).results.map(a => a.name), ['MI_Moss']);
 });
 
-test('plans a fetch of picked assets with their dependency closure, conflicts and engine checks', async t => {
+test('browse.adding: plans dependency closures and streams page and CLI fetches', async t => {
   const f = fixture(t);
   const metadata = { fabTitle: 'Ruins', fabUrl: 'https://www.fab.com/listings/ruins', fabEngineVersion: 'UE_5.8' };
   await f.cli('ingest', f.writeManifest('Ruins', [{ ...mesh('SM_Pillar'), metadata }, { ...mesh('SM_Loose'), metadata }], {
@@ -587,8 +587,11 @@ test('plans a fetch of picked assets with their dependency closure, conflicts an
 import { mkdirSync, writeFileSync } from 'node:fs';
 const { manifest, purpose, picked } = JSON.parse(process.argv[2]);
 if (purpose !== 'fetch' || JSON.stringify(picked) !== '["/Game/Props/SM_Pillar.SM_Pillar"]') throw new Error('Expected a fetch-only stage for the picked asset');
-console.error('progress: fake dependencies ready');
+console.error('status: downloading');
+console.error('transfer: 1000 100');
 await new Promise(done => setTimeout(done, 250));
+console.error('status: reading dependencies');
+console.error('progress: fake dependencies ready');
 mkdirSync('Content/Props', { recursive: true });
 for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'T_Moss.uasset', 'T_Moss.ubulk', 'T_Mask.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
 writeFileSync(manifest, JSON.stringify({ packages: {
@@ -625,6 +628,8 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   assert.equal((await post('/api/projects', { add: other })).canApply, true);
   assert.deepEqual((await post('/api/fetch/plan', target)).blockers, []);
   assert.equal((await fetch(new URL('/api/fetch', url), { method: 'POST', body: JSON.stringify(target) })).status, 415);
+  const events = (await fetch(new URL('/api/fetch/events', url), { signal: AbortSignal.timeout(10_000) }))
+    .body.pipeThrough(new TextDecoderStream()).getReader();
   const first = (await post('/api/fetch', target)).job;
   assert.equal(first.state, 'running');
   const second = (await post('/api/fetch', target)).job;
@@ -638,6 +643,19 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   assert.equal(job.state, 'failed');
   assert.match(job.error, /Fetch blocked: .*already exist/);
   assert.equal((await jobAt(first.id)).result.copied[0].files, 5);
+  let stream = '';
+  while (!/"state":"done"/.test(stream)) {
+    const { done, value } = await events.read();
+    assert.equal(done, false);
+    stream += value;
+  }
+  await events.cancel();
+  assert.match(stream, /event: snapshot\ndata: {"jobs":\[\]}/);
+  assert.match(stream, /"bytes":1000,"bytesPerSecond":100/);
+  const completed = stream.split('\n').filter(line => line.startsWith('data: ') && line.includes('"state":"done"')).map(line => JSON.parse(line.slice(6))).at(-1);
+  assert.deepEqual(completed.phases.map(phase => phase.name), ['queued', 'starting', 'downloading', 'dependencies', 'copying', 'rescanning', 'done']);
+  assert.deepEqual(completed.picked, ['SM_Pillar']);
+  assert.equal(completed.source, 'page');
   rmSync(join(f.dir, 'Other', 'Content', 'Props'), { recursive: true });
   const remote = ['fetch', '--server', new URL(url).port, '--project', 'Other', '--pack', 'Ruins', '--path', target.path];
   assert.deepEqual(await f.cli(...remote), { ...planned, project: other, content: join(f.dir, 'Other', 'Content') });
@@ -652,7 +670,11 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   const defaultFetch = (...args) => run(process.execPath, [cli, 'fetch', '--project', 'Other', '--pack', 'Ruins', '--path', target.path, ...args],
     { env: { ...process.env, ...settings, ASSET_BROWSER_DB: join(f.dir, 'nonexistent', 'catalog.sqlite') } });
   assert.equal(JSON.parse((await defaultFetch()).stdout).project, other);
-  assert.deepEqual(JSON.parse((await defaultFetch('--apply')).stdout), { ...applied, project: other });
+  const implicit = await defaultFetch('--apply');
+  assert.deepEqual(JSON.parse(implicit.stdout), { ...applied, project: other });
+  assert.match(implicit.stderr, /\[\+\d+s\] Ruins: Reading dependencies/);
+  const { jobs } = await f.cli('fetch', '--status', '--server', new URL(url).port);
+  assert.deepEqual([jobs[0].source, jobs[0].state, jobs[0].picked], ['cli', 'done', ['SM_Pillar']]);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
 });
 
@@ -757,21 +779,34 @@ setInterval(() => {}, 1000);
   const stage = ['--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache')];
   const file = join(f.dir, 'catalog.sqlite');
   const env = { ...process.env, ASSET_BROWSER_DB: file, ASSET_BROWSER_EMBEDDER: embedder };
-  for (const mode of ['direct', 'server']) {
+  for (const mode of ['direct', 'server', 'page']) {
     const child = spawn(process.execPath, [cli, ...(mode === 'direct' ? ['fetch', '--db', file, ...target] : ['serve', '--port', '0']), ...stage], { env });
     t.after(() => child.kill());
     const exited = once(child, 'close');
     let stderr = '';
     child.stderr.on('data', chunk => { stderr += chunk; });
-    if (mode === 'server') {
-      const { url } = JSON.parse((await once(child.stdout, 'data'))[0]);
-      const response = await fetch(new URL('/api/fetch', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project: 'Game', pack: 'Ruins', path: asset.path }) });
-      assert.equal((await response.json()).job.state, 'running');
+    let url, id;
+    const post = (route, body) => fetch(new URL(route, url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (mode !== 'direct') {
+      ({ url } = JSON.parse((await once(child.stdout, 'data'))[0]));
+      const { job } = await (await post('/api/fetch', { project: 'Game', pack: 'Ruins', path: asset.path })).json();
+      assert.equal(job.state, 'running');
+      id = job.id;
     }
     while (!existsSync(ready) && child.exitCode === null) await sleep(25, undefined, { signal: t.signal });
     assert.ok(existsSync(ready), stderr);
     await assert.rejects(f.cli('fetch', ...target, ...stage), new RegExp(`scratch editor \\(PID ${child.pid}: .*${mode === 'direct' ? 'fetch' : 'serve'}`));
+    if (mode === 'page') {
+      assert.equal((await post('/api/fetch/stop', { id: 'other-job' })).status, 400);
+      assert.deepEqual(await (await post('/api/fetch/stop', { id })).json(), { stopping: true });
+      let job;
+      do {
+        await sleep(25, undefined, { signal: t.signal });
+        ({ job } = await (await fetch(new URL(`/api/fetch?id=${id}`, url))).json());
+      } while (job.state === 'stopping');
+      assert.equal(job.state, 'stopped');
+      assert.ok(existsSync(job.workspace));
+    }
     child.kill(mode === 'direct' ? 'SIGINT' : 'SIGTERM');
     await exited;
     if (mode === 'direct') assert.match(stderr, /Fetch interrupted/);

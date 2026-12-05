@@ -17,7 +17,6 @@ import showcase from "../../showcase.json";
 import {
   type Asset,
   type Catalog,
-  type FetchJob,
   type FetchTarget,
   type PackPreference,
   type PackScope,
@@ -30,7 +29,6 @@ import {
   createList,
   loadCatalog,
   loadAsset,
-  loadFetchJob,
   loadPicks,
   loadProjects,
   searchAssets,
@@ -46,6 +44,7 @@ import { KindIcon } from "@/KindIcon";
 import { PackManager, packInScope, packScopeLabels } from "@/PackManager";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
+import { activeFetch, FetchActivity, fetchSummary, useFetchActivity } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
@@ -118,7 +117,9 @@ export function App() {
   const [managing, setManaging] = useState(false);
   const [managingPacks, setManagingPacks] = useState(false);
   const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
-  const [job, setJob] = useState<FetchJob | null>(null);
+  const jobs = useFetchActivity();
+  const [fetchOpen, setFetchOpen] = useState(false);
+  const [dismissedFetch, setDismissedFetch] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
   const [tagging, setTagging] = useState(false);
   const search = useRef<HTMLInputElement>(null);
@@ -197,13 +198,7 @@ export function App() {
   useEffect(() => {
     if (SHOWCASE) return;
     void loadProjects().then(setProjects);
-    void loadFetchJob().then((found) => setJob(found.job));
   }, []);
-  useEffect(() => {
-    if (job?.state !== "running") return;
-    const id = setInterval(() => void loadFetchJob().then((found) => setJob(found.job)), 3000);
-    return () => clearInterval(id);
-  }, [job?.state]);
   useEffect(() => {
     void load();
     return () => pendingPage.current?.abort();
@@ -341,14 +336,7 @@ export function App() {
     ...projects.projects.map((p) => ({ value: p.name, label: `Project: ${p.name}` })),
     { value: MANAGE_PROJECTS, label: "Manage projects…" },
   ];
-  const plural = (n: number) => `${n} asset${n === 1 ? "" : "s"}`;
-  const jobStatus =
-    job &&
-    {
-      running: `Adding ${plural(job.assets)} to ${job.project}: downloading ${job.packs.join(", ")} in an Unreal editor window (started ${new Date(job.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`,
-      done: `Added ${plural(job.assets)} to ${job.project}, ${job.result?.copied.reduce((n, c) => n + c.files, 0)} files.${job.result?.warning ? ` ${job.result.warning}` : ""}`,
-      failed: `Adding to ${job.project} failed: ${job.error}`,
-    }[job.state];
+  const job = jobs.find(activeFetch) ?? jobs[0];
   const status =
     page.error ??
     (showPicks
@@ -475,6 +463,9 @@ export function App() {
               <Button variant="outline" onClick={() => setImportOpen(true)}>
                 Import
               </Button>
+              <Button variant="outline" onClick={() => setFetchOpen(true)}>
+                Fetch activity
+              </Button>
             </>
           )}
           <ThemePicker />
@@ -489,13 +480,22 @@ export function App() {
           onBrowse={browsePacks}
         />
       )}
-      {jobStatus && (
-        <div
-          className={`flex items-center gap-2 border-b px-4 py-2 text-sm ${job?.state === "failed" ? "text-destructive" : ""}`}
-        >
-          <p className="flex-1">{jobStatus}</p>
-          {job?.state !== "running" && (
-            <Button variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setJob(null)}>
+      {!SHOWCASE && <FetchActivity jobs={jobs} open={fetchOpen} onOpenChange={setFetchOpen} />}
+      {job && dismissedFetch !== job.id && (
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-sm">
+          <p className="min-w-0 flex-1 wrap-anywhere" role="status">
+            {fetchSummary(job)}
+          </p>
+          <Button variant="ghost" size="sm" onClick={() => setFetchOpen(true)}>
+            View fetch
+          </Button>
+          {job.endedAt && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Dismiss"
+              onClick={() => setDismissedFetch(job.id)}
+            >
               <X />
             </Button>
           )}
@@ -779,7 +779,7 @@ export function App() {
             onClose={() => setAdding(null)}
             onStarted={() => {
               setAdding(null);
-              void loadFetchJob().then((found) => setJob(found.job));
+              setFetchOpen(true);
             }}
           />
         </>

@@ -234,20 +234,46 @@ export type FetchPlan = {
   blockers: string[];
 };
 
+export type FetchPhase = {
+  name:
+    | "queued"
+    | "starting"
+    | "downloading"
+    | "dependencies"
+    | "moving"
+    | "copying"
+    | "rescanning"
+    | "done";
+  startedAt: number;
+  pack?: string;
+  title?: string;
+  bytes?: number;
+  totalBytes?: number;
+  bytesPerSecond?: number;
+  files?: number;
+  folder?: string;
+};
+
 export type FetchJob = {
+  id: string;
   project: string;
   assets: number;
   packs: string[];
-  state: "running" | "done" | "failed";
-  startedAt: number;
+  picked: string[];
+  source: "cli" | "page";
+  state: "queued" | "running" | "stopping" | "done" | "stopped" | "failed";
+  startedAt?: number;
   endedAt?: number;
+  phases: FetchPhase[];
+  progress: string[];
   result?: { copied: { pack: string; files: number }[]; warning?: string };
   error?: string;
+  workspace?: string;
 };
 
 export const planFetch = (target: FetchTarget) => api<FetchPlan>("/api/fetch/plan", target);
 export const startFetch = (target: FetchTarget) => api<{ job: FetchJob }>("/api/fetch", target);
-export const loadFetchJob = () => api<{ job: FetchJob | null }>("/api/fetch");
+export const stopFetch = (id: string) => api<{ stopping: true }>("/api/fetch/stop", { id });
 
 /** The import as started from the page; status holds the lines its terminal would show, refreshed each second. */
 export type ImportJob = {

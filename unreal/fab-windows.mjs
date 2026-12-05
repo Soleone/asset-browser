@@ -302,6 +302,8 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
     console.error('fab-windows: the previous Fab install did not finish and its editor is gone; the pack starts over in a new workspace');
     process.exit(startOver);
   }
+  const fetchCache = purpose === 'fetch' && join(cacheRoot, listingId);
+  const cachedBefore = fetchCache ? bytesIn(fetchCache) : 0;
   await withProject(info, cacheRoot, async python => {
     if (!inFlight) {
       const option = fileFormats.includes(engineVersion) ? { assetFormat: engineVersion }
@@ -320,18 +322,31 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
     if (!stageFinished) {
       const started = Date.now();
       let shown = 0;
+      let measuredAt = started;
+      let lastBytes = 0;
       await poll(() => {
         if (completed()) return true;
         if (Date.now() - shown > 10_000) {
           shown = Date.now();
-          const gb = bytesIn(join(workspace, 'Content')) / 1e9;
-          status(gb ? `downloading, ${gb.toFixed(1)} GB so far` : 'downloading');
+          if (fetchCache) {
+            // Fab exposes no network counter here. Measure growth in this listing's cache, not expanded Content.
+            const bytes = Math.max(0, bytesIn(fetchCache) - cachedBefore);
+            const rate = Math.round(Math.max(0, bytes - lastBytes) * 1000 / Math.max(1, shown - measuredAt));
+            status('downloading');
+            console.error(`transfer: ${bytes} ${rate}`);
+            measuredAt = shown;
+            lastBytes = bytes;
+          } else {
+            const gb = bytesIn(join(workspace, 'Content')) / 1e9;
+            status(gb ? `downloading, ${gb.toFixed(1)} GB so far` : 'downloading');
+          }
         }
         if (!running(info)) throw new Error('Scratch editor exited before Fab completed');
         return false;
       }, 90 * 60_000, `Fab did not complete installation; check ${info.log}`);
       const mb = bytesIn(join(workspace, 'Content')) / 1e6;
-      progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
+      if (fetchCache) progress(`Fab staged ${(mb / 1000).toFixed(2)} GB of project files in ${since(started)}`);
+      else progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
       // Interchange leaves the assets it imports from model files unsaved, and the export finds assets on disk.
       if (fileFormats.includes(engineVersion)) await python(`${unpack}\nunreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)\nTrue`);
     }

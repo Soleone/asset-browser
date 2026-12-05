@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -157,7 +158,7 @@ async function rescanEditor(project, roots) {
 
 // Stages each pack with the queue's worker, then copies the closure from its fresh manifest: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
-export async function applyFetch(plan, { worker, scratch, cache, catalog, signal, onProgress }) {
+export async function applyFetch(plan, { worker, scratch, cache, catalog, signal, onProgress, onPhase }) {
   signal?.throwIfAborted();
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
   const lock = editorLock(catalog);
@@ -165,7 +166,7 @@ export async function applyFetch(plan, { worker, scratch, cache, catalog, signal
     mkdirSync(scratch, { recursive: true });
     const bundled = realpathSync(worker) === realpathSync(fabWorker);
     if (bundled) await exec(...workerCommand(worker, ['close-fetch-editors', scratch]));
-    return await copyPacks(plan, { worker, scratch, cache, signal, onProgress, bundled });
+    return await copyPacks(plan, { worker, scratch, cache, signal, onProgress, onPhase, bundled });
   } finally { lock.close(); }
 }
 
@@ -195,46 +196,64 @@ async function stageFetch(worker, request, signal, onLine, bundled) {
   stop.throwIfAborted();
 }
 
-async function copyPacks(plan, { worker, scratch, cache, signal, onProgress, bundled }) {
+async function copyPacks(plan, { worker, scratch, cache, signal, onProgress, onPhase, bundled }) {
   const copied = [];
   const roots = new Set();
-  for (const { pack, title, fabUrl, engineVersion, picked } of plan.packs) {
+  for (const { pack, title, fabUrl, engineVersion, picked, downloadBytes } of plan.packs) {
+    signal?.throwIfAborted();
     const workspace = mkdtempSync(join(scratch, `fetch-${pack}-`));
     const manifest = join(workspace, 'manifest.json');
     const label = title ?? pack;
-    onProgress?.(`${label}: staging`);
-    const onLine = onProgress && (line => {
-      if (/^(progress|status): /.test(line)) onProgress(`${label}: ${line.replace(/^\w+: /, '')}`);
-    });
-    await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest, purpose: 'fetch', picked }, signal, onLine, bundled);
-    const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
-    const { found, missing } = closure(picked.map(packageOf), name => packages[name]);
-    if (missing.length) throw new Error(`${pack}: the staged pack lacks ${missing.join(', ')}; workspace kept at ${workspace}`);
-    const names = [...found.keys()].map(name => placed(name, plan.packsFolder));
-    if (plan.packsFolder) {
-      // Only the editor can move packages: each one stores the paths of those it uses, which a plain copy would break.
-      onProgress?.(`${label}: moving ${found.size} packages into ${plan.packsFolder}`);
-      await stageFetch(worker, { workspace, cacheRoot: cache, move: Object.fromEntries([...found.keys()].map((name, i) => [name, names[i]])) },
-        signal, onLine, bundled);
+    const phase = (name, details) => onPhase?.(name, { pack, title: label, ...details });
+    const log = line => onProgress?.(`${label}: ${line}`);
+    const onLine = line => {
+      if (line.startsWith('status: downloading')) phase('downloading', { totalBytes: downloadBytes });
+      if (line === 'status: reading dependencies' || line === 'status: scanning Unreal asset registry') phase('dependencies');
+      if (line.startsWith('transfer: ')) {
+        const [, bytes, bytesPerSecond] = /^transfer: (\d+) (\d+)$/.exec(line) ?? [];
+        if (bytes !== undefined) phase('downloading', { bytes: Number(bytes), bytesPerSecond: Number(bytesPerSecond), totalBytes: downloadBytes });
+      }
+      if (/^(progress|status): /.test(line)) log(line.replace(/^\w+: /, ''));
+    };
+    try {
+      phase('starting');
+      log('staging');
+      await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest, purpose: 'fetch', picked }, signal, onLine, bundled);
+      const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
+      const { found, missing } = closure(picked.map(packageOf), name => packages[name]);
+      if (missing.length) throw new Error(`${pack}: the staged pack lacks ${missing.join(', ')}`);
+      const names = [...found.keys()].map(name => placed(name, plan.packsFolder));
+      if (plan.packsFolder) {
+        // Only the editor can move packages: each one stores the paths of those it uses, which a plain copy would break.
+        phase('moving', { folder: plan.packsFolder });
+        log(`moving ${found.size} packages into ${plan.packsFolder}`);
+        await stageFetch(worker, { workspace, cacheRoot: cache, move: Object.fromEntries([...found.keys()].map((name, i) => [name, names[i]])) },
+          signal, onLine, bundled);
+      }
+      const files = names.flatMap(name => {
+        const from = join(workspace, 'Content', dirname(relative(name)));
+        const parts = readdirSync(from).filter(file => file.startsWith(`${basename(name)}.`));
+        if (!parts.length) throw new Error(`${pack}: no files for ${name}`);
+        return parts.map(file => join(dirname(relative(name)), file));
+      });
+      phase('copying', { files: files.length });
+      log(`copying ${files.length} files`);
+      for (const name of names) {
+        const folders = relative(name).split('/');
+        roots.add(folders.length === 1 ? '/Game' : `/Game/${folders[0]}`);
+      }
+      for (const file of files) {
+        await mkdir(dirname(join(plan.content, file)), { recursive: true });
+        await copyFile(join(workspace, 'Content', file), join(plan.content, file), constants.COPYFILE_EXCL);
+      }
+      await rm(workspace, { recursive: true });
+      copied.push({ pack, assets: picked, packages: found.size, files: files.length });
+    } catch (error) {
+      throw Object.assign(new Error(`${error.message}; workspace kept at ${workspace}`, { cause: error }), { workspace });
     }
-    const files = names.flatMap(name => {
-      const from = join(workspace, 'Content', dirname(relative(name)));
-      const parts = readdirSync(from).filter(file => file.startsWith(`${basename(name)}.`));
-      if (!parts.length) throw new Error(`${pack}: no files for ${name}; workspace kept at ${workspace}`);
-      return parts.map(file => join(dirname(relative(name)), file));
-    });
-    onProgress?.(`${label}: copying ${files.length} files`);
-    for (const name of names) {
-      const folders = relative(name).split('/');
-      roots.add(folders.length === 1 ? '/Game' : `/Game/${folders[0]}`);
-    }
-    for (const file of files) {
-      mkdirSync(dirname(join(plan.content, file)), { recursive: true });
-      copyFileSync(join(workspace, 'Content', file), join(plan.content, file), constants.COPYFILE_EXCL);
-    }
-    rmSync(workspace, { recursive: true });
-    copied.push({ pack, assets: picked, packages: found.size, files: files.length });
   }
+  signal?.throwIfAborted();
+  onPhase?.('rescanning');
   const warning = await rescanEditor(plan.project, roots);
   if (warning) onProgress?.(warning);
   return { project: plan.project, copied, ...(warning && { warning }) };
