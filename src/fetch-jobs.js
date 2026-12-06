@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { applyFetch } from './fetch.js';
 
-export function fetchJobs(fetching) {
+export function fetchJobs(db, fetching) {
   const recent = new Map();
   const pages = new Set();
   let current = null;
@@ -49,7 +49,7 @@ export function fetchJobs(fetching) {
           Object.assign(job, { state: 'running', startedAt: Date.now() });
           publish(job);
           // An earlier job may have copied some of the same packages while this one waited.
-          const result = await applyFetch(previous ? makePlan() : plan, { ...fetching, signal: stop.signal,
+          const result = await applyFetch(previous ? makePlan() : plan, { ...fetching, db, signal: stop.signal,
             onPhase: phase, onProgress: line => { job.progress.push(line); publish(job); } });
           job.phases.push({ name: 'done', startedAt: Date.now() });
           Object.assign(job, { state: 'done', result });

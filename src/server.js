@@ -65,16 +65,16 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
     return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
   }
-  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db), tags: tagCounts(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(fetching?.cache) });
+  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db), tags: tagCounts(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(db, fetching?.cache, fetching?.scratch) });
   if (req.method === 'GET' && url.pathname === '/api/packs/inventory') {
     const stop = new AbortController();
     res.once('close', () => stop.abort());
     return sendJson(res, 200, await packInventory(db, previewDir, fetching?.cache, {
-      scope: url.searchParams.get('scope') ?? undefined, pack: url.searchParams.get('pack'), q: url.searchParams.get('q') ?? '', signal: stop.signal,
+      scope: url.searchParams.get('scope') ?? undefined, pack: url.searchParams.get('pack'), q: url.searchParams.get('q') ?? '', signal: stop.signal, scratchRoot: fetching?.scratch,
     }));
   }
-  if (req.method === 'POST' && url.pathname === '/api/packs/preferences') return sendJson(res, 200, setPackPreference(db, await readJson(req)));
-  if (req.method === 'POST' && url.pathname === '/api/packs/open-folder') return sendJson(res, 200, await openPackFolder(db, previewDir, fetching?.cache, await readJson(req)));
+  if (req.method === 'POST' && url.pathname === '/api/packs/preferences') return sendJson(res, 200, setPackPreference(db, await readJson(req), fetching?.scratch));
+  if (req.method === 'POST' && url.pathname === '/api/packs/open-folder') return sendJson(res, 200, await openPackFolder(db, previewDir, fetching?.cache, await readJson(req), fetching?.scratch));
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
     const limit = Number(q.get('limit') ?? 60);
@@ -87,7 +87,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     res.once('close', () => stop.abort());
     const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
     const packScope = q.get('packScope') || undefined;
-    const downloaded = packScope === 'downloaded' ? await downloadedPackIds(fetching?.cache) : undefined;
+    const downloaded = packScope === 'downloaded' ? await downloadedPackIds(db, fetching?.cache, fetching?.scratch) : undefined;
     const started = performance.now();
     const result = await search(db, q.get('q') ?? '', { ...filters, packScope, downloaded, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
@@ -230,7 +230,7 @@ function profileServer(server) {
 // catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
 // the import runs with when started from the page.
 export function serve(db, previewDir, port, embedder, fetching, importing) {
-  const adds = fetchJobs(fetching);
+  const adds = fetchJobs(db, fetching);
   const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
   const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, req, res)

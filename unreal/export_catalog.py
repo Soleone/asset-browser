@@ -159,12 +159,12 @@ def package_reader(registry):
                                                  include_searchable_names=False, include_hard_management_references=False)
 
     def read(package):
-        stem = content / package[len('/Game/'):]
-        files = [stem.with_name(stem.name + ext) for ext in ('.uasset', '.umap', '.ubulk', '.uexp', '.uptnl')]
-        if not any(path.is_file() for path in files[:2]):
+        files = [path for path in content.glob(package[len('/Game/'):] + '.*')
+                 if path.is_file() and path.suffix in ('.uasset', '.umap', '.ubulk', '.uexp', '.uptnl')]
+        if not any(path.suffix in ('.uasset', '.umap') for path in files):
             return None
         uses = sorted({str(name) for name in registry.get_dependencies(package, hard) or [] if str(name).startswith('/Game/')})
-        return {"uses": uses, "bytes": sum(path.stat().st_size for path in files if path.is_file())}
+        return {"uses": uses, "bytes": sum(path.stat().st_size for path in files)}
 
     return read
 

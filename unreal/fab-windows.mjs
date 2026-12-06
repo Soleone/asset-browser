@@ -118,7 +118,11 @@ function closeProject(info, pid) {
 function closeFetchEditors(scratch) {
   const projects = readdirSync(scratch, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && /^fetch-[0-9a-f-]{36}-[a-z0-9]{6}$/i.test(entry.name))
-    .map(entry => project(join(scratch, entry.name)))
+    .flatMap(entry => {
+      const directory = join(scratch, entry.name);
+      return [project(directory), ...readdirSync(directory, { withFileTypes: true })
+        .filter(child => child.isDirectory() && /^move-[a-z0-9]{6}$/i.test(child.name)).map(child => project(join(directory, child.name)))];
+    })
     .filter(info => existsSync(join(info.directory, `${info.name}.uproject`)));
   if (!projects.length) return;
   const editors = JSON.parse(powershell(`ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" |

@@ -52,6 +52,7 @@ function StorageTotals({ totals }: Pick<PackInventory, "totals">) {
     <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
       {[
         ["Original downloads", totals.downloadBytes, totals.downloadMeasured],
+        ["Kept for fetch", totals.retainedBytes, totals.retainedMeasured],
         ["Asset Browser data", totals.extractedBytes, totals.extractedMeasured],
       ].map(([label, bytes, measured]) => (
         <div key={label} className="flex items-baseline gap-2">
@@ -142,7 +143,7 @@ export function PackManager({
       setPending(false);
     }
   };
-  const reveal = async (kind: "download" | "extracted", path: string) => {
+  const reveal = async (kind: "download" | "retained" | "extracted", path: string) => {
     if (!active) return;
     try {
       if (inventory?.canOpenFolders) await openPackFolder(active.pack, kind);
@@ -171,8 +172,8 @@ export function PackManager({
         <DialogHeader>
           <DialogTitle>Manage packs</DialogTitle>
           <DialogDescription>
-            Downloaded means files were found in the configured Fab cache. Pins mark what to keep;
-            they do not download packs.
+            Downloaded includes files in the Fab cache or kept for fetch. A pin keeps staged files
+            after a successful fetch; unpinning removes that copy.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Pack views">
@@ -333,6 +334,34 @@ export function PackManager({
                             size="xs"
                             variant="outline"
                             onClick={() => void reveal("download", disk.download.path!)}
+                          >
+                            <Folder data-icon="inline-start" />
+                            {folderAction}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="space-y-2 py-2">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt>Kept for fetch</dt>
+                        <dd className="text-right text-muted-foreground">
+                          {disk.retained.bytes === null
+                            ? "Unknown"
+                            : disk.retained.path
+                              ? size(disk.retained.bytes)
+                              : "Not kept"}
+                        </dd>
+                      </div>
+                      {disk.retained.path && (
+                        <div className="flex items-center gap-2">
+                          <Clipped
+                            text={disk.retained.path}
+                            className="min-w-0 flex-1 font-mono text-xs text-muted-foreground"
+                          />
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => void reveal("retained", disk.retained.path!)}
                           >
                             <Folder data-icon="inline-start" />
                             {folderAction}

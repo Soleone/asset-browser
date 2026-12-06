@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { packageOf, picks, resolveAssetPaths } from './catalog.js';
 import { editorLock } from './queue.js';
+import { discardRetainedPack, fabId, packRevision, retainPack, retainedPack } from './retained-packs.js';
 import { connectPython } from './unreal-mcp.js';
 import { nativePath, workerCommand } from './windows.js';
 
@@ -89,6 +90,15 @@ function closure(roots, lookup) {
   return { found, missing: [...missing] };
 }
 
+function catalogPackages(db, pack) {
+  const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?');
+  const size = db.prepare('SELECT bytes FROM packages WHERE pack = ? AND package = ?');
+  return name => {
+    const row = size.get(pack, name);
+    return row && { bytes: row.bytes, uses: uses.all(pack, name).map(r => r.uses) };
+  };
+}
+
 // Plans copying picked assets and every package they need into an Unreal project. Fab only downloads whole packs,
 // so each pack is downloaded, the closure copied, and the download evicted. Planning touches nothing.
 export function planFetch(db, picks, project) {
@@ -98,16 +108,11 @@ export function planFetch(db, picks, project) {
   const owner = new Map();
   const conflicts = [];
   const blockers = [];
-  const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?');
-  const size = db.prepare('SELECT bytes FROM packages WHERE pack = ? AND package = ?');
   const packs = [...Map.groupBy(picks, pick => pick.pack)].map(([pack, picked]) => {
     const info = db.prepare(`SELECT max(json_extract(source, '$.fabTitle')) AS title, max(json_extract(source, '$.fabUrl')) AS fabUrl,
       max(json_extract(source, '$.fabEngineVersion')) AS engineVersion FROM assets WHERE pack = ?`).get(pack);
     const label = info.title ?? pack;
-    const { found, missing } = closure(picked.map(pick => packageOf(pick.path)), name => {
-      const row = size.get(pack, name);
-      return row && { bytes: row.bytes, uses: uses.all(pack, name).map(r => r.uses) };
-    });
+    const { found, missing } = closure(picked.map(pick => packageOf(pick.path)), catalogPackages(db, pack));
     for (const name of found.keys()) {
       const to = placed(name, folder);
       const file = join(content, relative(to));
@@ -158,7 +163,7 @@ async function rescanEditor(project, roots) {
 
 // Stages each pack with the queue's worker, then copies the closure from its fresh manifest: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
-export async function applyFetch(plan, { worker, scratch, cache, catalog, signal, onProgress, onPhase }) {
+export async function applyFetch(plan, { db, worker, scratch, cache, catalog, signal, onProgress, onPhase }) {
   signal?.throwIfAborted();
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
   const lock = editorLock(catalog);
@@ -166,7 +171,7 @@ export async function applyFetch(plan, { worker, scratch, cache, catalog, signal
     mkdirSync(scratch, { recursive: true });
     const bundled = realpathSync(worker) === realpathSync(fabWorker);
     if (bundled) await exec(...workerCommand(worker, ['close-fetch-editors', scratch]));
-    return await copyPacks(plan, { worker, scratch, cache, signal, onProgress, onPhase, bundled });
+    return await copyPacks(plan, { db, worker, scratch, cache, signal, onProgress, onPhase, bundled });
   } finally { lock.close(); }
 }
 
@@ -196,12 +201,45 @@ async function stageFetch(worker, request, signal, onLine, bundled) {
   stop.throwIfAborted();
 }
 
-async function copyPacks(plan, { worker, scratch, cache, signal, onProgress, onPhase, bundled }) {
+function packageFiles(content, name) {
+  if (!/^\/Game\/(?:[^/\\.]+\/)*[^/\\.]+$/.test(name)) throw new Error(`Invalid /Game package: ${name}`);
+  const dir = dirname(relative(name));
+  const base = basename(name);
+  const folder = join(content, dir);
+  if (!existsSync(folder)) return [];
+  const parts = readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.startsWith(`${base}.`)).map(entry => entry.name);
+  return parts.some(file => file === `${base}.uasset` || file === `${base}.umap`) ? parts.map(file => join(dir, file)) : [];
+}
+
+function retainedClosure(db, pack, directory, picked) {
+  const { packages } = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
+  const content = join(directory, 'Content');
+  const catalog = catalogPackages(db, pack);
+  const { found, missing } = closure(picked.map(packageOf), name => {
+    const parts = packageFiles(content, name);
+    if (!parts.length) return;
+    // For picks not in the staged graph, trust the current catalog graph only if the files match its sizes.
+    const entry = packages[name] ?? catalog(name);
+    const bytes = parts.filter(file => /\.(?:uasset|umap|ubulk|uexp|uptnl)$/.test(file))
+      .reduce((sum, file) => sum + lstatSync(join(content, file)).size, 0);
+    if (entry?.bytes === bytes) return entry;
+  });
+  return missing.length ? null : found;
+}
+
+async function copyFiles(files, from, to) {
+  for (const file of files) {
+    await mkdir(dirname(join(to, file)), { recursive: true });
+    await copyFile(join(from, file), join(to, file), constants.COPYFILE_EXCL);
+  }
+}
+
+async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress, onPhase, bundled }) {
   const copied = [];
   const roots = new Set();
   for (const { pack, title, fabUrl, engineVersion, picked, downloadBytes } of plan.packs) {
     signal?.throwIfAborted();
-    const workspace = mkdtempSync(join(scratch, `fetch-${pack}-`));
+    const workspace = mkdtempSync(join(scratch, `fetch-${fabId.test(pack) ? pack : 'pack'}-`));
     const manifest = join(workspace, 'manifest.json');
     const label = title ?? pack;
     const phase = (name, details) => onPhase?.(name, { pack, title: label, ...details });
@@ -215,41 +253,65 @@ async function copyPacks(plan, { worker, scratch, cache, signal, onProgress, onP
       }
       if (/^(progress|status): /.test(line)) log(line.replace(/^\w+: /, ''));
     };
+    let moveWorkspace = workspace;
     try {
-      phase('starting');
-      log('staging');
-      await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest, purpose: 'fetch', picked }, signal, onLine, bundled);
-      const { packages = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
-      const { found, missing } = closure(picked.map(packageOf), name => packages[name]);
-      if (missing.length) throw new Error(`${pack}: the staged pack lacks ${missing.join(', ')}`);
+      const pin = () => fabId.test(pack) && db.prepare('SELECT keep FROM pack_preferences WHERE pack = ?').get(pack)?.keep;
+      const revision = pin() ? packRevision(db, pack) : null;
+      discardRetainedPack(db, scratch, pack, { staleOnly: true });
+      const kept = revision && retainedPack(db, scratch, pack);
+      let found = kept && retainedClosure(db, pack, kept, picked);
+      let content = join(found ? kept : workspace, 'Content');
+      let packages;
+      if (found) log('using retained staging files');
+      else {
+        phase('starting');
+        log('staging');
+        await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest, purpose: 'fetch', picked }, signal, onLine, bundled);
+        ({ packages = {} } = JSON.parse(readFileSync(manifest, 'utf8')));
+        const fresh = closure(picked.map(packageOf), name => packages[name]);
+        if (fresh.missing.length) throw new Error(`${pack}: the staged pack lacks ${fresh.missing.join(', ')}`);
+        found = fresh.found;
+      }
+      const filesFor = names => names.flatMap(name => {
+        const parts = packageFiles(content, name);
+        if (!parts.length) throw new Error(`${pack}: no files for ${name}`);
+        return parts;
+      });
       const names = [...found.keys()].map(name => placed(name, plan.packsFolder));
       if (plan.packsFolder) {
         // Only the editor can move packages: each one stores the paths of those it uses, which a plain copy would break.
         phase('moving', { folder: plan.packsFolder });
         log(`moving ${found.size} packages into ${plan.packsFolder}`);
-        await stageFetch(worker, { workspace, cacheRoot: cache, move: Object.fromEntries([...found.keys()].map((name, i) => [name, names[i]])) },
+        if (content !== join(workspace, 'Content') || revision) {
+          // Relocation rewrites package references. Never run it on the retained originals.
+          if (packages) moveWorkspace = mkdtempSync(join(workspace, 'move-'));
+          const from = content;
+          const originals = filesFor([...found.keys()]);
+          content = join(moveWorkspace, 'Content');
+          await copyFiles(originals, from, content);
+        }
+        await stageFetch(worker, { workspace: moveWorkspace, cacheRoot: cache, move: Object.fromEntries([...found.keys()].map((name, i) => [name, names[i]])) },
           signal, onLine, bundled);
       }
-      const files = names.flatMap(name => {
-        const from = join(workspace, 'Content', dirname(relative(name)));
-        const parts = readdirSync(from).filter(file => file.startsWith(`${basename(name)}.`));
-        if (!parts.length) throw new Error(`${pack}: no files for ${name}`);
-        return parts.map(file => join(dirname(relative(name)), file));
-      });
+      const files = filesFor(names);
       phase('copying', { files: files.length });
       log(`copying ${files.length} files`);
       for (const name of names) {
         const folders = relative(name).split('/');
         roots.add(folders.length === 1 ? '/Game' : `/Game/${folders[0]}`);
       }
-      for (const file of files) {
-        await mkdir(dirname(join(plan.content, file)), { recursive: true });
-        await copyFile(join(workspace, 'Content', file), join(plan.content, file), constants.COPYFILE_EXCL);
+      await copyFiles(files, content, plan.content);
+      if (packages && revision && pin() && packRevision(db, pack) === revision) {
+        const queuedEngine = revision.split(':').at(-1);
+        if (!queuedEngine || queuedEngine === engineVersion) {
+          try { retainPack(db, scratch, pack, workspace, packages); }
+          catch (error) { log(`files were copied but staging could not be retained: ${error.message}`); }
+        }
       }
       await rm(workspace, { recursive: true });
       copied.push({ pack, assets: picked, packages: found.size, files: files.length });
     } catch (error) {
-      throw Object.assign(new Error(`${error.message}; workspace kept at ${workspace}`, { cause: error }), { workspace });
+      throw Object.assign(new Error(`${error.message}; workspace kept at ${moveWorkspace}`, { cause: error }), { workspace: moveWorkspace });
     }
   }
   signal?.throwIfAborted();

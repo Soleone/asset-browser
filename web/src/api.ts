@@ -62,6 +62,7 @@ export type PackInventory = {
       path: string | null;
       bytes: number | null;
     };
+    retained: { path: string | null; bytes: number | null };
     extracted: { path: string; bytes: number; missingFiles: number };
   })[];
   canOpenFolders: boolean;
@@ -69,6 +70,8 @@ export type PackInventory = {
     packs: number;
     downloadBytes: number;
     downloadMeasured: number;
+    retainedBytes: number;
+    retainedMeasured: number;
     extractedBytes: number;
     extractedMeasured: number;
   };
@@ -121,7 +124,7 @@ export const savePackPreference = (pack: string, key: keyof PackPreference, valu
     key,
     value,
   });
-export const openPackFolder = (pack: string, kind: "download" | "extracted") =>
+export const openPackFolder = (pack: string, kind: "download" | "retained" | "extracted") =>
   api<{ opened: true }>("/api/packs/open-folder", { pack, kind });
 
 export const publishSelection = (assets: { pack: string; path: string }[]) =>

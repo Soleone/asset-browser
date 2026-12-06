@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
@@ -9,7 +9,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 4;
+const schemaVersion = 5;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -78,6 +78,10 @@ function migrate(db) {
     );
     CREATE TABLE IF NOT EXISTS folders (
       path TEXT PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS pack_revisions (
+      pack TEXT NOT NULL PRIMARY KEY,
+      revision TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS packages (
       pack TEXT NOT NULL,
@@ -222,6 +226,7 @@ export async function ingest(db, file, previewDir, onProgress) {
 // how many it removed.
 export function saveAssets(db, pack, records, { packages = [], prune = true } = {}) {
   return transaction(db, () => {
+    if (prune) db.prepare('INSERT OR REPLACE INTO pack_revisions VALUES (?, ?)').run(pack, randomUUID());
     db.prepare('DELETE FROM packages WHERE pack = ?').run(pack);
     db.prepare('DELETE FROM package_uses WHERE pack = ?').run(pack);
     const addPackage = db.prepare('INSERT INTO packages(pack, package, bytes) VALUES (?, ?, ?)');

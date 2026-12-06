@@ -105,7 +105,7 @@ An agent can run `asset-browser selection` to read the latest selection as JSON 
 
 ### Manage packs and inspect storage
 
-Open **Packs → Manage packs** to star, hide, or pin a pack. Favorites are independent of asset pick lists. Hidden packs are excluded from normal search, but remain in the **Hidden** view and can be unhidden. A pin records what you want to keep; it does not download the pack or stop Fab's own cache eviction. **Search these packs** uses the current view (and, if entered, the pack-name filter) for asset browsing.
+Open **Packs → Manage packs** to star, hide, or pin a pack. Favorites are independent of asset pick lists. Hidden packs are excluded from normal search, but remain in the **Hidden** view and can be unhidden. A pin keeps the original staged Content after a successful fetch. Setting a pin does not start a download or stop Fab's own cache eviction. Unpinning removes only Asset Browser's kept copy, not the Fab cache, catalog previews, or files already copied into a project. **Search these packs** uses the current view (and, if entered, the pack-name filter) for asset browsing.
 
 ```sh
 asset-browser packs --scope downloaded --server 4317
@@ -144,6 +144,8 @@ asset-browser fetch --path /Game/Pack/SM_Crate.SM_Crate --path /Game/Pack/SM_Ben
 `fetch` (including `--apply`) uses the running server on the configured `port` by default. Use `--server 4317` to name another server, or `--db` to explicitly choose a local catalog. If no server is listening on the configured port, the CLI says it is using the local catalog on stderr. A rejected server request never retries locally. Use a listed project name with the server. With `--apply`, the CLI waits for earlier page or CLI fetches, prints progress to stderr, and returns the result as JSON on stdout. `picks` uses the running server only when given `--server`.
 
 Repeat `--path` to fetch several assets without a pick list. Each path is resolved independently, so one fetch can span several packs. If a path is shared by multiple packs, fetch lists the candidates. Use `--pack <pack>` to resolve all the paths in one pack, or use a pick list to mix and match ambiguous paths from different packs.
+
+A pinned pack can skip Fab and the staging editor on later fetches if the needed packages and sidecars match the retained or indexed dependency graph. Relocation still opens an editor, working on a scratch copy rather than rewriting the retained files. Manage packs shows **Kept for fetch** separately from the Fab cache; both count toward **Downloaded**. Kept files live under `scratch/fetch-cache/`. A newer build detected by import, or reindexing the pack, invalidates the kept copy; a direct re-ingest leaves the invalid copy on disk until the next fetch or unpin. Use the same configured scratch path for direct CLI pack commands as for `serve`.
 
 `fetch` plans getting assets into an Unreal project. It works out every package the picks need from the stored dependency graph, then lists the packs to download, the files with their sizes, and conflicts with files already in the project or with the same package from two packs. It also lists blockers: packs exported without a dependency graph, packs that are not queued Fab listings, and projects on an older engine than the pack. It changes nothing.
 

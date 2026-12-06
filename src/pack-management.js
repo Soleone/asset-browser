@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { packs } from './catalog.js';
+import { editorLock } from './queue.js';
+import { discardRetainedPack, fabId, retainedPack } from './retained-packs.js';
 
 const preferences = ['favorite', 'hidden', 'keep'];
-const fabId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const previewName = /^[\da-f]{64}\.(?:png|jpe?g|webp|glb|ogg)$/;
 
 export function packPreferences(db) {
@@ -12,11 +13,15 @@ export function packPreferences(db) {
     [pack, Object.fromEntries(preferences.map(key => [key, !!row[key]]))]));
 }
 
-export function setPackPreference(db, { pack, key, value }) {
+export function setPackPreference(db, { pack, key, value }, scratchRoot) {
   if (!preferences.includes(key) || typeof value !== 'boolean') throw new Error('Expected a pack preference and a boolean value');
   if (typeof pack !== 'string' || !db.prepare('SELECT 1 FROM assets WHERE pack = ? LIMIT 1').get(pack)) throw new Error('Unknown pack ID');
-  db.prepare(`INSERT INTO pack_preferences(pack, ${key}) VALUES (?, ?) ON CONFLICT(pack) DO UPDATE SET ${key} = excluded.${key}`)
-    .run(pack, Number(value));
+  const lock = key === 'keep' && !value && scratchRoot && fabId.test(pack) ? editorLock(db.location()) : null;
+  try {
+    if (lock) discardRetainedPack(db, scratchRoot, pack);
+    db.prepare(`INSERT INTO pack_preferences(pack, ${key}) VALUES (?, ?) ON CONFLICT(pack) DO UPDATE SET ${key} = excluded.${key}`)
+      .run(pack, Number(value));
+  } finally { lock?.close(); }
   const row = db.prepare('SELECT * FROM pack_preferences WHERE pack = ?').get(pack);
   return { pack, preferences: Object.fromEntries(preferences.map(key => [key, !!row[key]])) };
 }
@@ -46,8 +51,15 @@ async function cacheEntries(cacheRoot) {
   return entriesByPack;
 }
 
-export async function downloadedPackIds(cacheRoot) {
-  return [...(await cacheEntries(cacheRoot) ?? [])].filter(([, path]) => path).map(([id]) => id);
+function retainedEntries(db, scratchRoot) {
+  if (!scratchRoot) return new Map();
+  return new Map(db.prepare('SELECT pack FROM pack_preferences WHERE keep = 1').all()
+    .flatMap(({ pack }) => { const path = retainedPack(db, scratchRoot, pack); return path ? [[pack, path]] : []; }));
+}
+
+export async function downloadedPackIds(db, cacheRoot, scratchRoot) {
+  const cached = [...(await cacheEntries(cacheRoot) ?? [])].filter(([, path]) => path).map(([id]) => id);
+  return [...new Set([...cached, ...retainedEntries(db, scratchRoot).keys()])];
 }
 
 async function folderBytes(path) {
@@ -95,9 +107,10 @@ async function extractedSizes(db, previewDir, ids, signal) {
   return { bytes, byPack };
 }
 
-export async function packInventory(db, previewDir, cacheRoot, { scope = 'all', pack, q = '', signal } = {}) {
+export async function packInventory(db, previewDir, cacheRoot, { scope = 'all', pack, q = '', signal, scratchRoot } = {}) {
   const cache = await cacheEntries(cacheRoot);
-  const available = [...(cache ?? [])].filter(([, path]) => path).map(([id]) => id);
+  const retained = retainedEntries(db, scratchRoot);
+  const available = [...(cache ?? [])].filter(([, path]) => path).map(([id]) => id).concat([...retained.keys()]);
   const found = packs(db, scope, available).filter(item => (!pack || item.pack === pack)
     && item.title.toLowerCase().includes(q.trim().toLowerCase()));
   const prefs = packPreferences(db);
@@ -109,23 +122,32 @@ export async function packInventory(db, previewDir, cacheRoot, { scope = 'all', 
       try { bytes = await folderBytes(path); } catch { /* An incomplete scan isn't a zero-byte download. */ }
     }
     const status = path ? 'cached' : !cache || !fabId.test(item.pack) || cache.has(item.pack) ? 'unknown' : 'not-in-cache';
+    const kept = retained.get(item.pack);
+    let retainedBytes = scratchRoot ? 0 : null;
+    if (kept) {
+      try { retainedBytes = await folderBytes(join(kept, 'Content')); } catch { retainedBytes = null; }
+    }
     return { ...item, preferences: prefs[item.pack] ?? { favorite: false, hidden: false, keep: false },
       download: { status, path: path ?? null, bytes: status === 'not-in-cache' ? 0 : bytes },
+      retained: { path: kept ?? null, bytes: retainedBytes },
       extracted: { path: previewDir, ...extracted.byPack.get(item.pack) } };
   }));
   return { packs: rows, canOpenFolders: process.platform === 'win32', totals: {
     packs: rows.length,
     downloadBytes: rows.reduce((sum, row) => sum + (row.download.bytes ?? 0), 0),
     downloadMeasured: rows.filter(row => row.download.bytes !== null).length,
+    retainedBytes: rows.reduce((sum, row) => sum + (row.retained.bytes ?? 0), 0),
+    retainedMeasured: rows.filter(row => row.retained.bytes !== null).length,
     extractedBytes: extracted.bytes,
     extractedMeasured: rows.filter(row => row.extracted.missingFiles === 0).length,
   } };
 }
 
-export async function openPackFolder(db, previewDir, cacheRoot, { pack, kind }) {
+export async function openPackFolder(db, previewDir, cacheRoot, { pack, kind }, scratchRoot) {
   if (process.platform !== 'win32') throw new Error('Opening folders is only supported by the Windows server');
   if (typeof pack !== 'string' || !db.prepare('SELECT 1 FROM assets WHERE pack = ? LIMIT 1').get(pack)) throw new Error('Unknown pack ID');
-  const path = kind === 'extracted' ? previewDir : kind === 'download' ? (await cacheEntries(cacheRoot))?.get(pack) : null;
+  const path = kind === 'extracted' ? previewDir : kind === 'download' ? (await cacheEntries(cacheRoot))?.get(pack)
+    : kind === 'retained' ? retainedEntries(db, scratchRoot).get(pack) : null;
   if (!path || !(await fileInfo(path))?.isDirectory()) throw new Error('Pack folder is unavailable');
   return new Promise((resolve, reject) => {
     const explorer = spawn('explorer.exe', [path], { detached: true, stdio: 'ignore' });

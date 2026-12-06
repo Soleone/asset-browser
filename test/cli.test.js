@@ -103,7 +103,7 @@ test('browse.pack-management: CLI and browser share pack settings, scopes and de
   writeFileSync(join(original, 'pack.zip'), Buffer.alloc(50, 1));
   const initial = await f.cli('packs', '--cache', cache);
   assert.deepEqual(initial.totals, {
-    packs: 3, downloadBytes: 50, downloadMeasured: 2, extractedBytes: tinyPng.length, extractedMeasured: 3,
+    packs: 3, downloadBytes: 50, downloadMeasured: 2, retainedBytes: 0, retainedMeasured: 0, extractedBytes: tinyPng.length, extractedMeasured: 3,
   });
   assert.equal(initial.packs.find(row => row.pack === b).download.bytes, 0);
   assert.equal(initial.packs.find(row => row.pack === c).download.bytes, null);
@@ -676,6 +676,67 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   const { jobs } = await f.cli('fetch', '--status', '--server', new URL(url).port);
   assert.deepEqual([jobs[0].source, jobs[0].state, jobs[0].picked], ['cli', 'done', ['SM_Pillar']]);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
+});
+
+test('pinned fetches reuse unrelocated staging, including later picks, until reimported or unpinned', async t => {
+  const f = fixture(t);
+  const pack = '15000000-0000-0000-0000-000000000000';
+  const scratch = join(f.dir, 'scratch');
+  const retained = join(scratch, 'fetch-cache', pack);
+  const cache = join(f.dir, 'cache');
+  const worker = join(f.dir, 'stage.mjs');
+  const calls = join(f.dir, 'stages');
+  const metadata = { fabUrl: `https://www.fab.com/listings/${pack}`, fabEngineVersion: 'UE_5.8' };
+  const manifest = f.writeManifest(pack, ['SM_A', 'SM_B'].map(name => ({ ...mesh(name), metadata })), {
+    '/Game/Props/SM_A': { uses: [], bytes: 1 }, '/Game/Props/SM_B': { uses: [], bytes: 1 },
+  });
+  await f.cli('ingest', manifest);
+  writeFileSync(worker, `#!${process.execPath}
+import { appendFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
+const { manifest, picked, move } = JSON.parse(process.argv[2]);
+if (move) {
+  for (const [from, to] of Object.entries(move)) {
+    const dest = to.replace('/Game/', 'Content/') + '.uasset';
+    mkdirSync(dest.slice(0, dest.lastIndexOf('/')), { recursive: true });
+    renameSync(from.replace('/Game/', 'Content/') + '.uasset', dest);
+  }
+} else {
+  appendFileSync(${JSON.stringify(calls)}, 'stage\\n');
+  mkdirSync('Content/Props', { recursive: true });
+  for (const name of ['SM_A', 'SM_B']) writeFileSync('Content/Props/' + name + '.uasset', 'x');
+  writeFileSync(manifest, JSON.stringify({ packages: { [picked[0].split('.')[0]]: { uses: [], bytes: 1 } } }));
+}
+`, { mode: 0o700 });
+  const apply = async (name, pick, relocate = false) => {
+    const dir = join(f.dir, name);
+    mkdirSync(dir);
+    const project = join(dir, `${name}.uproject`);
+    writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+    if (relocate) writeFileSync(join(dir, 'asset-browser.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
+    await f.cli('fetch', '--project', project, '--pack', pack, '--path', `/Game/Props/${pick}.${pick}`,
+      '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', cache);
+    assert.equal(readFileSync(join(dir, 'Content', ...(relocate ? ['Packs'] : []), 'Props', `${pick}.uasset`), 'utf8'), 'x');
+  };
+  const stageCount = () => readFileSync(calls, 'utf8').trim().split('\n').length;
+  const downloaded = () => f.cli('packs', '--scope', 'downloaded', '--scratch', scratch);
+  const pin = value => f.cli('packs', 'set', pack, 'keep', String(value), '--scratch', scratch);
+  await pin(true);
+  await apply('First', 'SM_A', true);
+  assert.deepEqual(readdirSync(join(retained, 'Content', 'Props')).sort(), ['SM_A.uasset', 'SM_B.uasset']);
+  assert.equal((await downloaded()).totals.retainedBytes, 2);
+  await apply('Second', 'SM_B', true);
+  await apply('Third', 'SM_A');
+  assert.equal(stageCount(), 1);
+  await f.cli('ingest', manifest);
+  assert.equal((await downloaded()).totals.packs, 0);
+  await apply('AfterUpdate', 'SM_A');
+  assert.equal(stageCount(), 2);
+  await pin(false);
+  await pin(false);
+  assert.deepEqual(readdirSync(join(scratch, 'fetch-cache')), []);
+  await apply('Unpinned', 'SM_A');
+  assert.equal(stageCount(), 3);
+  assert.equal((await downloaded()).totals.packs, 0);
 });
 
 test('fetch puts packs under the folder a project keeps them in, moved by the worker', async t => {

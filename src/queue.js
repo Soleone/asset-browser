@@ -13,6 +13,7 @@ import { packStepCounts, pending, redo, redoneFirst, stateOf } from './steps.js'
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
+import { discardRetainedPack } from './retained-packs.js';
 
 const exec = promisify(execFile);
 const gib = 1024 ** 3;
@@ -331,6 +332,7 @@ async function importPack(db, row, workspace, options) {
     options.onStatus(step, detail);
   };
   if (row.state !== 'indexed') await importStage(db, options.previewDir, row, workspace, progress);
+  discardRetainedPack(db, options.scratch, row.id, { staleOnly: true });
   progress('verifying retained files');
   verifyRetained(db, options.previewDir, row.id);
   if (row.state !== 'indexed') {
@@ -458,6 +460,9 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       // The worker's inventory opens a short editor window to list the Fab library; new packs join the queue as listed.
       const { stdout } = await exec(...workerCommand(options.worker, ['inventory', options.scratch, options.cache]), { signal, maxBuffer: 64 * 1024 * 1024 });
       const { added, updated } = queueAdd(db, JSON.parse(stdout));
+      for (const { listingId, restaged } of updated) {
+        if (restaged) discardRetainedPack(db, options.scratch, listingId, { staleOnly: true });
+      }
       synced = { added, updated };
       log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab and exported again` : ''}`);
     }

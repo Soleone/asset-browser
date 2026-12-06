@@ -205,8 +205,8 @@ async function main([command, ...args]) {
     return;
   }
   const commandOptions = new Map([
-    ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'with-coverage', 'server']],
-    ['packs', ['scope', 'query', 'cache', 'server']],
+    ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'scratch', 'with-coverage', 'server']],
+    ['packs', ['scope', 'query', 'cache', 'scratch', 'server']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
     ['status', ['vision']], ['config', []],
@@ -403,7 +403,7 @@ async function main([command, ...args]) {
         try {
           const startedAt = Date.now();
           let last;
-          result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch),
+          result = await applyFetch(result, { db, worker: resolve(values['stage-worker']), scratch: resolve(values.scratch),
             cache: resolve(values.cache), catalog: file, signal: stop.signal, onProgress: line => console.error(line),
             onPhase: (name, details) => {
               if (last?.name === name && last?.pack === details?.pack) return;
@@ -436,13 +436,14 @@ async function main([command, ...args]) {
     if (command === 'tag') {
       result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
     }
-    if (command === 'packs') result = packChange ? setPackPreference(db, packChange)
-      : await packInventory(db, previews, values.cache && resolve(values.cache), inventoryFilters);
+    const scratchRoot = values.scratch && resolve(values.scratch);
+    if (command === 'packs') result = packChange ? setPackPreference(db, packChange, scratchRoot)
+      : await packInventory(db, previews, values.cache && resolve(values.cache), { ...inventoryFilters, scratchRoot });
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'audit-materials') result = auditMaterials(db, previews, { pack, paths: path });
     if (command === 'search') {
       result = await search(db, positionals.join(' '), { ...values, tags: values.tag, aiTags: values['ai-tag'], composites: !values['hide-composites'], minAnimations, withAnimation,
-        includeMannequin, fields, packScope, downloaded: packScope === 'downloaded' ? await downloadedPackIds(values.cache && resolve(values.cache)) : undefined,
+        includeMannequin, fields, packScope, downloaded: packScope === 'downloaded' ? await downloadedPackIds(db, values.cache && resolve(values.cache), scratchRoot) : undefined,
         limit, offset }, previews, await loadEmbedder());
       if (values['with-coverage']) result.coverage = coverage(db, values);
     }
