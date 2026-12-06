@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { lstat, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 export const fabId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -68,6 +69,33 @@ export function touchRetainedPack(path) {
 export function discardRetainedPack(db, scratch, pack, { staleOnly = false } = {}) {
   const entry = ownedEntry(db, scratch, pack);
   if (entry && (!staleOnly || entry.revision !== packRevision(db, pack))) rmSync(entry.path, { recursive: true });
+}
+
+export async function folderBytes(path) {
+  let bytes = 0;
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    const file = join(path, entry.name);
+    if (entry.isDirectory()) bytes += await folderBytes(file);
+    else if (entry.isFile()) {
+      const info = await lstat(file);
+      if (info.isFile()) bytes += info.size;
+    }
+  }
+  return bytes;
+}
+
+// Call under the scratch editor lock, matching the inventory's measurement of Content only.
+export async function removeRetainedPack(db, scratch, pack) {
+  const entry = ownedEntry(db, scratch, pack);
+  if (!entry) {
+    if (lstatSync(keptPath(scratch, pack), { throwIfNoEntry: false })) throw new Error('The kept folder is not owned by this catalog');
+    return 0;
+  }
+  const content = join(entry.path, 'Content');
+  const bytes = lstatSync(content, { throwIfNoEntry: false })?.isDirectory() ? await folderBytes(content) : 0;
+  if (!ownedEntry(db, scratch, pack)) throw new Error('The kept folder changed during removal');
+  rmSync(entry.path, { recursive: true });
+  return bytes;
 }
 
 // Store only the original, unrelocated Content and its dependency graph. Editors never open a retained directory.

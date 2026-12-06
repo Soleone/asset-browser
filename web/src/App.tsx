@@ -487,6 +487,12 @@ export function App() {
           open={managingPacks}
           onOpenChange={setManagingPacks}
           onChange={changePackPreference}
+          onStorageChange={() => {
+            void loadCatalog()
+              .then(applyCatalog)
+              .catch(() => {});
+            if (!showPicks && query.packScope === "downloaded") void load();
+          }}
           onBrowse={browsePacks}
         />
       )}

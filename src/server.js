@@ -9,7 +9,7 @@ import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { importJob } from './importing.js';
-import { downloadedPackIds, openPackFolder, packInventory, packPreferences, setPackPreference } from './pack-management.js';
+import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { editorLock } from './queue.js';
 import { pruneRetainedPacks } from './retained-packs.js';
 
@@ -75,7 +75,8 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
       scope: url.searchParams.get('scope') ?? undefined, pack: url.searchParams.get('pack'), q: url.searchParams.get('q') ?? '', signal: stop.signal, scratchRoot: fetching?.scratch,
     }));
   }
-  if (req.method === 'POST' && url.pathname === '/api/packs/preferences') return sendJson(res, 200, setPackPreference(db, await readJson(req), fetching?.scratch));
+  if (req.method === 'POST' && url.pathname === '/api/packs/preferences') return sendJson(res, 200, setPackPreference(db, await readJson(req)));
+  if (req.method === 'POST' && url.pathname === '/api/packs/remove') return sendJson(res, 200, await removeKeptCopy(db, await readJson(req), fetching?.scratch));
   if (req.method === 'POST' && url.pathname === '/api/packs/open-folder') return sendJson(res, 200, await openPackFolder(db, previewDir, fetching?.cache, await readJson(req), fetching?.scratch));
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;

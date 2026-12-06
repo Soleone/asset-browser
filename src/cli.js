@@ -14,7 +14,7 @@ import { addProject, applyFetch, fetchChoices, planFetch, projectFile, projects,
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
 import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
-import { downloadedPackIds, packInventory, setPackPreference } from './pack-management.js';
+import { downloadedPackIds, packInventory, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
 import { serve } from './server.js';
@@ -28,6 +28,7 @@ const help = `Usage:
                        [--with-coverage] [--cache path] [--db path | --server port]
   asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
   asset-browser packs set <pack-id> <favorite|hidden|keep> <true|false> [--db path | --server port]
+  asset-browser packs remove <pack-id> [--scratch path] [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser audit-materials [--pack pack] [--path /Game/... ...] [--db path]
   asset-browser backfill-materials <audit.json> [--pack listingId] [--path /Game/... ...] [--limit packs] [--apply]
@@ -223,7 +224,8 @@ async function main([command, ...args]) {
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
-    : command === 'packs' ? (positionals[0] === 'set' ? positionals.length !== 4 || !['true', 'false'].includes(positionals[3]) : positionals.length > 1)
+    : command === 'packs' ? (positionals[0] === 'set' ? positionals.length !== 4 || !['true', 'false'].includes(positionals[3])
+      : positionals[0] === 'remove' ? positionals.length !== 2 : positionals.length > 1)
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
@@ -235,7 +237,8 @@ async function main([command, ...args]) {
   const packScope = values['pack-scope'];
   const packChange = command === 'packs' && positionals[0] === 'set'
     ? { pack: positionals[1], key: positionals[2], value: positionals[3] === 'true' } : null;
-  const inventoryFilters = command === 'packs' && !packChange
+  const packRemoval = command === 'packs' && positionals[0] === 'remove' ? { pack: positionals[1] } : null;
+  const inventoryFilters = command === 'packs' && !packChange && !packRemoval
     ? { scope: values.scope ?? (positionals[0] ? 'including-hidden' : 'all'), q: values.query ?? '', ...(positionals[0] && { pack: positionals[0] }) } : null;
   if (command === 'fetch' && !project && !values.status) throw new Error('fetch needs --project or --status');
   if (values.status && Object.keys(values).some(key => !['status', 'server'].includes(key))) throw new Error('fetch --status only accepts --server');
@@ -286,7 +289,8 @@ async function main([command, ...args]) {
     const port = integer(values.server, null, 'server', 1, 65535);
     if (command === 'packs') {
       const result = packChange ? await serverJson(port, 'packs/preferences', packChange)
-        : await serverJson(port, `packs/inventory?${new URLSearchParams(inventoryFilters)}`);
+        : packRemoval ? await serverJson(port, 'packs/remove', packRemoval)
+          : await serverJson(port, `packs/inventory?${new URLSearchParams(inventoryFilters)}`);
       console.log(JSON.stringify(result, null, 2));
       return;
     }
@@ -439,8 +443,9 @@ async function main([command, ...args]) {
       result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
     }
     const scratchRoot = values.scratch && resolve(values.scratch);
-    if (command === 'packs') result = packChange ? setPackPreference(db, packChange, scratchRoot)
-      : await packInventory(db, previews, values.cache && resolve(values.cache), { ...inventoryFilters, scratchRoot });
+    if (command === 'packs') result = packChange ? setPackPreference(db, packChange)
+      : packRemoval ? await removeKeptCopy(db, packRemoval, scratchRoot)
+        : await packInventory(db, previews, values.cache && resolve(values.cache), { ...inventoryFilters, scratchRoot });
     if (command === 'coverage') result = { packs: coverage(db, values) };
     if (command === 'audit-materials') result = auditMaterials(db, previews, { pack, paths: path });
     if (command === 'search') {

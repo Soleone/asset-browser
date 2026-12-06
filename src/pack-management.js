@@ -3,7 +3,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { packs } from './catalog.js';
 import { editorLock } from './queue.js';
-import { discardRetainedPack, fabId, retainedEntries } from './retained-packs.js';
+import { fabId, folderBytes, removeRetainedPack, retainedEntries } from './retained-packs.js';
 
 const preferences = ['favorite', 'hidden', 'keep'];
 const previewName = /^[\da-f]{64}\.(?:png|jpe?g|webp|glb|ogg)$/;
@@ -13,15 +13,11 @@ export function packPreferences(db) {
     [pack, Object.fromEntries(preferences.map(key => [key, !!row[key]]))]));
 }
 
-export function setPackPreference(db, { pack, key, value }, scratchRoot) {
+export function setPackPreference(db, { pack, key, value }) {
   if (!preferences.includes(key) || typeof value !== 'boolean') throw new Error('Expected a pack preference and a boolean value');
   if (typeof pack !== 'string' || !db.prepare('SELECT 1 FROM assets WHERE pack = ? LIMIT 1').get(pack)) throw new Error('Unknown pack ID');
-  const lock = key === 'keep' && !value && scratchRoot && fabId.test(pack) ? editorLock(db.location()) : null;
-  try {
-    if (lock) discardRetainedPack(db, scratchRoot, pack);
-    db.prepare(`INSERT INTO pack_preferences(pack, ${key}) VALUES (?, ?) ON CONFLICT(pack) DO UPDATE SET ${key} = excluded.${key}`)
-      .run(pack, Number(value));
-  } finally { lock?.close(); }
+  db.prepare(`INSERT INTO pack_preferences(pack, ${key}) VALUES (?, ?) ON CONFLICT(pack) DO UPDATE SET ${key} = excluded.${key}`)
+    .run(pack, Number(value));
   const row = db.prepare('SELECT * FROM pack_preferences WHERE pack = ?').get(pack);
   return { pack, preferences: Object.fromEntries(preferences.map(key => [key, !!row[key]])) };
 }
@@ -56,17 +52,15 @@ export async function downloadedPackIds(db, cacheRoot, scratchRoot) {
   return [...new Set([...cached, ...retainedEntries(db, scratchRoot).keys()])];
 }
 
-async function folderBytes(path) {
-  let bytes = 0;
-  for (const entry of await readdir(path, { withFileTypes: true })) {
-    const file = join(path, entry.name);
-    if (entry.isDirectory()) bytes += await folderBytes(file);
-    else if (entry.isFile()) {
-      const info = await lstat(file);
-      if (info.isFile()) bytes += info.size;
-    }
-  }
-  return bytes;
+export async function removeKeptCopy(db, { pack }, scratchRoot) {
+  if (!scratchRoot) throw new Error('Configure a scratch directory to remove a kept copy');
+  if (typeof pack !== 'string' || !fabId.test(pack) || !db.prepare('SELECT 1 FROM assets WHERE pack = ? LIMIT 1').get(pack)) throw new Error('Expected a cataloged Fab pack ID');
+  const lock = editorLock(db.location());
+  try {
+    const freedBytes = await removeRetainedPack(db, scratchRoot, pack);
+    const pinned = !!db.prepare('SELECT keep FROM pack_preferences WHERE pack = ?').get(pack)?.keep;
+    return { pack, freedBytes, pinned };
+  } finally { lock.close(); }
 }
 
 // A single referenced file may belong to several packs. Count it once in the list total,

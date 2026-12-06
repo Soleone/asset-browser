@@ -124,6 +124,8 @@ export const savePackPreference = (pack: string, key: keyof PackPreference, valu
     key,
     value,
   });
+export const removeKeptCopy = (pack: string) =>
+  api<{ pack: string; freedBytes: number; pinned: boolean }>("/api/packs/remove", { pack });
 export const openPackFolder = (pack: string, kind: "download" | "retained" | "extracted") =>
   api<{ opened: true }>("/api/packs/open-folder", { pack, kind });
 

@@ -105,7 +105,7 @@ An agent can run `asset-browser selection` to read the latest selection as JSON 
 
 ### Manage packs and inspect storage
 
-Open **Packs → Manage packs** to star, hide, or pin a pack. Favorites are independent of asset pick lists. Hidden packs are excluded from normal search, but remain in the **Hidden** view and can be unhidden. A pin keeps the original staged Content past the normal 24-hour idle limit. Setting a pin does not start a download or stop Fab's own cache eviction. Unpinning removes only Asset Browser's kept copy, not the Fab cache, catalog previews, or files already copied into a project. **Search these packs** uses the current view (and, if entered, the pack-name filter) for asset browsing.
+Open **Packs → Manage packs** to star, hide, or pin a pack. Favorites are independent of asset pick lists. Hidden packs are excluded from normal search, but remain in the **Hidden** view and can be unhidden. A pin keeps the original staged Content past the normal 24-hour idle limit. Setting a pin does not start a download or stop Fab's own cache eviction. Unpinning restores the 24-hour idle limit; it is not an immediate delete. Use **Remove kept copy** to free the staged files now. The confirmation shows the measured `Content` size, and the pack stays pinned if it was pinned before. Removal does not change the Fab cache, Launcher Vault, catalog data, or files already copied into a project. It refuses to run while the scratch editor is in use. **Search these packs** uses the current view (and, if entered, the pack-name filter) for asset browsing.
 
 ```sh
 asset-browser packs --scope downloaded --server 4317
@@ -114,6 +114,7 @@ asset-browser packs '<pack-id>' --server 4317
 asset-browser packs set '<pack-id>' favorite true --server 4317
 asset-browser packs set '<pack-id>' hidden false --server 4317
 asset-browser packs set '<pack-id>' keep true --server 4317
+asset-browser packs remove '<pack-id>' --server 4317
 asset-browser search 'crate' --pack-scope favorites --kind static-mesh --in name,caption --server 4317
 ```
 
@@ -121,7 +122,7 @@ To see what kinds of assets are in a pack, select it in Browse and open **Kinds*
 
 `packs --scope` and `search --pack-scope` accept `all`, `favorites`, `downloaded`, `pinned`, `hidden`, and `including-hidden`. `search --in` takes `name`, `caption`, `tags`, `source`, and `meaning` as a comma-separated list; `--text-only` still selects all non-semantic fields. A scope composes with `--pack` and `--kind`. For a direct CLI run without a server, use the same `--db` and configured cache (or `--cache`) as the app.
 
-The inventory recognizes non-empty ZIP files in Fab's listing-ID cache folders. It measures those folders separately from the app's referenced thumbnails and preview media. A cached pack is not a guarantee of offline staging; other cache formats, locations, or unreadable files can be unknown. List totals count shared referenced previews once, exclude unreferenced files and the shared database, and report the number of fully measured packs. The Windows app can open verified folders in Explorer. No files are deleted by the inventory.
+The inventory recognizes non-empty ZIP files in Fab's listing-ID cache folders. It measures those folders separately from the app's referenced thumbnails and preview media. A cached pack is not a guarantee of offline staging; other cache formats, locations, or unreadable files can be unknown. List totals count shared referenced previews once, exclude unreferenced files and the shared database, and report the number of fully measured packs. The Windows app can open verified folders in Explorer. The inventory itself never deletes files. The separate `packs remove` command reports `freedBytes` (the kept `Content` file sizes) and whether the pack is still `pinned`.
 
 ### Fetch picked assets into a project
 

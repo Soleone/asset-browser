@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   loadPackInventory,
   openPackFolder,
+  removeKeptCopy,
   type Catalog,
   type PackInventory,
   type PackPreference,
@@ -76,12 +77,14 @@ export function PackManager({
   open,
   onOpenChange,
   onChange,
+  onStorageChange,
   onBrowse,
 }: {
   catalog: Catalog;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (id: string, key: keyof PackPreference, value: boolean) => Promise<void>;
+  onStorageChange: () => void;
   onBrowse: (scope: PackScope, pack: string) => void;
 }) {
   const [view, setView] = useState<PackScope>("all");
@@ -89,13 +92,15 @@ export function PackManager({
   const [selected, setSelected] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
+  const [confirmRemoval, setConfirmRemoval] = useState<string>();
+  const [storageRevision, setStorageRevision] = useState(0);
   const [inspection, setInspection] = useState<{
     key: string;
     data?: PackInventory;
     error?: string;
   }>();
   const term = query.trim();
-  const scopeKey = JSON.stringify([view, term, catalog.packPreferences]);
+  const scopeKey = JSON.stringify([view, term, catalog.packPreferences, storageRevision]);
   const inventory = inspection?.key === scopeKey ? inspection.data : undefined;
   const error = inspection?.key === scopeKey ? inspection.error : undefined;
   useEffect(() => {
@@ -143,6 +148,23 @@ export function PackManager({
       setPending(false);
     }
   };
+  const remove = async (pack: string) => {
+    setPending(true);
+    setNotice("");
+    try {
+      const { freedBytes, pinned } = await removeKeptCopy(pack);
+      setConfirmRemoval(undefined);
+      setStorageRevision((revision) => revision + 1);
+      onStorageChange();
+      setNotice(
+        `Kept copy removed (${size(freedBytes)}).${pinned ? " Still pinned; it will be kept again after the next fetch." : ""}`,
+      );
+    } catch (failure) {
+      setNotice((failure as Error).message);
+    } finally {
+      setPending(false);
+    }
+  };
   const reveal = async (kind: "download" | "retained" | "extracted", path: string) => {
     if (!active) return;
     try {
@@ -163,6 +185,7 @@ export function PackManager({
       onOpenChange={(next) => {
         if (!next) {
           setInspection(undefined);
+          setConfirmRemoval(undefined);
           setNotice("");
         }
         onOpenChange(next);
@@ -173,7 +196,7 @@ export function PackManager({
           <DialogTitle>Manage packs</DialogTitle>
           <DialogDescription>
             Downloaded includes files in the Fab cache or kept for fetch. A pin keeps staged files
-            after a successful fetch; unpinning removes that copy.
+            past the 24-hour idle limit.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Pack views">
@@ -185,6 +208,7 @@ export function PackManager({
               aria-pressed={view === scope}
               onClick={() => {
                 setView(scope);
+                setConfirmRemoval(undefined);
                 setNotice("");
               }}
             >
@@ -199,7 +223,10 @@ export function PackManager({
               aria-label="Find a pack"
               placeholder="Find a pack…"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setConfirmRemoval(undefined);
+              }}
             />
             <section
               aria-label="Storage totals for this list"
@@ -244,6 +271,7 @@ export function PackManager({
                       aria-current={active?.pack === pack ? "true" : undefined}
                       onClick={() => {
                         setSelected(pack);
+                        setConfirmRemoval(undefined);
                         setNotice("");
                       }}
                     >
@@ -368,6 +396,45 @@ export function PackManager({
                           </Button>
                         </div>
                       )}
+                      {disk.retained.path &&
+                        (confirmRemoval === active.pack ? (
+                          <div className="space-y-2">
+                            <p className="text-xs text-muted-foreground">
+                              {disk.retained.bytes === null
+                                ? "The size is unknown."
+                                : `Frees about ${size(disk.retained.bytes)}.`}{" "}
+                              Your catalog, projects, Fab cache and Launcher Vault stay unchanged.
+                              {state?.keep && " This pack stays pinned."}
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                size="xs"
+                                variant="destructive"
+                                disabled={pending}
+                                onClick={() => void remove(active.pack)}
+                              >
+                                Confirm removal
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={pending}
+                                onClick={() => setConfirmRemoval(undefined)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={pending}
+                            onClick={() => setConfirmRemoval(active.pack)}
+                          >
+                            Remove kept copy
+                          </Button>
+                        ))}
                     </div>
                     <div className="space-y-2 py-2">
                       <div className="flex items-baseline justify-between gap-2">

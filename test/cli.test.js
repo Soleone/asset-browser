@@ -16,7 +16,9 @@ import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { labelInput } from '../src/labelers.js';
 import { applyFetch } from '../src/fetch.js';
-import { initQueue } from '../src/queue.js';
+import { openCatalog } from '../src/catalog.js';
+import { editorLock, initQueue } from '../src/queue.js';
+import { retainPack } from '../src/retained-packs.js';
 
 const run = promisify(execFile);
 // Tests never read the settings file of whoever runs them.
@@ -709,7 +711,7 @@ setInterval(() => console.error('status: reading dependencies'), 50);
   assert.equal(readdirSync(scratch).length, 1);
 });
 
-test('fetches reuse original staging for 24 idle hours; pins keep it until reimported or unpinned', async t => {
+test('fetches reuse original staging for 24 idle hours; unpinning restores the idle limit', async t => {
   const f = fixture(t);
   const pack = '15000000-0000-0000-0000-000000000000';
   const scratch = join(f.dir, 'scratch');
@@ -780,9 +782,9 @@ if (move) {
   assert.equal(stageCount(), 3);
   await pin(false);
   await pin(false);
-  assert.deepEqual(readdirSync(join(scratch, 'fetch-cache')), []);
+  assert.equal(existsSync(retained), true);
   await apply('Unpinned', 'SM_A');
-  assert.equal(stageCount(), 4);
+  assert.equal(stageCount(), 3);
   assert.equal((await downloaded()).totals.retainedBytes, 2);
 
   age(25);
@@ -794,6 +796,58 @@ if (move) {
   await once(server.stdout, 'data');
   assert.equal(existsSync(retained), false);
   assert.equal(existsSync(unowned), true);
+});
+
+test('browse.remove-kept: removes only owned copies under the scratch lock, without unpinning', async t => {
+  const f = fixture(t);
+  const file = join(f.dir, 'catalog.sqlite');
+  const pack = '15000000-0000-0000-0000-000000000000';
+  const scratch = join(f.dir, 'scratch');
+  const cache = join(f.dir, 'cache');
+  const workspace = join(f.dir, 'stage');
+  const kept = join(scratch, 'fetch-cache', pack);
+  const marker = join(kept, 'asset-browser-retained.json');
+  await f.cli('ingest', f.writeManifest(pack, [mesh('Crate')]));
+  await f.cli('packs', 'set', pack, 'keep', 'true');
+  mkdirSync(join(cache, pack), { recursive: true });
+  writeFileSync(join(cache, pack, 'original.zip'), 'zip');
+  mkdirSync(kept, { recursive: true });
+  const remove = () => f.cli('packs', 'remove', pack, '--scratch', scratch, '--db', file);
+  await assert.rejects(remove(), /not owned by this catalog/);
+  writeFileSync(marker, JSON.stringify({ pack, catalog: join(f.dir, 'another.sqlite') }));
+  await assert.rejects(remove(), /not owned by this catalog/);
+  assert.equal(existsSync(marker), true);
+  rmSync(kept, { recursive: true });
+  const makeCopy = () => {
+    mkdirSync(join(workspace, 'Content'), { recursive: true });
+    writeFileSync(join(workspace, 'Content', 'Crate.uasset'), 'data');
+    const db = openCatalog(file);
+    try { retainPack(db, scratch, pack, workspace, {}); } finally { db.close(); }
+  };
+  makeCopy();
+  const lock = editorLock(file);
+  try { await assert.rejects(remove(), /already using the scratch editor/); }
+  finally { lock.close(); }
+  assert.equal(existsSync(marker), true);
+  const expected = { pack, freedBytes: 4, pinned: true };
+  assert.deepEqual(await remove(), expected);
+  assert.deepEqual(await remove(), { ...expected, freedBytes: 0 });
+
+  makeCopy();
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', file,
+    '--stage-worker', embedder, '--scratch', scratch, '--cache', cache], {
+    env: { ...process.env, ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data', { signal: AbortSignal.timeout(10_000) }))[0]);
+  const port = new URL(url).port;
+  assert.deepEqual(await f.cli('packs', 'remove', pack, '--server', port), expected);
+  const { packs: [row] } = await f.cli('packs', pack, '--server', port);
+  assert.deepEqual(row.retained, { path: null, bytes: 0 });
+  assert.equal(row.preferences.keep, true);
+  assert.equal(row.assets, 1);
+  assert.equal(row.download.status, 'cached');
+  assert.equal(readFileSync(join(cache, pack, 'original.zip'), 'utf8'), 'zip');
 });
 
 test('fetch puts packs under the folder a project keeps them in, moved by the worker', async t => {
