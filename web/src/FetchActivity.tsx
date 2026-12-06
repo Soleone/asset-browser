@@ -46,6 +46,8 @@ export function phaseLabel(phase?: FetchPhase) {
       return `Moving into ${phase.folder}`;
     case "copying":
       return `Copying ${phase.files} files`;
+    case "retaining":
+      return "Saving the kept copy";
     case "rescanning":
       return "Rescanning the project editor";
     case "done":
@@ -75,13 +77,23 @@ export function downloadLabel(phase?: FetchPhase) {
 }
 
 function description(job: FetchJob) {
+  const source = job.source === "cli" ? "CLI" : "Browser";
+  if (job.download) return `${source} · Download for later`;
   const names = job.picked.slice(0, 3).join(", ");
-  return `${job.source === "cli" ? "CLI" : "Browser"} · ${names}${job.picked.length > 3 ? ` and ${job.picked.length - 3} more` : ""}`;
+  return `${source} · ${names}${job.picked.length > 3 ? ` and ${job.picked.length - 3} more` : ""}`;
 }
 
 export function fetchSummary(job: FetchJob) {
+  if (job.download) {
+    const title = job.packs[0];
+    if (job.state === "done") return `${title}: Ready to fetch`;
+    if (job.state === "failed") return `${title}: Download failed`;
+    if (job.state === "stopped") return `${title}: Download stopped`;
+    if (job.state === "stopping") return `${title}: Stopping download`;
+    return `${title}: ${phaseLabel(job.phases.at(-1))}`;
+  }
   if (job.state === "done")
-    return `Added to ${job.project}: ${job.result?.copied.reduce((sum, entry) => sum + entry.files, 0) ?? 0} files copied${job.result?.warning ? " (rescan warning)" : ""}`;
+    return `Added to ${job.project}: ${job.result?.copied?.reduce((sum, entry) => sum + entry.files, 0) ?? 0} files copied${job.result?.warning ? " (rescan warning)" : ""}`;
   if (job.state === "failed") return `Adding to ${job.project} failed`;
   if (job.state === "stopped") return `Stopped adding to ${job.project}`;
   if (job.state === "stopping") return `Stopping fetch for ${job.project}`;
@@ -110,13 +122,13 @@ function RunningFetch({ job }: { job: FetchJob }) {
     <section aria-label="Running fetch" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-medium wrap-anywhere">{job.project}</h3>
+          <h3 className="font-medium wrap-anywhere">{job.project ?? job.packs[0]}</h3>
           <p className="text-sm wrap-anywhere text-muted-foreground">{description(job)}</p>
         </div>
         <Button
           size="sm"
           variant="outline"
-          disabled={stopping || phase?.name === "copying" || phase?.name === "rescanning"}
+          disabled={stopping || ["copying", "retaining", "rescanning"].includes(phase?.name ?? "")}
           onClick={() => void stop()}
         >
           {stopping ? "Stopping…" : "Stop"}
@@ -172,8 +184,10 @@ export function FetchActivity({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AnchoredDialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Adding to projects</DialogTitle>
-          <DialogDescription>Fetches from this page and the CLI appear here.</DialogDescription>
+          <DialogTitle>Fetch activity</DialogTitle>
+          <DialogDescription>
+            Project adds and pack downloads from the browser and CLI.
+          </DialogDescription>
         </DialogHeader>
         {running ? (
           <RunningFetch key={running.id} job={running} />
@@ -187,7 +201,8 @@ export function FetchActivity({
             <ol className="flex flex-col gap-2">
               {queued.map((job) => (
                 <li key={job.id} className="text-sm wrap-anywhere">
-                  {job.project} <span className="text-muted-foreground">· {description(job)}</span>
+                  {job.project ?? job.packs[0]}{" "}
+                  <span className="text-muted-foreground">· {description(job)}</span>
                 </li>
               ))}
             </ol>

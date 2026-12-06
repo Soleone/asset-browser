@@ -115,6 +115,8 @@ asset-browser packs set '<pack-id>' favorite true --server 4317
 asset-browser packs set '<pack-id>' hidden false --server 4317
 asset-browser packs set '<pack-id>' keep true --server 4317
 asset-browser packs remove '<pack-id>' --server 4317
+asset-browser packs download '<pack-id>' --plan --server 4317
+asset-browser packs download '<pack-id>' --server 4317
 asset-browser search 'crate' --pack-scope favorites --kind static-mesh --in name,caption --server 4317
 ```
 
@@ -123,6 +125,8 @@ To see what kinds of assets are in a pack, select it in Browse and open **Kinds*
 `packs --scope` and `search --pack-scope` accept `all`, `favorites`, `downloaded`, `pinned`, `hidden`, and `including-hidden`. `search --in` takes `name`, `caption`, `tags`, `source`, and `meaning` as a comma-separated list; `--text-only` still selects all non-semantic fields. A scope composes with `--pack` and `--kind`. For a direct CLI run without a server, use the same `--db` and configured cache (or `--cache`) as the app.
 
 The inventory recognizes non-empty ZIP files in Fab's listing-ID cache folders. It measures those folders separately from the app's referenced thumbnails and preview media. A cached pack is not a guarantee of offline staging; other cache formats, locations, or unreadable files can be unknown. List totals count shared referenced previews once, exclude unreferenced files and the shared database, and report the number of fully measured packs. The Windows app can open verified folders in Explorer. The inventory itself never deletes files. The separate `packs remove` command reports `freedBytes` (the kept `Content` file sizes) and whether the pack is still `pinned`.
+
+Choose **Download for later** on an indexed Fab pack to install into a scratch project and keep the resulting Unreal files without choosing a game project. The confirmation shows the estimated download (or unknown), destination, and free space on the destination drive. It pins by default; uncheck **Keep past the 24-hour idle limit** or pass CLI `--no-pin` to let the idle limit apply. The CLI accepts `--plan` to check the destination and estimate without staging, or direct `--db` with the stage worker, scratch and cache settings. `serve` and direct downloads accept `--min-free-gib` (default 10). Downloads share Fetch activity and its Stop control. They may wait for imports or earlier fetch jobs. **Ready to fetch** means a kept copy is available; the Fab cache alone is not proof. The Launcher Vault is not used until a compatible Unreal download and its revision can be verified.
 
 ### Fetch picked assets into a project
 

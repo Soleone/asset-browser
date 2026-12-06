@@ -63,6 +63,7 @@ export type PackInventory = {
       bytes: number | null;
     };
     retained: { path: string | null; bytes: number | null };
+    canDownload: boolean;
     extracted: { path: string; bytes: number; missingFiles: number };
   })[];
   canOpenFolders: boolean;
@@ -124,6 +125,13 @@ export const savePackPreference = (pack: string, key: keyof PackPreference, valu
     key,
     value,
   });
+export const planPackDownload = (pack: string) =>
+  api<{ pack: string; downloadBytes: number | null; destination: string; freeBytes: number }>(
+    "/api/packs/download/plan",
+    { pack },
+  );
+export const startPackDownload = (pack: string, keep: boolean) =>
+  api<{ job: FetchJob }>("/api/packs/download", { pack, keep });
 export const removeKeptCopy = (pack: string) =>
   api<{ pack: string; freedBytes: number; pinned: boolean }>("/api/packs/remove", { pack });
 export const openPackFolder = (pack: string, kind: "download" | "retained" | "extracted") =>
@@ -251,6 +259,7 @@ export type FetchPhase = {
     | "exporting"
     | "moving"
     | "copying"
+    | "retaining"
     | "rescanning"
     | "done";
   startedAt: number;
@@ -265,7 +274,8 @@ export type FetchPhase = {
 
 export type FetchJob = {
   id: string;
-  project: string;
+  project?: string;
+  download?: string;
   assets: number;
   packs: string[];
   picked: string[];
@@ -275,7 +285,7 @@ export type FetchJob = {
   endedAt?: number;
   phases: FetchPhase[];
   progress: string[];
-  result?: { copied: { pack: string; files: number }[]; warning?: string };
+  result?: { copied?: { pack: string; files: number }[]; warning?: string };
   error?: string;
   workspace?: string;
 };

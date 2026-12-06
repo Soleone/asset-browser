@@ -110,9 +110,11 @@ export function retainPack(db, scratch, pack, workspace, packages) {
   const pending = mkdtempSync(join(parent, '.retaining-'));
   try {
     writeFileSync(join(pending, 'manifest.json'), JSON.stringify({ packages }));
-    writeFileSync(join(pending, markerName), JSON.stringify({ catalog: db.location(), pack, revision: packRevision(db, pack) }));
     renameSync(join(workspace, 'Content'), join(pending, 'Content'));
-    try { renameSync(pending, path); }
+    try {
+      writeFileSync(join(pending, markerName), JSON.stringify({ catalog: db.location(), pack, revision: packRevision(db, pack) }));
+      renameSync(pending, path);
+    }
     catch (error) {
       try { renameSync(join(pending, 'Content'), join(workspace, 'Content')); }
       catch { throw new Error(`Could not publish retained files; Content is still at ${pending}`, { cause: error }); }

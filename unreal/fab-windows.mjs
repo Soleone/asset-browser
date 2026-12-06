@@ -272,7 +272,7 @@ r = unpack(await call_tool('FabToolset.FabToolset.GetFabListingDetails', listing
   return detail.aiTrainingForbidden;
 }
 
-async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest, materialBackfill = false, purpose, picked }) {
+async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest, materialBackfill = false, purpose, picked, picksOnDisk }) {
   if (!/^[0-9a-f-]{36}$/.test(listingId) || !(/^UE_\d+\.\d+$/.test(engineVersion) || fileFormats.includes(engineVersion)) || workspace !== process.cwd()
     || manifest !== join(workspace, 'manifest.json')) throw new Error('Expected a queue-owned workspace');
   if (purpose === 'fetch' && (!Array.isArray(picked) || !picked.length || picked.some(path => typeof path !== 'string' || !/^\/Game\/(?:[^/\\.]+\/)*[^/\\.]+\.[^/\\.]+$/.test(path)))) {
@@ -357,11 +357,12 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
     }
     if (purpose === 'fetch') {
       status('reading dependencies');
+      const roots = picksOnDisk ? JSON.parse(readFileSync(join(workspace, 'fetch-picks.json'), 'utf8')) : picked;
       const { packages } = await python(`${unpack}
 ${exporter}
 registry = unreal.AssetRegistryHelpers.get_asset_registry()
 registry.scan_paths_synchronous(['/Game'], force_rescan=True)
-export_fetch_packages(registry, ${JSON.stringify(picked)}, ${JSON.stringify(windows(manifest))})
+export_fetch_packages(registry, ${JSON.stringify(roots)}, ${JSON.stringify(windows(manifest))})
 `, 17 * 60_000);
       progress(`read dependencies for ${packages} packages`);
       return;

@@ -3,7 +3,9 @@ import { useEffect, useState } from "react";
 import {
   loadPackInventory,
   openPackFolder,
+  planPackDownload,
   removeKeptCopy,
+  startPackDownload,
   type Catalog,
   type PackInventory,
   type PackPreference,
@@ -11,6 +13,7 @@ import {
 } from "@/api";
 import { Clipped } from "@/Tip";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
@@ -78,6 +81,7 @@ export function PackManager({
   onOpenChange,
   onChange,
   onStorageChange,
+  onDownload,
   onBrowse,
 }: {
   catalog: Catalog;
@@ -85,6 +89,7 @@ export function PackManager({
   onOpenChange: (open: boolean) => void;
   onChange: (id: string, key: keyof PackPreference, value: boolean) => Promise<void>;
   onStorageChange: () => void;
+  onDownload: () => void;
   onBrowse: (scope: PackScope, pack: string) => void;
 }) {
   const [view, setView] = useState<PackScope>("all");
@@ -93,6 +98,8 @@ export function PackManager({
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const [confirmRemoval, setConfirmRemoval] = useState<string>();
+  const [download, setDownload] = useState<Awaited<ReturnType<typeof planPackDownload>>>();
+  const [keep, setKeep] = useState(true);
   const [storageRevision, setStorageRevision] = useState(0);
   const [inspection, setInspection] = useState<{
     key: string;
@@ -165,6 +172,32 @@ export function PackManager({
       setPending(false);
     }
   };
+  const prepareDownload = async (pack: string) => {
+    setPending(true);
+    setNotice("");
+    try {
+      setDownload(await planPackDownload(pack));
+      setKeep(true);
+    } catch (failure) {
+      setNotice((failure as Error).message);
+    } finally {
+      setPending(false);
+    }
+  };
+  const queueDownload = async (pack: string) => {
+    setPending(true);
+    setNotice("");
+    try {
+      await startPackDownload(pack, keep);
+      setDownload(undefined);
+      setInspection(undefined);
+      onDownload();
+    } catch (failure) {
+      setNotice((failure as Error).message);
+    } finally {
+      setPending(false);
+    }
+  };
   const reveal = async (kind: "download" | "retained" | "extracted", path: string) => {
     if (!active) return;
     try {
@@ -186,6 +219,7 @@ export function PackManager({
         if (!next) {
           setInspection(undefined);
           setConfirmRemoval(undefined);
+          setDownload(undefined);
           setNotice("");
         }
         onOpenChange(next);
@@ -376,7 +410,7 @@ export function PackManager({
                           {disk.retained.bytes === null
                             ? "Unknown"
                             : disk.retained.path
-                              ? size(disk.retained.bytes)
+                              ? `Ready to fetch · ${size(disk.retained.bytes)}`
                               : "Not kept"}
                         </dd>
                       </div>
@@ -433,6 +467,55 @@ export function PackManager({
                             onClick={() => setConfirmRemoval(active.pack)}
                           >
                             Remove kept copy
+                          </Button>
+                        ))}
+                      {!disk.retained.path &&
+                        disk.canDownload &&
+                        (download?.pack === active.pack ? (
+                          <div className="space-y-2">
+                            <p className="text-xs text-muted-foreground">
+                              {download.downloadBytes === null
+                                ? "Download size unknown"
+                                : `Estimated download: ${size(download.downloadBytes)}`}
+                              {` · ${size(download.freeBytes)} free on destination drive`}
+                            </p>
+                            <p className="font-mono text-xs wrap-anywhere text-muted-foreground">
+                              {download.destination}
+                            </p>
+                            <label className="flex items-center gap-2 text-xs">
+                              <Checkbox
+                                checked={keep}
+                                onCheckedChange={setKeep}
+                                disabled={pending}
+                              />
+                              Keep past the 24-hour idle limit
+                            </label>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                size="xs"
+                                disabled={pending}
+                                onClick={() => void queueDownload(active.pack)}
+                              >
+                                {keep ? "Download and keep" : "Download"}
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={pending}
+                                onClick={() => setDownload(undefined)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={pending}
+                            onClick={() => void prepareDownload(active.pack)}
+                          >
+                            <Download data-icon="inline-start" /> Download for later
                           </Button>
                         ))}
                     </div>

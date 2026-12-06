@@ -1,12 +1,14 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { packageOf, picks, resolveAssetPaths } from './catalog.js';
-import { editorLock } from './queue.js';
+import { checkSpace, editorLock } from './queue.js';
+import { setPackPreference } from './pack-management.js';
 import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPack, retainedPack, touchRetainedPack } from './retained-packs.js';
 import { connectPython } from './unreal-mcp.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -141,6 +143,21 @@ export function planFetch(db, picks, project) {
   return { project, engine, content, ...(folder && { packsFolder: folder }), packs, conflicts, blockers };
 }
 
+export function planPackDownload(db, { pack, keep = true }, settings) {
+  if (!settings) throw new Error('Configure a stage worker, scratch directory and Fab cache to download packs');
+  if (typeof pack !== 'string' || !fabId.test(pack) || typeof keep !== 'boolean') throw new Error('Expected a Fab pack ID and a boolean pin preference');
+  const source = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fab_queue'").get()
+    && db.prepare('SELECT title, url AS fabUrl, engine AS engineVersion, estimatedBytes FROM fab_queue WHERE id = ?').get(pack);
+  const picked = db.prepare("SELECT path FROM assets WHERE pack = ? AND path LIKE '/Game/%' ORDER BY path").all(pack).map(row => row.path);
+  if (!source?.engineVersion || !source.fabUrl || !picked.length) throw new Error('Download needs a cataloged Fab pack with a supported format');
+  const { estimatedBytes, ...info } = source;
+  let drive = settings.scratch;
+  while (!existsSync(drive) && drive !== dirname(drive)) drive = dirname(drive);
+  const { bavail, bsize } = statfsSync(drive);
+  return { download: { pack, keep, downloadBytes: estimatedBytes || null, destination: join(settings.scratch, 'fetch-cache', pack), freeBytes: bavail * bsize },
+    packs: [{ ...info, pack, picked, downloadBytes: estimatedBytes || null }], blockers: [] };
+}
+
 // shortcut: only discovers Windows editors for projects on a Windows drive.
 async function rescanEditor(project, roots) {
   const windows = process.platform === 'win32';
@@ -170,17 +187,23 @@ async function rescanEditor(project, roots) {
 
 // Stages each pack with the queue's worker, then copies the closure from its fresh manifest: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
-export async function applyFetch(plan, { db, worker, scratch, cache, catalog, signal, onProgress, onPhase, limits = phaseLimits }) {
+export async function applyFetch(plan, { db, worker, scratch, cache, catalog, signal, onProgress, onPhase, minFreeGib = 10, limits = phaseLimits }) {
   signal?.throwIfAborted();
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
-  const lock = editorLock(catalog);
+  let lock = editorLock(catalog, { skipBusy: !!plan.download });
+  while (!lock) {
+    await sleep(500, undefined, { signal });
+    lock = editorLock(catalog, { skipBusy: true });
+  }
   try {
+    signal?.throwIfAborted();
+    if (plan.download) plan = planPackDownload(db, plan.download, { scratch });
     mkdirSync(scratch, { recursive: true });
     try { pruneRetainedPacks(db, scratch); }
     catch (error) { onProgress?.(`could not clean the fetch cache: ${error.message}`); }
     const bundled = realpathSync(worker) === realpathSync(fabWorker);
     if (bundled) await exec(...workerCommand(worker, ['close-fetch-editors', scratch]));
-    return await copyPacks(plan, { db, worker, scratch, cache, signal, onProgress, onPhase, bundled, limits });
+    return await copyPacks(plan, { db, worker, scratch, cache, signal, onProgress, onPhase, bundled, limits, minFreeGib });
   } finally { lock.close(); }
 }
 
@@ -262,7 +285,7 @@ async function copyFiles(files, from, to, signal) {
   signal?.throwIfAborted();
 }
 
-async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress, onPhase, bundled, limits }) {
+async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress, onPhase, bundled, limits, minFreeGib }) {
   const copied = [];
   const roots = new Set();
   for (const { pack, title, fabUrl, engineVersion, picked, downloadBytes } of plan.packs) {
@@ -306,9 +329,19 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
       const reused = Boolean(found);
       if (reused) log('using cached staging files');
       else {
+        if (plan.download) {
+          mkdirSync(cache, { recursive: true });
+          checkSpace({ scratch, cache, minFree: minFreeGib * 1024 ** 3 }, downloadBytes ?? 0);
+        }
         phase('starting');
         log('staging');
-        await stageFetch(worker, { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest, purpose: 'fetch', picked }, workerOptions);
+        const request = { listingId: pack, title, fabUrl, engineVersion, workspace, cacheRoot: cache, manifest, purpose: 'fetch' };
+        if (plan.download && bundled) {
+          // Large packs exceed Windows command-line limits; hand the bundled worker the picks on disk.
+          writeFileSync(join(workspace, 'fetch-picks.json'), JSON.stringify(picked));
+          request.picksOnDisk = true;
+        } else request.picked = picked;
+        await stageFetch(worker, request, workerOptions);
         ({ packages = {} } = JSON.parse(readFileSync(manifest, 'utf8')));
         const fresh = closure(picked.map(packageOf), name => packages[name]);
         if (fresh.missing.length) throw new Error(`${pack}: the staged pack lacks ${fresh.missing.join(', ')}`);
@@ -319,6 +352,17 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
         if (!parts.length) throw new Error(`${pack}: no files for ${name}`);
         return parts;
       });
+      if (plan.download) {
+        filesFor([...found.keys()]);
+        signal?.throwIfAborted();
+        if (!canRetain || packRevision(db, pack) !== revision) throw new Error('The pack changed while staging; try again');
+        phase('retaining');
+        const path = reused ? kept : retainPack(db, scratch, pack, workspace, packages);
+        if (reused) touchRetainedPack(path);
+        setPackPreference(db, { pack, key: 'keep', value: plan.download.keep });
+        await rm(workspace, { recursive: true });
+        return { pack, path, pinned: plan.download.keep, reused };
+      }
       const names = [...found.keys()].map(name => placed(name, plan.packsFolder));
       if (plan.packsFolder) {
         // Only the editor can move packages: each one stores the paths of those it uses, which a plain copy would break.
@@ -353,6 +397,10 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
       await rm(workspace, { recursive: true });
       copied.push({ pack, assets: picked, packages: found.size, files: files.length });
     } catch (error) {
+      if (plan.download) {
+        await rm(workspace, { recursive: true });
+        throw error;
+      }
       throw Object.assign(new Error(`${error.message}; workspace kept at ${moveWorkspace}`, { cause: error }), { workspace: moveWorkspace });
     }
   }

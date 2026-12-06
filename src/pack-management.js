@@ -102,6 +102,8 @@ export async function packInventory(db, previewDir, cacheRoot, { scope = 'all', 
   const found = packs(db, scope, available).filter(item => (!pack || item.pack === pack)
     && item.title.toLowerCase().includes(q.trim().toLowerCase()));
   const prefs = packPreferences(db);
+  const downloadable = scratchRoot && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fab_queue'").get()
+    ? new Set(db.prepare("SELECT id FROM fab_queue WHERE engine <> '' AND url <> ''").all().map(row => row.id)) : null;
   const extracted = await extractedSizes(db, previewDir, found.map(item => item.pack), signal);
   const rows = await Promise.all(found.map(async item => {
     const path = cache?.get(item.pack);
@@ -115,7 +117,7 @@ export async function packInventory(db, previewDir, cacheRoot, { scope = 'all', 
     if (kept) {
       try { retainedBytes = await folderBytes(join(kept, 'Content')); } catch { retainedBytes = null; }
     }
-    return { ...item, preferences: prefs[item.pack] ?? { favorite: false, hidden: false, keep: false },
+    return { ...item, canDownload: downloadable?.has(item.pack) ?? false, preferences: prefs[item.pack] ?? { favorite: false, hidden: false, keep: false },
       download: { status, path: path ?? null, bytes: status === 'not-in-cache' ? 0 : bytes },
       retained: { path: kept ?? null, bytes: retainedBytes },
       extracted: { path: previewDir, ...extracted.byPack.get(item.pack) } };

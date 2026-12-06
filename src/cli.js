@@ -10,7 +10,7 @@ import { addPicks, changeTags, coverage, defaultDb, ingest, kinds, openCatalog, 
   tagCounts } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, applyFetch, fetchChoices, planFetch, projectFile, projects, removeProject } from './fetch.js';
+import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
 import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
@@ -29,12 +29,13 @@ const help = `Usage:
   asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
   asset-browser packs set <pack-id> <favorite|hidden|keep> <true|false> [--db path | --server port]
   asset-browser packs remove <pack-id> [--scratch path] [--db path | --server port]
+  asset-browser packs download <pack-id> [--plan] [--no-pin] [--stage-worker path --scratch path --cache path] [--min-free-gib 10] [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
   asset-browser audit-materials [--pack pack] [--path /Game/... ...] [--db path]
   asset-browser backfill-materials <audit.json> [--pack listingId] [--path /Game/... ...] [--limit packs] [--apply]
                         [--stage-worker path --scratch dir --cache dir] [--min-free-gib 10] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
-  asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
+  asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--min-free-gib 10] [--db path]
   asset-browser selection [--server port]
   asset-browser tags [--ai] [--db path | --server port]
   asset-browser tag /Game/path ... [--add tag ...] [--remove tag ...] [--pack pack] [--db path | --server port]
@@ -174,13 +175,13 @@ async function fetchServerAvailable(port) {
 function phaseLine(phase, since) {
   const labels = { queued: 'Queued', starting: 'Starting editor', downloading: 'Downloading with Fab', dependencies: 'Reading dependencies',
     exporting: 'Exporting with legacy worker', moving: `Moving into ${phase.folder}`, copying: `Copying ${phase.files} files`,
-    rescanning: 'Rescanning editor', done: 'Done' };
+    retaining: 'Saving the kept copy', rescanning: 'Rescanning editor', done: 'Done' };
   console.error(`[+${Math.floor((phase.startedAt - since) / 1000)}s] ${phase.title ? `${phase.title}: ` : ''}${labels[phase.name]}`);
 }
 
-async function fetchOnServer(port, target, apply) {
-  if (!apply) return serverJson(port, 'fetch/plan', target);
-  let { job } = await serverJson(port, 'fetch', { ...target, source: 'cli' });
+async function fetchOnServer(port, target, apply, endpoint = 'fetch') {
+  if (!apply) return serverJson(port, `${endpoint}/plan`, target);
+  let { job } = await serverJson(port, endpoint, { ...target, source: 'cli' });
   const route = `fetch?id=${job.id}`;
   let printed = 0;
   let phases = 0;
@@ -209,9 +210,9 @@ async function main([command, ...args]) {
   }
   const commandOptions = new Map([
     ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'scratch', 'with-coverage', 'server']],
-    ['packs', ['scope', 'query', 'cache', 'scratch', 'server']],
+    ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
@@ -220,12 +221,12 @@ async function main([command, ...args]) {
   const options = [...commandOptions.get(command)];
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
     : command === 'packs' ? (positionals[0] === 'set' ? positionals.length !== 4 || !['true', 'false'].includes(positionals[3])
-      : positionals[0] === 'remove' ? positionals.length !== 2 : positionals.length > 1)
+      : ['remove', 'download'].includes(positionals[0]) ? positionals.length !== 2 : positionals.length > 1)
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
@@ -238,7 +239,8 @@ async function main([command, ...args]) {
   const packChange = command === 'packs' && positionals[0] === 'set'
     ? { pack: positionals[1], key: positionals[2], value: positionals[3] === 'true' } : null;
   const packRemoval = command === 'packs' && positionals[0] === 'remove' ? { pack: positionals[1] } : null;
-  const inventoryFilters = command === 'packs' && !packChange && !packRemoval
+  const packDownload = command === 'packs' && positionals[0] === 'download' ? { pack: positionals[1], keep: !values['no-pin'] } : null;
+  const inventoryFilters = command === 'packs' && !packChange && !packRemoval && !packDownload
     ? { scope: values.scope ?? (positionals[0] ? 'including-hidden' : 'all'), q: values.query ?? '', ...(positionals[0] && { pack: positionals[0] }) } : null;
   if (command === 'fetch' && !project && !values.status) throw new Error('fetch needs --project or --status');
   if (values.status && Object.keys(values).some(key => !['status', 'server'].includes(key))) throw new Error('fetch --status only accepts --server');
@@ -289,6 +291,7 @@ async function main([command, ...args]) {
     const port = integer(values.server, null, 'server', 1, 65535);
     if (command === 'packs') {
       const result = packChange ? await serverJson(port, 'packs/preferences', packChange)
+        : packDownload ? await fetchOnServer(port, packDownload, !values.plan, 'packs/download')
         : packRemoval ? await serverJson(port, 'packs/remove', packRemoval)
           : await serverJson(port, `packs/inventory?${new URLSearchParams(inventoryFilters)}`);
       console.log(JSON.stringify(result, null, 2));
@@ -334,10 +337,11 @@ async function main([command, ...args]) {
   if (command === 'serve') {
     const stage = values['stage-worker'] || values.scratch || values.cache;
     if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
-    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file };
+    const minFreeGib = integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000);
+    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file, minFreeGib };
     initQueue(db);
     // What import from the page runs with: the settings file's, as import without flags would.
-    const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib: 10,
+    const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib,
       executablePath: process.env.ASSET_BROWSER_CHROME,
       stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
     const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing);
@@ -399,18 +403,23 @@ async function main([command, ...args]) {
         }
       }
     }
-    if (command === 'fetch') {
-      result = planFetch(db, fetchChoices(db, { list, path, pack }, previews), projectFile(db, project));
-      if (values.apply) {
-        if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
+    if (command === 'fetch' || packDownload) {
+      const configured = values['stage-worker'] && values.scratch && values.cache;
+      const scratch = configured && resolve(values.scratch);
+      const plan = packDownload ? planPackDownload(db, packDownload, configured && { scratch })
+        : planFetch(db, fetchChoices(db, { list, path, pack }, previews), projectFile(db, project));
+      result = plan.download ?? plan;
+      if (packDownload ? !values.plan : values.apply) {
+        if (!configured) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
         const stop = new AbortController();
         const interrupt = () => stop.abort(new Error('Fetch interrupted'));
         process.once('SIGINT', interrupt).once('SIGTERM', interrupt);
         try {
           const startedAt = Date.now();
           let last;
-          result = await applyFetch(result, { db, worker: resolve(values['stage-worker']), scratch: resolve(values.scratch),
+          result = await applyFetch(plan, { db, worker: resolve(values['stage-worker']), scratch,
             cache: resolve(values.cache), catalog: file, signal: stop.signal, onProgress: line => console.error(line),
+            minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
             onPhase: (name, details) => {
               if (last?.name === name && last?.pack === details?.pack) return;
               last = { name, ...details };
@@ -443,7 +452,7 @@ async function main([command, ...args]) {
       result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
     }
     const scratchRoot = values.scratch && resolve(values.scratch);
-    if (command === 'packs') result = packChange ? setPackPreference(db, packChange)
+    if (command === 'packs' && !packDownload) result = packChange ? setPackPreference(db, packChange)
       : packRemoval ? await removeKeptCopy(db, packRemoval, scratchRoot)
         : await packInventory(db, previews, values.cache && resolve(values.cache), { ...inventoryFilters, scratchRoot });
     if (command === 'coverage') result = { packs: coverage(db, values) };

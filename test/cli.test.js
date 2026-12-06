@@ -17,8 +17,8 @@ import sharp from 'sharp';
 import { labelInput } from '../src/labelers.js';
 import { applyFetch } from '../src/fetch.js';
 import { openCatalog } from '../src/catalog.js';
-import { editorLock, initQueue } from '../src/queue.js';
-import { retainPack } from '../src/retained-packs.js';
+import { editorLock, initQueue, queueAdd } from '../src/queue.js';
+import { packRevision, retainPack } from '../src/retained-packs.js';
 
 const run = promisify(execFile);
 // Tests never read the settings file of whoever runs them.
@@ -848,6 +848,90 @@ test('browse.remove-kept: removes only owned copies under the scratch lock, with
   assert.equal(row.assets, 1);
   assert.equal(row.download.status, 'cached');
   assert.equal(readFileSync(join(cache, pack, 'original.zip'), 'utf8'), 'zip');
+});
+
+test('browse.download-pack: prepares without a project and stops without a half-kept copy', { timeout: 25_000 }, async t => {
+  const f = fixture(t);
+  const file = join(f.dir, 'catalog.sqlite');
+  const [pack, slow] = ['17000000-0000-0000-0000-000000000000', '18000000-0000-0000-0000-000000000000'];
+  const worker = join(f.dir, 'worker.mjs');
+  const scratch = join(f.dir, 'scratch');
+  const cache = join(f.dir, 'cache');
+  const asset = mesh('Crate');
+  for (const id of [pack, slow]) {
+    const fabUrl = `https://www.fab.com/listings/${id}`;
+    await f.cli('ingest', f.writeManifest(id, [{ ...asset, metadata: { fabUrl, fabEngineVersion: 'UE_5.8' } }], {
+      '/Game/Props/Crate': { uses: [], bytes: 4 },
+    }));
+    const db = openCatalog(file);
+    try {
+      initQueue(db);
+      queueAdd(db, [{ listingId: id, title: id === pack ? 'Crates' : 'Slow Crates', fabUrl, engineVersion: 'UE_5.8', estimatedBytes: id === pack ? 16 : 0 }]);
+    } finally { db.close(); }
+  }
+  writeFileSync(worker, `#!${process.execPath}
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+const request = JSON.parse(process.argv[2]);
+assert.ok(!('project' in request));
+assert.deepEqual(request.picked, [${JSON.stringify(asset.path)}]);
+assert.equal(request.purpose, 'fetch');
+mkdirSync('Content/Props', { recursive: true });
+writeFileSync('Content/Props/Crate.uasset', 'data');
+console.error('status: downloading');
+if (request.listingId === ${JSON.stringify(slow)}) await new Promise(resolve => setTimeout(resolve, 15_000));
+writeFileSync(request.manifest, JSON.stringify({ packages: { '/Game/Props/Crate': { uses: [], bytes: 4 } } }));
+`, { mode: 0o700 });
+  const stage = ['--stage-worker', worker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
+  const path = join(scratch, 'fetch-cache', pack);
+  const direct = (...args) => f.cli('packs', 'download', pack, '--db', file, ...stage, ...args);
+  const plan = await direct('--plan');
+  assert.equal(plan.destination, path);
+  assert.equal(plan.downloadBytes, 16);
+  assert.ok(plan.freeBytes > 0);
+  assert.equal(existsSync(scratch), false);
+  await assert.rejects(direct('--min-free-gib', '100000'), /Not enough free space/);
+  assert.deepEqual(await direct('--no-pin'), { pack, path, pinned: false, reused: false });
+  const db = openCatalog(file);
+  try { assert.equal(JSON.parse(readFileSync(join(path, 'asset-browser-retained.json'))).revision, packRevision(db, pack)); }
+  finally { db.close(); }
+
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', file, ...stage], {
+    env: { ...process.env, ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data', { signal: AbortSignal.timeout(10_000) }))[0]);
+  const port = new URL(url).port;
+  assert.deepEqual(await f.cli('packs', 'download', pack, '--server', port), { pack, path, pinned: true, reused: true });
+  const api = async (route, body) => {
+    const response = await fetch(new URL(route, url), body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await api('/api/packs/download/plan', { pack: slow })).downloadBytes, null);
+  const lock = editorLock(file);
+  let job;
+  try {
+    ({ job } = await api('/api/packs/download', { pack: slow }));
+    assert.equal(job.project, undefined);
+    assert.equal(job.download, slow);
+    assert.equal(job.phases.at(-1).name, 'queued');
+  } finally { lock.close(); }
+  const status = () => api(`/api/fetch?id=${job.id}`).then(({ job }) => job);
+  const waitFor = async (check) => {
+    for (let i = 0; i < 50; i++) {
+      const current = await status();
+      if (check(current)) return current;
+      if (current.error) assert.fail(current.error);
+      await sleep(100);
+    }
+    assert.fail('Download did not reach the expected phase');
+  };
+  await waitFor(current => current.phases.at(-1).name === 'downloading');
+  await api('/api/fetch/stop', { id: job.id });
+  await waitFor(current => current.state === 'stopped');
+  assert.deepEqual(readdirSync(join(scratch, 'fetch-cache')), [pack]);
+  assert.deepEqual(readdirSync(scratch), ['fetch-cache']);
 });
 
 test('fetch puts packs under the folder a project keeps them in, moved by the worker', async t => {

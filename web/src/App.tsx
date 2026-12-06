@@ -493,6 +493,10 @@ export function App() {
               .catch(() => {});
             if (!showPicks && query.packScope === "downloaded") void load();
           }}
+          onDownload={() => {
+            setManagingPacks(false);
+            setFetchOpen(true);
+          }}
           onBrowse={browsePacks}
         />
       )}

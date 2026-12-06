@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
   setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
+import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
@@ -77,6 +77,13 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   }
   if (req.method === 'POST' && url.pathname === '/api/packs/preferences') return sendJson(res, 200, setPackPreference(db, await readJson(req)));
   if (req.method === 'POST' && url.pathname === '/api/packs/remove') return sendJson(res, 200, await removeKeptCopy(db, await readJson(req), fetching?.scratch));
+  if (req.method === 'POST' && ['/api/packs/download/plan', '/api/packs/download'].includes(url.pathname)) {
+    const input = await readJson(req);
+    const makePlan = () => planPackDownload(db, input, fetching);
+    if (url.pathname.endsWith('/plan')) return sendJson(res, 200, makePlan().download);
+    const job = adds.enqueue({ source: input.source }, makePlan);
+    return job ? sendJson(res, 200, { job }) : sendJson(res, 429, { error: 'The fetch queue is full' });
+  }
   if (req.method === 'POST' && url.pathname === '/api/packs/open-folder') return sendJson(res, 200, await openPackFolder(db, previewDir, fetching?.cache, await readJson(req), fetching?.scratch));
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;

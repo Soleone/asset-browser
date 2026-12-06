@@ -23,8 +23,8 @@ export function fetchJobs(db, fetching) {
       if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to apply fetches');
       if ([...recent.values()].filter(job => !job.endedAt).length >= 16) return null;
       const plan = makePlan();
-      const picked = plan.packs.flatMap(pack => pack.picked.map(path => path.split('.').at(-1)));
-      const job = { id: randomUUID(), project: target.project, source: target.source === 'cli' ? 'cli' : 'page',
+      const picked = plan.download ? [] : plan.packs.flatMap(pack => pack.picked.map(path => path.split('.').at(-1)));
+      const job = { id: randomUUID(), project: target.project, ...(plan.download && { download: plan.download.pack }), source: target.source === 'cli' ? 'cli' : 'page',
         assets: picked.length, picked, packs: plan.packs.map(p => p.title ?? p.pack), state: 'queued', progress: [],
         phases: [{ name: 'queued', startedAt: Date.now() }] };
       recent.set(job.id, job);
@@ -74,7 +74,9 @@ export function fetchJobs(db, fetching) {
     },
     stop(id) {
       if (!current || current.id !== id || current.state !== 'running') throw new Error('That fetch is no longer running');
-      if (['copying', 'rescanning'].includes(current.phases.at(-1).name)) throw new Error('Let the current copy and rescan finish');
+      const phase = current.phases.at(-1).name;
+      if (phase === 'retaining') throw new Error('Let the kept copy finish saving');
+      if (['copying', 'rescanning'].includes(phase)) throw new Error('Let the current copy and rescan finish');
       current.state = 'stopping';
       controller.abort(new Error('Fetch stopped from the page'));
       publish(current);
