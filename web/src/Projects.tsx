@@ -137,10 +137,9 @@ export function AddDialog({
             Add {label} to {target?.project}
           </DialogTitle>
           <DialogDescription>
-            Fab only downloads whole packs, so each pack below is downloaded in an Unreal editor
-            window, the files these assets need are copied into the project's Content folder, and
-            the download is removed. Nothing in the project is overwritten. You can leave Unreal
-            open. Fetches run one at a time.
+            Fab downloads whole packs unless the needed files were kept from a previous fetch. Only
+            the files these assets need are copied into Content. Nothing is overwritten. You can
+            leave Unreal open. Fetches run one at a time.
           </DialogDescription>
         </DialogHeader>
         {!shown && <p className="text-muted-foreground">Working out what is needed…</p>}
@@ -151,10 +150,15 @@ export function AddDialog({
               <div key={pack.pack}>
                 <p className="font-medium">{pack.title ?? pack.pack}</p>
                 <p className="text-muted-foreground">
-                  {pack.picked.length} picked, {pack.packages.length} files with what they use (
+                  {pack.picked.length} picked · {pack.packages.length} required packages (
                   {size(pack.bytes)}), made for Unreal{" "}
                   {pack.engineVersion?.replace("UE_", "") ?? "unknown"}; the project uses{" "}
                   {shown.plan?.engine}
+                </p>
+                <p className="text-muted-foreground">
+                  {pack.downloadBytes === null
+                    ? `Fab download size unknown${pack.indexedPackBytes === null ? "" : ` · ${size(pack.indexedPackBytes)} of indexed pack files`}`
+                    : `Estimated Fab download: ${size(pack.downloadBytes)}`}
                 </p>
               </div>
             ))}
@@ -187,7 +191,7 @@ export function AddDialog({
             Cancel
           </Button>
           <Button disabled={blocked || !canApply} onClick={() => void start()}>
-            Download and add
+            Add to project
           </Button>
         </DialogFooter>
       </AnchoredDialogContent>

@@ -83,7 +83,8 @@ async function texture(input) {
   return sharp(...color).joinChannel(...alpha).webp({ quality: 85, exact: true }).toBuffer();
 }
 
-async function convert(role, input) {
+async function convert(role, input, keepMaterials) {
+  if (role === 'model' && keepMaterials) return material(input);
   if (role === 'model' || role === 'animation') return model(input);
   if (role === 'material') return material(input);
   if (role === 'texture') return { extension: '.webp', bytes: await texture(input) };
@@ -100,8 +101,8 @@ const queued = [];
 let started = 0;
 
 if (!isMainThread && workerData === 'convert-media') {
-  parentPort.on('message', async ({ role, input }) => {
-    try { parentPort.postMessage(await convert(role, input)); }
+  parentPort.on('message', async ({ role, input, keepMaterials }) => {
+    try { parentPort.postMessage(await convert(role, input, keepMaterials)); }
     catch (error) { parentPort.postMessage({ error: error.message }); }
   });
 }
@@ -117,7 +118,7 @@ async function thread() {
 
 // Turns an exported preview file into what the page shows: compressed models and materials, 1024 px WebP textures and
 // Opus audio.
-export async function convertMedia(role, input) {
+export async function convertMedia(role, input, { keepMaterials = false } = {}) {
   const worker = await thread();
   worker.ref();
   let crashed = false;
@@ -130,7 +131,7 @@ export async function convertMedia(role, input) {
         if (error) reject(new Error(error));
         else resolve({ extension, bytes: Buffer.from(bytes) });
       });
-      worker.postMessage({ role, input });
+      worker.postMessage({ role, input, keepMaterials });
     });
   } finally {
     if (crashed) started--;

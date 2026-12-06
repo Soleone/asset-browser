@@ -17,7 +17,8 @@ const assets = seed.assets.map(
       name,
       kind,
       caption,
-      tags,
+      aiTags: tags,
+      userTags: [],
       facts: properties,
       analyzer: null,
       metadata: {},
@@ -30,7 +31,7 @@ const assets = seed.assets.map(
         name,
         caption,
         `Example reference: ${path}`,
-        `Tags: ${tags.join(", ")}`,
+        `AI tags: ${tags.join(", ")}`,
         ...properties.map(([k, v]) => `${k}: ${v}`),
       ].join("\n"),
     } satisfies Asset;
@@ -44,6 +45,7 @@ const catalog: Catalog = {
   }),
   kinds: [...new Set(assets.map((asset) => asset.kind))],
   lists: [],
+  tags: [],
 };
 
 const words = (text: string) =>
@@ -56,7 +58,7 @@ const index = assets.map((asset) => ({
   fields: {
     name: words(asset.name),
     caption: words(asset.caption),
-    tags: words(asset.tags.join(" ")),
+    tags: words(asset.aiTags.join(" ")),
     source: words(
       `${packs[asset.pack]} ${asset.path} ${asset.kind} ${asset.facts.flat().join(" ")}`,
     ),
@@ -77,13 +79,17 @@ function search(params: URLSearchParams) {
     .filter((phrase) => phrase.length);
   const terms = words(query.replace(/"[^"]*"/g, " "));
   const chosen = params.get("in")?.split(",");
+  const kindCounts: Record<string, number> | undefined =
+    params.get("coverage") === "1" ? {} : undefined;
   const results = index.flatMap(({ asset, fields }) => {
     if (
       !matchesFilter(asset.pack, params.get("pack")) ||
-      !matchesFilter(asset.kind, params.get("kind")) ||
-      params.get("skeleton")
+      params.get("skeleton") ||
+      params.has("tag")
     )
       return [];
+    if (kindCounts) kindCounts[asset.kind] = (kindCounts[asset.kind] ?? 0) + 1;
+    if (!matchesFilter(asset.kind, params.get("kind"))) return [];
     if (!query.trim()) return [asset];
     if (!phrases.length && !terms.length) return [];
     const text = Object.entries(fields)
@@ -100,7 +106,7 @@ function search(params: URLSearchParams) {
       return [];
     return [{ ...asset, match: "direct" as const }];
   });
-  return { results, nextOffset: null };
+  return { results, nextOffset: null, ...(kindCounts && { kindCounts }) };
 }
 
 /** The static build answers only the read operations its UI exposes, without ever falling through to fetch. */

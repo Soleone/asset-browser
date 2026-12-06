@@ -5,3 +5,7 @@ node_modules/
 *.sqlite-shm
 *.sqlite.previews/
 __pycache__/
+/src-tauri/target/
+/src-tauri/gen/
+/src-tauri/backend/
+/src-tauri/tauri.release.generated.json

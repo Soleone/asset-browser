@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Asset Browser",
+  "version": "0.1.0",
+  "identifier": "xyz.soleone.asset-browser",
+  "build": { "beforeBuildCommand": "pnpm desktop:prepare" },
+  "app": { "windows": [] },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "resources": { "backend/": "backend/" },
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  }
+}

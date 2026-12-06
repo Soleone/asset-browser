@@ -6,11 +6,15 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
-import { addPicks, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, search, searchTextFields } from './catalog.js';
+import { addPicks, changeTags, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, resolveAssetPaths, search, searchTextFields,
+  tagCounts } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, applyFetch, fetchChoices, planFetch, projectFile, projects, removeProject } from './fetch.js';
+import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
+import { auditMaterials } from './material-audit.js';
+import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
+import { downloadedPackIds, packInventory, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { usageWindows } from './usage.js';
 import { serve } from './server.js';
@@ -18,18 +22,29 @@ import { steps } from './steps.js';
 
 const help = `Usage:
   asset-browser ingest <manifest.json> [--db path]
-  asset-browser search <words> [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
+  asset-browser search <words> [--tag tag ...] [--ai-tag tag ...] [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
                        [--min-animations n] [--with-animation words ...] [--include-mannequin]
-                       [--limit 30] [--offset 0] [--text-only] [--with-coverage] [--db path | --server port]
+                       [--pack-scope scope] [--in fields | --text-only] [--limit 30] [--offset 0]
+                       [--with-coverage] [--cache path] [--db path | --server port]
+  asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
+  asset-browser packs set <pack-id> <favorite|hidden|keep> <true|false> [--db path | --server port]
+  asset-browser packs remove <pack-id> [--scratch path] [--db path | --server port]
+  asset-browser packs download <pack-id> [--plan] [--no-pin] [--stage-worker path --scratch path --cache path] [--min-free-gib 10] [--db path | --server port]
   asset-browser coverage [--kind kind] [--pack pack] [--db path]
+  asset-browser audit-materials [--pack pack] [--path /Game/... ...] [--db path]
+  asset-browser backfill-materials <audit.json> [--pack listingId] [--path /Game/... ...] [--limit packs] [--apply]
+                        [--stage-worker path --scratch dir --cache dir] [--min-free-gib 10] [--db path]
   asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
-  asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--db path]
+  asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--min-free-gib 10] [--db path]
   asset-browser selection [--server port]
+  asset-browser tags [--ai] [--db path | --server port]
+  asset-browser tag /Game/path ... [--add tag ...] [--remove tag ...] [--pack pack] [--db path | --server port]
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser folders [add path | remove path] [--db path]
   asset-browser fetch (--list name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject)
                       [--apply [--stage-worker path --scratch dir --cache dir]] [--db path | --server port]
+  asset-browser fetch --status [--server port]
   asset-browser config
   asset-browser unreal-exporter
   asset-browser import [--redo step ... [--pack listingId]] [--no-stage | --stage-worker path --scratch dir --cache dir]
@@ -45,15 +60,24 @@ not counted), in any pack; --with-animation keeps those whose skeleton has an an
 or tags, and repeats, e.g. --kind skeletal-mesh --min-animations 20 --with-animation hit --with-animation death.
 These animation filters hide stock mannequin meshes unless --include-mannequin is set. Other meshes on the same
 rigs still match. Skeletal mesh results include their skeleton's clip count and the animations matching each filter.
-With --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog counts.
+Your tags are the ones set by hand, on the page or with tag; AI tags come from labeling, and labeling again never changes yours.
+Each result's text and JSON keep them apart (userTags, aiTags). --tag keeps assets that have every given tag of yours, --ai-tag
+every given AI tag; both repeat, e.g. --tag premium --tag sci-fi. Words match both kinds of tag.
+Tags lists your tags with how many assets have each, most used first, or the AI's with --ai. Tag adds and removes your tags
+on the given asset paths; a tag is lowercase with dashes for spaces, so "Sci Fi" is sci-fi.
+With --tag, --ai-tag, --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog coverage and filtered kind counts.
 --server <port> uses the catalog already open in a local serve process and reuses its warmed model for search.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
-the files into the project's Content without overwriting, and removes the download. Use fetch, not import, to add to a game project.
+the files into the project's Content without overwriting, and keeps the staged files only for pinned Fab packs.
+Use fetch, not import, to add to a game project.
+An asset-browser.json beside the .uproject with {"packsFolder": "/Game/Packs"} puts every pack under that folder
+(/Game/DarkRuins/SM_Wall arrives as /Game/Packs/DarkRuins/SM_Wall): the scratch editor moves the packages before they are copied.
 From WSL with a running server:
   asset-browser fetch --server 4317 --project Game --path '/Game/Pack/SM_Crate.SM_Crate' --apply
-Projects lists the projects fetch can add to by name; the page offers the same list. Serve with --stage-worker,
---scratch and --cache to apply from the page or with fetch --server. Server fetches use a listed project name.
+Projects lists the projects fetch can add to by name; the page offers the same list. Fetch prefers the configured
+server and falls back to the local catalog only if it is not listening. Use --db to choose a local catalog explicitly.
+Serve with --stage-worker, --scratch and --cache to apply. Server fetches use a listed project name.
 Folders lists the folders of sounds and pictures from outside Fab that import brings in; the page's Import offers the
 same list. Each subfolder is a pack. Files are only read: import converts new and changed ones into the catalog's
 previews, then captions, labels and embeds them like Fab assets. Remove takes the folder's assets out of the catalog.
@@ -80,8 +104,12 @@ once (default 1), e.g. "limits": {"codex": {"windows": 2, "reserve": 10, "parall
 is how many scratch editors stage packs at once, on MCP ports 8016 and up (default 1). The log is also appended to
 <db>.queue.log.
 Status counts each pack's state and each step's done, missing, stale and failed assets; it includes listing-only packs.
-Commands return JSON on stdout. Coverage counts ingested assets.
+Commands return JSON on stdout. Coverage counts ingested assets. Audit-materials checks stored 3D material bindings without
+changing the catalog; --pack takes an exact pack ID and repeated --path selects exact asset paths.
 Search --pack and --kind take a comma-separated list, or one to leave out after a dash, e.g. --pack=-Forest,Market.
+Pack scopes: all (excludes hidden), favorites, downloaded, pinned, hidden, including-hidden. Downloaded checks
+for files in the configured Fab cache; it does not guarantee offline staging. Search --in takes comma-separated
+name, caption, tags, source, meaning. Packs prints JSON with preferences, verified storage and filtered totals.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
@@ -133,16 +161,35 @@ async function serverJson(port, route, body) {
   return result;
 }
 
-async function fetchOnServer(port, target, apply) {
-  if (!apply) return serverJson(port, 'fetch/plan', target);
-  let { job } = await serverJson(port, 'fetch', target);
-  if (job.state === 'queued') console.error('Fetch queued behind another job');
+async function fetchServerAvailable(port) {
+  const response = await fetch(`http://127.0.0.1:${port}/api/fetch`, { redirect: 'error', signal: AbortSignal.timeout(5_000) })
+    .catch(error => {
+      if (error.cause?.code === 'ECONNREFUSED') return null;
+      throw new Error(`Could not check Asset Browser on port ${port}`, { cause: error });
+    });
+  if (!response) return false;
+  if (!response.ok || !Object.hasOwn(await response.json(), 'job')) throw new Error(`Expected Asset Browser on port ${port}`);
+  return true;
+}
+
+function phaseLine(phase, since) {
+  const labels = { queued: 'Queued', starting: 'Starting editor', downloading: 'Downloading with Fab', dependencies: 'Reading dependencies',
+    exporting: 'Exporting with legacy worker', moving: `Moving into ${phase.folder}`, copying: `Copying ${phase.files} files`,
+    retaining: 'Saving the kept copy', rescanning: 'Rescanning editor', done: 'Done' };
+  console.error(`[+${Math.floor((phase.startedAt - since) / 1000)}s] ${phase.title ? `${phase.title}: ` : ''}${labels[phase.name]}`);
+}
+
+async function fetchOnServer(port, target, apply, endpoint = 'fetch') {
+  if (!apply) return serverJson(port, `${endpoint}/plan`, target);
+  let { job } = await serverJson(port, endpoint, { ...target, source: 'cli' });
   const route = `fetch?id=${job.id}`;
   let printed = 0;
+  let phases = 0;
   while (true) {
+    while (phases < (job.phases?.length ?? 0)) phaseLine(job.phases[phases++], job.phases[0].startedAt);
     while (printed < job.progress.length) console.error(job.progress[printed++]);
     if (job.state === 'done') return job.result;
-    if (job.state === 'failed') throw new Error(job.error);
+    if (job.state === 'failed' || job.state === 'stopped') throw new Error(job.error);
     await sleep(500);
     ({ job } = await serverJson(port, route));
   }
@@ -162,30 +209,57 @@ async function main([command, ...args]) {
     return;
   }
   const commandOptions = new Map([
-    ['ingest', []], ['search', ['kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'with-coverage', 'server']],
-    ['coverage', ['kind', 'pack']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache']], ['picks', ['add', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server']],
+    ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'scratch', 'with-coverage', 'server']],
+    ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
+    ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
     ['status', ['vision']], ['config', []],
+    ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
   ]);
   if (!commandOptions.has(command)) throw new Error(`Unknown command: ${command}. See --help.`);
   const options = [...commandOptions.get(command)];
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage'].includes(name) ? 'boolean' : 'string',
-      multiple: ['vision', 'add', 'redo', 'with-animation', 'path'].includes(name) }])) });
+    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin'].includes(name) ? 'boolean' : 'string',
+      multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
-  if (command === 'ingest' ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.skeleton && !values['min-animations'] && !values['with-animation']
+  if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
+    : command === 'packs' ? (positionals[0] === 'set' ? positionals.length !== 4 || !['true', 'false'].includes(positionals[3])
+      : ['remove', 'download'].includes(positionals[0]) ? positionals.length !== 2 : positionals.length > 1)
+    : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
-    : positionals.length > (command === 'picks' ? 1 : 0)) {
+    : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
   const { project, list, path, pack } = values;
-  if (command === 'fetch' && !project) throw new Error('fetch needs --project');
+  if (values.in !== undefined && values['text-only']) throw new Error('Use --in or --text-only, not both');
+  const fields = values.in?.split(',') ?? (values['text-only'] ? searchTextFields : undefined);
+  const packScope = values['pack-scope'];
+  const packChange = command === 'packs' && positionals[0] === 'set'
+    ? { pack: positionals[1], key: positionals[2], value: positionals[3] === 'true' } : null;
+  const packRemoval = command === 'packs' && positionals[0] === 'remove' ? { pack: positionals[1] } : null;
+  const packDownload = command === 'packs' && positionals[0] === 'download' ? { pack: positionals[1], keep: !values['no-pin'] } : null;
+  const inventoryFilters = command === 'packs' && !packChange && !packRemoval && !packDownload
+    ? { scope: values.scope ?? (positionals[0] ? 'including-hidden' : 'all'), q: values.query ?? '', ...(positionals[0] && { pack: positionals[0] }) } : null;
+  if (command === 'fetch' && !project && !values.status) throw new Error('fetch needs --project or --status');
+  if (values.status && Object.keys(values).some(key => !['status', 'server'].includes(key))) throw new Error('fetch --status only accepts --server');
   const config = readConfig(configFile());
   if (command === 'config') {
     console.log(JSON.stringify({ file: configFile(), settings: config }, null, 2));
     return;
+  }
+  if (command === 'fetch' && values.status) {
+    const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
+    const result = await serverJson(port, 'fetch?recent=1');
+    if (!Array.isArray(result.jobs)) throw new Error('This server does not support fetch --status');
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (command === 'fetch' && values.server === undefined && values.db === undefined) {
+    const port = integer(String(config.port ?? 4317), null, 'server', 1, 65535);
+    if (await fetchServerAvailable(port)) values.server = String(port);
+    else console.error(`No Asset Browser server on port ${port}; using the local catalog.`);
   }
   if (config.unrealExe) process.env.ASSET_BROWSER_UNREAL_EXE ??= config.unrealExe;
   if (config.audioModels) process.env.ASSET_BROWSER_AUDIO_MODELS ??= config.audioModels;
@@ -215,9 +289,27 @@ async function main([command, ...args]) {
   const includeMannequin = values['include-mannequin'];
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
+    if (command === 'packs') {
+      const result = packChange ? await serverJson(port, 'packs/preferences', packChange)
+        : packDownload ? await fetchOnServer(port, packDownload, !values.plan, 'packs/download')
+        : packRemoval ? await serverJson(port, 'packs/remove', packRemoval)
+          : await serverJson(port, `packs/inventory?${new URLSearchParams(inventoryFilters)}`);
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     if (command === 'fetch' || command === 'picks') {
       const result = command === 'fetch' ? await fetchOnServer(port, { project, list, path, pack }, values.apply) : await picksOnServer(port, positionals[0], values);
       console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    if (command === 'tags') {
+      const { tags } = await serverJson(port, `tags?${new URLSearchParams(values.ai ? { ai: '1' } : {})}`);
+      console.log(JSON.stringify({ tags }, null, 2));
+      return;
+    }
+    if (command === 'tag') {
+      const { results } = await serverJson(port, 'tags?format=cli', { paths: positionals, pack, add: values.add, remove: values.remove });
+      console.log(JSON.stringify({ results }, null, 2));
       return;
     }
     const params = new URLSearchParams({ q: positionals.join(' '), limit: String(limit), offset: String(offset), format: 'cli' });
@@ -225,8 +317,11 @@ async function main([command, ...args]) {
     if (values['hide-composites']) params.set('composites', 'hidden');
     if (minAnimations !== null) params.set('minAnimations', String(minAnimations));
     for (const phrase of withAnimation) params.append('withAnimation', phrase);
+    for (const tag of values.tag ?? []) params.append('tag', tag);
+    for (const tag of values['ai-tag'] ?? []) params.append('aiTag', tag);
     if (includeMannequin) params.set('includeMannequin', '1');
-    if (values['text-only']) params.set('in', searchTextFields.join(','));
+    if (fields) params.set('in', fields.join(','));
+    if (packScope) params.set('packScope', packScope);
     if (values['with-coverage']) params.set('coverage', '1');
     const response = await fetch(`http://127.0.0.1:${port}/api/search?${params}`, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
     const result = await response.json();
@@ -238,26 +333,57 @@ async function main([command, ...args]) {
   if (command === 'analyze' && !model) throw new Error('Set --model or ASSET_BROWSER_MODEL to a served vision model');
   const file = resolve(values.db ?? defaultDb());
   const previews = `${file}.previews`;
-  const db = openCatalog(file);
+  const db = openCatalog(file, { readOnly: command === 'audit-materials' || (command === 'backfill-materials' && !values.apply) });
   if (command === 'serve') {
     const stage = values['stage-worker'] || values.scratch || values.cache;
     if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
-    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file };
+    const minFreeGib = integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000);
+    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file, minFreeGib };
     initQueue(db);
     // What import from the page runs with: the settings file's, as import without flags would.
-    const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib: 10,
+    const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib,
       executablePath: process.env.ASSET_BROWSER_CHROME,
       stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
     const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing);
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
-    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
       server.close();
-      void Promise.all([server.imports.stop(), server.stopFetch()]).finally(() => process.exit());
-    });
+      void Promise.all([server.imports.stop(), server.stopFetch()]).finally(() => {
+        db.close();
+        process.exit();
+      });
+    };
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
+    // The desktop parent closes its pipe even if Windows cannot deliver a signal.
+    if (process.env.ASSET_BROWSER_DESKTOP === '1') process.stdin.on('end', stop).resume();
     return;
   }
   try {
     let result;
+    if (command === 'backfill-materials') {
+      const report = JSON.parse(readFileSync(positionals[0], 'utf8'));
+      const { jobs, ...details } = backfillPlan(db, report, { pack, paths: path, limit: values.limit ? limit : Infinity });
+      result = { ...details, queued: jobs.map(({ listing, targets }) => ({ pack: listing.id, title: listing.title,
+        paths: [...targets.keys()].filter(key => !targets.get(key).done) })) };
+      if (values.apply && jobs.length) {
+        const stop = new AbortController();
+        const interrupt = () => stop.abort(new Error('Backfill interrupted; rerun the same command to resume'));
+        process.once('SIGINT', interrupt);
+        process.once('SIGTERM', interrupt);
+        try {
+          Object.assign(result, await runMaterialBackfill(db, file, jobs, { signal: stop.signal,
+            stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache,
+            minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000), log: message => console.error(message) }));
+          if (result.failed.length) process.exitCode = 1;
+        } finally {
+          process.off('SIGINT', interrupt);
+          process.off('SIGTERM', interrupt);
+        }
+      }
+    }
     if (command === 'status' || command === 'import') {
       initQueue(db);
       const visions = visionsOf(values.vision);
@@ -286,17 +412,29 @@ async function main([command, ...args]) {
         }
       }
     }
-    if (command === 'fetch') {
-      result = planFetch(db, fetchChoices(db, { list, path, pack }, previews), projectFile(db, project));
-      if (values.apply) {
-        if (!values['stage-worker'] || !values.scratch || !values.cache) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
+    if (command === 'fetch' || packDownload) {
+      const configured = values['stage-worker'] && values.scratch && values.cache;
+      const scratch = configured && resolve(values.scratch);
+      const plan = packDownload ? planPackDownload(db, packDownload, configured && { scratch })
+        : planFetch(db, fetchChoices(db, { list, path, pack }, previews), projectFile(db, project));
+      result = plan.download ?? plan;
+      if (packDownload ? !values.plan : values.apply) {
+        if (!configured) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
         const stop = new AbortController();
         const interrupt = () => stop.abort(new Error('Fetch interrupted'));
         process.once('SIGINT', interrupt).once('SIGTERM', interrupt);
         try {
-          result = await applyFetch(result, { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch),
-            cache: resolve(values.cache), catalog: file, signal: stop.signal });
-          if (result.warning) console.error(result.warning);
+          const startedAt = Date.now();
+          let last;
+          result = await applyFetch(plan, { db, worker: resolve(values['stage-worker']), scratch,
+            cache: resolve(values.cache), catalog: file, signal: stop.signal, onProgress: line => console.error(line),
+            minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
+            onPhase: (name, details) => {
+              if (last?.name === name && last?.pack === details?.pack) return;
+              last = { name, ...details };
+              phaseLine({ ...last, startedAt: Date.now() }, startedAt);
+            } });
+          phaseLine({ name: 'done', startedAt: Date.now() }, startedAt);
         } finally {
           process.off('SIGINT', interrupt).off('SIGTERM', interrupt);
         }
@@ -318,10 +456,20 @@ async function main([command, ...args]) {
       const [action, value] = positionals;
       result = { folders: action === 'add' ? addFolder(db, value) : action === 'remove' ? removeFolder(db, value) : folders(db) };
     }
+    if (command === 'tags') result = { tags: tagCounts(db, { ai: values.ai }) };
+    if (command === 'tag') {
+      result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
+    }
+    const scratchRoot = values.scratch && resolve(values.scratch);
+    if (command === 'packs' && !packDownload) result = packChange ? setPackPreference(db, packChange)
+      : packRemoval ? await removeKeptCopy(db, packRemoval, scratchRoot)
+        : await packInventory(db, previews, values.cache && resolve(values.cache), { ...inventoryFilters, scratchRoot });
     if (command === 'coverage') result = { packs: coverage(db, values) };
+    if (command === 'audit-materials') result = auditMaterials(db, previews, { pack, paths: path });
     if (command === 'search') {
-      result = await search(db, positionals.join(' '), { ...values, composites: !values['hide-composites'], minAnimations, withAnimation,
-        includeMannequin, fields: values['text-only'] ? searchTextFields : undefined, limit, offset }, previews, await loadEmbedder());
+      result = await search(db, positionals.join(' '), { ...values, tags: values.tag, aiTags: values['ai-tag'], composites: !values['hide-composites'], minAnimations, withAnimation,
+        includeMannequin, fields, packScope, downloaded: packScope === 'downloaded' ? await downloadedPackIds(db, values.cache && resolve(values.cache), scratchRoot) : undefined,
+        withKindCounts: values['with-coverage'], limit, offset }, previews, await loadEmbedder());
       if (values['with-coverage']) result.coverage = coverage(db, values);
     }
     if (command === 'analyze') {

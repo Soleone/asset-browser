@@ -6,7 +6,10 @@ export type Asset = {
   name: string;
   kind: string;
   caption: string | null;
-  tags: string[];
+  /** The labeler's tags, replaced whenever the asset is labeled again. */
+  aiTags: string[];
+  /** Tags set by hand; labeling never changes them. */
+  userTags: string[];
   analyzer: string | null;
   match?: "direct" | "related";
   metadata: Record<string, unknown>;
@@ -44,7 +47,38 @@ export type Catalog = {
   packs: { pack: string; title: string; assets: number; withMedia: number }[];
   kinds: string[];
   lists: PickList[];
+  /** Tags set by hand, most used first. */
+  tags: TagCount[];
+  packPreferences?: Record<string, PackPreference>;
+  downloadedPacks?: string[];
 };
+
+export type PackPreference = { favorite: boolean; hidden: boolean; keep: boolean };
+export type PackScope = "all" | "favorites" | "downloaded" | "pinned" | "hidden";
+export type PackInventory = {
+  packs: (Catalog["packs"][number] & {
+    download: {
+      status: "cached" | "not-in-cache" | "unknown";
+      path: string | null;
+      bytes: number | null;
+    };
+    retained: { path: string | null; bytes: number | null };
+    canDownload: boolean;
+    extracted: { path: string; bytes: number; missingFiles: number };
+  })[];
+  canOpenFolders: boolean;
+  totals: {
+    packs: number;
+    downloadBytes: number;
+    downloadMeasured: number;
+    retainedBytes: number;
+    retainedMeasured: number;
+    extractedBytes: number;
+    extractedMeasured: number;
+  };
+};
+
+export type TagCount = { tag: string; assets: number };
 
 /** A linked package that is not a catalog asset (a skeleton, a material function) has no kind. */
 export type Linked = Asset | { path: string; name: string; kind?: undefined };
@@ -52,6 +86,9 @@ export type Linked = Asset | { path: string; name: string; kind?: undefined };
 export type PickList = { list: string; assets: number };
 
 export const assetKey = (asset: { pack: string; path: string }) => `${asset.pack}\n${asset.path}`;
+
+export const assetCopyPath = ({ path, metadata }: Pick<Asset, "path" | "metadata">) =>
+  typeof metadata.file === "string" && metadata.file ? metadata.file : path;
 
 async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   if (import.meta.env.MODE === "showcase") {
@@ -76,6 +113,29 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
 }
 
 export const loadCatalog = () => api<Catalog>("/api/packs");
+export const loadPackInventory = (scope: PackScope, q: string, signal: AbortSignal) =>
+  api<PackInventory>(
+    `/api/packs/inventory?${new URLSearchParams({ scope, q })}`,
+    undefined,
+    signal,
+  );
+export const savePackPreference = (pack: string, key: keyof PackPreference, value: boolean) =>
+  api<{ pack: string; preferences: PackPreference }>("/api/packs/preferences", {
+    pack,
+    key,
+    value,
+  });
+export const planPackDownload = (pack: string) =>
+  api<{ pack: string; downloadBytes: number | null; destination: string; freeBytes: number }>(
+    "/api/packs/download/plan",
+    { pack },
+  );
+export const startPackDownload = (pack: string, keep: boolean) =>
+  api<{ job: FetchJob }>("/api/packs/download", { pack, keep });
+export const removeKeptCopy = (pack: string) =>
+  api<{ pack: string; freedBytes: number; pinned: boolean }>("/api/packs/remove", { pack });
+export const openPackFolder = (pack: string, kind: "download" | "retained" | "extracted") =>
+  api<{ opened: true }>("/api/packs/open-folder", { pack, kind });
 
 export const publishSelection = (assets: { pack: string; path: string }[]) =>
   api("/api/selection", { assets: assets.map(({ pack, path }) => ({ pack, path })) });
@@ -85,18 +145,26 @@ export const searchAssets = (
     q: string;
     kind: string;
     pack: string;
+    packScope?: string;
     skeleton: string;
     composites: string;
     in: string;
+    /** Tags of yours, comma-separated; results have every one. */
+    tag: string;
     offset: number;
   },
   signal: AbortSignal,
-) =>
-  api<{ results: Asset[]; nextOffset: number | null }>(
-    `/api/search?${new URLSearchParams({ ...query, offset: String(query.offset) })}`,
+) => {
+  const { tag, ...rest } = query;
+  const params = new URLSearchParams({ ...rest, offset: String(query.offset) });
+  for (const each of tag.split(",").filter(Boolean)) params.append("tag", each);
+  if (query.offset === 0) params.set("coverage", "1");
+  return api<{ results: Asset[]; nextOffset: number | null; kindCounts?: Record<string, number> }>(
+    `/api/search?${params}`,
     undefined,
     signal,
   );
+};
 
 /** skeleton: the stored Skeleton value; animations: the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
 export const loadLinks = (asset: Asset) =>
@@ -172,6 +240,8 @@ export type FetchPlan = {
     pack: string;
     title: string | null;
     engineVersion: string | null;
+    downloadBytes: number | null;
+    indexedPackBytes: number | null;
     picked: string[];
     packages: { package: string; bytes: number }[];
     bytes: number;
@@ -180,20 +250,49 @@ export type FetchPlan = {
   blockers: string[];
 };
 
+export type FetchPhase = {
+  name:
+    | "queued"
+    | "starting"
+    | "downloading"
+    | "dependencies"
+    | "exporting"
+    | "moving"
+    | "copying"
+    | "retaining"
+    | "rescanning"
+    | "done";
+  startedAt: number;
+  pack?: string;
+  title?: string;
+  bytes?: number;
+  totalBytes?: number | null;
+  bytesPerSecond?: number;
+  files?: number;
+  folder?: string;
+};
+
 export type FetchJob = {
-  project: string;
+  id: string;
+  project?: string;
+  download?: string;
   assets: number;
   packs: string[];
-  state: "running" | "done" | "failed";
-  startedAt: number;
+  picked: string[];
+  source: "cli" | "page";
+  state: "queued" | "running" | "stopping" | "done" | "stopped" | "failed";
+  startedAt?: number;
   endedAt?: number;
-  result?: { copied: { pack: string; files: number }[]; warning?: string };
+  phases: FetchPhase[];
+  progress: string[];
+  result?: { copied?: { pack: string; files: number }[]; warning?: string };
   error?: string;
+  workspace?: string;
 };
 
 export const planFetch = (target: FetchTarget) => api<FetchPlan>("/api/fetch/plan", target);
 export const startFetch = (target: FetchTarget) => api<{ job: FetchJob }>("/api/fetch", target);
-export const loadFetchJob = () => api<{ job: FetchJob | null }>("/api/fetch");
+export const stopFetch = (id: string) => api<{ stopping: true }>("/api/fetch/stop", { id });
 
 /** The import as started from the page; status holds the lines its terminal would show, refreshed each second. */
 export type ImportJob = {
@@ -316,6 +415,15 @@ export const redoImportStep = (step: string, pack: string) =>
   api<{ redone: number }>("/api/import/redo", { step, pack });
 
 export const createList = (list: string) => api<{ lists: PickList[] }>("/api/lists", { list });
+
+export type TagChange = { add?: string[]; remove?: string[] };
+
+/** Returns the catalog's tags and the changed assets as they are now. */
+export const changeTags = (assets: Asset[], change: TagChange) =>
+  api<{ tags: TagCount[]; results: Asset[] }>("/api/tags", {
+    assets: assets.map(({ pack, path }) => ({ pack, path })),
+    ...change,
+  });
 
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

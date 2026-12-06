@@ -12,7 +12,16 @@ import {
   X,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { type Asset, type Linked, SHOWCASE, loadLinks, loadSimilar } from "@/api";
+import {
+  type Asset,
+  type Linked,
+  type TagChange,
+  type TagCount,
+  SHOWCASE,
+  assetCopyPath,
+  loadLinks,
+  loadSimilar,
+} from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
@@ -20,6 +29,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { GrowingDialogContent } from "@/components/variants/dialog";
 import { StepList } from "@/Steps";
+import { TagEditor } from "@/Tags";
 import { SoundView } from "@/viewers/SoundView";
 import { TextureView } from "@/viewers/TextureView";
 
@@ -36,6 +46,12 @@ type Props = {
   /** The project chosen in the header, empty when none. */
   project: string;
   onAddToProject: (asset: Asset) => void;
+  /** Your tags across the catalog, most used first, to suggest. */
+  tags: TagCount[];
+  onRetag: (change: TagChange) => Promise<void>;
+  /** Lists the assets with this tag of yours. */
+  onUserTag: (tag: string) => void;
+  /** Searches for the words of an AI tag. */
   onTag: (tag: string) => void;
   /** Lists everything on a skeleton, given as its stored Skeleton value. */
   onSkeleton: (skeleton: string) => void;
@@ -58,6 +74,9 @@ export function AssetDetail({
   onTogglePick,
   project,
   onAddToProject,
+  tags,
+  onRetag,
+  onUserTag,
   onTag,
   onSkeleton,
   onOpen,
@@ -93,6 +112,7 @@ export function AssetDetail({
   );
   const shown = links && asset && links.path === asset.path ? links : null;
   const file = typeof asset?.metadata.file === "string" ? asset.metadata.file : undefined;
+  const copyPath = asset ? assetCopyPath(asset) : "";
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const length = fact("Length");
   const fab = fact("Fab page");
@@ -148,10 +168,10 @@ export function AssetDetail({
                   </IconButton>
                 )}
                 <IconButton
-                  label={copied === (file ?? asset.path) ? "Copied" : "Copy path"}
-                  onClick={() => void copy(file ?? asset.path)}
+                  label={copied === copyPath ? "Copied" : "Copy path"}
+                  onClick={() => void copy(copyPath)}
                 >
-                  {copied === (file ?? asset.path) ? <Check /> : <Copy />}
+                  {copied === copyPath ? <Check /> : <Copy />}
                 </IconButton>
                 <IconButton
                   label={
@@ -193,22 +213,39 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
-                <p className={asset.caption ? "" : "text-muted-foreground"}>
-                  {asset.caption || "Not analyzed yet."}
-                </p>
-                {asset.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {asset.tags.map((tag) => (
-                      <Badge
-                        key={tag}
-                        variant="outline"
-                        render={<button type="button" onClick={() => onTag(tag)} />}
-                      >
-                        {tag}
-                      </Badge>
-                    ))}
-                  </div>
+                {!SHOWCASE && (
+                  <section className="flex flex-col gap-2 rounded-lg border p-3">
+                    <h3 className="text-xs font-medium text-muted-foreground">Your tags</h3>
+                    <TagEditor
+                      assets={[asset]}
+                      known={tags}
+                      onChange={onRetag}
+                      onPick={onUserTag}
+                    />
+                  </section>
                 )}
+                <section className="flex flex-col gap-2 rounded-lg border border-dashed p-3">
+                  <h3 className="flex justify-between gap-2 text-xs font-medium text-muted-foreground">
+                    {SHOWCASE ? "Sample description" : "AI description"}
+                    {asset.analyzer && <Clipped text={asset.analyzer} className="font-normal" />}
+                  </h3>
+                  <p className={asset.caption ? "" : "text-muted-foreground"}>
+                    {asset.caption || "Not analyzed yet."}
+                  </p>
+                  {asset.aiTags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {asset.aiTags.map((tag) => (
+                        <Badge
+                          key={tag}
+                          variant="outline"
+                          render={<button type="button" onClick={() => onTag(tag)} />}
+                        >
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </section>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                   {shown?.mesh && (
                     <>
@@ -262,12 +299,6 @@ export function AssetDetail({
                 <StepList asset={asset} />
                 <p className="mt-auto text-xs text-muted-foreground">
                   {SHOWCASE && "Fictional Unreal reference · Not a downloadable Unreal asset"}
-                  {asset.analyzer && (
-                    <Tip label={`Labeled by ${asset.analyzer}`}>
-                      <span>Described by AI</span>
-                    </Tip>
-                  )}
-                  {asset.analyzer && fab && " · "}
                   {fab && (
                     <a
                       className="underline-offset-4 hover:text-foreground hover:underline"

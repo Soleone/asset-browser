@@ -47,7 +47,14 @@ class ExportProfileTest(unittest.TestCase):
             env = {"unreal": unreal, "call_tool": thumbnails, "asyncio": SimpleNamespace(sleep=no_wait)}
             exec(compile(source.read_text(), str(source), "exec"), env)
             env["FACTS"] = {"static-mesh": lambda obj, data: data.update({"lods": 1})}
-            env["export_media"] = lambda obj, kind, base: ("model", ".glb")
+            baked = []
+
+            def media(obj, kind, base, bake_mesh=False):
+                if bake_mesh:
+                    baked.append(obj.asset_name)
+                return "model", ".glb"
+
+            env["export_media"] = media
 
             def export(name, profile=False):
                 manifest = root / name / "exported.json"
@@ -71,6 +78,14 @@ class ExportProfileTest(unittest.TestCase):
             self.assertEqual(resumed["profile"]["resumedAssets"], 2)
             self.assertEqual(resumed["profile"]["byKind"], {})
             self.assertEqual((again, preserved, mesh.loads, broken.loads), (manifest, entries, 2, 2))
+            target = root / "backfill.json"
+            asyncio.run(env["export_catalog"]("pack", "/Game", target, material_paths=["/Game/Mesh.Mesh"]))
+            partial = json.loads(target.read_text())
+            self.assertTrue(partial["materialBackfill"])
+            self.assertEqual(partial["packages"], {})
+            self.assertEqual([row["path"] for row in partial["assets"]], ["/Game/Mesh.Mesh"])
+            self.assertNotIn("previews", partial["assets"][0])
+            self.assertEqual((baked, mesh.loads, broken.loads), (["Mesh"], 3, 2))
 
 
 if __name__ == "__main__":

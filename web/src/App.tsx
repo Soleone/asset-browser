@@ -1,21 +1,38 @@
-import { Bone, Check, Copy, FolderPlus, LayoutGrid, List, Rotate3d, Star, X } from "lucide-react";
+import {
+  Bone,
+  Check,
+  Copy,
+  FolderPlus,
+  Layers,
+  LayoutGrid,
+  List,
+  ListFilter,
+  Package,
+  Rotate3d,
+  Star,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import showcase from "../../showcase.json";
 import {
   type Asset,
   type Catalog,
-  type FetchJob,
   type FetchTarget,
+  type PackPreference,
+  type PackScope,
   type Projects,
+  type TagChange,
   SHOWCASE,
+  assetCopyPath,
   assetKey,
+  changeTags,
   createList,
   loadCatalog,
   loadAsset,
-  loadFetchJob,
   loadPicks,
   loadProjects,
   searchAssets,
+  savePackPreference,
   setPick,
 } from "@/api";
 import { AssetDetail } from "@/AssetDetail";
@@ -24,16 +41,20 @@ import { useBoxSelection } from "@/box-selection";
 import { initialPreviewMode } from "@/browse-preview";
 import { referenceText, useAssetSelection } from "@/browse-selection";
 import { KindIcon } from "@/KindIcon";
+import { PackManager, packInScope, packScopeLabels } from "@/PackManager";
 import { AddDialog, ProjectsDialog } from "@/Projects";
-import { FilterChecklist } from "@/FilterChecklist";
+import { Facet } from "@/Facet";
+import { activeFetch, FetchActivity, fetchSummary, useFetchActivity } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
 import { StepDot } from "@/Steps";
+import { TagFilter, TagsDialog } from "@/Tags";
 import { Clipped, IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -44,6 +65,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
+import { ListScopeButton } from "@/components/variants/facet";
 
 const NEW_LIST = "new-list";
 const NO_PROJECT = "no-project";
@@ -58,14 +80,16 @@ const params = new URLSearchParams(location.search);
 const showcaseRepo = (showcase as { repo?: string }).repo;
 
 export function App() {
-  const [catalog, setCatalog] = useState<Catalog>({ packs: [], kinds: [], lists: [] });
+  const [catalog, setCatalog] = useState<Catalog>({ packs: [], kinds: [], lists: [], tags: [] });
   const [query, setQuery] = useState({
     q: params.get("q") ?? "",
     kind: params.get("kind") ?? "",
     pack: params.get("pack") ?? "",
+    packScope: SHOWCASE ? "" : (params.get("packScope") ?? ""),
     skeleton: params.get("skeleton") ?? "",
     composites: params.get("composites") ?? "",
     in: params.get("in") ?? "",
+    tag: params.get("tag") ?? "",
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
@@ -76,9 +100,12 @@ export function App() {
   const [list, setList] = useState(params.get("list") || localStorage.list || "favorites");
   const [naming, setNaming] = useState(false);
   const [showPicks, setShowPicks] = useState(!SHOWCASE && params.get("only") === "1");
-  const [page, setPage] = useState<{ results: Asset[]; nextOffset: number | null; error?: string }>(
-    { results: [], nextOffset: null },
-  );
+  const [page, setPage] = useState<{
+    results: Asset[];
+    nextOffset: number | null;
+    kindCounts?: Record<string, number>;
+    error?: string;
+  }>({ results: [], nextOffset: null });
   const selection = useAssetSelection(page.results);
   const { box, pointerHandlers } = useBoxSelection(selection.replace);
   const [picked, setPicked] = useState(new Set<string>());
@@ -91,9 +118,13 @@ export function App() {
   const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
   const [project, setProject] = useState<string>(localStorage.project ?? "");
   const [managing, setManaging] = useState(false);
+  const [managingPacks, setManagingPacks] = useState(false);
   const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
-  const [job, setJob] = useState<FetchJob | null>(null);
+  const jobs = useFetchActivity();
+  const [fetchOpen, setFetchOpen] = useState(false);
+  const [dismissedFetch, setDismissedFetch] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
+  const [tagging, setTagging] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);
   const more = useRef<HTMLDivElement>(null);
@@ -123,12 +154,13 @@ export function App() {
       pendingPage.current = request;
       try {
         const next = showPicks
-          ? { results: await refreshPicks(request.signal), nextOffset: null }
+          ? { results: await refreshPicks(request.signal), nextOffset: null, kindCounts: undefined }
           : await searchAssets({ ...query, in: query.in || DEFAULT_IN, offset }, request.signal);
         if (request.signal.aborted) return;
         setPage((prev) => ({
           results: offset ? [...prev.results, ...next.results] : next.results,
           nextOffset: next.nextOffset,
+          kindCounts: offset ? prev.kindCounts : next.kindCounts,
         }));
       } catch (error) {
         if (!request.signal.aborted)
@@ -158,24 +190,19 @@ export function App() {
   }, [index, page.results.length, loadMore]);
   const step = (by: number) => (index >= 0 ? (page.results[index + by] ?? null) : null);
 
-  useEffect(() => {
-    void loadCatalog().then((c) =>
-      setCatalog((prev) => ({ ...c, lists: prev.lists.length ? prev.lists : c.lists })),
-    );
+  const applyCatalog = useCallback((next: Catalog) => {
+    setCatalog((prev) => ({ ...next, lists: prev.lists.length ? prev.lists : next.lists }));
   }, []);
+  useEffect(() => {
+    void loadCatalog().then(applyCatalog);
+  }, [applyCatalog]);
   useEffect(() => {
     if (!SHOWCASE) void refreshPicks();
   }, [refreshPicks]);
   useEffect(() => {
     if (SHOWCASE) return;
     void loadProjects().then(setProjects);
-    void loadFetchJob().then((found) => setJob(found.job));
   }, []);
-  useEffect(() => {
-    if (job?.state !== "running") return;
-    const id = setInterval(() => void loadFetchJob().then((found) => setJob(found.job)), 3000);
-    return () => clearInterval(id);
-  }, [job?.state]);
   useEffect(() => {
     void load();
     return () => pendingPage.current?.abort();
@@ -236,6 +263,20 @@ export function App() {
     else await refreshPicks();
   };
 
+  // Only the changed assets' tags and agent text change, so an open preview doesn't reload.
+  const retag = async (assets: Asset[], change: TagChange) => {
+    const { tags, results } = await changeTags(assets, change);
+    const changed = new Map(results.map((asset) => [assetKey(asset), asset]));
+    const update = (asset: Asset) => {
+      const now = changed.get(assetKey(asset));
+      return now ? { ...asset, userTags: now.userTags, text: now.text } : asset;
+    };
+    setCatalog((c) => ({ ...c, tags }));
+    setPage((p) => ({ ...p, results: p.results.map(update) }));
+    setOpen((o) => o && update(o));
+  };
+  const selectedAssets = page.results.filter((asset) => selection.keys.has(assetKey(asset)));
+
   const chooseProject = (name: string) => {
     if (name === MANAGE_PROJECTS) return setManaging(true);
     localStorage.project = name === NO_PROJECT ? "" : name;
@@ -268,11 +309,33 @@ export function App() {
     a.localeCompare(b),
   );
   const counts = Object.fromEntries(catalog.lists.map((l) => [l.list, l.assets]));
-  const kindItems = catalog.kinds.map((k) => ({ value: k, label: k }));
-  const packItems = catalog.packs.map((p) => ({
-    value: p.pack,
-    label: `${p.title} (${p.assets})${p.withMedia ? "" : " · thumbnails only"}`,
+  const kindCounts = showPicks ? undefined : page.kindCounts;
+  const kindItems = catalog.kinds.map((k) => ({
+    value: k,
+    label: k,
+    count: kindCounts ? (kindCounts[k] ?? 0) : undefined,
   }));
+  const packItems = catalog.packs
+    .filter(({ pack }) => packInScope(catalog, pack, query.packScope))
+    .map((p) => ({
+      value: p.pack,
+      label: p.title,
+      count: p.assets,
+      thumbnailsOnly: !p.withMedia,
+      favorite: catalog.packPreferences?.[p.pack]?.favorite,
+    }));
+  const changePackPreference = async (pack: string, key: keyof PackPreference, value: boolean) => {
+    const { preferences } = await savePackPreference(pack, key, value);
+    setCatalog((previous) => ({
+      ...previous,
+      packPreferences: { ...previous.packPreferences, [pack]: preferences },
+    }));
+    if (!showPicks) void load();
+  };
+  const browsePacks = (scope: PackScope, pack: string) => {
+    filter({ packScope: scope === "all" ? "" : scope, pack });
+    setManagingPacks(false);
+  };
   const listItems = [
     ...listNames.map((name) => ({ value: name, label: `List: ${name} (${counts[name] ?? 0})` })),
     { value: NEW_LIST, label: "New list…" },
@@ -282,14 +345,7 @@ export function App() {
     ...projects.projects.map((p) => ({ value: p.name, label: `Project: ${p.name}` })),
     { value: MANAGE_PROJECTS, label: "Manage projects…" },
   ];
-  const plural = (n: number) => `${n} asset${n === 1 ? "" : "s"}`;
-  const jobStatus =
-    job &&
-    {
-      running: `Adding ${plural(job.assets)} to ${job.project}: downloading ${job.packs.join(", ")} in an Unreal editor window (started ${new Date(job.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`,
-      done: `Added ${plural(job.assets)} to ${job.project}, ${job.result?.copied.reduce((n, c) => n + c.files, 0)} files.${job.result?.warning ? ` ${job.result.warning}` : ""}`,
-      failed: `Adding to ${job.project} failed: ${job.error}`,
-    }[job.state];
+  const job = jobs.find(activeFetch) ?? jobs[0];
   const status =
     page.error ??
     (showPicks
@@ -305,7 +361,16 @@ export function App() {
           onClick={() => {
             setOpen(null);
             setTyped("");
-            filter({ q: "", kind: "", pack: "", skeleton: "", composites: "", in: "" });
+            filter({
+              q: "",
+              kind: "",
+              pack: "",
+              packScope: "",
+              skeleton: "",
+              composites: "",
+              in: "",
+              tag: "",
+            });
           }}
         >
           Asset Browser
@@ -315,73 +380,142 @@ export function App() {
             Read-only showcase · Original sample assets and hand-written labels
           </p>
         )}
-        <Input
-          ref={search}
-          type="search"
-          aria-label="Search assets"
-          className="min-w-40 flex-1 sm:min-w-56"
-          placeholder={
-            SHOWCASE
-              ? "Search sample assets, e.g. brass or wood"
-              : "Search props, e.g. crate, torch, pot   ( / )"
-          }
-          autoComplete="off"
-          value={typed}
-          onChange={(event) => {
-            setShowPicks(false);
-            setTyped(event.target.value);
-          }}
-        />
-        <SearchIn
-          value={query.in || DEFAULT_IN}
-          onChange={(fields) => filter({ in: fields === DEFAULT_IN ? "" : fields })}
-        />
-        <FilterChecklist
-          noun="kinds"
-          items={kindItems}
-          value={query.kind}
-          onChange={(kind) => filter({ kind })}
-        />
-        <FilterChecklist
-          noun="packs"
-          items={packItems}
-          value={query.pack}
-          onChange={(pack) => filter({ pack })}
-        />
+        <ButtonGroup className="w-full sm:w-88" aria-label="Asset search">
+          <Input
+            ref={search}
+            type="search"
+            aria-label="Search assets"
+            placeholder={SHOWCASE ? "Search sample assets…" : "Search assets…"}
+            autoComplete="off"
+            value={typed}
+            onChange={(event) => {
+              setShowPicks(false);
+              setTyped(event.target.value);
+            }}
+          />
+          <SearchIn value={query.in} onChange={(fields) => filter({ in: fields })} />
+        </ButtonGroup>
+        <div role="group" aria-label="Asset filters" className="flex flex-wrap items-center gap-2">
+          <Facet
+            label="Packs"
+            icon={Package}
+            items={packItems}
+            value={query.pack}
+            onChange={(pack) => filter({ pack })}
+            packActions={
+              SHOWCASE
+                ? undefined
+                : {
+                    scopeLabel:
+                      !query.packScope || query.packScope === "all"
+                        ? ""
+                        : (packScopeLabels[query.packScope as PackScope] ?? "Including hidden"),
+                    favorites: query.packScope === "favorites",
+                    toggleFavorites: () =>
+                      filter({
+                        packScope: query.packScope === "favorites" ? "" : "favorites",
+                        pack: "",
+                      }),
+                    clear: () => filter({ packScope: "", pack: "" }),
+                    manage: () => {
+                      setManagingPacks(true);
+                      void loadCatalog()
+                        .then(applyCatalog)
+                        .catch(() => {});
+                    },
+                  }
+            }
+          />
+          <Facet
+            label="Kinds"
+            icon={Layers}
+            items={kindItems}
+            countNote={kindCounts ? "Counts ignore search words and selected kinds." : undefined}
+            value={query.kind}
+            onChange={(kind) => filter({ kind })}
+          />
+          {catalog.tags.length > 0 && (
+            <TagFilter tags={catalog.tags} value={query.tag} onChange={(tag) => filter({ tag })} />
+          )}
+        </div>
         {!SHOWCASE && (
           <>
-            <FilterSelect
-              items={listItems}
-              value={list}
-              onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
-            />
+            <ButtonGroup aria-label="Pick list controls">
+              <FilterSelect
+                label="Pick list"
+                items={listItems}
+                value={list}
+                onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
+              />
+              <Tip label="Only this list">
+                <ListScopeButton
+                  aria-label="Only this list"
+                  aria-pressed={showPicks}
+                  onClick={() => setShowPicks((s) => !s)}
+                >
+                  <ListFilter />
+                </ListScopeButton>
+              </Tip>
+            </ButtonGroup>
             <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
-            <Button
-              variant={showPicks ? "secondary" : "outline"}
-              onClick={() => setShowPicks((s) => !s)}
-            >
-              Only this list
-            </Button>
-            <FilterSelect
-              items={projectItems}
-              value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
-              onChange={chooseProject}
-            />
-            <Button variant="outline" onClick={() => setImportOpen(true)}>
-              Import
-            </Button>
             <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
           </>
         )}
-        <ThemePicker />
+        <div className="flex items-center gap-2 sm:ml-auto" role="group" aria-label="Workspace">
+          {!SHOWCASE && (
+            <>
+              <FilterSelect
+                label="Target project"
+                items={projectItems}
+                value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
+                onChange={chooseProject}
+              />
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                Import
+              </Button>
+              <Button variant="outline" onClick={() => setFetchOpen(true)}>
+                Fetch activity
+              </Button>
+            </>
+          )}
+          <ThemePicker />
+        </div>
       </header>
-      {jobStatus && (
-        <div
-          className={`flex items-center gap-2 border-b px-4 py-2 text-sm ${job?.state === "failed" ? "text-destructive" : ""}`}
-        >
-          <p className="flex-1">{jobStatus}</p>
-          {job?.state !== "running" && (
-            <Button variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setJob(null)}>
+      {!SHOWCASE && (
+        <PackManager
+          catalog={catalog}
+          open={managingPacks}
+          onOpenChange={setManagingPacks}
+          onChange={changePackPreference}
+          onStorageChange={() => {
+            void loadCatalog()
+              .then(applyCatalog)
+              .catch(() => {});
+            if (!showPicks && query.packScope === "downloaded") void load();
+          }}
+          onDownload={() => {
+            setManagingPacks(false);
+            setFetchOpen(true);
+          }}
+          onBrowse={browsePacks}
+        />
+      )}
+      {!SHOWCASE && <FetchActivity jobs={jobs} open={fetchOpen} onOpenChange={setFetchOpen} />}
+      {job && dismissedFetch !== job.id && (
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-sm">
+          <p className="min-w-0 flex-1 wrap-anywhere" role="status">
+            {fetchSummary(job)}
+          </p>
+          <Button variant="ghost" size="sm" onClick={() => setFetchOpen(true)}>
+            View fetch
+          </Button>
+          {job.endedAt && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Dismiss"
+              onClick={() => setDismissedFetch(job.id)}
+            >
               <X />
             </Button>
           )}
@@ -396,6 +530,20 @@ export function App() {
               <Copy data-icon="inline-start" />
               Copy references
             </Button>
+            {!SHOWCASE && (
+              <>
+                <Button variant="outline" size="sm" onClick={() => setTagging(true)}>
+                  Tag…
+                </Button>
+                <TagsDialog
+                  assets={selectedAssets}
+                  known={catalog.tags}
+                  open={tagging}
+                  onOpenChange={setTagging}
+                  onChange={(change) => retag(selectedAssets, change)}
+                />
+              </>
+            )}
             <Button variant="ghost" size="sm" onClick={selection.clear}>
               Clear selection
             </Button>
@@ -577,7 +725,7 @@ export function App() {
               picked={picked.has(assetKey(asset))}
               list={list}
               project={project}
-              path={asset.path}
+              path={assetCopyPath(asset)}
               className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-2 -translate-y-1/2"}
               onTogglePick={() => void togglePick(asset)}
               onAddToProject={() =>
@@ -613,6 +761,12 @@ export function App() {
           setTyped("");
           filter({ q: "", kind: "", pack: "", skeleton });
         }}
+        tags={catalog.tags}
+        onRetag={(change) => retag(open ? [open] : [], change)}
+        onUserTag={(tag) => {
+          setOpen(null);
+          filter({ tag });
+        }}
         onTag={(tag) => {
           setOpen(null);
           setTyped(tag);
@@ -645,7 +799,7 @@ export function App() {
             onClose={() => setAdding(null)}
             onStarted={() => {
               setAdding(null);
-              void loadFetchJob().then((found) => setJob(found.job));
+              setFetchOpen(true);
             }}
           />
         </>

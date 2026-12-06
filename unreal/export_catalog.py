@@ -114,10 +114,13 @@ def sound_facts(asset, metadata):
         metadata["looping"] = bool(asset.get_editor_property("looping"))
 
 
-def export_media(asset, kind, base):
+def export_media(asset, kind, base, bake_mesh=False):
     """Writes the asset's full preview file; returns (role, filename) or None."""
     if kind in ("static-mesh", "skeletal-mesh"):
-        unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(), set())
+        bake = unreal.GLTFMaterialBakeMode.USE_MESH_DATA if bake_mesh else unreal.GLTFMaterialBakeMode.DISABLED
+        exported = unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(bake=bake), set())
+        if bake_mesh and not exported:
+            raise RuntimeError("Unreal could not export the mesh GLB")
         return "model", ".glb"
     if kind == "animation" and isinstance(asset, unreal.AnimSequence):
         unreal.GLTFExporter.export_to_gltf(asset, str(base) + ".glb", gltf_options(export_preview_mesh=False), set())
@@ -150,12 +153,44 @@ FACTS = {"static-mesh": mesh_facts, "skeletal-mesh": mesh_facts, "material": mat
          "texture": texture_facts, "sound": sound_facts}
 
 
-async def export_catalog(pack, root, output_path, media=True, report_progress=False, profile=False):
-    registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    output = Path(output_path)
+def package_reader(registry):
     content = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()))
     hard = unreal.AssetRegistryDependencyOptions(include_soft_package_references=False, include_hard_package_references=True,
                                                  include_searchable_names=False, include_hard_management_references=False)
+
+    def read(package):
+        files = [path for path in content.glob(package[len('/Game/'):] + '.*')
+                 if path.is_file() and path.suffix in ('.uasset', '.umap', '.ubulk', '.uexp', '.uptnl')]
+        if not any(path.suffix in ('.uasset', '.umap') for path in files):
+            return None
+        uses = sorted({str(name) for name in registry.get_dependencies(package, hard) or [] if str(name).startswith('/Game/')})
+        return {"uses": uses, "bytes": sum(path.stat().st_size for path in files)}
+
+    return read
+
+
+def export_fetch_packages(registry, picked, output_path):
+    read = package_reader(registry)
+    pending = [path.split('.', 1)[0] for path in picked]
+    packages = {}
+    visited = set()
+    while pending:
+        package = pending.pop()
+        if package in visited:
+            continue
+        visited.add(package)
+        entry = read(package)
+        if entry is not None:
+            packages[package] = entry
+            pending.extend(entry['uses'])
+    Path(output_path).write_text(json.dumps({'packages': packages}), encoding='utf-8')
+    return {'packages': len(packages)}
+
+
+async def export_catalog(pack, root, output_path, media=True, report_progress=False, profile=False, material_paths=None):
+    registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    output = Path(output_path)
+    read_package = package_reader(registry)
     media_dir = output.parent / (output.stem + "-media")
     progress_file = output.parent / (output.stem + "-progress.json")
     last_phase = None
@@ -178,6 +213,10 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
     preview_rows = []
     packages = {}
     found = registry.get_assets_by_path(root, recursive=True, include_only_on_disk_assets=True) or []
+    if material_paths is not None:
+        targets = set(material_paths)
+        found = [asset for asset in found if str(asset.asset_class_path.asset_name) in ("StaticMesh", "SkeletalMesh")
+                 and f"{asset.package_name}.{asset.asset_name}" in targets]
     # One line per finished asset, so an export cut short by a stop, a timeout or a crash goes on where it was.
     journal = output.parent / (output.stem + "-done.jsonl")
     total = sum(1 for asset in found if str(asset.asset_class_path.asset_name) in CLASS_KINDS)
@@ -217,12 +256,12 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
     loaded_ahead = {}  # path: (load seconds, the asset or the error loading it raised)
     for asset in found:
         package = str(asset.package_name)
-        if package not in packages:
+        if material_paths is None and package not in packages:
             lookup_started = perf_counter() if profile else 0
             # Fetch copies a picked asset with every /Game package it needs, so record the whole graph, not just catalog rows.
-            uses = sorted({str(name) for name in registry.get_dependencies(package, hard) or [] if str(name).startswith("/Game/")})
-            files = [path for path in content.glob(package[len("/Game/"):] + ".*") if path.suffix in (".uasset", ".umap", ".ubulk", ".uexp", ".uptnl")]
-            packages[package] = {"uses": uses, "bytes": sum(path.stat().st_size for path in files)}
+            entry = read_package(package)
+            if entry is not None:
+                packages[package] = entry
             if profile:
                 package_seconds += perf_counter() - lookup_started
         asset_class = str(asset.asset_class_path.asset_name)
@@ -270,7 +309,7 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
                 if media:
                     media_dir.mkdir(parents=True, exist_ok=True)
                     base = media_dir / hashlib.sha256(row["path"].encode()).hexdigest()[:24]
-                    written = export_media(loaded, kind, base)
+                    written = export_media(loaded, kind, base, bake_mesh=material_paths is not None)
                     if written:
                         row["media"] = [{"role": written[0], "file": f"{media_dir.name}/{base.name}{written[1]}"}]
             except Exception as error:
@@ -297,10 +336,10 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
             show("exporting assets", finished, total)
         rows.append(row)
         # A sound's thumbnail is a generic icon, so it is the one kind without a preview.
-        if kind != "sound":
+        if material_paths is None and kind != "sound":
             preview_rows.append(row)
         await asyncio.sleep(0)
-    if not rows:
+    if not rows and material_paths is None:
         raise ValueError(f"No supported assets found under {root}; no manifest written")
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +370,10 @@ async def export_catalog(pack, root, output_path, media=True, report_progress=Fa
         await asyncio.sleep(0)
     show("writing manifest", 0, 0)
     thumbs_done = monotonic()
-    output.write_text(json.dumps({"pack": pack, "assets": rows, "packages": packages}, indent=2, ensure_ascii=False), encoding="utf-8")
+    manifest = {"pack": pack, "assets": rows, "packages": packages}
+    if material_paths is not None:
+        manifest["materialBackfill"] = True
+    output.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     result = {"manifest": str(output), "assets": len(rows), "withPreviews": image_count,
               "withMedia": sum(1 for row in rows if "media" in row), "packages": len(packages),
               "exportErrors": sum(1 for row in rows if "exportError" in row["metadata"]),

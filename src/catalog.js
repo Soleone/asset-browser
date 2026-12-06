@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
@@ -9,7 +9,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 2;
+const schemaVersion = 5;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -55,8 +55,22 @@ function migrate(db) {
       path TEXT NOT NULL,
       PRIMARY KEY(list, pack, path)
     );
+    -- Tags set by hand, kept apart from the labeler's tags in assets so labeling again never changes them.
+    CREATE TABLE IF NOT EXISTS user_tags (
+      pack TEXT NOT NULL,
+      path TEXT NOT NULL,
+      tag TEXT NOT NULL,
+      PRIMARY KEY(pack, path, tag)
+    );
+    CREATE INDEX IF NOT EXISTS user_tag_assets ON user_tags(tag, pack, path);
     CREATE TABLE IF NOT EXISTS lists (
       list TEXT PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS pack_preferences (
+      pack TEXT NOT NULL PRIMARY KEY,
+      favorite INTEGER NOT NULL DEFAULT 0,
+      hidden INTEGER NOT NULL DEFAULT 0,
+      keep INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS projects (
       name TEXT PRIMARY KEY,
@@ -64,6 +78,10 @@ function migrate(db) {
     );
     CREATE TABLE IF NOT EXISTS folders (
       path TEXT PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS pack_revisions (
+      pack TEXT NOT NULL PRIMARY KEY,
+      revision TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS packages (
       pack TEXT NOT NULL,
@@ -110,13 +128,15 @@ function words(value) {
 export const packageOf = path => path.replace(/\.[^/]*$/, '');
 const leaf = path => path.split('/').at(-1);
 
-// Names of the packages an asset uses count as metadata, so a mesh is found by its material.
+// Names of the packages an asset uses count as metadata, so a mesh is found by its material. Words match your tags as
+// well as the AI's.
 function refreshSearch(db, asset) {
   const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?').all(asset.pack, packageOf(asset.path));
+  const userTags = db.prepare('SELECT tag FROM user_tags WHERE pack = ? AND path = ?').all(asset.pack, asset.path).map(row => row.tag);
   db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(asset.id);
   db.prepare('INSERT INTO asset_search(rowid, name, source, caption, tags) VALUES (?, ?, ?, ?, ?)')
     .run(asset.id, words(asset.name), words(`${asset.path} ${asset.source} ${uses.map(row => leaf(row.uses)).join(' ')}`),
-      asset.caption, JSON.parse(asset.tags).join(' '));
+      asset.caption, [...JSON.parse(asset.tags), ...userTags].join(' '));
 }
 
 function transaction(db, run) {
@@ -206,6 +226,7 @@ export async function ingest(db, file, previewDir, onProgress) {
 // how many it removed.
 export function saveAssets(db, pack, records, { packages = [], prune = true } = {}) {
   return transaction(db, () => {
+    if (prune) db.prepare('INSERT OR REPLACE INTO pack_revisions VALUES (?, ?)').run(pack, randomUUID());
     db.prepare('DELETE FROM packages WHERE pack = ?').run(pack);
     db.prepare('DELETE FROM package_uses WHERE pack = ?').run(pack);
     const addPackage = db.prepare('INSERT INTO packages(pack, package, bytes) VALUES (?, ?, ?)');
@@ -313,9 +334,9 @@ export function coverage(db, { pack = null, kind = null } = {}) {
     .all(pack, pack, kind, kind);
 }
 
-const present = (previewDir, { source, previews, media, tags, steps, direct, ...row }) => {
+const present = (previewDir, { source, previews, media, tags, userTags, steps, direct, ...row }) => {
   const asset = { ...row, ...(direct === undefined ? {} : { match: direct ? 'direct' : 'related' }),
-    tags: JSON.parse(tags), steps: JSON.parse(steps), metadata: JSON.parse(source),
+    aiTags: JSON.parse(tags), userTags: JSON.parse(userTags), steps: JSON.parse(steps), metadata: JSON.parse(source),
     previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
     media: JSON.parse(media).map(entry => ({ ...entry, file: join(previewDir, entry.file) })) };
   return { ...asset, text: describe(asset).text };
@@ -355,9 +376,10 @@ export function describe(asset) {
     ...Object.entries(asset.metadata).filter(([key, value]) => !unlisted.has(key) && value !== null && value !== '')
       .map(([key, value]) => [factLabels[key] ?? words(key).replace(/^./, c => c.toUpperCase()), factValue(key, value, asset.metadata)])];
   const analysis = asset.caption
-    ? [['Caption', asset.caption], ['Tags', asset.tags.join(', ')], ['Labeled by', asset.analyzer]]
+    ? [['Caption', asset.caption], ['AI tags', asset.aiTags.join(', ')], ['Labeled by', asset.analyzer]]
     : [['Caption', 'not analyzed yet']];
-  const text = [['Name', asset.name], ['Path', asset.path], ...analysis, ...facts].map(([label, value]) => `${label}: ${value}`).join('\n');
+  const yours = asset.userTags.length ? [['Your tags', asset.userTags.join(', ')]] : [];
+  const text = [['Name', asset.name], ['Path', asset.path], ...yours, ...analysis, ...facts].map(([label, value]) => `${label}: ${value}`).join('\n');
   return { facts, text };
 }
 
@@ -373,7 +395,8 @@ const media = `CASE WHEN a.media != '[]' OR a.kind NOT IN ('sound', 'animation')
 const stepStates = `json_object(${Object.keys(steps).map(step => `'${step}', json_object('state', ${stateOf(step)},
   'error', (SELECT error FROM asset_steps WHERE asset = a.id AND step = '${step}'))`).join(', ')})`;
 const columns = `a.pack, a.path, a.name, a.kind, a.source, a.previews, ${media} AS media, a.caption, a.tags, a.analyzer,
-  ${stepStates} AS steps`;
+  ${stepStates} AS steps,
+  (SELECT json_group_array(tag) FROM user_tags t WHERE t.pack = a.pack AND t.path = a.path) AS userTags`;
 
 const embeddingText = asset => ({
   title: words(asset.name), text: asset.caption ? `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}` : 'none',
@@ -416,8 +439,23 @@ const mannequinMesh = alias => `${alias}.kind = 'skeletal-mesh' AND replace(lowe
   'skmannequin', 'skmmannequin', 'skmannequinfemale', 'skmanny', 'skmmanny', 'skmannysimple', 'skmmannysimple',
   'skquinn', 'skmquinn', 'skquinnsimple', 'skmquinnsimple')`;
 
+// Shared by asset search and the inventory. Pack IDs are always bound, never interpolated.
+export function packScopeFilter(scope = 'all', downloaded = []) {
+  const wherePreference = (key, exclude = false) => `a.pack ${exclude ? 'NOT IN' : 'IN'} (SELECT pack FROM pack_preferences WHERE ${key} = 1)`;
+  const visible = wherePreference('hidden', true);
+  switch (scope) {
+    case 'all': return { predicate: visible, args: [] };
+    case 'including-hidden': return { predicate: '1', args: [] };
+    case 'hidden': return { predicate: wherePreference('hidden'), args: [] };
+    case 'favorites': return { predicate: `${visible} AND ${wherePreference('favorite')}`, args: [] };
+    case 'pinned': return { predicate: `${visible} AND ${wherePreference('keep')}`, args: [] };
+    case 'downloaded': return { predicate: `${visible} AND a.pack IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(downloaded)] };
+    default: throw new Error(`Unknown pack scope: ${scope}`);
+  }
+}
+
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter(pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin) {
+function searchFilter({ pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded }) {
   const clauses = [];
   const args = [];
   for (const [column, list] of [['pack', pack], ['kind', kind]]) {
@@ -448,7 +486,16 @@ function searchFilter(pack, kind, skeleton, composites, minAnimations, withAnima
     clauses.push(`json_extract(a.source, '$.Skeleton') IN (SELECT skeleton FROM (${matchingAnimations}))`);
     args.push(animationMatch(phrase));
   }
-  return { predicate: clauses.join(' AND ') || '1', args };
+  for (const tag of tags) {
+    clauses.push('EXISTS (SELECT 1 FROM user_tags t WHERE t.pack = a.pack AND t.path = a.path AND t.tag = ?)');
+    args.push(tagName(tag));
+  }
+  for (const tag of aiTags) {
+    clauses.push('EXISTS (SELECT 1 FROM json_each(a.tags) WHERE value = ?)');
+    args.push(tag.trim().toLowerCase());
+  }
+  const scope = packScopeFilter(packScope, downloaded);
+  return { predicate: [...clauses, scope.predicate].join(' AND '), args: [...args, ...scope.args] };
 }
 
 export const searchTextFields = ['name', 'source', 'caption', 'tags'];
@@ -527,14 +574,24 @@ async function related(db, embedder, query, filter, direct, signal) {
 // minAnimations keeps assets whose skeleton has at least that many clips, and each of withAnimation's phrases those
 // whose skeleton has an animation matching it. A skeletal mesh result tells its skeleton's clip count and, per phrase,
 // the animations that match it.
+// tags keeps assets that have every one of these tags of yours, aiTags every one of these tags from the labeler.
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
 export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
-  withAnimation = [], includeMannequin = false, fields = searchFields, limit, offset, signal }, previewDir, embedder) {
+  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, withKindCounts, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
+  if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filter = searchFilter(pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin);
+  const filters = { pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded };
+  const filter = searchFilter(filters);
+  const facets = {};
+  if (withKindCounts) {
+    // Count before text ranking and without the kind selection so other kinds stay comparable.
+    const { predicate, args } = kind ? searchFilter({ ...filters, kind: null }) : filter;
+    facets.kindCounts = Object.fromEntries(db.prepare(`SELECT a.kind, count(*) AS n FROM assets a
+      WHERE ${predicate} GROUP BY a.kind`).all(...args).map(({ kind, n }) => [kind, n]));
+  }
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
   const count = db.prepare(`SELECT count(*) AS n FROM assets b WHERE b.kind = 'animation'
     AND json_extract(b.source, '$.Skeleton') = ? AND ${notComposite('b')}`);
@@ -552,7 +609,7 @@ export async function search(db, query, { pack = null, kind = null, skeleton = n
     if (query.trim()) throw new Error('Search needs at least one word');
     const keys = db.prepare(`SELECT a.id FROM assets a WHERE ${filter.predicate}
       ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filter.args, limit + 1, offset);
-    return { results: keys.slice(0, limit).flatMap(({ id }) => read(id)), nextOffset: keys.length > limit ? offset + limit : null };
+    return { results: keys.slice(0, limit).flatMap(({ id }) => read(id)), nextOffset: keys.length > limit ? offset + limit : null, ...facets };
   }
   const match = [...phrases.map(phrase => `"${phrase.join(' ')}"`), ...terms.map(term => `"${term}"*`)].join(' AND ');
   // The index stems words, so "opening" also finds "open"; each phrase is checked again against the indexed text.
@@ -571,7 +628,7 @@ export async function search(db, query, { pack = null, kind = null, skeleton = n
   const semantic = direct.length <= end && !phrases.length && fields.includes('meaning');
   const ids = semantic ? [...direct, ...await related(db, embedder, query, filter, new Set(direct), signal)] : direct;
   const results = ids.slice(offset, end).flatMap((id, i) => read(id, offset + i < direct.length));
-  return { results, nextOffset: ids.length > end ? end : null };
+  return { results, nextOffset: ids.length > end ? end : null, ...facets };
 }
 
 export function assetAt(db, pack, path, previewDir) {
@@ -710,14 +767,17 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
     .filter(row => row?.kind === 'skeletal-mesh' && file(row, 'model') && !own.some(m => key(m) === key(row)) && fits(row));
   const meshes = [...own, ...others];
   const mesh = asset.kind !== 'animation' ? asset : meshes.find(m => key(m) === chosen) ?? meshes[0];
-  const slots = asset.kind === 'material' ? [path] : mesh ? (JSON.parse(mesh.source).materialSlots ?? []).filter(Boolean) : [];
+  const meshSource = mesh && JSON.parse(mesh.source);
+  const slots = asset.kind === 'material' ? [path] : meshSource?.embeddedMaterials ? [] : (meshSource?.materialSlots ?? []).filter(Boolean);
   const named = row => row && { pack: row.pack, path: row.path, name: row.name };
   return {
     model: file(mesh, 'model'),
     animation,
     mesh: asset.kind === 'animation' ? named(mesh) ?? null : null,
     meshes: meshes.map(named),
-    materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(mesh?.pack ?? pack, slot)])),
+    // With no replacement media, let the viewer keep the material that came with the primitive.
+    materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(mesh?.pack ?? pack, slot)])
+      .filter(([, maps]) => Object.keys(maps).length)),
   };
 }
 
@@ -731,9 +791,10 @@ export function mannequin(db, previewDir) {
   return model ? join(previewDir, model.file) : null;
 }
 
-export function packs(db) {
-  return db.prepare(`SELECT pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets,
-    sum(media != '[]') AS withMedia FROM assets INDEXED BY asset_pack_summary GROUP BY pack`).all()
+export function packs(db, scope, downloaded) {
+  const filter = packScopeFilter(scope ?? 'including-hidden', downloaded);
+  return db.prepare(`SELECT a.pack, max(json_extract(source, '$.fabTitle')) AS title, min(path) AS path, count(*) AS assets,
+    sum(media != '[]') AS withMedia FROM assets a INDEXED BY asset_pack_summary WHERE ${filter.predicate} GROUP BY a.pack`).all(...filter.args)
     .map(row => ({ pack: row.pack, title: packTitle(row.pack, row.path, row.title), assets: row.assets, withMedia: row.withMedia }))
     .sort((a, b) => a.title.localeCompare(b.title));
 }
@@ -778,4 +839,36 @@ export function setPick(db, { list, pack, path, picked }) {
   if (!picked) return db.prepare('DELETE FROM picks WHERE list = ? AND pack = ? AND path = ?').run(list, pack, path).changes > 0;
   if (!db.prepare('SELECT 1 FROM assets WHERE pack = ? AND path = ?').get(pack, path)) throw new Error(`Unknown asset: ${path}`);
   return db.prepare('INSERT OR IGNORE INTO picks(list, pack, path) VALUES (?, ?, ?)').run(list, pack, path).changes > 0;
+}
+
+// A tag of yours is one lowercase word, so "Sci Fi" and "sci-fi" are the same tag.
+export function tagName(tag) {
+  const name = typeof tag === 'string' ? tag.trim().toLowerCase().replace(/[\s,]+/g, '-') : '';
+  if (!name) throw new Error('Expected a tag');
+  return name;
+}
+
+// Adds and removes tags of yours on each asset and returns the assets as they are now.
+export function changeTags(db, assets, { add = [], remove = [] }, previewDir) {
+  const added = add.map(tagName);
+  const removed = remove.map(tagName);
+  const get = db.prepare('SELECT * FROM assets WHERE pack = ? AND path = ?');
+  const insert = db.prepare('INSERT OR IGNORE INTO user_tags(pack, path, tag) VALUES (?, ?, ?)');
+  const drop = db.prepare('DELETE FROM user_tags WHERE pack = ? AND path = ? AND tag = ?');
+  return transaction(db, () => assets.map(({ pack, path }) => {
+    const row = get.get(pack, path);
+    if (!row) throw new Error(`Unknown asset: ${path}`);
+    for (const tag of added) insert.run(pack, path, tag);
+    for (const tag of removed) drop.run(pack, path, tag);
+    refreshSearch(db, row);
+    return assetAt(db, pack, path, previewDir);
+  }));
+}
+
+// Each tag with how many assets have it, most used first: yours, or the labeler's with ai.
+export function tagCounts(db, { ai = false } = {}) {
+  return db.prepare(ai
+    ? 'SELECT value AS tag, count(*) AS assets FROM assets, json_each(assets.tags) GROUP BY value ORDER BY assets DESC, tag'
+    : `SELECT tag, count(*) AS assets FROM user_tags t JOIN assets a ON a.pack = t.pack AND a.path = t.path
+      GROUP BY tag ORDER BY assets DESC, tag`).all();
 }

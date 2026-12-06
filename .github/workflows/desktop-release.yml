@@ -1,0 +1,109 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: rustup default stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      - name: Build the installer and sign the updater
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const read = file => JSON.parse(readFileSync(file, 'utf8'));
+          const { GITHUB_REF_NAME, GITHUB_REPOSITORY, GITHUB_SERVER_URL, TAURI_UPDATER_PUBLIC_KEY, TAURI_SIGNING_PRIVATE_KEY } = process.env;
+          const version = GITHUB_REF_NAME.slice(1);
+          const cargoVersion = readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version = "([^"]+)"$/m)?.[1];
+          if (!/^\d+\.\d+\.\d+$/.test(version) || version !== read('package.json').version || version !== read('src-tauri/tauri.conf.json').version || version !== cargoVersion) {
+            throw new Error('Tag and app versions must match');
+          }
+          if (!TAURI_UPDATER_PUBLIC_KEY || !TAURI_SIGNING_PRIVATE_KEY) throw new Error('Set up the desktop updater signing key first');
+          writeFileSync('src-tauri/tauri.release.generated.json', JSON.stringify({
+            bundle: { createUpdaterArtifacts: true },
+            plugins: { updater: {
+              pubkey: TAURI_UPDATER_PUBLIC_KEY.trim(),
+              endpoints: [`${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/latest.json`],
+            } },
+          }));
+          JS
+          pnpm desktop:build --config src-tauri/tauri.release.generated.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-installer
+          path: release
+      - name: Draft the installer and update manifest together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+          const { GITHUB_REF_NAME, GITHUB_REPOSITORY, GITHUB_SERVER_URL } = process.env;
+          const installers = readdirSync('release').filter(file => file.endsWith('-setup.exe'));
+          if (installers.length !== 1) throw new Error('Expected one x64 Windows installer');
+          const [installer] = installers;
+          const signature = readFileSync(`release/${installer}.sig`, 'utf8').trim();
+          if (!signature) throw new Error('Missing installer signature');
+          const version = GITHUB_REF_NAME.slice(1);
+          const file = `AssetBrowser_${version}_x64-setup.exe`;
+          renameSync(`release/${installer}`, `release/${file}`);
+          writeFileSync('release/latest.json', JSON.stringify({
+            version,
+            platforms: { 'windows-x86_64': {
+              signature,
+              url: `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${file}`,
+            } },
+          }, null, 2));
+          JS
+          if gh release view "$GITHUB_REF_NAME" --json isDraft > "$RUNNER_TEMP/release.json"; then
+            test "$(jq -r .isDraft "$RUNNER_TEMP/release.json")" = true
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Asset Browser ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" release/*-setup.exe release/latest.json --clobber

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -15,6 +15,10 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { labelInput } from '../src/labelers.js';
+import { applyFetch } from '../src/fetch.js';
+import { openCatalog } from '../src/catalog.js';
+import { editorLock, initQueue, queueAdd } from '../src/queue.js';
+import { packRevision, retainPack } from '../src/retained-packs.js';
 
 const run = promisify(execFile);
 // Tests never read the settings file of whoever runs them.
@@ -73,6 +77,7 @@ function fixture(t, env = {}) {
   return {
     dir,
     run(...args) {
+      if (args[0] === 'fetch' && !args.some(arg => /^--(server|db)(=|$)/.test(arg))) args.push('--db', join(dir, 'catalog.sqlite'));
       return run(process.execPath, [cli, ...args], {
         env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
       });
@@ -86,6 +91,162 @@ function fixture(t, env = {}) {
     },
   };
 }
+
+test('desktop backend exits cleanly when its parent closes stdin', { timeout: 10_000 }, async t => {
+  const { dir } = fixture(t);
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', join(dir, 'catalog.sqlite')], {
+    env: { ...process.env, ASSET_BROWSER_DESKTOP: '1' },
+  });
+  t.after(() => child.kill());
+  const closed = once(child, 'close');
+  const { url } = JSON.parse((await once(child.stdout, 'data'))[0]);
+  const response = await fetch(`${url}api/packs`);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).packs, []);
+  child.stdin.end();
+  assert.deepEqual(await closed, [0, null]);
+  await assert.rejects(fetch(`${url}api/packs`));
+});
+
+test('browse.pack-management: CLI and browser share pack settings, scopes and deduplicated storage', async t => {
+  const f = fixture(t);
+  const a = '11111111-1111-1111-1111-111111111111';
+  const b = '22222222-2222-2222-2222-222222222222';
+  const c = 'folder:Market';
+  writeFileSync(join(f.dir, 'preview.png'), tinyPng);
+  for (const [id, name] of [[a, 'Crate'], [b, 'Cart'], [c, 'Table']]) {
+    await f.cli('ingest', f.writeManifest(id, [mesh(name, ['preview.png'])]));
+  }
+  const cache = join(f.dir, 'cache');
+  const original = join(cache, a);
+  mkdirSync(original, { recursive: true });
+  writeFileSync(join(original, 'pack.zip'), Buffer.alloc(50, 1));
+  const initial = await f.cli('packs', '--cache', cache);
+  assert.deepEqual(initial.totals, {
+    packs: 3, downloadBytes: 50, downloadMeasured: 2, retainedBytes: 0, retainedMeasured: 0, extractedBytes: tinyPng.length, extractedMeasured: 3,
+  });
+  assert.equal(initial.packs.find(row => row.pack === b).download.bytes, 0);
+  assert.equal(initial.packs.find(row => row.pack === c).download.bytes, null);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--cache', cache, '--scratch', join(f.dir, 'scratch'), '--stage-worker', cli], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const [out] = await once(server.stdout, 'data');
+  const { url } = JSON.parse(out);
+  const flag = ['--server', new URL(url).port];
+  const api = async (path, body) => {
+    const res = await fetch(`${url}api/${path}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  await f.cli('packs', 'set', a, 'favorite', 'true', ...flag);
+  await f.cli('packs', 'set', a, 'favorite', 'true', ...flag);
+  assert.equal((await api('packs')).packPreferences[a].favorite, true);
+  await api('packs/preferences', { pack: b, key: 'keep', value: true });
+  await api('packs/preferences', { pack: b, key: 'hidden', value: true });
+  assert.equal((await f.cli('packs', b, ...flag)).packs[0].preferences.keep, true);
+  const found = async (...args) => (await f.cli('search', ...args, ...flag)).results.map(({ pack }) => pack);
+  assert.deepEqual(await found('--pack-scope', 'favorites', '--kind', 'static-mesh', '--in', 'name'), [a]);
+  assert.deepEqual(await found('--pack-scope', 'favorites', `--pack=-${a}`), []);
+  assert.deepEqual(await found('crate', '--pack-scope', 'downloaded', '--in', 'caption'), []);
+  assert.deepEqual(await found('--pack-scope', 'downloaded'), [a]);
+  assert.deepEqual(await found('--pack-scope', 'hidden'), [b]);
+  assert.deepEqual(await found('--pack-scope', 'pinned'), []);
+  assert.deepEqual(await found(`--pack=${b}`), []);
+  assert.deepEqual(await found(`--pack=${b}`, '--pack-scope', 'including-hidden'), [b]);
+  assert.deepEqual((await f.cli('packs', '--scope', 'downloaded', ...flag)).totals,
+    (await api('packs/inventory?scope=downloaded')).totals);
+  const [stored] = readdirSync(join(f.dir, 'catalog.sqlite.previews'));
+  rmSync(join(f.dir, 'catalog.sqlite.previews', stored));
+  const partial = await f.cli('packs', '--scope', 'including-hidden', ...flag);
+  assert.equal(partial.totals.extractedMeasured, 0);
+  assert.equal(partial.packs[0].extracted.missingFiles, 1);
+});
+
+test('audits model bindings, distinguishing an available bake, a missing bake and a name mismatch', async t => {
+  const f = fixture(t);
+  const material = { path: '/Game/Materials/M_Stone.M_Stone', name: 'M_Stone', kind: 'material',
+    media: [{ role: 'material', file: 'bake.glb' }] };
+  const model = (name, file) => ({ ...mesh(name), metadata: { materialSlots: [material.path] }, media: [{ role: 'model', file }] });
+  await writeGlb(join(f.dir, 'bake.glb'), material.name);
+  await writeGlb(join(f.dir, 'model.glb'), material.name);
+  await writeGlb(join(f.dir, 'mismatch.glb'), 'M_Other');
+  const good = model('Good', 'model.glb');
+  const mismatch = model('Mismatch', 'mismatch.glb');
+  await f.cli('ingest', f.writeManifest('Stone', [material, good, mismatch]));
+  const report = await f.cli('audit-materials');
+  assert.deepEqual(report.status, { covered: 1, uncovered: 1 });
+  assert.deepEqual(report.findings.map(row => [row.path, row.bindings[0].reason]), [[mismatch.path, 'no-slot-binding']]);
+  const selected = await f.cli('audit-materials', '--pack', 'Stone', '--path', good.path);
+  assert.equal(selected.findings[0].bindings[0].reason, 'baked-color');
+  rmSync(join(f.dir, 'catalog.sqlite.previews', selected.findings[0].bindings[0].bake));
+  const missing = await f.cli('audit-materials', '--path', good.path);
+  assert.equal(missing.findings[0].bindings[0].reason, 'unreadable-bake');
+});
+
+test('material backfill plans without writes, patches only verified meshes and resumes without rebaking them', async t => {
+  const f = fixture(t);
+  const pack = 'Stone';
+  const good = { ...mesh('Good', ['thumb.png']), metadata: { materialSlots: ['/Game/M.M'] }, media: [{ role: 'model', file: 'baked.glb' }] };
+  const broken = { ...good, ...mesh('Broken', ['thumb.png']), media: good.media };
+  const fx = mesh('FX');
+  const report = join(f.dir, 'audit.json');
+  writeFileSync(report, JSON.stringify({ findings: [good, broken, fx].map(({ path }) => ({ pack, path,
+    bindings: [{ reason: path === fx.path ? 'engine-material' : 'no-color-media' }] })) }));
+  await writeGlb(join(f.dir, 'baked.glb'), 'M');
+  writeFileSync(join(f.dir, 'thumb.png'), tinyPng);
+  await f.cli('ingest', f.writeManifest(pack, [good, broken, fx], { '/Game/Props/Good': { uses: [], bytes: 9 } }));
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));
+  t.after(() => db.close());
+  const { initQueue } = await import('../src/queue.js');
+  initQueue(db);
+  db.prepare(`INSERT INTO fab_queue (id,title,url,engine,estimatedBytes,state) VALUES (?,?,'url','UE_5.9',0,'imported')`).run(pack, pack);
+  db.prepare("UPDATE assets SET caption = 'retained' WHERE pack = ?").run(pack);
+  const saved = path => db.prepare('SELECT media, previews, previewKey, caption FROM assets WHERE pack = ? AND path = ?').get(pack, path);
+  const before = saved(good.path);
+  const failedBefore = saved(broken.path);
+  const plan = await f.cli('backfill-materials', report);
+  assert.deepEqual(plan.queued[0].paths, [good.path, broken.path]);
+  assert.equal(plan.review[0].path, fx.path);
+  assert.deepEqual(saved(good.path), before);
+
+  const worker = join(f.dir, 'worker.mjs');
+  const calls = join(f.dir, 'bakes.jsonl');
+  writeFileSync(worker, `#!/usr/bin/env node
+import { appendFileSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
+const request = JSON.parse(process.argv[2]);
+if (!request.materialBackfill) throw new Error('expected targeted mode');
+const paths = JSON.parse(readFileSync('material-paths.json', 'utf8'));
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify(paths) + '\\n');
+copyFileSync(${JSON.stringify(join(f.dir, 'baked.glb'))}, 'preview.glb');
+copyFileSync(${JSON.stringify(join(f.dir, 'catalog.sqlite.previews', JSON.parse(failedBefore.media)[0].file))}, 'no-color.glb');
+const assets = paths.map(path => ({ path, kind: 'static-mesh', media: [{ role: 'model', file: path === ${JSON.stringify(good.path)} ? 'preview.glb' : 'no-color.glb' }] }));
+writeFileSync(request.manifest, JSON.stringify({ pack: request.listingId, materialBackfill: true, assets }));`, { mode: 0o755 });
+  const cache = join(f.dir, 'cache');
+  mkdirSync(cache);
+  const args = ['backfill-materials', report, '--apply', '--stage-worker', worker, '--cache', cache,
+    '--scratch', join(f.dir, 'scratch'), '--min-free-gib', '1'];
+  await assert.rejects(f.run(...args), error => {
+    const applied = JSON.parse(error.stdout);
+    assert.deepEqual(applied.applied, [{ pack, path: good.path }]);
+    assert.equal(applied.failed[0].path, broken.path);
+    assert.match(applied.failed[0].error, /kept the previous model/);
+    return error.code === 1;
+  });
+  const after = saved(good.path);
+  assert.notEqual(after.media, before.media);
+  assert.deepEqual({ ...after, media: before.media }, { ...before });
+  assert.deepEqual(saved(broken.path), failedBefore);
+  assert.equal(db.prepare('SELECT bytes FROM packages WHERE pack = ?').get(pack).bytes, 9);
+  const checked = await f.cli('audit-materials', '--path', good.path);
+  assert.equal(checked.findings[0].bindings[0].reason, 'embedded-color');
+  const resumed = await f.cli('backfill-materials', report);
+  assert.equal(resumed.alreadyApplied, 1);
+  assert.deepEqual(resumed.queued[0].paths, [broken.path]);
+  await assert.rejects(f.run(...args), { code: 1 });
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
+    [[broken.path, good.path], [broken.path]]);
+});
 
 test('searches pack snapshots across sources and paginates direct and related matches', async t => {
   const f = fixture(t);
@@ -411,7 +572,7 @@ test('finds a mesh by the names of what it uses and lists uses and used-by links
   assert.deepEqual((await f.cli('search', 'moss')).results.map(a => a.name), ['MI_Moss']);
 });
 
-test('plans a fetch of picked assets with their dependency closure, conflicts and engine checks', async t => {
+test('browse.adding: plans dependency closures and streams page and CLI fetches', async t => {
   const f = fixture(t);
   const metadata = { fabTitle: 'Ruins', fabUrl: 'https://www.fab.com/listings/ruins', fabEngineVersion: 'UE_5.8' };
   await f.cli('ingest', f.writeManifest('Ruins', [{ ...mesh('SM_Pillar'), metadata }, { ...mesh('SM_Loose'), metadata }], {
@@ -431,6 +592,14 @@ test('plans a fetch of picked assets with their dependency closure, conflicts an
   assert.deepEqual(planned.packs[0].packages.map(p => p.package), ['/Game/Props/SM_Pillar', '/Game/Props/MI_Moss', '/Game/Props/T_Moss']);
   assert.equal(planned.packs[0].bytes, 6100);
   assert.equal(planned.packs[0].engineVersion, 'UE_5.8');
+  assert.equal(planned.packs[0].downloadBytes, null);
+  assert.equal(planned.packs[0].indexedPackBytes, 6100);
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));
+  initQueue(db);
+  db.prepare("INSERT INTO fab_queue (id,title,url,engine,estimatedBytes) VALUES ('Ruins','Ruins',?,'UE_5.8',20000)").run(metadata.fabUrl);
+  db.close();
+  planned.packs[0].downloadBytes = 20000;
+  assert.deepEqual(await plan('/Game/Props/SM_Pillar.SM_Pillar'), planned);
 
   writeFileSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'), '');
   assert.deepEqual((await plan('/Game/Props/SM_Pillar.SM_Pillar')).conflicts.map(c => c.package), ['/Game/Props/T_Moss']);
@@ -444,12 +613,16 @@ test('plans a fetch of picked assets with their dependency closure, conflicts an
   const worker = join(f.dir, 'stage.mjs');
   writeFileSync(worker, `#!${process.execPath}
 import { mkdirSync, writeFileSync } from 'node:fs';
-const { manifest } = JSON.parse(process.argv[2]);
-console.error('progress: fake export ready');
+const { manifest, purpose, picked } = JSON.parse(process.argv[2]);
+if (purpose !== 'fetch' || JSON.stringify(picked) !== '["/Game/Props/SM_Pillar.SM_Pillar"]') throw new Error('Expected a fetch-only stage for the picked asset');
+console.error('status: downloading');
+console.error('transfer: 1000 100');
 await new Promise(done => setTimeout(done, 250));
+console.error('status: reading dependencies');
+console.error('progress: fake dependencies ready');
 mkdirSync('Content/Props', { recursive: true });
 for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'T_Moss.uasset', 'T_Moss.ubulk', 'T_Mask.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
-writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
+writeFileSync(manifest, JSON.stringify({ packages: {
   '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 1 }, '/Game/Props/MI_Moss': { uses: ['/Game/Props/T_Moss'], bytes: 1 },
   '/Game/Props/T_Moss': { uses: ['/Game/Props/T_Mask'], bytes: 1 }, '/Game/Props/T_Mask': { uses: [], bytes: 1 } } }));
 `, { mode: 0o700 });
@@ -483,6 +656,8 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
   assert.equal((await post('/api/projects', { add: other })).canApply, true);
   assert.deepEqual((await post('/api/fetch/plan', target)).blockers, []);
   assert.equal((await fetch(new URL('/api/fetch', url), { method: 'POST', body: JSON.stringify(target) })).status, 415);
+  const events = (await fetch(new URL('/api/fetch/events', url), { signal: AbortSignal.timeout(10_000) }))
+    .body.pipeThrough(new TextDecoderStream()).getReader();
   const first = (await post('/api/fetch', target)).job;
   assert.equal(first.state, 'running');
   const second = (await post('/api/fetch', target)).job;
@@ -496,16 +671,332 @@ writeFileSync(manifest, JSON.stringify({ assets: [], packages: {
   assert.equal(job.state, 'failed');
   assert.match(job.error, /Fetch blocked: .*already exist/);
   assert.equal((await jobAt(first.id)).result.copied[0].files, 5);
+  let stream = '';
+  while (!/"state":"done"/.test(stream)) {
+    const { done, value } = await events.read();
+    assert.equal(done, false);
+    stream += value;
+  }
+  await events.cancel();
+  assert.match(stream, /event: snapshot\ndata: {"jobs":\[\]}/);
+  assert.match(stream, /"bytes":1000,"bytesPerSecond":100/);
+  const completed = stream.split('\n').filter(line => line.startsWith('data: ') && line.includes('"state":"done"')).map(line => JSON.parse(line.slice(6))).at(-1);
+  assert.deepEqual(completed.phases.map(phase => phase.name), ['queued', 'starting', 'downloading', 'dependencies', 'copying', 'rescanning', 'done']);
+  assert.deepEqual(completed.picked, ['SM_Pillar']);
+  assert.equal(completed.source, 'page');
   rmSync(join(f.dir, 'Other', 'Content', 'Props'), { recursive: true });
   const remote = ['fetch', '--server', new URL(url).port, '--project', 'Other', '--pack', 'Ruins', '--path', target.path];
   assert.deepEqual(await f.cli(...remote), { ...planned, project: other, content: join(f.dir, 'Other', 'Content') });
   await assert.rejects(f.cli(...remote, '--db', 'unused'), /Use --server or --db/);
   const { stdout, stderr } = await f.run(...remote, '--apply');
   assert.deepEqual(JSON.parse(stdout), { ...applied, project: other });
-  assert.match(stderr, /Ruins: fake export ready/);
+  assert.match(stderr, /Ruins: fake dependencies ready/);
   assert.match(stderr, /Ruins: copying 5 files/);
   await assert.rejects(f.cli(...remote, '--apply'), /Fetch blocked: .*already exist/);
+  rmSync(join(f.dir, 'Other', 'Content', 'Props'), { recursive: true });
+  writeFileSync(join(settings.XDG_CONFIG_HOME, 'asset-browser', 'config.json'), JSON.stringify({ port: Number(new URL(url).port) }));
+  const defaultFetch = (...args) => run(process.execPath, [cli, 'fetch', '--project', 'Other', '--pack', 'Ruins', '--path', target.path, ...args],
+    { env: { ...process.env, ...settings, ASSET_BROWSER_DB: join(f.dir, 'nonexistent', 'catalog.sqlite') } });
+  assert.equal(JSON.parse((await defaultFetch()).stdout).project, other);
+  const implicit = await defaultFetch('--apply');
+  assert.deepEqual(JSON.parse(implicit.stdout), { ...applied, project: other });
+  assert.match(implicit.stderr, /\[\+\d+s\] Ruins: Reading dependencies/);
+  const { jobs } = await f.cli('fetch', '--status', '--server', new URL(url).port);
+  assert.deepEqual([jobs[0].source, jobs[0].state, jobs[0].picked], ['cli', 'done', ['SM_Pillar']]);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
+});
+
+test('fetch stops a stalled dependency phase and retains the workspace', async t => {
+  const f = fixture(t);
+  const worker = join(f.dir, 'stall.mjs');
+  const scratch = join(f.dir, 'scratch');
+  const catalog = join(f.dir, 'catalog.sqlite');
+  new DatabaseSync(catalog).close();
+  writeFileSync(worker, `#!${process.execPath}
+console.error('status: downloading');
+setTimeout(() => console.error('status: reading dependencies'), 25);
+setInterval(() => console.error('status: reading dependencies'), 50);
+`, { mode: 0o700 });
+  const seen = [];
+  const plan = { blockers: [], packs: [{ pack: 'example', picked: ['/Game/X.X'] }] };
+  // A repeated status line must not restart the same phase's timeout.
+  await assert.rejects(applyFetch(plan, { worker, scratch, cache: f.dir, catalog,
+    limits: { starting: 5000, downloading: 5000, dependencies: 200 }, onPhase: phase => seen.push(phase),
+  }), /Fetch stalled in dependencies after 0.2 seconds; workspace kept at/);
+  assert.deepEqual([...new Set(seen)], ['starting', 'downloading', 'dependencies']);
+  assert.equal(readdirSync(scratch).length, 1);
+});
+
+test('fetches reuse original staging for 24 idle hours; unpinning restores the idle limit', async t => {
+  const f = fixture(t);
+  const pack = '15000000-0000-0000-0000-000000000000';
+  const scratch = join(f.dir, 'scratch');
+  const retained = join(scratch, 'fetch-cache', pack);
+  const cache = join(f.dir, 'cache');
+  const worker = join(f.dir, 'stage.mjs');
+  const calls = join(f.dir, 'stages');
+  const metadata = { fabUrl: `https://www.fab.com/listings/${pack}`, fabEngineVersion: 'UE_5.8' };
+  const manifest = f.writeManifest(pack, ['SM_A', 'SM_B'].map(name => ({ ...mesh(name), metadata })), {
+    '/Game/Props/SM_A': { uses: [], bytes: 1 }, '/Game/Props/SM_B': { uses: [], bytes: 1 },
+  });
+  await f.cli('ingest', manifest);
+  writeFileSync(worker, `#!${process.execPath}
+import { appendFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
+const { manifest, picked, move } = JSON.parse(process.argv[2]);
+if (move) {
+  for (const [from, to] of Object.entries(move)) {
+    const dest = to.replace('/Game/', 'Content/') + '.uasset';
+    mkdirSync(dest.slice(0, dest.lastIndexOf('/')), { recursive: true });
+    renameSync(from.replace('/Game/', 'Content/') + '.uasset', dest);
+  }
+} else {
+  appendFileSync(${JSON.stringify(calls)}, 'stage\\n');
+  mkdirSync('Content/Props', { recursive: true });
+  for (const name of ['SM_A', 'SM_B']) writeFileSync('Content/Props/' + name + '.uasset', 'x');
+  writeFileSync(manifest, JSON.stringify({ packages: { [picked[0].split('.')[0]]: { uses: [], bytes: 1 } } }));
+}
+`, { mode: 0o700 });
+  const apply = async (name, pick, relocate = false) => {
+    const dir = join(f.dir, name);
+    mkdirSync(dir);
+    const project = join(dir, `${name}.uproject`);
+    writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+    if (relocate) writeFileSync(join(dir, 'asset-browser.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
+    await f.cli('fetch', '--project', project, '--pack', pack, '--path', `/Game/Props/${pick}.${pick}`,
+      '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', cache);
+    assert.equal(readFileSync(join(dir, 'Content', ...(relocate ? ['Packs'] : []), 'Props', `${pick}.uasset`), 'utf8'), 'x');
+  };
+  const stageCount = () => readFileSync(calls, 'utf8').trim().split('\n').length;
+  const downloaded = () => f.cli('packs', '--scope', 'downloaded', '--scratch', scratch);
+  const pin = value => f.cli('packs', 'set', pack, 'keep', String(value), '--scratch', scratch);
+  const marker = join(retained, 'asset-browser-retained.json');
+  const age = hours => {
+    const past = new Date(Date.now() - hours * 3600_000);
+    utimesSync(marker, past, past);
+  };
+  await apply('First', 'SM_A', true);
+  assert.deepEqual(readdirSync(join(retained, 'Content', 'Props')).sort(), ['SM_A.uasset', 'SM_B.uasset']);
+  assert.equal((await downloaded()).totals.retainedBytes, 2);
+  age(23);
+  const secondStarted = Date.now();
+  await apply('Second', 'SM_B', true);
+  assert.equal(stageCount(), 1);
+  assert.ok(statSync(marker).mtimeMs >= secondStarted - 1000);
+
+  age(25);
+  assert.equal((await downloaded()).totals.packs, 0);
+  await apply('AfterExpiry', 'SM_A');
+  assert.equal(stageCount(), 2);
+
+  await pin(true);
+  age(25);
+  await apply('Pinned', 'SM_B');
+  assert.equal(stageCount(), 2);
+  await f.cli('ingest', manifest);
+  assert.equal((await downloaded()).totals.packs, 0);
+  await apply('AfterUpdate', 'SM_A');
+  assert.equal(stageCount(), 3);
+  await pin(false);
+  await pin(false);
+  assert.equal(existsSync(retained), true);
+  await apply('Unpinned', 'SM_A');
+  assert.equal(stageCount(), 3);
+  assert.equal((await downloaded()).totals.retainedBytes, 2);
+
+  age(25);
+  const unowned = join(scratch, 'fetch-cache', '16000000-0000-0000-0000-000000000000');
+  mkdirSync(unowned);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', join(f.dir, 'catalog.sqlite'),
+    '--stage-worker', worker, '--scratch', scratch, '--cache', cache]);
+  t.after(() => server.kill());
+  await once(server.stdout, 'data');
+  assert.equal(existsSync(retained), false);
+  assert.equal(existsSync(unowned), true);
+});
+
+test('browse.remove-kept: removes only owned copies under the scratch lock, without unpinning', async t => {
+  const f = fixture(t);
+  const file = join(f.dir, 'catalog.sqlite');
+  const pack = '15000000-0000-0000-0000-000000000000';
+  const scratch = join(f.dir, 'scratch');
+  const cache = join(f.dir, 'cache');
+  const workspace = join(f.dir, 'stage');
+  const kept = join(scratch, 'fetch-cache', pack);
+  const marker = join(kept, 'asset-browser-retained.json');
+  await f.cli('ingest', f.writeManifest(pack, [mesh('Crate')]));
+  await f.cli('packs', 'set', pack, 'keep', 'true');
+  mkdirSync(join(cache, pack), { recursive: true });
+  writeFileSync(join(cache, pack, 'original.zip'), 'zip');
+  mkdirSync(kept, { recursive: true });
+  const remove = () => f.cli('packs', 'remove', pack, '--scratch', scratch, '--db', file);
+  await assert.rejects(remove(), /not owned by this catalog/);
+  writeFileSync(marker, JSON.stringify({ pack, catalog: join(f.dir, 'another.sqlite') }));
+  await assert.rejects(remove(), /not owned by this catalog/);
+  assert.equal(existsSync(marker), true);
+  rmSync(kept, { recursive: true });
+  const makeCopy = () => {
+    mkdirSync(join(workspace, 'Content'), { recursive: true });
+    writeFileSync(join(workspace, 'Content', 'Crate.uasset'), 'data');
+    const db = openCatalog(file);
+    try { retainPack(db, scratch, pack, workspace, {}); } finally { db.close(); }
+  };
+  makeCopy();
+  const lock = editorLock(file);
+  try { await assert.rejects(remove(), /already using the scratch editor/); }
+  finally { lock.close(); }
+  assert.equal(existsSync(marker), true);
+  const expected = { pack, freedBytes: 4, pinned: true };
+  assert.deepEqual(await remove(), expected);
+  assert.deepEqual(await remove(), { ...expected, freedBytes: 0 });
+
+  makeCopy();
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', file,
+    '--stage-worker', embedder, '--scratch', scratch, '--cache', cache], {
+    env: { ...process.env, ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data', { signal: AbortSignal.timeout(10_000) }))[0]);
+  const port = new URL(url).port;
+  assert.deepEqual(await f.cli('packs', 'remove', pack, '--server', port), expected);
+  const { packs: [row] } = await f.cli('packs', pack, '--server', port);
+  assert.deepEqual(row.retained, { path: null, bytes: 0 });
+  assert.equal(row.preferences.keep, true);
+  assert.equal(row.assets, 1);
+  assert.equal(row.download.status, 'cached');
+  assert.equal(readFileSync(join(cache, pack, 'original.zip'), 'utf8'), 'zip');
+});
+
+test('browse.download-pack: prepares without a project and stops without a half-kept copy', { timeout: 25_000 }, async t => {
+  const f = fixture(t);
+  const file = join(f.dir, 'catalog.sqlite');
+  const [pack, slow] = ['17000000-0000-0000-0000-000000000000', '18000000-0000-0000-0000-000000000000'];
+  const worker = join(f.dir, 'worker.mjs');
+  const scratch = join(f.dir, 'scratch');
+  const cache = join(f.dir, 'cache');
+  const asset = mesh('Crate');
+  for (const id of [pack, slow]) {
+    const fabUrl = `https://www.fab.com/listings/${id}`;
+    await f.cli('ingest', f.writeManifest(id, [{ ...asset, metadata: { fabUrl, fabEngineVersion: 'UE_5.8' } }], {
+      '/Game/Props/Crate': { uses: [], bytes: 4 },
+    }));
+    const db = openCatalog(file);
+    try {
+      initQueue(db);
+      queueAdd(db, [{ listingId: id, title: id === pack ? 'Crates' : 'Slow Crates', fabUrl, engineVersion: 'UE_5.8', estimatedBytes: id === pack ? 16 : 0 }]);
+    } finally { db.close(); }
+  }
+  writeFileSync(worker, `#!${process.execPath}
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+const request = JSON.parse(process.argv[2]);
+assert.ok(!('project' in request));
+assert.deepEqual(request.picked, [${JSON.stringify(asset.path)}]);
+assert.equal(request.purpose, 'fetch');
+mkdirSync('Content/Props', { recursive: true });
+writeFileSync('Content/Props/Crate.uasset', 'data');
+console.error('status: downloading');
+if (request.listingId === ${JSON.stringify(slow)}) await new Promise(resolve => setTimeout(resolve, 15_000));
+writeFileSync(request.manifest, JSON.stringify({ packages: { '/Game/Props/Crate': { uses: [], bytes: 4 } } }));
+`, { mode: 0o700 });
+  const stage = ['--stage-worker', worker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
+  const path = join(scratch, 'fetch-cache', pack);
+  const direct = (...args) => f.cli('packs', 'download', pack, '--db', file, ...stage, ...args);
+  const plan = await direct('--plan');
+  assert.equal(plan.destination, path);
+  assert.equal(plan.downloadBytes, 16);
+  assert.ok(plan.freeBytes > 0);
+  assert.equal(existsSync(scratch), false);
+  await assert.rejects(direct('--min-free-gib', '100000'), /Not enough free space/);
+  assert.deepEqual(await direct('--no-pin'), { pack, path, pinned: false, reused: false });
+  const db = openCatalog(file);
+  try { assert.equal(JSON.parse(readFileSync(join(path, 'asset-browser-retained.json'))).revision, packRevision(db, pack)); }
+  finally { db.close(); }
+
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', file, ...stage], {
+    env: { ...process.env, ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data', { signal: AbortSignal.timeout(10_000) }))[0]);
+  const port = new URL(url).port;
+  assert.deepEqual(await f.cli('packs', 'download', pack, '--server', port), { pack, path, pinned: true, reused: true });
+  const api = async (route, body) => {
+    const response = await fetch(new URL(route, url), body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await api('/api/packs/download/plan', { pack: slow })).downloadBytes, null);
+  const lock = editorLock(file);
+  let job;
+  try {
+    ({ job } = await api('/api/packs/download', { pack: slow }));
+    assert.equal(job.project, undefined);
+    assert.equal(job.download, slow);
+    assert.equal(job.phases.at(-1).name, 'queued');
+  } finally { lock.close(); }
+  const status = () => api(`/api/fetch?id=${job.id}`).then(({ job }) => job);
+  const waitFor = async (check) => {
+    for (let i = 0; i < 50; i++) {
+      const current = await status();
+      if (check(current)) return current;
+      if (current.error) assert.fail(current.error);
+      await sleep(100);
+    }
+    assert.fail('Download did not reach the expected phase');
+  };
+  await waitFor(current => current.phases.at(-1).name === 'downloading');
+  await api('/api/fetch/stop', { id: job.id });
+  await waitFor(current => current.state === 'stopped');
+  assert.deepEqual(readdirSync(join(scratch, 'fetch-cache')), [pack]);
+  assert.deepEqual(readdirSync(scratch), ['fetch-cache']);
+});
+
+test('fetch puts packs under the folder a project keeps them in, moved by the worker', async t => {
+  const f = fixture(t);
+  const metadata = { fabTitle: 'Ruins', fabUrl: 'https://www.fab.com/listings/ruins', fabEngineVersion: 'UE_5.8' };
+  await f.cli('ingest', f.writeManifest('Ruins', [{ ...mesh('SM_Pillar'), metadata }], {
+    '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 1 },
+    '/Game/Props/MI_Moss': { uses: [], bytes: 1 },
+  }));
+  const content = join(f.dir, 'Game', 'Content');
+  mkdirSync(join(content, 'Packs', 'Props'), { recursive: true });
+  writeFileSync(join(f.dir, 'Game', 'Game.uproject'), JSON.stringify({ EngineAssociation: '5.9' }));
+  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
+  await f.cli('projects', 'add', join(f.dir, 'Game'));
+  const plan = (...args) => f.cli('fetch', '--project', 'Game', '--pack', 'Ruins', '--path', '/Game/Props/SM_Pillar.SM_Pillar', ...args);
+
+  const planned = await plan();
+  assert.equal(planned.packsFolder, '/Game/Packs');
+  assert.deepEqual(planned.packs[0].packages.map(p => [p.package, p.to]),
+    [['/Game/Props/SM_Pillar', '/Game/Packs/Props/SM_Pillar'], ['/Game/Props/MI_Moss', '/Game/Packs/Props/MI_Moss']]);
+  writeFileSync(join(content, 'Packs', 'Props', 'MI_Moss.uasset'), '');
+  assert.deepEqual((await plan()).conflicts.map(c => c.package), ['/Game/Packs/Props/MI_Moss']);
+  rmSync(join(content, 'Packs', 'Props', 'MI_Moss.uasset'));
+
+  // The fake editor moves files; the real one also rewrites the paths the packages store.
+  const worker = join(f.dir, 'stage.mjs');
+  writeFileSync(worker, `#!${process.execPath}
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+const request = JSON.parse(process.argv[2]);
+if (request.move) {
+  for (const [from, to] of Object.entries(request.move)) {
+    mkdirSync('Content/' + to.slice(6, to.lastIndexOf('/')), { recursive: true });
+    renameSync('Content/' + from.slice(6) + '.uasset', 'Content/' + to.slice(6) + '.uasset');
+  }
+  console.error('progress: moved');
+} else {
+  mkdirSync('Content/Props', { recursive: true });
+  for (const file of ['SM_Pillar.uasset', 'MI_Moss.uasset', 'SM_Other.uasset']) writeFileSync('Content/Props/' + file, file);
+  writeFileSync(request.manifest, JSON.stringify({ assets: [], packages: {
+    '/Game/Props/SM_Pillar': { uses: ['/Game/Props/MI_Moss'], bytes: 1 }, '/Game/Props/MI_Moss': { uses: [], bytes: 1 } } }));
+}
+`, { mode: 0o700 });
+  const applied = await plan('--apply', '--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache'));
+  assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 2, files: 2 }]);
+  assert.deepEqual(readdirSync(join(content, 'Packs', 'Props')).sort(), ['MI_Moss.uasset', 'SM_Pillar.uasset']);
+  assert.equal(existsSync(join(content, 'Props')), false);
+
+  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ packsFolder: 'Packs' }));
+  await assert.rejects(plan(), /packsFolder must be a folder under \/Game/);
 });
 
 test('fetch accepts repeated paths and names ambiguous packs locally and through the server', async t => {
@@ -560,21 +1051,34 @@ setInterval(() => {}, 1000);
   const stage = ['--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache')];
   const file = join(f.dir, 'catalog.sqlite');
   const env = { ...process.env, ASSET_BROWSER_DB: file, ASSET_BROWSER_EMBEDDER: embedder };
-  for (const mode of ['direct', 'server']) {
-    const child = spawn(process.execPath, [cli, ...(mode === 'direct' ? ['fetch', ...target] : ['serve', '--port', '0']), ...stage], { env });
+  for (const mode of ['direct', 'server', 'page']) {
+    const child = spawn(process.execPath, [cli, ...(mode === 'direct' ? ['fetch', '--db', file, ...target] : ['serve', '--port', '0']), ...stage], { env });
     t.after(() => child.kill());
     const exited = once(child, 'close');
     let stderr = '';
     child.stderr.on('data', chunk => { stderr += chunk; });
-    if (mode === 'server') {
-      const { url } = JSON.parse((await once(child.stdout, 'data'))[0]);
-      const response = await fetch(new URL('/api/fetch', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project: 'Game', pack: 'Ruins', path: asset.path }) });
-      assert.equal((await response.json()).job.state, 'running');
+    let url, id;
+    const post = (route, body) => fetch(new URL(route, url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (mode !== 'direct') {
+      ({ url } = JSON.parse((await once(child.stdout, 'data'))[0]));
+      const { job } = await (await post('/api/fetch', { project: 'Game', pack: 'Ruins', path: asset.path })).json();
+      assert.equal(job.state, 'running');
+      id = job.id;
     }
     while (!existsSync(ready) && child.exitCode === null) await sleep(25, undefined, { signal: t.signal });
     assert.ok(existsSync(ready), stderr);
     await assert.rejects(f.cli('fetch', ...target, ...stage), new RegExp(`scratch editor \\(PID ${child.pid}: .*${mode === 'direct' ? 'fetch' : 'serve'}`));
+    if (mode === 'page') {
+      assert.equal((await post('/api/fetch/stop', { id: 'other-job' })).status, 400);
+      assert.deepEqual(await (await post('/api/fetch/stop', { id })).json(), { stopping: true });
+      let job;
+      do {
+        await sleep(25, undefined, { signal: t.signal });
+        ({ job } = await (await fetch(new URL(`/api/fetch?id=${id}`, url))).json());
+      } while (job.state === 'stopping');
+      assert.equal(job.state, 'stopped');
+      assert.ok(existsSync(job.workspace));
+    }
     child.kill(mode === 'direct' ? 'SIGINT' : 'SIGTERM');
     await exited;
     if (mode === 'direct') assert.match(stderr, /Fetch interrupted/);
@@ -612,7 +1116,7 @@ test('finds opaque mesh names from image captions, reuses unchanged previews, an
 
   const { results, coverage } = await f.cli('search', 'pots', '--with-coverage');
   assert.equal(results.length, 2);
-  assert.deepEqual(results[0].tags, ['pot', 'jar']);
+  assert.deepEqual(results[0].aiTags, ['pot', 'jar']);
   assert.deepEqual(coverage[0], { pack: 'Clutter', kind: 'static-mesh', total: 3, withPreviews: 2, analyzed: 2, unusable: 0 });
   assert.ok(existsSync(results[0].previews[0]));
 
@@ -683,6 +1187,40 @@ test('serves searches limited to the chosen fields, with related matches only wh
   await assert.rejects(f.cli('search', 'pots', '--server', port, '--db', 'unused'), /Use --server or --db/);
 });
 
+test('browse.kind-counts: Browse and CLI count all kinds in scope before text search and pagination', async t => {
+  const f = fixture(t);
+  const db = join(f.dir, 'catalog.sqlite');
+  const clip = name => ({ ...mesh(name), kind: 'animation', metadata: { Skeleton: '/Game/Rig' } });
+  const crate = mesh('Crate');
+  await f.cli('ingest', f.writeManifest('Market', [crate, clip('Walk'), clip('Run')]));
+  await f.cli('ingest', f.writeManifest('Private', [clip('Jump')]));
+  await f.cli('ingest', f.writeManifest('Other', [mesh('Table')]));
+  await f.cli('packs', 'set', 'Private', 'hidden', 'true');
+  await f.cli('tag', crate.path, '--add', 'prop');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: db, ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const browse = async (params = {}) => {
+    const response = await fetch(new URL(`/api/search?${new URLSearchParams({ coverage: '1', ...params })}`, url));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const pack = 'Market,Private';
+  const expected = { animation: 2, 'static-mesh': 1 };
+  const page = await browse({ q: 'crate', in: 'name', kind: 'static-mesh', pack, limit: '1', offset: '1' });
+  assert.deepEqual(page.results, []);
+  assert.deepEqual(page.kindCounts, expected);
+  const flags = ['search', 'crate', '--in', 'name', '--pack', pack, '--kind', 'static-mesh', '--with-coverage', '--offset', '1'];
+  assert.deepEqual((await f.cli(...flags, '--db', db)).kindCounts, expected);
+  assert.deepEqual((await f.cli(...flags, '--server', new URL(url).port)).kindCounts, expected);
+  assert.deepEqual((await browse({ packScope: 'hidden' })).kindCounts, { animation: 1 });
+  assert.deepEqual((await browse({ pack, tag: 'prop' })).kindCounts, { 'static-mesh': 1 });
+  assert.deepEqual((await browse({ pack, skeleton: '/Game/Rig' })).kindCounts, { animation: 2 });
+  assert.equal((await browse({ coverage: '0' })).kindCounts, undefined);
+});
+
 test('browse.selection-cli: reads and clears the browser selection without changing picks', async t => {
   const f = fixture(t);
   const { path, name } = mesh('SM_Crate');
@@ -726,6 +1264,46 @@ test('searches for stock mannequin clips and opts into demo meshes locally and o
     assert.deepEqual(await names(...filtered), []);
     assert.deepEqual(await names(...filtered, '--include-mannequin'), ['SKM_Quinn']);
   }
+});
+
+test('your tags filter searches with AND, stay apart from AI tags and outlast relabeling, locally and over --server', async t => {
+  const f = fixture(t);
+  const names = ['SM_Pod_Lid', 'SM_Pod_Base', 'SM_Cargo'];
+  await f.cli('ingest', f.writeManifest('Orbital', names.map(name => mesh(name))));
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));
+  db.prepare(`UPDATE assets SET caption = 'A glass dome.', tags = '["glass","dome"]' WHERE name = 'SM_Pod_Lid'`).run();
+  db.close();
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const remote = ['--server', new URL(url).port];
+  const [lid, base, cargo] = names.map(name => mesh(name).path);
+
+  const tagged = await f.cli('tag', lid, base, '--add', 'Sci Fi', '--add', 'premium');
+  assert.deepEqual(tagged.results.map(a => a.userTags), [['premium', 'sci-fi'], ['premium', 'sci-fi']]);
+  await f.cli('tag', cargo, '--add', 'sci-fi', ...remote);
+  await f.cli('tag', base, '--remove', 'premium', ...remote);
+  await assert.rejects(f.cli('tag', '/Game/Missing.Missing', '--add', 'x'), /Unknown asset/);
+  await assert.rejects(f.cli('tag', lid), /Invalid arguments for tag/);
+  for (const flags of [[], remote]) {
+    const found = async (...args) => (await f.cli('search', ...flags, ...args)).results.map(a => a.name).sort();
+    assert.deepEqual(await found('--tag', 'sci-fi'), ['SM_Cargo', 'SM_Pod_Base', 'SM_Pod_Lid']);
+    assert.deepEqual(await found('--tag', 'sci-fi', '--tag', 'premium'), ['SM_Pod_Lid'], 'every tag must match');
+    assert.deepEqual(await found('pod', '--ai-tag', 'glass'), ['SM_Pod_Lid']);
+    assert.deepEqual(await found('premium', '--text-only'), ['SM_Pod_Lid'], 'words match your tags too');
+    assert.deepEqual((await f.cli('tags', ...flags)).tags, [{ tag: 'sci-fi', assets: 3 }, { tag: 'premium', assets: 1 }]);
+    assert.deepEqual((await f.cli('tags', '--ai', ...flags)).tags, [{ tag: 'dome', assets: 1 }, { tag: 'glass', assets: 1 }]);
+  }
+  const [found] = (await f.cli('search', '--tag', 'premium')).results;
+  assert.deepEqual([found.userTags, found.aiTags], [['premium', 'sci-fi'], ['glass', 'dome']]);
+  assert.match(found.text, /^Your tags: premium, sci-fi\nCaption: A glass dome\.\nAI tags: glass, dome$/m);
+
+  writeFileSync(join(f.dir, 'mesh.png'), tinyPng);
+  await f.cli('ingest', f.writeManifest('Orbital', [mesh('SM_Pod_Lid', ['mesh.png']), mesh('SM_Pod_Base'), mesh('SM_Cargo')]));
+  const [relabeled] = (await f.cli('search', '--tag', 'premium')).results;
+  assert.deepEqual([relabeled.userTags, relabeled.aiTags], [['premium', 'sci-fi'], []], 'a new picture clears only the AI tags');
 });
 
 test('serves the catalog to a browser and shares picked assets with agents', async t => {

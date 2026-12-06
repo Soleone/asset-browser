@@ -1,13 +1,17 @@
-import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { addList, addPicks, assetAt, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, scene, search, setPick, similar } from './catalog.js';
+import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
+  setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, applyFetch, fetchChoices, planFetch, projects, removeProject } from './fetch.js';
+import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
+import { fetchJobs } from './fetch-jobs.js';
 import { importJob } from './importing.js';
+import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
+import { editorLock } from './queue.js';
+import { pruneRetainedPacks } from './retained-packs.js';
 
 // The page is the web/ app, built by `pnpm build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
@@ -43,33 +47,7 @@ function fetchPlan(db, previewDir, input) {
   return planFetch(db, fetchChoices(db, input, previewDir), target.file);
 }
 
-function enqueueFetch(job, target, makePlan, fetching) {
-  const plan = makePlan();
-  const current = { id: randomUUID(), project: target.project, assets: plan.packs.flatMap(p => p.picked).length,
-    packs: plan.packs.map(p => p.title ?? p.pack), state: 'queued', progress: [] };
-  job.recent.set(current.id, current);
-  if (job.recent.size > 32) job.recent.delete(job.recent.keys().next().value);
-  const previous = job.active;
-  const task = (async () => {
-    if (previous) await previous;
-    job.current = current;
-    Object.assign(current, { state: 'running', startedAt: Date.now() });
-    try {
-      job.stop.signal.throwIfAborted();
-      // An earlier fetch can have copied some of the same packages while this job waited.
-      const result = await applyFetch(previous ? makePlan() : plan, { ...fetching, signal: job.stop.signal,
-        onProgress: line => current.progress.push(line) });
-      Object.assign(current, { state: 'done', result, endedAt: Date.now() });
-    } catch (error) {
-      Object.assign(current, { state: 'failed', error: error.message, endedAt: Date.now() });
-    }
-  })();
-  job.active = task;
-  void task.then(() => { if (job.active === task) job.active = null; });
-  return current;
-}
-
-async function route(db, previewDir, embedder, fetching, job, importing, selection, req, res) {
+async function route(db, previewDir, embedder, fetching, adds, importing, selection, req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
   // browser ask before a cross-site POST, which this server never allows.
@@ -89,7 +67,24 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
     return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
   }
-  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db) });
+  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db), tags: tagCounts(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(db, fetching?.cache, fetching?.scratch) });
+  if (req.method === 'GET' && url.pathname === '/api/packs/inventory') {
+    const stop = new AbortController();
+    res.once('close', () => stop.abort());
+    return sendJson(res, 200, await packInventory(db, previewDir, fetching?.cache, {
+      scope: url.searchParams.get('scope') ?? undefined, pack: url.searchParams.get('pack'), q: url.searchParams.get('q') ?? '', signal: stop.signal, scratchRoot: fetching?.scratch,
+    }));
+  }
+  if (req.method === 'POST' && url.pathname === '/api/packs/preferences') return sendJson(res, 200, setPackPreference(db, await readJson(req)));
+  if (req.method === 'POST' && url.pathname === '/api/packs/remove') return sendJson(res, 200, await removeKeptCopy(db, await readJson(req), fetching?.scratch));
+  if (req.method === 'POST' && ['/api/packs/download/plan', '/api/packs/download'].includes(url.pathname)) {
+    const input = await readJson(req);
+    const makePlan = () => planPackDownload(db, input, fetching);
+    if (url.pathname.endsWith('/plan')) return sendJson(res, 200, makePlan().download);
+    const job = adds.enqueue({ source: input.source }, makePlan);
+    return job ? sendJson(res, 200, { job }) : sendJson(res, 429, { error: 'The fetch queue is full' });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/packs/open-folder') return sendJson(res, 200, await openPackFolder(db, previewDir, fetching?.cache, await readJson(req), fetching?.scratch));
   if (req.method === 'GET' && url.pathname === '/api/search') {
     const q = url.searchParams;
     const limit = Number(q.get('limit') ?? 60);
@@ -101,13 +96,17 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     const stop = new AbortController();
     res.once('close', () => stop.abort());
     const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
+    const packScope = q.get('packScope') || undefined;
+    const downloaded = packScope === 'downloaded' ? await downloadedPackIds(db, fetching?.cache, fetching?.scratch) : undefined;
     const started = performance.now();
-    const result = await search(db, q.get('q') ?? '', { ...filters, composites: q.get('composites') !== 'hidden',
+    const withCoverage = q.get('coverage') === '1';
+    const result = await search(db, q.get('q') ?? '', { ...filters, packScope, downloaded, withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
+      tags: q.getAll('tag'), aiTags: q.getAll('aiTag'),
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
     const timing = [started, performance.now()];
     if (q.get('format') === 'cli') {
-      if (q.get('coverage') === '1') result.coverage = coverage(db, filters);
+      if (withCoverage) result.coverage = coverage(db, filters);
       return sendJson(res, 200, result, timing);
     }
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) }, timing);
@@ -160,6 +159,17 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     if (change.paths === undefined) return sendJson(res, 200, { changed: setPick(db, change) });
     return sendJson(res, 200, { added: addPicks(db, change.list, change.paths, change.pack) });
   }
+  if (req.method === 'GET' && url.pathname === '/api/tags') {
+    return sendJson(res, 200, { tags: tagCounts(db, { ai: url.searchParams.get('ai') === '1' }) });
+  }
+  // The page names assets by pack and path; the CLI by paths, with a pack only when a path is in several.
+  if (req.method === 'POST' && url.pathname === '/api/tags') {
+    const { assets, paths, pack, add = [], remove = [] } = await readJson(req);
+    if (!paths && !Array.isArray(assets)) throw new Error('Expected assets or paths');
+    if (!Array.isArray(add) || !Array.isArray(remove)) throw new Error('add and remove must be lists of tags');
+    const results = changeTags(db, paths ? resolveAssetPaths(db, paths, pack) : assets, { add, remove }, previewDir);
+    return sendJson(res, 200, { tags: tagCounts(db), results: url.searchParams.get('format') === 'cli' ? results : results.map(forPage) });
+  }
   if (url.pathname === '/api/projects') {
     const change = req.method === 'POST' ? await readJson(req) : {};
     const listed = change.add ? addProject(db, change.add) : change.remove ? removeProject(db, change.remove) : projects(db);
@@ -170,18 +180,21 @@ async function route(db, previewDir, embedder, fetching, job, importing, selecti
     return sendJson(res, 200, { folders: change.add ? addFolder(db, change.add) : change.remove ? removeFolder(db, change.remove) : folders(db) });
   }
   if (req.method === 'POST' && url.pathname === '/api/fetch/plan') return sendJson(res, 200, fetchPlan(db, previewDir, await readJson(req)));
+  if (req.method === 'GET' && url.pathname === '/api/fetch/events') return adds.follow(res);
   if (req.method === 'GET' && url.pathname === '/api/fetch') {
+    if (url.searchParams.get('recent') === '1') return sendJson(res, 200, adds.list());
     const id = url.searchParams.get('id');
-    const found = id ? job.recent.get(id) : job.current;
-    return id && !found ? sendJson(res, 404, { error: 'Fetch job no longer available' }) : sendJson(res, 200, { job: found });
+    const job = adds.get(id);
+    return id && !job ? sendJson(res, 404, { error: 'Fetch job no longer available' }) : sendJson(res, 200, { job });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/fetch/stop') {
+    adds.stop((await readJson(req)).id);
+    return sendJson(res, 200, { stopping: true });
   }
   if (req.method === 'POST' && url.pathname === '/api/fetch') {
-    if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to apply fetches');
     const target = await readJson(req);
-    if ([...job.recent.values()].filter(entry => entry.state === 'running' || entry.state === 'queued').length >= 16) {
-      return sendJson(res, 429, { error: 'The fetch queue is full' });
-    }
-    return sendJson(res, 200, { job: enqueueFetch(job, target, () => fetchPlan(db, previewDir, target), fetching) });
+    const job = adds.enqueue(target, () => fetchPlan(db, previewDir, target));
+    return job ? sendJson(res, 200, { job }) : sendJson(res, 429, { error: 'The fetch queue is full' });
   }
   if (req.method === 'GET' && url.pathname === '/api/import') return sendJson(res, 200, await importing.overview());
   if (req.method === 'GET' && url.pathname === '/api/import/failures') return sendJson(res, 200, { failures: importing.failures(url.searchParams.get('pack') ?? '') });
@@ -228,19 +241,28 @@ function profileServer(server) {
 // catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
 // the import runs with when started from the page.
 export function serve(db, previewDir, port, embedder, fetching, importing) {
-  // One add runs at a time. Keep recent results so CLI polling cannot pick up another client's job.
-  const job = { current: null, recent: new Map(), stop: new AbortController() };
+  const adds = fetchJobs(db, fetching);
   const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, job, imports, selection, req, res)
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
       if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
-      done(Object.assign(server, { imports, stopFetch() {
-        job.stop.abort(new Error('Fetch interrupted by server shutdown'));
-        return job.active;
-      } }));
+      if (fetching) {
+        const prune = () => {
+          try {
+            const lock = editorLock(fetching.catalog, { skipBusy: true });
+            if (!lock) return;
+            try { pruneRetainedPacks(db, fetching.scratch); }
+            finally { lock.close(); }
+          } catch (error) { console.error(`asset-browser: could not clean the fetch cache: ${error.message}`); }
+        };
+        prune();
+        const timer = setInterval(prune, 15 * 60_000).unref();
+        server.once('close', () => clearInterval(timer));
+      }
+      done(Object.assign(server, { imports, stopFetch: adds.shutdown }));
     });
   });
 }

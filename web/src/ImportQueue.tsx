@@ -219,7 +219,7 @@ export function ImportQueue({
           }
         >
           <p className="text-muted-foreground">
-            Complete projects, code plugins and listings with no Unreal asset pack.
+            Complete projects, code plugins and listings with no Unreal asset pack or model files.
           </p>
           {showUnsupported && (
             <ul className={cards}>

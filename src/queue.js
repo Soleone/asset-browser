@@ -13,6 +13,7 @@ import { packStepCounts, pending, redo, redoneFirst, stateOf } from './steps.js'
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
+import { discardRetainedPack } from './retained-packs.js';
 
 const exec = promisify(execFile);
 const gib = 1024 ** 3;
@@ -38,6 +39,7 @@ export function initQueue(db) {
     estimatedBytes INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'listed', workspace TEXT, error TEXT
   );
   CREATE TABLE IF NOT EXISTS vision_pause (analyzer TEXT PRIMARY KEY, resetAt INTEGER, reason TEXT NOT NULL);
+  -- engine is the Unreal build a pack installs, such as UE_5.7, or the model format of a pack without one, such as fbx.
   -- A pack's states: listing-only (not an Unreal asset pack), listed, staging (downloading and exporting into a workspace),
   -- indexed (in the catalog, workspace still on disk), imported (workspace removed), unavailable (Fab no longer has it),
   -- crashed (crashed Unreal on export) and skipped (left out from the page). packPhase names them for the page.
@@ -49,7 +51,7 @@ export function queueAdd(db, inventory) {
   if (!Array.isArray(inventory)) throw new Error('Inventory must be an array of Fab listings');
   const entries = inventory.map(({ listingId, title, fabUrl, engineVersion = '', estimatedBytes = 0, reason = '' } = {}) => {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(listingId ?? '') || !nonempty(title)
-      || fabUrl !== `https://www.fab.com/listings/${listingId}` || (engineVersion !== '' && !/^UE_\d+\.\d+$/.test(engineVersion))
+      || fabUrl !== `https://www.fab.com/listings/${listingId}` || (engineVersion !== '' && !/^(UE_\d+\.\d+|fbx|glb|gltf|converted-files)$/.test(engineVersion))
       || !Number.isSafeInteger(estimatedBytes) || estimatedBytes < 0 || typeof reason !== 'string') throw new Error('Invalid Fab inventory entry');
     return [listingId.toLowerCase(), title, fabUrl, engineVersion, estimatedBytes,
       engineVersion ? 'listed' : 'listing-only', engineVersion ? null : (reason || 'No supported Unreal asset-pack option')];
@@ -57,8 +59,10 @@ export function queueAdd(db, inventory) {
   const add = db.prepare(`INSERT INTO fab_queue(id,title,url,engine,estimatedBytes,state,error) VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(id) DO NOTHING`);
   const known = db.prepare('SELECT engine, state FROM fab_queue WHERE id = ?');
-  // A pack that was waiting or already imported is exported again from the new build; one staging now finishes the old one.
-  const restage = db.prepare("UPDATE fab_queue SET engine = ?, state = 'listed' WHERE id = ? AND state IN ('listed', 'imported')");
+  // A pack that was waiting or already imported is exported again from the new build, and one that had no build it could
+  // use joins the queue; one staging now finishes the old one.
+  const restage = db.prepare(`UPDATE fab_queue SET engine = ?, state = 'listed', error = CASE state WHEN 'listing-only' THEN NULL ELSE error END
+    WHERE id = ? AND state IN ('listed', 'imported', 'listing-only')`);
   db.exec('BEGIN IMMEDIATE');
   try {
     const updated = entries.flatMap(([id, title, , engine]) => {
@@ -206,7 +210,7 @@ export function queueStatus(db, analyzers, embedder) {
   return { summary, steps, vision, packs, folders: sources };
 }
 
-function contained(root, path) {
+export function contained(root, path) {
   const part = relative(root, path);
   return part !== '..' && !part.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(part);
 }
@@ -214,7 +218,7 @@ function contained(root, path) {
 // A full disk isn't the pack's or the editor's fault, so the editor waits for space instead of failing packs.
 class NoSpace extends Error {}
 
-function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
+export function checkSpace({ scratch, cache, minFree }, estimatedBytes) {
   const required = Math.max(minFree, estimatedBytes);
   const shared = statSync(scratch).dev === statSync(cache).dev;
   for (const path of shared ? [scratch] : [scratch, cache]) {
@@ -264,6 +268,24 @@ function verifyRetained(db, previewDir, listingId) {
   }
 }
 
+export async function runStageWorker(row, workspace, options, extra = {}) {
+  checkSpace(options, 0);
+  const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
+    workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json'), ...extra };
+  // Room for the worker's 90 minute download and 90 minute export.
+  const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 4 * 3600_000,
+    env: { ...process.env, ASSET_BROWSER_UNREAL_PORT: String(options.port) } });
+  createInterface({ input: worker.child.stderr }).on('line', line => {
+    if (line.startsWith('progress: ')) (options.log ?? log)(line.slice(10));
+    else if (line.startsWith('status: ')) {
+      const text = line.slice(8);
+      const comma = text.indexOf(', ');
+      options.onStatus(...(comma === -1 ? [text] : [text.slice(0, comma), text.slice(comma + 2)]));
+    }
+  });
+  await worker;
+}
+
 // Downloads and exports a pack in a scratch editor, unless an earlier run did; resolves the workspace to import from.
 async function exportPack(db, row, options) {
   let workspace = row.workspace && nativePath(row.workspace);
@@ -275,23 +297,7 @@ async function exportPack(db, row, options) {
   checkWorkspace(options.scratch, row.id, workspace);
   if (row.state !== 'indexed') {
     if (!existsSync(join(workspace, 'manifest.json'))) {
-      checkSpace(options, 0);
-      const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
-        workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json') };
-      // Room for the worker's 90 minute download and 90 minute export.
-      const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 4 * 3600_000,
-        env: { ...process.env, ASSET_BROWSER_UNREAL_PORT: String(options.port) } });
-      // The worker's progress lines, such as download speed and export time, join the import's log; its status lines
-      // only update the live status.
-      createInterface({ input: worker.child.stderr }).on('line', line => {
-        if (line.startsWith('progress: ')) log(line.slice(10));
-        else if (line.startsWith('status: ')) {
-          const text = line.slice(8);
-          const comma = text.indexOf(', ');
-          options.onStatus(...(comma === -1 ? [text] : [text.slice(0, comma), text.slice(comma + 2)]));
-        }
-      });
-      try { await worker; }
+      try { await runStageWorker(row, workspace, options); }
       catch (error) {
         if (error.code !== startOver) throw error;
         rmSync(workspace, { recursive: true, force: true });
@@ -326,6 +332,7 @@ async function importPack(db, row, workspace, options) {
     options.onStatus(step, detail);
   };
   if (row.state !== 'indexed') await importStage(db, options.previewDir, row, workspace, progress);
+  discardRetainedPack(db, options.scratch, row.id, { staleOnly: true });
   progress('verifying retained files');
   verifyRetained(db, options.previewDir, row.id);
   if (row.state !== 'indexed') {
@@ -362,7 +369,7 @@ function claimBatch(db, claimed, rendering) {
 
 // One scratch editor at a time: the import and adding to a project both hold this lock while they may start one.
 // SQLite releases it even if the process is killed. Catalog reads remain available.
-export function editorLock(file) {
+export function editorLock(file, { skipBusy = false } = {}) {
   const path = `${realpathSync(file)}.queue-lock`;
   const owner = `${path}.owner`;
   const lock = new DatabaseSync(path);
@@ -370,6 +377,7 @@ export function editorLock(file) {
   catch (error) {
     lock.close();
     if (error.errcode !== 5) throw error;
+    if (skipBusy) return null;
     let holder;
     try { holder = readFileSync(owner, 'utf8'); }
     catch (readError) { if (readError.code !== 'ENOENT') throw readError; }
@@ -424,6 +432,18 @@ const clock = time => new Date(time).toTimeString().slice(0, 5);
 
 const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
 
+export function stagePaths(file, { stageWorker, scratchRoot, cacheRoot, minFreeGib, signal }) {
+  if (!stageWorker || !scratchRoot || !cacheRoot) throw new Error('Staging requires --stage-worker, --scratch and --cache');
+  const worker = realpathSync(resolve(stageWorker));
+  mkdirSync(scratchRoot, { recursive: true });
+  const scratch = realpathSync(scratchRoot);
+  const cache = realpathSync(cacheRoot);
+  const previewDir = `${file}.previews`;
+  if ([realpathSync(file), previewDir, ...(existsSync(previewDir) ? [realpathSync(previewDir)] : []), cache, worker]
+    .some(path => contained(scratch, path))) throw new Error('Catalog, previews, cache and worker must be outside scratch');
+  return { worker, scratch, cache, previewDir, minFree: minFreeGib * gib, signal };
+}
+
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
   noWait, retryVision, sync, editors = 1, executablePath, signal, onLog, onStatus, busy = new Set() }) {
   const lock = editorLock(file);
@@ -434,22 +454,16 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
   try {
     const previewDir = `${file}.previews`;
     let options;
-    if (stageWorker) {
-      if (!scratchRoot || !cacheRoot) throw new Error('Staging requires --scratch and --cache');
-      const worker = realpathSync(resolve(stageWorker));
-      mkdirSync(scratchRoot, { recursive: true });
-      const scratch = realpathSync(scratchRoot);
-      const cache = realpathSync(cacheRoot);
-      if ([realpathSync(file), previewDir, ...(existsSync(previewDir) ? [realpathSync(previewDir)] : []), cache, worker]
-        .some(path => contained(scratch, path))) throw new Error('Catalog, previews, cache and worker must be outside scratch');
-      options = { worker, scratch, cache, previewDir, minFree: minFreeGib * gib, signal };
-    }
+    if (stageWorker) options = stagePaths(file, { stageWorker, scratchRoot, cacheRoot, minFreeGib, signal });
     let synced;
     if (sync) {
       onStatus?.({ lines: ['Fab: checking your library for new and updated packs'], fab: 'checking' });
       // The worker's inventory opens a short editor window to list the Fab library; new packs join the queue as listed.
       const { stdout } = await exec(...workerCommand(options.worker, ['inventory', options.scratch, options.cache]), { signal, maxBuffer: 64 * 1024 * 1024 });
       const { added, updated } = queueAdd(db, JSON.parse(stdout));
+      for (const { listingId, restaged } of updated) {
+        if (restaged) discardRetainedPack(db, options.scratch, listingId, { staleOnly: true });
+      }
       synced = { added, updated };
       log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab and exported again` : ''}`);
     }

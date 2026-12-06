@@ -24,8 +24,19 @@ const progress = message => console.error(`progress: ${message}`);
 // Lines starting with "status: " only replace this pack's line in the import's live status.
 const status = message => console.error(`status: ${message}`);
 const since = start => `${Math.round((Date.now() - start) / 1000)}s`;
-const bytesIn = directory => readdirSync(directory, { recursive: true, withFileTypes: true })
-  .reduce((sum, entry) => sum + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0), 0);
+// Fab can remove Content/Collections (or an intermediate file) during the download. Progress must not stop it.
+function bytesIn(path) {
+  try {
+    const info = statSync(path, { throwIfNoEntry: false });
+    if (info?.isFile()) return info.size;
+    if (info?.isDirectory()) return readdirSync(path, { withFileTypes: true }).reduce((sum, entry) =>
+      sum + (entry.isFile() || entry.isDirectory() ? bytesIn(join(path, entry.name)) : 0), 0);
+    return 0;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return 0;
+  }
+}
 // Unreal exports most textures as BMPs, over twice the size of a PNG, so each becomes a PNG while the export goes on and
 // a big pack's textures don't fill the disk. Level 2 makes PNGs as small as Unreal's own; level 1 was a quarter bigger.
 async function pngFromBmp(bmp) {
@@ -106,8 +117,12 @@ function closeProject(info, pid) {
 // Only fetch workspaces created by the bundled worker are ours to close. Leave their files for inspection.
 function closeFetchEditors(scratch) {
   const projects = readdirSync(scratch, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && /^fetch-[0-9a-f-]{36}-[a-z0-9]{6}$/i.test(entry.name))
-    .map(entry => project(join(scratch, entry.name)))
+    .filter(entry => entry.isDirectory() && /^fetch-(?:[0-9a-f-]{36}|pack)-[a-z0-9]{6}$/i.test(entry.name))
+    .flatMap(entry => {
+      const directory = join(scratch, entry.name);
+      return [project(directory), ...readdirSync(directory, { withFileTypes: true })
+        .filter(child => child.isDirectory() && /^move-[a-z0-9]{6}$/i.test(child.name)).map(child => project(join(directory, child.name)))];
+    })
     .filter(info => existsSync(join(info.directory, `${info.name}.uproject`)));
   if (!projects.length) return;
   const editors = JSON.parse(powershell(`ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" |
@@ -228,16 +243,23 @@ r = unpack(await call_tool('FabToolset.FabToolset.SearchFabMyLibrary', **args))
   return [...new Map(rows.map(row => [row.listingId, row])).values()];
 }
 
+// Model files Fab imports into the scratch project through Interchange, in the order they are preferred; an Unreal
+// asset pack beats them all. converted-files is Fab's own conversion, so the seller's files come first.
+const fileFormats = ['fbx', 'glb', 'gltf', 'converted-files'];
+
+// The install option a pack stages with. Its engineVersion names an Unreal build (UE_4.27 content loads in UE 5 too)
+// or, for a pack with only model files, their format.
 function optionsFor(rows, version) {
-  const [major, minor] = version.match(/\d+\.\d+/)[0].split('.').map(Number);
+  const running = version.match(/\d+\.\d+/)[0];
+  const loads = engineVersion => engineVersion.slice(3).localeCompare(running, undefined, { numeric: true }) <= 0;
   return rows.map(({ listingId, title, fabUrl, installOptions, notInstallableReason }) => {
-    const options = (installOptions ?? []).filter(option => {
-      const match = /^UE_(\d+)\.(\d+)$/.exec(option.engineVersion);
-      return option.assetFormat === 'unreal-engine' && option.distributionMethod === 'asset_pack'
-        && match && Number(match[1]) === major && Number(match[2]) <= minor;
-    }).sort((a, b) => b.engineVersion.localeCompare(a.engineVersion, undefined, { numeric: true }));
+    const packs = (installOptions ?? []).filter(option => option.assetFormat === 'unreal-engine'
+      && option.distributionMethod === 'asset_pack' && /^UE_\d+\.\d+$/.test(option.engineVersion) && loads(option.engineVersion))
+      .sort((a, b) => b.engineVersion.localeCompare(a.engineVersion, undefined, { numeric: true }));
+    const files = fileFormats.find(format => installOptions?.some(option => option.assetFormat === format));
+    const option = packs[0] ?? (files && { assetFormat: files, engineVersion: files });
     return { listingId, title, fabUrl: fabUrl || `https://www.fab.com/listings/${listingId}`,
-      ...(options.length ? options[0] : { reason: notInstallableReason || 'No compatible Unreal asset pack' }) };
+      ...(option ?? { reason: notInstallableReason || 'No compatible Unreal asset pack' }) };
   });
 }
 
@@ -250,9 +272,12 @@ r = unpack(await call_tool('FabToolset.FabToolset.GetFabListingDetails', listing
   return detail.aiTrainingForbidden;
 }
 
-async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest }) {
-  if (!/^[0-9a-f-]{36}$/.test(listingId) || !/^UE_\d+\.\d+$/.test(engineVersion) || workspace !== process.cwd()
+async function stage({ listingId, title, engineVersion, workspace, cacheRoot, manifest, materialBackfill = false, purpose, picked, picksOnDisk }) {
+  if (!/^[0-9a-f-]{36}$/.test(listingId) || !(/^UE_\d+\.\d+$/.test(engineVersion) || fileFormats.includes(engineVersion)) || workspace !== process.cwd()
     || manifest !== join(workspace, 'manifest.json')) throw new Error('Expected a queue-owned workspace');
+  if (purpose === 'fetch' && (!Array.isArray(picked) || !picked.length || picked.some(path => typeof path !== 'string' || !/^\/Game\/(?:[^/\\.]+\/)*[^/\\.]+\.[^/\\.]+$/.test(path)))) {
+    throw new Error('Expected picked Unreal asset paths under /Game');
+  }
   const info = project(workspace);
   const pending = join(workspace, 'exported.json');
   const marker = join(workspace, 'install-request.json');
@@ -260,14 +285,20 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
   const complete = `Fab workflow completed for asset ${listingId}`;
   const completed = () => {
     if (existsSync(done)) return true;
-    if (!existsSync(info.log) || !readFileSync(info.log, 'utf8').includes(complete)) return false;
+    if (!existsSync(info.log)) return false;
+    const log = readFileSync(info.log, 'utf8');
+    if (log.includes(`Fab workflow cancelled for asset ${listingId}`)) throw new Error(`Fab cancelled the install; check ${info.log}`);
+    if (!log.includes(complete)) return false;
     writeFileSync(done, '', { flag: 'wx' });
     return true;
   };
-  if (existsSync(pending)) {
+  if (purpose !== 'fetch' && existsSync(pending)) {
     closeProject(info, running(info));
     const data = JSON.parse(readFileSync(pending, 'utf8'));
-    if (data.unrealVersion && data.assets?.length) { await publish(pending, manifest); return; }
+    if (data.unrealVersion && (materialBackfill ? data.materialBackfill === true : data.assets?.length)) {
+      await publish(pending, manifest);
+      return;
+    }
   }
   const inFlight = existsSync(marker);
   const stageFinished = inFlight && completed();
@@ -275,32 +306,66 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
     console.error('fab-windows: the previous Fab install did not finish and its editor is gone; the pack starts over in a new workspace');
     process.exit(startOver);
   }
+  const fetchCache = purpose === 'fetch' && join(cacheRoot, listingId);
+  const cachedBefore = fetchCache ? bytesIn(fetchCache) : 0;
   await withProject(info, cacheRoot, async python => {
+    if (fetchCache && !stageFinished) status('downloading');
     if (!inFlight) {
-      const option = { assetFormat: 'unreal-engine', distributionMethod: 'asset_pack', engineVersion };
+      const option = fileFormats.includes(engineVersion) ? { assetFormat: engineVersion }
+        : { assetFormat: 'unreal-engine', distributionMethod: 'asset_pack', engineVersion };
       // The marker keeps the NoAI flag for a resumed install; the flag is pack metadata only.
       writeFileSync(marker, JSON.stringify({ ...option, fabNoAI: await noAi(python, listingId) }), { flag: 'wx' });
-      const installed = await python(`${unpack}
-unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JSON.stringify(listingId)}, title=${JSON.stringify(title)}, **json.loads(${JSON.stringify(JSON.stringify(option))})))
+      const install = choice => python(`${unpack}
+unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JSON.stringify(listingId)}, title=${JSON.stringify(title)}, **json.loads(${JSON.stringify(JSON.stringify({ ...option, ...choice }))})))
 `, 45_000);
+      let installed = await install();
+      // shortcut: a format with several files (often quality tiers) takes Fab's first; pick by name if the wrong one shows up.
+      if (installed.status === 'choose-file') installed = await install({ fileId: installed.files[0].fileId });
       if (installed.status !== 'handed-to-editor') throw new Error(`Fab did not start the install: ${JSON.stringify(installed).slice(0, 350)}`);
     }
     const { fabNoAI } = JSON.parse(readFileSync(marker, 'utf8'));
     if (!stageFinished) {
       const started = Date.now();
       let shown = 0;
+      let measuredAt = started;
+      let lastBytes = 0;
       await poll(() => {
         if (completed()) return true;
         if (Date.now() - shown > 10_000) {
           shown = Date.now();
-          const gb = bytesIn(join(workspace, 'Content')) / 1e9;
-          status(gb ? `downloading, ${gb.toFixed(1)} GB so far` : 'downloading');
+          if (fetchCache) {
+            // Fab exposes no network counter here. Measure growth in this listing's cache, not expanded Content.
+            const bytes = Math.max(0, bytesIn(fetchCache) - cachedBefore);
+            const rate = Math.round(Math.max(0, bytes - lastBytes) * 1000 / Math.max(1, shown - measuredAt));
+            status('downloading');
+            console.error(`transfer: ${bytes} ${rate}`);
+            measuredAt = shown;
+            lastBytes = bytes;
+          } else {
+            const gb = bytesIn(join(workspace, 'Content')) / 1e9;
+            status(gb ? `downloading, ${gb.toFixed(1)} GB so far` : 'downloading');
+          }
         }
         if (!running(info)) throw new Error('Scratch editor exited before Fab completed');
         return false;
-      }, 90 * 60_000, `Fab did not complete installation; check ${info.log}`);
+      }, 90 * 60_000, `Fab stalled in downloading; check ${info.log}`);
       const mb = bytesIn(join(workspace, 'Content')) / 1e6;
-      progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
+      if (fetchCache) progress(`Fab staged ${(mb / 1000).toFixed(2)} GB of project files in ${since(started)}`);
+      else progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
+      // Interchange leaves the assets it imports from model files unsaved, and the export finds assets on disk.
+      if (fileFormats.includes(engineVersion)) await python(`${unpack}\nunreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)\nTrue`);
+    }
+    if (purpose === 'fetch') {
+      status('reading dependencies');
+      const roots = picksOnDisk ? JSON.parse(readFileSync(join(workspace, 'fetch-picks.json'), 'utf8')) : picked;
+      const { packages } = await python(`${unpack}
+${exporter}
+registry = unreal.AssetRegistryHelpers.get_asset_registry()
+registry.scan_paths_synchronous(['/Game'], force_rescan=True)
+export_fetch_packages(registry, ${JSON.stringify(roots)}, ${JSON.stringify(windows(manifest))})
+`, 17 * 60_000);
+      progress(`read dependencies for ${packages} packages`);
+      return;
     }
     status('scanning Unreal asset registry');
     // Large packs build meshes for longer than 20 minutes, more so while other editors share the GPU.
@@ -328,7 +393,8 @@ registry.scan_paths_synchronous(['/Game'], force_rescan=True)
 scan_seconds = round(monotonic() - scan_started)
 path = ${JSON.stringify(windows(pending))}
 result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path, report_progress=True,
-                              profile=${process.env.ASSET_BROWSER_PROFILE_IMPORT === '1' ? 'True' : 'False'})
+                              profile=${process.env.ASSET_BROWSER_PROFILE_IMPORT === '1' ? 'True' : 'False'},
+                              material_paths=${materialBackfill ? 'json.loads(Path(path).with_name("material-paths.json").read_text(encoding="utf-8"))' : 'None'})
 result['seconds']['registry scan'] = scan_seconds
 p = Path(path)
 data = json.loads(p.read_text(encoding='utf-8'))
@@ -343,7 +409,31 @@ result
     progress(`exported ${exported.assets} assets and ${exported.withPreviews} previews in ${since(exportStarted)} (${phases.join(', ')})`);
     if (exported.profile) progress(`export profile ${JSON.stringify({ title, ...exported.profile })}`);
   });
-  await publish(pending, manifest);
+  if (purpose !== 'fetch') await publish(pending, manifest);
+}
+
+// Moves staged packages to new paths, such as the folder a project keeps its packs in. The editor rewrites the paths
+// they store of each other, then saves them; their old paths keep redirectors, which fetch does not copy.
+async function move({ workspace, cacheRoot, move: moves }) {
+  if (workspace !== process.cwd() || !Object.keys(moves ?? {}).length) throw new Error('Expected a queue-owned workspace and packages to move');
+  await withProject(project(workspace), cacheRoot, async python => {
+    status(`moving ${Object.keys(moves).length} packages`);
+    const { missing } = await python(`${unpack}
+moves = json.loads(${JSON.stringify(JSON.stringify(moves))})
+registry = unreal.AssetRegistryHelpers.get_asset_registry()
+registry.scan_paths_synchronous(['/Game'], force_rescan=True)
+renames = []
+for old, new in moves.items():
+    found = registry.get_assets_by_package_name(old)
+    if not found: raise RuntimeError('No asset in package ' + old)
+    renames.extend(unreal.AssetRenameData(data.get_asset(), new.rsplit('/', 1)[0], str(data.asset_name)) for data in found)
+if not unreal.AssetToolsHelpers.get_asset_tools().rename_assets(renames): raise RuntimeError('Unreal could not move the packages')
+unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+{'missing': [new for new in moves.values() if not registry.get_assets_by_package_name(new)]}
+`, 30 * 60_000);
+    if (missing.length) throw new Error(`Unreal did not move ${missing.join(', ')}`);
+    progress(`moved ${Object.keys(moves).length} packages`);
+  });
 }
 
 async function main(args) {
@@ -351,16 +441,19 @@ async function main(args) {
   if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65526 || (port <= 8000 && port + 9 >= 8000)) {
     throw new Error('Set ASSET_BROWSER_UNREAL_EXE to Windows UnrealEditor.exe (its /mnt path under WSL); use a dedicated scratch MCP port (default 8016)');
   }
+  if (args[0] !== 'inventory' && JSON.parse(args[0]).move) return move(JSON.parse(args[0]));
   if (args[0] !== 'inventory') {
     // A crash can come from Unreal still building data it then has cached, and a big pack can outlast the export's
     // 90 minutes, so a fresh editor gets one more try. The download is kept and the export goes on where it stopped.
-    try { return await stage(JSON.parse(args[0])); }
+    const request = JSON.parse(args[0]);
+    try { return await stage(request); }
     catch (error) {
+      if (request.purpose === 'fetch') throw error;
       const crashed = error.message.startsWith('Unreal crashed');
       if (!crashed && !error.message.endsWith('did not answer within 90 minutes')) throw error;
       progress(`${crashed ? 'Unreal crashed' : 'the export took over 90 minutes'}, so it goes on in a new editor`);
       status(`retrying export, ${crashed ? 'Unreal crashed' : 'previous editor timed out'}`);
-      return stage(JSON.parse(args[0]));
+      return stage(request);
     }
   }
   const [, scratch, cache, ...ids] = args;
