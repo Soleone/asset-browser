@@ -3,7 +3,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { packs } from './catalog.js';
 import { editorLock } from './queue.js';
-import { discardRetainedPack, fabId, retainedPack } from './retained-packs.js';
+import { discardRetainedPack, fabId, retainedEntries } from './retained-packs.js';
 
 const preferences = ['favorite', 'hidden', 'keep'];
 const previewName = /^[\da-f]{64}\.(?:png|jpe?g|webp|glb|ogg)$/;
@@ -49,12 +49,6 @@ async function cacheEntries(cacheRoot) {
     } catch { entriesByPack.set(entry.name, null); }
   }
   return entriesByPack;
-}
-
-function retainedEntries(db, scratchRoot) {
-  if (!scratchRoot) return new Map();
-  return new Map(db.prepare('SELECT pack FROM pack_preferences WHERE keep = 1').all()
-    .flatMap(({ pack }) => { const path = retainedPack(db, scratchRoot, pack); return path ? [[pack, path]] : []; }));
 }
 
 export async function downloadedPackIds(db, cacheRoot, scratchRoot) {

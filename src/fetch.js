@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { packageOf, picks, resolveAssetPaths } from './catalog.js';
 import { editorLock } from './queue.js';
-import { discardRetainedPack, fabId, packRevision, retainPack, retainedPack } from './retained-packs.js';
+import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPack, retainedPack, touchRetainedPack } from './retained-packs.js';
 import { connectPython } from './unreal-mcp.js';
 import { nativePath, workerCommand } from './windows.js';
 
@@ -103,7 +103,7 @@ function catalogPackages(db, pack) {
 }
 
 // Plans copying picked assets and every package they need into an Unreal project. Fab only downloads whole packs,
-// so each pack is downloaded, the closure copied, and the download evicted. Planning touches nothing.
+// so we stage whole packs when necessary, but copy only the closure. Planning touches nothing.
 export function planFetch(db, picks, project) {
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
@@ -176,6 +176,8 @@ export async function applyFetch(plan, { db, worker, scratch, cache, catalog, si
   const lock = editorLock(catalog);
   try {
     mkdirSync(scratch, { recursive: true });
+    try { pruneRetainedPacks(db, scratch); }
+    catch (error) { onProgress?.(`could not clean the fetch cache: ${error.message}`); }
     const bundled = realpathSync(worker) === realpathSync(fabWorker);
     if (bundled) await exec(...workerCommand(worker, ['close-fetch-editors', scratch]));
     return await copyPacks(plan, { db, worker, scratch, cache, signal, onProgress, onPhase, bundled, limits });
@@ -293,14 +295,16 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
     const workerOptions = { signal, onLine, bundled, limits };
     let moveWorkspace = workspace;
     try {
-      const pin = () => fabId.test(pack) && db.prepare('SELECT keep FROM pack_preferences WHERE pack = ?').get(pack)?.keep;
-      const revision = pin() ? packRevision(db, pack) : null;
+      const revision = fabId.test(pack) ? packRevision(db, pack) : null;
+      const queuedEngine = revision?.split(':').at(-1);
+      const canRetain = revision && (!queuedEngine || queuedEngine === engineVersion);
       discardRetainedPack(db, scratch, pack, { staleOnly: true });
       const kept = revision && retainedPack(db, scratch, pack);
       let found = kept && retainedClosure(db, pack, kept, picked);
       let content = join(found ? kept : workspace, 'Content');
       let packages;
-      if (found) log('using retained staging files');
+      const reused = Boolean(found);
+      if (reused) log('using cached staging files');
       else {
         phase('starting');
         log('staging');
@@ -320,8 +324,8 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
         // Only the editor can move packages: each one stores the paths of those it uses, which a plain copy would break.
         phase('moving', { folder: plan.packsFolder });
         log(`moving ${found.size} packages into ${plan.packsFolder}`);
-        if (content !== join(workspace, 'Content') || revision) {
-          // Relocation rewrites package references. Never run it on the retained originals.
+        if (reused || canRetain) {
+          // Relocation rewrites package references. Keep the cached originals untouched.
           if (packages) moveWorkspace = mkdtempSync(join(workspace, 'move-'));
           const from = content;
           const originals = filesFor([...found.keys()]);
@@ -342,13 +346,10 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
       const timer = setTimeout(() => copyDeadline.abort(new Error(`${stalled('copying', limits.copying).message}; some files may already be in the project`)), limits.copying).unref();
       try { await copyFiles(files, content, plan.content, copyDeadline.signal); }
       finally { clearTimeout(timer); }
-      if (packages && revision && pin() && packRevision(db, pack) === revision) {
-        const queuedEngine = revision.split(':').at(-1);
-        if (!queuedEngine || queuedEngine === engineVersion) {
-          try { retainPack(db, scratch, pack, workspace, packages); }
-          catch (error) { log(`files were copied but staging could not be retained: ${error.message}`); }
-        }
-      }
+      try {
+        if (reused) touchRetainedPack(kept);
+        else if (canRetain && packRevision(db, pack) === revision) retainPack(db, scratch, pack, workspace, packages);
+      } catch (error) { log(`files were copied but the fetch cache could not be updated: ${error.message}`); }
       await rm(workspace, { recursive: true });
       copied.push({ pack, assets: picked, packages: found.size, files: files.length });
     } catch (error) {

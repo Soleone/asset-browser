@@ -369,7 +369,7 @@ function claimBatch(db, claimed, rendering) {
 
 // One scratch editor at a time: the import and adding to a project both hold this lock while they may start one.
 // SQLite releases it even if the process is killed. Catalog reads remain available.
-export function editorLock(file) {
+export function editorLock(file, { skipBusy = false } = {}) {
   const path = `${realpathSync(file)}.queue-lock`;
   const owner = `${path}.owner`;
   const lock = new DatabaseSync(path);
@@ -377,6 +377,7 @@ export function editorLock(file) {
   catch (error) {
     lock.close();
     if (error.errcode !== 5) throw error;
+    if (skipBusy) return null;
     let holder;
     try { holder = readFileSync(owner, 'utf8'); }
     catch (readError) { if (readError.code !== 'ENOENT') throw readError; }

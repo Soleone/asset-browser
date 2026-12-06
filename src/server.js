@@ -10,6 +10,8 @@ import { addProject, fetchChoices, planFetch, projects, removeProject } from './
 import { fetchJobs } from './fetch-jobs.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, setPackPreference } from './pack-management.js';
+import { editorLock } from './queue.js';
+import { pruneRetainedPacks } from './retained-packs.js';
 
 // The page is the web/ app, built by `pnpm build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
@@ -238,6 +240,19 @@ export function serve(db, previewDir, port, embedder, fetching, importing) {
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
       if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
+      if (fetching) {
+        const prune = () => {
+          try {
+            const lock = editorLock(fetching.catalog, { skipBusy: true });
+            if (!lock) return;
+            try { pruneRetainedPacks(db, fetching.scratch); }
+            finally { lock.close(); }
+          } catch (error) { console.error(`asset-browser: could not clean the fetch cache: ${error.message}`); }
+        };
+        prune();
+        const timer = setInterval(prune, 15 * 60_000).unref();
+        server.once('close', () => clearInterval(timer));
+      }
       done(Object.assign(server, { imports, stopFetch: adds.shutdown }));
     });
   });

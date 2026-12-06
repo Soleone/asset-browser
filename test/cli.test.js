@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -709,7 +709,7 @@ setInterval(() => console.error('status: reading dependencies'), 50);
   assert.equal(readdirSync(scratch).length, 1);
 });
 
-test('pinned fetches reuse unrelocated staging, including later picks, until reimported or unpinned', async t => {
+test('fetches reuse original staging for 24 idle hours; pins keep it until reimported or unpinned', async t => {
   const f = fixture(t);
   const pack = '15000000-0000-0000-0000-000000000000';
   const scratch = join(f.dir, 'scratch');
@@ -751,23 +751,49 @@ if (move) {
   const stageCount = () => readFileSync(calls, 'utf8').trim().split('\n').length;
   const downloaded = () => f.cli('packs', '--scope', 'downloaded', '--scratch', scratch);
   const pin = value => f.cli('packs', 'set', pack, 'keep', String(value), '--scratch', scratch);
-  await pin(true);
+  const marker = join(retained, 'asset-browser-retained.json');
+  const age = hours => {
+    const past = new Date(Date.now() - hours * 3600_000);
+    utimesSync(marker, past, past);
+  };
   await apply('First', 'SM_A', true);
   assert.deepEqual(readdirSync(join(retained, 'Content', 'Props')).sort(), ['SM_A.uasset', 'SM_B.uasset']);
   assert.equal((await downloaded()).totals.retainedBytes, 2);
+  age(23);
+  const secondStarted = Date.now();
   await apply('Second', 'SM_B', true);
-  await apply('Third', 'SM_A');
   assert.equal(stageCount(), 1);
+  assert.ok(statSync(marker).mtimeMs >= secondStarted - 1000);
+
+  age(25);
+  assert.equal((await downloaded()).totals.packs, 0);
+  await apply('AfterExpiry', 'SM_A');
+  assert.equal(stageCount(), 2);
+
+  await pin(true);
+  age(25);
+  await apply('Pinned', 'SM_B');
+  assert.equal(stageCount(), 2);
   await f.cli('ingest', manifest);
   assert.equal((await downloaded()).totals.packs, 0);
   await apply('AfterUpdate', 'SM_A');
-  assert.equal(stageCount(), 2);
+  assert.equal(stageCount(), 3);
   await pin(false);
   await pin(false);
   assert.deepEqual(readdirSync(join(scratch, 'fetch-cache')), []);
   await apply('Unpinned', 'SM_A');
-  assert.equal(stageCount(), 3);
-  assert.equal((await downloaded()).totals.packs, 0);
+  assert.equal(stageCount(), 4);
+  assert.equal((await downloaded()).totals.retainedBytes, 2);
+
+  age(25);
+  const unowned = join(scratch, 'fetch-cache', '16000000-0000-0000-0000-000000000000');
+  mkdirSync(unowned);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', join(f.dir, 'catalog.sqlite'),
+    '--stage-worker', worker, '--scratch', scratch, '--cache', cache]);
+  t.after(() => server.kill());
+  await once(server.stdout, 'data');
+  assert.equal(existsSync(retained), false);
+  assert.equal(existsSync(unowned), true);
 });
 
 test('fetch puts packs under the folder a project keeps them in, moved by the worker', async t => {

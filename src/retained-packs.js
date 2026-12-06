@@ -1,8 +1,17 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export const fabId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const idleLimit = 24 * 60 * 60_000;
+const markerName = 'asset-browser-retained.json';
 const keptPath = (scratch, pack) => scratch && fabId.test(pack) ? join(scratch, 'fetch-cache', pack) : null;
+
+function cachePacks(scratch) {
+  if (!scratch) return [];
+  const parent = join(scratch, 'fetch-cache');
+  if (!lstatSync(parent, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return readdirSync(parent, { withFileTypes: true }).filter(entry => entry.isDirectory() && fabId.test(entry.name)).map(entry => entry.name);
+}
 
 export function packRevision(db, pack) {
   const revision = db.prepare('SELECT revision FROM pack_revisions WHERE pack = ?').get(pack)?.revision;
@@ -15,17 +24,45 @@ function ownedEntry(db, scratch, pack) {
   const path = keptPath(scratch, pack);
   if (!path || !lstatSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() || !lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) return null;
   try {
-    const marker = JSON.parse(readFileSync(join(path, 'asset-browser-retained.json'), 'utf8'));
-    if (marker.catalog === db.location() && marker.pack === pack) return { path, revision: marker.revision };
+    const file = join(path, markerName);
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (!info?.isFile()) return null;
+    const marker = JSON.parse(readFileSync(file, 'utf8'));
+    if (marker?.catalog === db.location() && marker.pack === pack) return { path, revision: marker.revision, lastUsed: info.mtimeMs };
   } catch (error) {
     if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
   }
   return null;
 }
 
+function expired(db, pack, entry) {
+  return Date.now() - entry.lastUsed >= idleLimit && !db.prepare('SELECT keep FROM pack_preferences WHERE pack = ?').get(pack)?.keep;
+}
+
 export function retainedPack(db, scratch, pack) {
   const entry = ownedEntry(db, scratch, pack);
-  return entry && entry.revision === packRevision(db, pack) && lstatSync(join(entry.path, 'Content'), { throwIfNoEntry: false })?.isDirectory() ? entry.path : null;
+  return entry && !expired(db, pack, entry) && entry.revision === packRevision(db, pack)
+    && lstatSync(join(entry.path, 'Content'), { throwIfNoEntry: false })?.isDirectory() ? entry.path : null;
+}
+
+export function retainedEntries(db, scratch) {
+  return new Map(cachePacks(scratch).flatMap(pack => {
+    const path = retainedPack(db, scratch, pack);
+    return path ? [[pack, path]] : [];
+  }));
+}
+
+// Call under the scratch editor lock so an in-flight fetch never loses its source files.
+export function pruneRetainedPacks(db, scratch) {
+  for (const pack of cachePacks(scratch)) {
+    const entry = ownedEntry(db, scratch, pack);
+    if (entry && expired(db, pack, entry)) rmSync(entry.path, { recursive: true });
+  }
+}
+
+export function touchRetainedPack(path) {
+  const now = new Date();
+  utimesSync(join(path, markerName), now, now);
 }
 
 export function discardRetainedPack(db, scratch, pack, { staleOnly = false } = {}) {
@@ -45,7 +82,7 @@ export function retainPack(db, scratch, pack, workspace, packages) {
   const pending = mkdtempSync(join(parent, '.retaining-'));
   try {
     writeFileSync(join(pending, 'manifest.json'), JSON.stringify({ packages }));
-    writeFileSync(join(pending, 'asset-browser-retained.json'), JSON.stringify({ catalog: db.location(), pack, revision: packRevision(db, pack) }));
+    writeFileSync(join(pending, markerName), JSON.stringify({ catalog: db.location(), pack, revision: packRevision(db, pack) }));
     renameSync(join(workspace, 'Content'), join(pending, 'Content'));
     try { renameSync(pending, path); }
     catch (error) {
