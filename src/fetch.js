@@ -16,7 +16,7 @@ const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta
 const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
 const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 const relative = name => name.replace(/^\/Game\//, '');
-const phaseMinutes = { starting: 20, downloading: 91, dependencies: 16, moving: 50, copying: 30 };
+const phaseMinutes = { starting: 20, downloading: 91, dependencies: 16, exporting: 95, moving: 50, copying: 30 };
 const phaseLimits = Object.fromEntries(Object.entries(phaseMinutes).map(([phase, minutes]) => [phase, minutes * 60_000]));
 const stalled = (phase, ms) => new Error(`Fetch stalled in ${phase} after ${ms / 1000} seconds`);
 
@@ -194,7 +194,9 @@ async function stageFetch(worker, request, { signal, onLine, bundled, limits }) 
     if (phase === next || stop.aborted) return;
     phase = next;
     clearTimeout(timer);
-    timer = setTimeout(() => deadline.abort(stalled(phase, limits[phase])), limits[phase]).unref();
+    // Older custom workers may report no phases. Keep their previous staging budget until a phase is reported.
+    const limit = phase === 'starting' && !bundled ? 2 * 3600_000 : limits[phase];
+    timer = setTimeout(() => deadline.abort(stalled(phase, limit)), limit).unref();
   };
   enter(request.move ? 'moving' : 'starting');
   const lines = createInterface({ input: staged.child.stderr });
@@ -275,7 +277,7 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
         phase(next, { totalBytes: downloadBytes });
       }
       if (line === 'status: reading dependencies' || line === 'status: scanning Unreal asset registry') {
-        next = 'dependencies';
+        next = line === 'status: reading dependencies' ? 'dependencies' : 'exporting';
         phase(next);
       }
       if (line.startsWith('transfer: ')) {

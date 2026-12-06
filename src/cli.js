@@ -172,7 +172,8 @@ async function fetchServerAvailable(port) {
 
 function phaseLine(phase, since) {
   const labels = { queued: 'Queued', starting: 'Starting editor', downloading: 'Downloading with Fab', dependencies: 'Reading dependencies',
-    moving: `Moving into ${phase.folder}`, copying: `Copying ${phase.files} files`, rescanning: 'Rescanning editor', done: 'Done' };
+    exporting: 'Exporting with legacy worker', moving: `Moving into ${phase.folder}`, copying: `Copying ${phase.files} files`,
+    rescanning: 'Rescanning editor', done: 'Done' };
   console.error(`[+${Math.floor((phase.startedAt - since) / 1000)}s] ${phase.title ? `${phase.title}: ` : ''}${labels[phase.name]}`);
 }
 

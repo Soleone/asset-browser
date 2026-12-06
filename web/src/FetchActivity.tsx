@@ -40,6 +40,8 @@ export function phaseLabel(phase?: FetchPhase) {
       return "Downloading with Fab";
     case "dependencies":
       return "Reading dependencies";
+    case "exporting":
+      return "Exporting with legacy worker";
     case "moving":
       return `Moving into ${phase.folder}`;
     case "copying":

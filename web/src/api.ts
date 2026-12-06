@@ -245,6 +245,7 @@ export type FetchPhase = {
     | "starting"
     | "downloading"
     | "dependencies"
+    | "exporting"
     | "moving"
     | "copying"
     | "rescanning"
@@ -253,7 +254,7 @@ export type FetchPhase = {
   pack?: string;
   title?: string;
   bytes?: number;
-  totalBytes?: number;
+  totalBytes?: number | null;
   bytesPerSecond?: number;
   files?: number;
   folder?: string;

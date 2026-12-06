@@ -5,6 +5,7 @@ import { downloadLabel, elapsed, fetchSummary, phaseLabel } from "@/FetchActivit
 test("browse.adding: phase text distinguishes downloading, copying and rescan", () => {
   expect(phaseLabel({ name: "downloading", startedAt: 0 })).toBe("Downloading with Fab");
   expect(phaseLabel({ name: "dependencies", startedAt: 0 })).toBe("Reading dependencies");
+  expect(phaseLabel({ name: "exporting", startedAt: 0 })).toBe("Exporting with legacy worker");
   expect(phaseLabel({ name: "copying", startedAt: 0, files: 9 })).toBe("Copying 9 files");
   expect(phaseLabel({ name: "rescanning", startedAt: 0 })).toBe("Rescanning the project editor");
   expect(elapsed(5000, 70_500)).toBe("1m 5s");
