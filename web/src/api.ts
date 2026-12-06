@@ -229,6 +229,8 @@ export type FetchPlan = {
     pack: string;
     title: string | null;
     engineVersion: string | null;
+    downloadBytes: number | null;
+    indexedPackBytes: number | null;
     picked: string[];
     packages: { package: string; bytes: number }[];
     bytes: number;

@@ -67,7 +67,8 @@ With --tag, --ai-tag, --skeleton, --min-animations or --with-animation, the word
 --server <port> uses the catalog already open in a local serve process and reuses its warmed model for search.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
-the files into the project's Content without overwriting, and removes the download. Use fetch, not import, to add to a game project.
+the files into the project's Content without overwriting, and keeps the staged files only for pinned Fab packs.
+Use fetch, not import, to add to a game project.
 An asset-browser.json beside the .uproject with {"packsFolder": "/Game/Packs"} puts every pack under that folder
 (/Game/DarkRuins/SM_Wall arrives as /Game/Packs/DarkRuins/SM_Wall): the scratch editor moves the packages before they are copied.
 From WSL with a running server:

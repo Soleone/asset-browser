@@ -117,7 +117,7 @@ function closeProject(info, pid) {
 // Only fetch workspaces created by the bundled worker are ours to close. Leave their files for inspection.
 function closeFetchEditors(scratch) {
   const projects = readdirSync(scratch, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && /^fetch-[0-9a-f-]{36}-[a-z0-9]{6}$/i.test(entry.name))
+    .filter(entry => entry.isDirectory() && /^fetch-(?:[0-9a-f-]{36}|pack)-[a-z0-9]{6}$/i.test(entry.name))
     .flatMap(entry => {
       const directory = join(scratch, entry.name);
       return [project(directory), ...readdirSync(directory, { withFileTypes: true })
@@ -309,6 +309,7 @@ async function stage({ listingId, title, engineVersion, workspace, cacheRoot, ma
   const fetchCache = purpose === 'fetch' && join(cacheRoot, listingId);
   const cachedBefore = fetchCache ? bytesIn(fetchCache) : 0;
   await withProject(info, cacheRoot, async python => {
+    if (fetchCache && !stageFinished) status('downloading');
     if (!inFlight) {
       const option = fileFormats.includes(engineVersion) ? { assetFormat: engineVersion }
         : { assetFormat: 'unreal-engine', distributionMethod: 'asset_pack', engineVersion };
@@ -347,7 +348,7 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
         }
         if (!running(info)) throw new Error('Scratch editor exited before Fab completed');
         return false;
-      }, 90 * 60_000, `Fab did not complete installation; check ${info.log}`);
+      }, 90 * 60_000, `Fab stalled in downloading; check ${info.log}`);
       const mb = bytesIn(join(workspace, 'Content')) / 1e6;
       if (fetchCache) progress(`Fab staged ${(mb / 1000).toFixed(2)} GB of project files in ${since(started)}`);
       else progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
@@ -361,7 +362,7 @@ ${exporter}
 registry = unreal.AssetRegistryHelpers.get_asset_registry()
 registry.scan_paths_synchronous(['/Game'], force_rescan=True)
 export_fetch_packages(registry, ${JSON.stringify(picked)}, ${JSON.stringify(windows(manifest))})
-`, 15 * 60_000);
+`, 17 * 60_000);
       progress(`read dependencies for ${packages} packages`);
       return;
     }

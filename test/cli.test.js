@@ -15,6 +15,8 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { labelInput } from '../src/labelers.js';
+import { applyFetch } from '../src/fetch.js';
+import { initQueue } from '../src/queue.js';
 
 const run = promisify(execFile);
 // Tests never read the settings file of whoever runs them.
@@ -572,6 +574,14 @@ test('browse.adding: plans dependency closures and streams page and CLI fetches'
   assert.deepEqual(planned.packs[0].packages.map(p => p.package), ['/Game/Props/SM_Pillar', '/Game/Props/MI_Moss', '/Game/Props/T_Moss']);
   assert.equal(planned.packs[0].bytes, 6100);
   assert.equal(planned.packs[0].engineVersion, 'UE_5.8');
+  assert.equal(planned.packs[0].downloadBytes, null);
+  assert.equal(planned.packs[0].indexedPackBytes, 6100);
+  const db = new DatabaseSync(join(f.dir, 'catalog.sqlite'));
+  initQueue(db);
+  db.prepare("INSERT INTO fab_queue (id,title,url,engine,estimatedBytes) VALUES ('Ruins','Ruins',?,'UE_5.8',20000)").run(metadata.fabUrl);
+  db.close();
+  planned.packs[0].downloadBytes = 20000;
+  assert.deepEqual(await plan('/Game/Props/SM_Pillar.SM_Pillar'), planned);
 
   writeFileSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'), '');
   assert.deepEqual((await plan('/Game/Props/SM_Pillar.SM_Pillar')).conflicts.map(c => c.package), ['/Game/Props/T_Moss']);
@@ -676,6 +686,27 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   const { jobs } = await f.cli('fetch', '--status', '--server', new URL(url).port);
   assert.deepEqual([jobs[0].source, jobs[0].state, jobs[0].picked], ['cli', 'done', ['SM_Pillar']]);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
+});
+
+test('fetch stops a stalled dependency phase and retains the workspace', async t => {
+  const f = fixture(t);
+  const worker = join(f.dir, 'stall.mjs');
+  const scratch = join(f.dir, 'scratch');
+  const catalog = join(f.dir, 'catalog.sqlite');
+  new DatabaseSync(catalog).close();
+  writeFileSync(worker, `#!${process.execPath}
+console.error('status: downloading');
+setTimeout(() => console.error('status: reading dependencies'), 25);
+setInterval(() => console.error('status: reading dependencies'), 50);
+`, { mode: 0o700 });
+  const seen = [];
+  const plan = { blockers: [], packs: [{ pack: 'example', picked: ['/Game/X.X'] }] };
+  // A repeated status line must not restart the same phase's timeout.
+  await assert.rejects(applyFetch(plan, { worker, scratch, cache: f.dir, catalog,
+    limits: { starting: 5000, downloading: 5000, dependencies: 200 }, onPhase: phase => seen.push(phase),
+  }), /Fetch stalled in dependencies after 0.2 seconds; workspace kept at/);
+  assert.deepEqual([...new Set(seen)], ['starting', 'downloading', 'dependencies']);
+  assert.equal(readdirSync(scratch).length, 1);
 });
 
 test('pinned fetches reuse unrelocated staging, including later picks, until reimported or unpinned', async t => {
