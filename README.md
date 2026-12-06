@@ -18,6 +18,12 @@ Open [127.0.0.1:4312](http://127.0.0.1:4312/). Browse **Harbor Workshop** and **
 
 The showcase is read-only and uses original sample meshes, textures, hand-written captions and fictional Unreal references. It runs the real browser UI with a bundled catalog instead of the local server. No account, Unreal, Fab library, models or project files are used. Pick lists, import, project actions and model-backed search are available only in the local app.
 
+## Windows desktop app
+
+On Windows x64, run the `-setup.exe` installer from [GitHub Releases](https://github.com/Soleone/asset-browser/releases), or [build it locally](docs/desktop.md#build-locally). Then launch **Asset Browser** from Start. The installer is per-user and includes Node.js, so you do not need Node, pnpm, or a source checkout. Builds from GitHub check for signed updates at launch and offer **Update and Restart**. You can also use **Help → Check for Updates**.
+
+The desktop app uses the same Windows settings and SQLite catalog as `asset-browser serve`. Close any other Asset Browser server using that catalog or port before launching it. Nothing is copied or migrated. Unreal, Fab sign-in and optional media and labeling tools are still separate. See [desktop setup and release notes](docs/desktop.md) for paths and build instructions.
+
 ## Use your own catalog
 
 ```sh

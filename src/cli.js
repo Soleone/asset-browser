@@ -346,10 +346,19 @@ async function main([command, ...args]) {
       stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
     const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing);
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
-    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
       server.close();
-      void Promise.all([server.imports.stop(), server.stopFetch()]).finally(() => process.exit());
-    });
+      void Promise.all([server.imports.stop(), server.stopFetch()]).finally(() => {
+        db.close();
+        process.exit();
+      });
+    };
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
+    // The desktop parent closes its pipe even if Windows cannot deliver a signal.
+    if (process.env.ASSET_BROWSER_DESKTOP === '1') process.stdin.on('end', stop).resume();
     return;
   }
   try {

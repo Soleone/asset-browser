@@ -11,7 +11,8 @@ function gemmaEmbedder() {
   const vector = async text => {
     context ??= (async () => {
       const { getLlama, resolveModelFile, LlamaLogLevel } = await import('node-llama-cpp');
-      const llama = await getLlama({ logLevel: LlamaLogLevel.error });
+      const desktop = process.env.ASSET_BROWSER_DESKTOP === '1';
+      const llama = await getLlama({ logLevel: LlamaLogLevel.error, ...(desktop && { gpu: false, build: 'never' }) });
       const loaded = await llama.loadModel({ modelPath: await resolveModelFile(model, { cli: false }) });
       return loaded.createEmbeddingContext();
     })();

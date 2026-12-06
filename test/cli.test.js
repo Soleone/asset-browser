@@ -92,6 +92,22 @@ function fixture(t, env = {}) {
   };
 }
 
+test('desktop backend exits cleanly when its parent closes stdin', { timeout: 10_000 }, async t => {
+  const { dir } = fixture(t);
+  const child = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', join(dir, 'catalog.sqlite')], {
+    env: { ...process.env, ASSET_BROWSER_DESKTOP: '1' },
+  });
+  t.after(() => child.kill());
+  const closed = once(child, 'close');
+  const { url } = JSON.parse((await once(child.stdout, 'data'))[0]);
+  const response = await fetch(`${url}api/packs`);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).packs, []);
+  child.stdin.end();
+  assert.deepEqual(await closed, [0, null]);
+  await assert.rejects(fetch(`${url}api/packs`));
+});
+
 test('browse.pack-management: CLI and browser share pack settings, scopes and deduplicated storage', async t => {
   const f = fixture(t);
   const a = '11111111-1111-1111-1111-111111111111';
