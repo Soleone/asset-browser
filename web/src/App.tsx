@@ -100,9 +100,12 @@ export function App() {
   const [list, setList] = useState(params.get("list") || localStorage.list || "favorites");
   const [naming, setNaming] = useState(false);
   const [showPicks, setShowPicks] = useState(!SHOWCASE && params.get("only") === "1");
-  const [page, setPage] = useState<{ results: Asset[]; nextOffset: number | null; error?: string }>(
-    { results: [], nextOffset: null },
-  );
+  const [page, setPage] = useState<{
+    results: Asset[];
+    nextOffset: number | null;
+    kindCounts?: Record<string, number>;
+    error?: string;
+  }>({ results: [], nextOffset: null });
   const selection = useAssetSelection(page.results);
   const { box, pointerHandlers } = useBoxSelection(selection.replace);
   const [picked, setPicked] = useState(new Set<string>());
@@ -151,12 +154,13 @@ export function App() {
       pendingPage.current = request;
       try {
         const next = showPicks
-          ? { results: await refreshPicks(request.signal), nextOffset: null }
+          ? { results: await refreshPicks(request.signal), nextOffset: null, kindCounts: undefined }
           : await searchAssets({ ...query, in: query.in || DEFAULT_IN, offset }, request.signal);
         if (request.signal.aborted) return;
         setPage((prev) => ({
           results: offset ? [...prev.results, ...next.results] : next.results,
           nextOffset: next.nextOffset,
+          kindCounts: offset ? prev.kindCounts : next.kindCounts,
         }));
       } catch (error) {
         if (!request.signal.aborted)
@@ -305,7 +309,12 @@ export function App() {
     a.localeCompare(b),
   );
   const counts = Object.fromEntries(catalog.lists.map((l) => [l.list, l.assets]));
-  const kindItems = catalog.kinds.map((k) => ({ value: k, label: k }));
+  const kindCounts = showPicks ? undefined : page.kindCounts;
+  const kindItems = catalog.kinds.map((k) => ({
+    value: k,
+    label: k,
+    count: kindCounts ? (kindCounts[k] ?? 0) : undefined,
+  }));
   const packItems = catalog.packs
     .filter(({ pack }) => packInScope(catalog, pack, query.packScope))
     .map((p) => ({
@@ -421,6 +430,7 @@ export function App() {
             label="Kinds"
             icon={Layers}
             items={kindItems}
+            countNote={kindCounts ? "Counts ignore search words and selected kinds." : undefined}
             value={query.kind}
             onChange={(kind) => filter({ kind })}
           />

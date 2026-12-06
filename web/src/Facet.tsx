@@ -21,6 +21,7 @@ export function Facet({
   label,
   icon: Icon,
   items,
+  countNote,
   value,
   onChange,
   packActions,
@@ -28,6 +29,7 @@ export function Facet({
   label: "Packs" | "Kinds" | "Search in";
   icon?: LucideIcon;
   items: Item[];
+  countNote?: string;
   value: string;
   onChange: (value: string) => void;
   packActions?: {
@@ -154,12 +156,13 @@ export function Facet({
           )}
           <span>{scope ? "Click a field for one" : "Name for one"} · Checkboxes for several</span>
         </div>
+        {countNote && <p className="px-1 text-xs text-muted-foreground">{countNote}</p>}
         <ul
           aria-label={label}
           className={
             packActions
               ? "max-h-[min(28rem,calc(var(--available-height)-10rem))] min-h-0 overflow-y-auto overscroll-contain px-1"
-              : "max-h-[min(28rem,calc(var(--available-height)-7rem))] min-h-0 overflow-y-auto overscroll-contain px-1"
+              : "max-h-[min(28rem,calc(var(--available-height)-8rem))] min-h-0 overflow-y-auto overscroll-contain px-1"
           }
         >
           {visible.map(({ value: id, label: name, count, thumbnailsOnly, favorite }) => {
@@ -183,7 +186,11 @@ export function Facet({
                   variant={checked ? "secondary" : "ghost"}
                   size="sm"
                   className="min-w-0 flex-1 justify-start"
-                  aria-label={scope ? `Search only ${name}` : `Show only ${name}`}
+                  aria-label={
+                    scope
+                      ? `Search only ${name}`
+                      : `Show only ${name}${label === "Kinds" && count !== undefined ? ` (${format.format(count)})` : ""}`
+                  }
                   title={thumbnailsOnly ? `${name} · thumbnails only` : name}
                   onClick={() => {
                     onChange(id);

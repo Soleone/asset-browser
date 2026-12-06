@@ -63,7 +63,7 @@ Each result's text and JSON keep them apart (userTags, aiTags). --tag keeps asse
 every given AI tag; both repeat, e.g. --tag premium --tag sci-fi. Words match both kinds of tag.
 Tags lists your tags with how many assets have each, most used first, or the AI's with --ai. Tag adds and removes your tags
 on the given asset paths; a tag is lowercase with dashes for spaces, so "Sci Fi" is sci-fi.
-With --tag, --ai-tag, --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog counts.
+With --tag, --ai-tag, --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog coverage and filtered kind counts.
 --server <port> uses the catalog already open in a local serve process and reuses its warmed model for search.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
@@ -446,7 +446,7 @@ async function main([command, ...args]) {
     if (command === 'search') {
       result = await search(db, positionals.join(' '), { ...values, tags: values.tag, aiTags: values['ai-tag'], composites: !values['hide-composites'], minAnimations, withAnimation,
         includeMannequin, fields, packScope, downloaded: packScope === 'downloaded' ? await downloadedPackIds(db, values.cache && resolve(values.cache), scratchRoot) : undefined,
-        limit, offset }, previews, await loadEmbedder());
+        withKindCounts: values['with-coverage'], limit, offset }, previews, await loadEmbedder());
       if (values['with-coverage']) result.coverage = coverage(db, values);
     }
     if (command === 'analyze') {

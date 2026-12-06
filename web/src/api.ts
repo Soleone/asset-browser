@@ -148,7 +148,8 @@ export const searchAssets = (
   const { tag, ...rest } = query;
   const params = new URLSearchParams({ ...rest, offset: String(query.offset) });
   for (const each of tag.split(",").filter(Boolean)) params.append("tag", each);
-  return api<{ results: Asset[]; nextOffset: number | null }>(
+  if (query.offset === 0) params.set("coverage", "1");
+  return api<{ results: Asset[]; nextOffset: number | null; kindCounts?: Record<string, number> }>(
     `/api/search?${params}`,
     undefined,
     signal,

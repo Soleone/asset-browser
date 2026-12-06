@@ -91,13 +91,14 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const packScope = q.get('packScope') || undefined;
     const downloaded = packScope === 'downloaded' ? await downloadedPackIds(db, fetching?.cache, fetching?.scratch) : undefined;
     const started = performance.now();
-    const result = await search(db, q.get('q') ?? '', { ...filters, packScope, downloaded, composites: q.get('composites') !== 'hidden',
+    const withCoverage = q.get('coverage') === '1';
+    const result = await search(db, q.get('q') ?? '', { ...filters, packScope, downloaded, withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
       tags: q.getAll('tag'), aiTags: q.getAll('aiTag'),
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
     const timing = [started, performance.now()];
     if (q.get('format') === 'cli') {
-      if (q.get('coverage') === '1') result.coverage = coverage(db, filters);
+      if (withCoverage) result.coverage = coverage(db, filters);
       return sendJson(res, 200, result, timing);
     }
     return sendJson(res, 200, { ...result, results: result.results.map(forPage) }, timing);

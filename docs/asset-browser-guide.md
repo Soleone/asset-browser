@@ -117,6 +117,8 @@ asset-browser packs set '<pack-id>' keep true --server 4317
 asset-browser search 'crate' --pack-scope favorites --kind static-mesh --in name,caption --server 4317
 ```
 
+To see what kinds of assets are in a pack, select it in Browse and open **Kinds**. The counts honor pack, pack scope, tags, skeleton, and other non-kind filters; they ignore search words, meaning matches, and selected kinds so you can compare kinds before choosing one. `asset-browser search --pack '<pack-id>' --with-coverage --server 4317` reports the same counts in `kindCounts` (omitted kinds have zero matches), separate from the existing catalog coverage report.
+
 `packs --scope` and `search --pack-scope` accept `all`, `favorites`, `downloaded`, `pinned`, `hidden`, and `including-hidden`. `search --in` takes `name`, `caption`, `tags`, `source`, and `meaning` as a comma-separated list; `--text-only` still selects all non-semantic fields. A scope composes with `--pack` and `--kind`. For a direct CLI run without a server, use the same `--db` and configured cache (or `--cache`) as the app.
 
 The inventory recognizes non-empty ZIP files in Fab's listing-ID cache folders. It measures those folders separately from the app's referenced thumbnails and preview media. A cached pack is not a guarantee of offline staging; other cache formats, locations, or unreadable files can be unknown. List totals count shared referenced previews once, exclude unreferenced files and the shared database, and report the number of fully measured packs. The Windows app can open verified folders in Explorer. No files are deleted by the inventory.

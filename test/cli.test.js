@@ -1033,6 +1033,40 @@ test('serves searches limited to the chosen fields, with related matches only wh
   await assert.rejects(f.cli('search', 'pots', '--server', port, '--db', 'unused'), /Use --server or --db/);
 });
 
+test('browse.kind-counts: Browse and CLI count all kinds in scope before text search and pagination', async t => {
+  const f = fixture(t);
+  const db = join(f.dir, 'catalog.sqlite');
+  const clip = name => ({ ...mesh(name), kind: 'animation', metadata: { Skeleton: '/Game/Rig' } });
+  const crate = mesh('Crate');
+  await f.cli('ingest', f.writeManifest('Market', [crate, clip('Walk'), clip('Run')]));
+  await f.cli('ingest', f.writeManifest('Private', [clip('Jump')]));
+  await f.cli('ingest', f.writeManifest('Other', [mesh('Table')]));
+  await f.cli('packs', 'set', 'Private', 'hidden', 'true');
+  await f.cli('tag', crate.path, '--add', 'prop');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: db, ASSET_BROWSER_EMBEDDER: embedder },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const browse = async (params = {}) => {
+    const response = await fetch(new URL(`/api/search?${new URLSearchParams({ coverage: '1', ...params })}`, url));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const pack = 'Market,Private';
+  const expected = { animation: 2, 'static-mesh': 1 };
+  const page = await browse({ q: 'crate', in: 'name', kind: 'static-mesh', pack, limit: '1', offset: '1' });
+  assert.deepEqual(page.results, []);
+  assert.deepEqual(page.kindCounts, expected);
+  const flags = ['search', 'crate', '--in', 'name', '--pack', pack, '--kind', 'static-mesh', '--with-coverage', '--offset', '1'];
+  assert.deepEqual((await f.cli(...flags, '--db', db)).kindCounts, expected);
+  assert.deepEqual((await f.cli(...flags, '--server', new URL(url).port)).kindCounts, expected);
+  assert.deepEqual((await browse({ packScope: 'hidden' })).kindCounts, { animation: 1 });
+  assert.deepEqual((await browse({ pack, tag: 'prop' })).kindCounts, { 'static-mesh': 1 });
+  assert.deepEqual((await browse({ pack, skeleton: '/Game/Rig' })).kindCounts, { animation: 2 });
+  assert.equal((await browse({ coverage: '0' })).kindCounts, undefined);
+});
+
 test('browse.selection-cli: reads and clears the browser selection without changing picks', async t => {
   const f = fixture(t);
   const { path, name } = mesh('SM_Crate');

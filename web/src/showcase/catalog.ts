@@ -79,14 +79,17 @@ function search(params: URLSearchParams) {
     .filter((phrase) => phrase.length);
   const terms = words(query.replace(/"[^"]*"/g, " "));
   const chosen = params.get("in")?.split(",");
+  const kindCounts: Record<string, number> | undefined =
+    params.get("coverage") === "1" ? {} : undefined;
   const results = index.flatMap(({ asset, fields }) => {
     if (
       !matchesFilter(asset.pack, params.get("pack")) ||
-      !matchesFilter(asset.kind, params.get("kind")) ||
       params.get("skeleton") ||
       params.has("tag")
     )
       return [];
+    if (kindCounts) kindCounts[asset.kind] = (kindCounts[asset.kind] ?? 0) + 1;
+    if (!matchesFilter(asset.kind, params.get("kind"))) return [];
     if (!query.trim()) return [asset];
     if (!phrases.length && !terms.length) return [];
     const text = Object.entries(fields)
@@ -103,7 +106,7 @@ function search(params: URLSearchParams) {
       return [];
     return [{ ...asset, match: "direct" as const }];
   });
-  return { results, nextOffset: null };
+  return { results, nextOffset: null, ...(kindCounts && { kindCounts }) };
 }
 
 /** The static build answers only the read operations its UI exposes, without ever falling through to fetch. */

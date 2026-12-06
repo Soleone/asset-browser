@@ -578,12 +578,20 @@ async function related(db, embedder, query, filter, direct, signal) {
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
 export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
-  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, limit, offset, signal }, previewDir, embedder) {
+  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, withKindCounts, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
   if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filter = searchFilter({ pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded });
+  const filters = { pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded };
+  const filter = searchFilter(filters);
+  const facets = {};
+  if (withKindCounts) {
+    // Count before text ranking and without the kind selection so other kinds stay comparable.
+    const { predicate, args } = kind ? searchFilter({ ...filters, kind: null }) : filter;
+    facets.kindCounts = Object.fromEntries(db.prepare(`SELECT a.kind, count(*) AS n FROM assets a
+      WHERE ${predicate} GROUP BY a.kind`).all(...args).map(({ kind, n }) => [kind, n]));
+  }
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
   const count = db.prepare(`SELECT count(*) AS n FROM assets b WHERE b.kind = 'animation'
     AND json_extract(b.source, '$.Skeleton') = ? AND ${notComposite('b')}`);
@@ -601,7 +609,7 @@ export async function search(db, query, { pack = null, kind = null, skeleton = n
     if (query.trim()) throw new Error('Search needs at least one word');
     const keys = db.prepare(`SELECT a.id FROM assets a WHERE ${filter.predicate}
       ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filter.args, limit + 1, offset);
-    return { results: keys.slice(0, limit).flatMap(({ id }) => read(id)), nextOffset: keys.length > limit ? offset + limit : null };
+    return { results: keys.slice(0, limit).flatMap(({ id }) => read(id)), nextOffset: keys.length > limit ? offset + limit : null, ...facets };
   }
   const match = [...phrases.map(phrase => `"${phrase.join(' ')}"`), ...terms.map(term => `"${term}"*`)].join(' AND ');
   // The index stems words, so "opening" also finds "open"; each phrase is checked again against the indexed text.
@@ -620,7 +628,7 @@ export async function search(db, query, { pack = null, kind = null, skeleton = n
   const semantic = direct.length <= end && !phrases.length && fields.includes('meaning');
   const ids = semantic ? [...direct, ...await related(db, embedder, query, filter, new Set(direct), signal)] : direct;
   const results = ids.slice(offset, end).flatMap((id, i) => read(id, offset + i < direct.length));
-  return { results, nextOffset: ids.length > end ? end : null };
+  return { results, nextOffset: ids.length > end ? end : null, ...facets };
 }
 
 export function assetAt(db, pack, path, previewDir) {
