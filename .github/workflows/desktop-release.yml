@@ -64,7 +64,7 @@ jobs:
             src-tauri/target/release/bundle/nsis/*-setup.exe.sig
           if-no-files-found: error
 
-  draft:
+  publish:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -77,7 +77,7 @@ jobs:
         with:
           name: windows-installer
           path: release
-      - name: Draft the installer and update manifest together
+      - name: Publish the installer and update manifest together
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -102,8 +102,14 @@ jobs:
           }, null, 2));
           JS
           if gh release view "$GITHUB_REF_NAME" --json isDraft > "$RUNNER_TEMP/release.json"; then
-            test "$(jq -r .isDraft "$RUNNER_TEMP/release.json")" = true
+            if [ "$(jq -r '.isDraft' "$RUNNER_TEMP/release.json")" != true ]; then
+              echo "Refusing to replace an already published release: $GITHUB_REF_NAME" >&2
+              exit 1
+            fi
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Asset Browser ${GITHUB_REF_NAME#v}" --generate-notes
           fi
           gh release upload "$GITHUB_REF_NAME" release/*-setup.exe release/latest.json --clobber
+          # A slower older build must not displace a newer version as latest.
+          api="$(gh release view "$GITHUB_REF_NAME" --json apiUrl --jq '.apiUrl')"
+          gh api --method PATCH "$api" -F draft=false -f make_latest=legacy --jq '.html_url'
