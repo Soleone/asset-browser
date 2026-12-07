@@ -143,6 +143,7 @@ export const publishSelection = (assets: { pack: string; path: string }[]) =>
 export const searchAssets = (
   query: {
     q: string;
+    list?: string;
     kind: string;
     pack: string;
     packScope?: string;

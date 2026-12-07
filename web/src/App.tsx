@@ -135,13 +135,13 @@ export function App() {
   const titles = Object.fromEntries(catalog.packs.map((p) => [p.pack, p.title]));
   const packTitle = (pack: string) => titles[pack] ?? pack;
 
+  const scopedList = showPicks ? list : "";
   const refreshPicks = useCallback(
     async (signal?: AbortSignal) => {
       const { lists, results } = await loadPicks(list, signal);
       signal?.throwIfAborted();
       setCatalog((c) => ({ ...c, lists }));
       setPicked(new Set(results.map(assetKey)));
-      return results;
     },
     [list],
   );
@@ -153,9 +153,10 @@ export function App() {
       const request = new AbortController();
       pendingPage.current = request;
       try {
-        const next = showPicks
-          ? { results: await refreshPicks(request.signal), nextOffset: null, kindCounts: undefined }
-          : await searchAssets({ ...query, in: query.in || DEFAULT_IN, offset }, request.signal);
+        const next = await searchAssets(
+          { ...query, ...(scopedList && { list: scopedList }), in: query.in || DEFAULT_IN, offset },
+          request.signal,
+        );
         if (request.signal.aborted) return;
         setPage((prev) => ({
           results: offset ? [...prev.results, ...next.results] : next.results,
@@ -169,7 +170,7 @@ export function App() {
         if (pendingPage.current === request) pendingPage.current = null;
       }
     },
-    [query, showPicks, refreshPicks],
+    [query, scopedList],
   );
 
   const loadMore = useCallback(() => {
@@ -197,7 +198,12 @@ export function App() {
     void loadCatalog().then(applyCatalog);
   }, [applyCatalog]);
   useEffect(() => {
-    if (!SHOWCASE) void refreshPicks();
+    if (SHOWCASE) return;
+    const request = new AbortController();
+    void refreshPicks(request.signal).catch((error) => {
+      if (!request.signal.aborted) throw error;
+    });
+    return () => request.abort();
   }, [refreshPicks]);
   useEffect(() => {
     if (SHOWCASE) return;
@@ -243,10 +249,7 @@ export function App() {
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  const filter = (change: Partial<typeof query>) => {
-    setShowPicks(false);
-    setQuery((q) => ({ ...q, ...change }));
-  };
+  const filter = (change: Partial<typeof query>) => setQuery((q) => ({ ...q, ...change }));
   const chooseList = (name: string) => {
     localStorage.list = name;
     setList(name);
@@ -259,8 +262,7 @@ export function App() {
   };
   const togglePick = async (asset: Asset) => {
     await setPick(list, asset, !picked.has(assetKey(asset)));
-    if (showPicks) await load();
-    else await refreshPicks();
+    await Promise.all([refreshPicks(), showPicks && load()]);
   };
 
   // Only the changed assets' tags and agent text change, so an open preview doesn't reload.
@@ -309,7 +311,7 @@ export function App() {
     a.localeCompare(b),
   );
   const counts = Object.fromEntries(catalog.lists.map((l) => [l.list, l.assets]));
-  const kindCounts = showPicks ? undefined : page.kindCounts;
+  const { kindCounts } = page;
   const kindItems = catalog.kinds.map((k) => ({
     value: k,
     label: k,
@@ -330,7 +332,7 @@ export function App() {
       ...previous,
       packPreferences: { ...previous.packPreferences, [pack]: preferences },
     }));
-    if (!showPicks) void load();
+    void load();
   };
   const browsePacks = (scope: PackScope, pack: string) => {
     filter({ packScope: scope === "all" ? "" : scope, pack });
@@ -346,11 +348,8 @@ export function App() {
     { value: MANAGE_PROJECTS, label: "Manage projects…" },
   ];
   const job = jobs.find(activeFetch) ?? jobs[0];
-  const status =
-    page.error ??
-    (showPicks
-      ? `${page.results.length} assets in "${list}"`
-      : `${page.results.length}${page.nextOffset ? "+" : ""} ${page.results.length === 1 && !page.nextOffset ? "asset" : "assets"}`);
+  const resultCount = `${page.results.length}${page.nextOffset ? "+" : ""} ${page.results.length === 1 && !page.nextOffset ? "asset" : "assets"}`;
+  const status = page.error ?? (showPicks ? `${resultCount} in "${list}"` : resultCount);
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -361,6 +360,7 @@ export function App() {
           onClick={() => {
             setOpen(null);
             setTyped("");
+            setShowPicks(false);
             filter({
               q: "",
               kind: "",
@@ -388,10 +388,7 @@ export function App() {
             placeholder={SHOWCASE ? "Search sample assets…" : "Search assets…"}
             autoComplete="off"
             value={typed}
-            onChange={(event) => {
-              setShowPicks(false);
-              setTyped(event.target.value);
-            }}
+            onChange={(event) => setTyped(event.target.value)}
           />
           <SearchIn value={query.in} onChange={(fields) => filter({ in: fields })} />
         </ButtonGroup>
@@ -491,7 +488,7 @@ export function App() {
             void loadCatalog()
               .then(applyCatalog)
               .catch(() => {});
-            if (!showPicks && query.packScope === "downloaded") void load();
+            if (query.packScope === "downloaded") void load();
           }}
           onDownload={() => {
             setManagingPacks(false);
@@ -574,7 +571,7 @@ export function App() {
             <X />
           </Badge>
         )}
-        {showPicks && page.results.length > 0 && (
+        {showPicks && (counts[list] ?? 0) > 0 && (
           <Button variant="outline" onClick={() => addToProject({ list }, `list "${list}"`)}>
             Add list to {project || "a project"}…
           </Button>

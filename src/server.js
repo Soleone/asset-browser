@@ -100,7 +100,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const downloaded = packScope === 'downloaded' ? await downloadedPackIds(db, fetching?.cache, fetching?.scratch) : undefined;
     const started = performance.now();
     const withCoverage = q.get('coverage') === '1';
-    const result = await search(db, q.get('q') ?? '', { ...filters, packScope, downloaded, withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
+    const result = await search(db, q.get('q') ?? '', { ...filters, list: q.get('list'), packScope, downloaded, withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
       tags: q.getAll('tag'), aiTags: q.getAll('aiTag'),
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);

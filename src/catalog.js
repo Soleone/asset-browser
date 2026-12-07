@@ -455,9 +455,13 @@ export function packScopeFilter(scope = 'all', downloaded = []) {
 }
 
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter({ pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded }) {
+function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded }) {
   const clauses = [];
   const args = [];
+  if (pickList) {
+    clauses.push('EXISTS (SELECT 1 FROM picks p WHERE p.list = ? AND p.pack = a.pack AND p.path = a.path)');
+    args.push(pickList);
+  }
   for (const [column, list] of [['pack', pack], ['kind', kind]]) {
     if (!list) continue;
     const exclude = list.startsWith('-');
@@ -577,13 +581,13 @@ async function related(db, embedder, query, filter, direct, signal) {
 // tags keeps assets that have every one of these tags of yours, aiTags every one of these tags from the labeler.
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
-export async function search(db, query, { pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
+export async function search(db, query, { list, pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
   withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, withKindCounts, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
   if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filters = { pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded };
+  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded };
   const filter = searchFilter(filters);
   const facets = {};
   if (withKindCounts) {

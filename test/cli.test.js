@@ -1221,6 +1221,30 @@ test('browse.kind-counts: Browse and CLI count all kinds in scope before text se
   assert.equal((await browse({ coverage: '0' })).kindCounts, undefined);
 });
 
+test('browse.picks: list search filters results and counts kinds within the list', async t => {
+  const f = fixture(t);
+  const crate = mesh('Crate');
+  const walk = { ...mesh('Walk'), kind: 'animation' };
+  await f.cli('ingest', f.writeManifest('Market', [crate, walk, mesh('OtherCrate')]));
+  await f.cli('ingest', f.writeManifest('Dungeon', [crate]));
+  await f.cli('picks', 'favorites', '--add', crate.path, '--add', walk.path, '--pack', 'Market');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
+    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') },
+  });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const browse = async (params = {}) => {
+    const response = await fetch(new URL(`/api/search?${new URLSearchParams({ list: 'favorites', coverage: '1', ...params })}`, url));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const page = await browse({ kind: 'static-mesh' });
+  assert.deepEqual(page.results.map(a => [a.pack, a.name]), [['Market', 'Crate']]);
+  assert.deepEqual(page.kindCounts, { animation: 1, 'static-mesh': 1 });
+  assert.deepEqual((await browse({ q: 'walk', in: 'name' })).results.map(a => a.name), ['Walk']);
+  assert.deepEqual((await browse({ list: 'empty' })).results, []);
+});
+
 test('browse.selection-cli: reads and clears the browser selection without changing picks', async t => {
   const f = fixture(t);
   const { path, name } = mesh('SM_Crate');
