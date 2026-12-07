@@ -20,10 +20,12 @@
     "desktop:prepare": "pnpm build && node scripts/prepare-desktop.mjs",
     "demo:build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build --mode showcase",
     "demo": "pnpm demo:build && pnpm --dir web preview --mode showcase --host 127.0.0.1 --port 4312 --strictPort",
+    "release": "release-it",
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.0"
+    "@tauri-apps/cli": "^2.12.0",
+    "release-it": "21.1.3"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.5.1",

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://unpkg.com/release-it@21/schema/release-it.json",
+  "git": {
+    "requireBranch": "main",
+    "commitMessage": "chore(release): v${version}",
+    "tagName": "v${version}",
+    "tagAnnotation": "Asset Browser ${version}",
+    "pushArgs": ["--follow-tags", "--atomic"]
+  },
+  "npm": {
+    "publish": false
+  },
+  "github": {
+    "release": false
+  },
+  "hooks": {
+    "before:bump": "node scripts/sync-desktop-version.mjs --check ${version}",
+    "after:bump": "node scripts/sync-desktop-version.mjs ${version}"
+  }
+}
