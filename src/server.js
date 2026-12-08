@@ -8,6 +8,8 @@ import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, link
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
 import { fetchJobs } from './fetch-jobs.js';
+import { generationJobs } from './generate.js';
+import { customPacks } from './custom-packs.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { editorLock } from './queue.js';
@@ -47,7 +49,7 @@ function fetchPlan(db, previewDir, input) {
   return planFetch(db, fetchChoices(db, input, previewDir), target.file);
 }
 
-async function route(db, previewDir, embedder, fetching, adds, importing, selection, req, res) {
+async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
   // browser ask before a cross-site POST, which this server never allows.
@@ -179,6 +181,33 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const change = req.method === 'POST' ? await readJson(req) : {};
     return sendJson(res, 200, { folders: change.add ? addFolder(db, change.add) : change.remove ? removeFolder(db, change.remove) : folders(db) });
   }
+  if (sounds && url.pathname === '/api/custom-packs') {
+    if (req.method === 'GET') return sendJson(res, 200, { packs: sounds.list() });
+    if (req.method === 'POST') return sendJson(res, 200, { pack: sounds.create((await readJson(req)).name) });
+  }
+  if (generation && req.method === 'GET' && url.pathname === '/api/generate/events') return generation.follow(res);
+  if (generation && req.method === 'GET' && url.pathname === '/api/generate') {
+    const status = generation.list();
+    const id = url.searchParams.get('id');
+    if (id) status.jobs = status.jobs.filter(job => job.id === id);
+    return sendJson(res, 200, status);
+  }
+  if (generation && req.method === 'POST' && url.pathname === '/api/generate') {
+    const input = await readJson(req);
+    if (importing?.busy()) throw new Error('Stop the import before generating sounds');
+    return sendJson(res, 200, { job: generation.enqueue(input) });
+  }
+  if (generation && req.method === 'POST' && url.pathname === '/api/generate/stop') {
+    generation.stop((await readJson(req)).id);
+    return sendJson(res, 200, { stopping: true });
+  }
+  if (sounds && req.method === 'POST' && url.pathname === '/api/generated/delete') {
+    const input = await readJson(req);
+    if (importing?.busy()) throw new Error('Stop the import before deleting generated sounds');
+    const result = sounds.delete(input);
+    generation.forget({ ...input, pack: sounds.target(input.pack).pack });
+    return sendJson(res, 200, result);
+  }
   if (req.method === 'POST' && url.pathname === '/api/fetch/plan') return sendJson(res, 200, fetchPlan(db, previewDir, await readJson(req)));
   if (req.method === 'GET' && url.pathname === '/api/fetch/events') return adds.follow(res);
   if (req.method === 'GET' && url.pathname === '/api/fetch') {
@@ -199,7 +228,14 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (req.method === 'GET' && url.pathname === '/api/import') return sendJson(res, 200, await importing.overview());
   if (req.method === 'GET' && url.pathname === '/api/import/failures') return sendJson(res, 200, { failures: importing.failures(url.searchParams.get('pack') ?? '') });
   if (req.method === 'GET' && url.pathname === '/api/import/events') return importing.follow(res);
-  if (req.method === 'POST' && url.pathname === '/api/import/start') return sendJson(res, 200, { job: importing.start(Boolean((await readJson(req)).stage)) });
+  if (req.method === 'POST' && url.pathname === '/api/import/start') {
+    const { stage } = await readJson(req);
+    if (generation?.busy()) throw new Error('Stop sound generation before starting an import');
+    await generation?.unload();
+    if (generation?.busy()) throw new Error('Stop sound generation before starting an import');
+    sounds?.registerExisting();
+    return sendJson(res, 200, { job: importing.start(Boolean(stage)) });
+  }
   if (req.method === 'POST' && url.pathname === '/api/import/stop') {
     await importing.stop();
     return sendJson(res, 200, { stopped: true });
@@ -240,11 +276,13 @@ function profileServer(server) {
 // fetching holds the stage worker, scratch and cache directories that adding to a project from the page needs, and the
 // catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
 // the import runs with when started from the page.
-export function serve(db, previewDir, port, embedder, fetching, importing) {
+export function serve(db, previewDir, port, embedder, fetching, importing, soundSettings) {
   const adds = fetchJobs(db, fetching);
   const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, req, res)
+  const sounds = soundSettings && customPacks(db, soundSettings.file, soundSettings.generatedSounds);
+  const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings.generatePython);
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
@@ -262,7 +300,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing) {
         const timer = setInterval(prune, 15 * 60_000).unref();
         server.once('close', () => clearInterval(timer));
       }
-      done(Object.assign(server, { imports, stopFetch: adds.shutdown }));
+      done(Object.assign(server, { imports, stopFetch: adds.shutdown, stopGeneration: generation?.shutdown }));
     });
   });
 }

@@ -17,7 +17,7 @@ The models download to `hf` in that folder on first use, about 20 GB.
 
 ## Sound generation spike
 
-[Stable Audio 3 Medium](https://huggingface.co/stabilityai/stable-audio-3-medium) runs on the RTX 4090 from native Windows and WSL. These are standalone tests, not Asset Browser commands yet. Keep the generation environment separate from the captioner's because the generator pins an older PyTorch.
+[Stable Audio 3 Medium](https://huggingface.co/stabilityai/stable-audio-3-medium) runs on the RTX 4090 from native Windows and WSL. The setup below includes a standalone smoke test; once it works, [generate into custom packs](../docs/asset-browser-guide.md#generate-sounds) from Browse or the CLI. Keep the generation environment separate from the captioner's because the generator pins an older PyTorch. Powered by Stability AI.
 
 ### WSL
 
@@ -28,6 +28,7 @@ Keep the Python environment on WSL's Linux filesystem for fast imports. The chec
 HF_HOME=/mnt/d/workspace/asset-browser-live/audio-models/hf
 export HF_HOME HF_TOKEN_PATH="$HOME/.cache/huggingface/token"
 venv="$HOME/.local/share/asset-browser/audio-models/generate/.venv"
+# Set generatePython to this venv's bin/python in Asset Browser's settings if it sits outside audioModels.
 
 uv venv "$venv" --python 3.12
 uv pip install --python "$venv/bin/python" --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1
@@ -43,6 +44,8 @@ HF_HUB_OFFLINE=1 "$venv/bin/stable-audio" --model medium --device cuda \
   --prompt 'Heavy wooden door creaks open' --duration 4 --steps 8 --seed 42 \
   --output /tmp/stable-audio-door.wav
 ```
+
+`HF_HOME` above should match the `hf` subfolder of your `audioModels` setting (or set `HF_HUB_CACHE` for the backend).
 
 Measured with the checkpoint already downloaded, starting with 22.45 GiB free. Peak is PyTorch CUDA memory allocated, not total card usage or the amount of free VRAM required.
 

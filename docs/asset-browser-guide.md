@@ -44,9 +44,24 @@ Unreal sometimes draws a thumbnail while shaders still compile, so the asset sho
 
 Each manifest is a **complete snapshot for one pack key**; re-importing that key removes missing rows. Use distinct keys for different packs or partial exports. Preview files are copied into the catalog's content-addressed cache. Keep a separate project for staging packs, and migrate only selected assets into your game.
 
-### Try sound generation from Windows or WSL
+### Generate sounds
 
-[Set up the standalone Stable Audio 3 Medium test](../audio/README.md#sound-generation-spike) to generate a WAV on an NVIDIA GPU. Native Windows and WSL are both verified on the RTX 4090. This test writes a file outside the catalog; generating into packs in Asset Browser is not available yet.
+[Set up Stable Audio 3 Medium](../audio/README.md#sound-generation-spike) on an NVIDIA GPU. The desktop installer includes the worker, not Python, Flash Attention or model weights. Accept the model terms and download the checkpoint in advance. Generation runs locally and offline. Keep `ffmpeg` and `ffprobe` on the desktop app's `PATH` so it can build and inspect previews.
+
+Set `audioModels` to the models folder in `asset-browser config`. The app looks for `generate\windows\.venv\Scripts\python.exe` under that folder on Windows and `generate/.venv/bin/python` on Linux. Set `generatePython` to an absolute Python executable path if you keep the environment elsewhere. Restart Asset Browser after setup or after changing these settings. For the Windows setup in the audio guide, the model cache is `generate\windows\hub`; otherwise it uses the `hf` cache in `audioModels` unless `HF_HUB_CACHE` is set.
+
+In Browse, choose **Generate**, select or name a custom pack, and describe a sound. Choose 0.5 to 30 seconds and one to four takes. The optional seed makes a take repeatable with the same model and environment; with a seed set, later takes increment it by one. **Stop** saves the current take and skips the rest. **Show in Browse** filters to the pack, or open a generated sound and choose **Generate more like this** to reuse its prompt, duration and pack.
+
+Takes are saved as lossless WAVs with JSON sidecars under `generated/<pack>` beside the catalog. Set `generatedSounds` to an absolute folder to use a different location. Only custom packs are valid targets. Keep the WAVs and sidecars together to retain prompts and seeds if you rebuild the catalog. **Delete WAV** removes the original, sidecar and catalog entry, not the pack. The prompt is searchable immediately under **Pack and details**; the normal import can caption and index the sounds for similarity later. The server keeps the model warm for five idle minutes, or releases it when Import starts. Do not run a separate captioning or generation process on the same GPU at the same time.
+
+```sh
+asset-browser packs create "Jail Foley"
+asset-browser packs custom
+asset-browser generate "Heavy iron key turns and a steel deadbolt snaps back" --pack "Jail Foley" --duration 1.5 --takes 3 --seed 42
+asset-browser generated delete "Jail Foley" heavy-iron-key-turns-and_42.wav
+```
+
+The CLI uses the running app by default. Pass `--server <port>` to select one or `--db <path>` to run directly on a catalog that no app is serving. Each command returns JSON. Use `asset-browser generate --status` and `asset-browser generate --stop <job-id>` to inspect or stop server jobs. Powered by Stability AI. See the [model licenses](../audio/README.md#model-licenses) for commercial registration, attribution, and the separate Gemma terms.
 
 ### Audit 3D material coverage
 

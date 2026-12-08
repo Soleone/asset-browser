@@ -112,6 +112,46 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
   return json;
 }
 
+export type GeneratedSound = { prompt: string; duration: number; seed: number };
+export type GenerationInput = {
+  pack: string;
+  prompt: string;
+  duration: number;
+  takes: number;
+  seed?: number;
+};
+export type CustomPack = { pack: string; title: string; sounds: number };
+export type GenerationJob = GenerationInput & {
+  id: string;
+  state: "queued" | "running" | "stopping" | "stopped" | "done" | "failed";
+  progress: string;
+  results: { pack: string; path: string; preview: string; seed: number }[];
+  error?: string;
+  endedAt?: number;
+};
+export type GenerationSnapshot = { jobs: GenerationJob[]; setup: string | null };
+export const loadCustomPacks = (signal?: AbortSignal) =>
+  api<{ packs: CustomPack[] }>("/api/custom-packs", undefined, signal);
+export const createCustomPack = (name: string) =>
+  api<{ pack: CustomPack }>("/api/custom-packs", { name });
+export const startGeneration = (input: GenerationInput) =>
+  api<{ job: GenerationJob }>("/api/generate", input);
+export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
+export const deleteGenerated = ({ pack, path }: Pick<Asset, "pack" | "path">) =>
+  api<{ deleted: true }>("/api/generated/delete", { pack, path });
+
+export function generatedSound(asset: Asset): GeneratedSound | null {
+  const meta = asset.metadata.generated as Partial<GeneratedSound> | undefined;
+  if (
+    asset.kind !== "sound" ||
+    typeof meta?.prompt !== "string" ||
+    typeof meta.duration !== "number" ||
+    typeof meta.seed !== "number"
+  )
+    return null;
+  return { prompt: meta.prompt, duration: meta.duration, seed: meta.seed };
+}
+
 export const loadCatalog = () => api<Catalog>("/api/packs");
 export const loadPackInventory = (scope: PackScope, q: string, signal: AbortSignal) =>
   api<PackInventory>(

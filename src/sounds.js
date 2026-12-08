@@ -1,7 +1,5 @@
-import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { startAudioWorker } from './audio-worker.js';
 import { saveSoundCaption, saveSoundVector } from './catalog.js';
 import { inputOf, pending, record, redoneFirst, steps } from './steps.js';
 
@@ -12,29 +10,8 @@ function startWorker(task, signal) {
   const models = process.env.ASSET_BROWSER_AUDIO_MODELS;
   const python = models && join(models, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   if (!fake && !models) throw new Error('set audioModels in the settings to the folder audio/README.md sets up');
-  const [command, script] = fake ? [process.execPath, fake] : [python, fileURLToPath(new URL('../audio/worker.py', import.meta.url))];
-  const child = spawn(command, [script, task], { signal, stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, ...(models && { HF_HOME: join(models, 'hf') }), PYTHONIOENCODING: 'utf-8' } });
-  let stderr = '';
-  child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2000); });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  child.on('error', () => {});
-  const closed = new Promise(done => child.on('close', done));
-  // One JSON line answers each audio file; the first line says the models are loaded.
-  const next = async () => {
-    const { value, done } = await lines.next();
-    if (done) {
-      await closed;
-      signal.throwIfAborted();
-      throw new Error(`the ${task} worker stopped: ${stderr.trim().split('\n').at(-1) || 'no output'}`);
-    }
-    return JSON.parse(value);
-  };
-  return {
-    next,
-    ask: file => { child.stdin.write(`${file}\n`); return next(); },
-    close: () => { child.stdin.end(); return closed; },
-  };
+  return startAudioWorker({ task, module: 'worker', python, fake, signal,
+    env: models && { HF_HOME: join(models, 'hf') } });
 }
 
 const tasks = {

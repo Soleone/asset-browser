@@ -18,6 +18,7 @@ import {
   type Asset,
   type Catalog,
   type FetchTarget,
+  type GenerationInput,
   type PackPreference,
   type PackScope,
   type Projects,
@@ -27,6 +28,7 @@ import {
   assetKey,
   changeTags,
   createList,
+  generatedSound,
   loadCatalog,
   loadAsset,
   loadPicks,
@@ -46,6 +48,7 @@ import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
 import { activeFetch, FetchActivity, fetchSummary, useFetchActivity } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
+import { GenerateDialog } from "@/Generate";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
 import { StepDot } from "@/Steps";
@@ -124,6 +127,7 @@ export function App() {
   const [fetchOpen, setFetchOpen] = useState(false);
   const [dismissedFetch, setDismissedFetch] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
+  const [generate, setGenerate] = useState<Partial<GenerationInput> | null>(null);
   const [tagging, setTagging] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);
@@ -215,12 +219,14 @@ export function App() {
   }, [load]);
   // The open asset is in the URL as its pack and path, so a copied URL opens it again.
   useEffect(() => {
-    const asset = open ? open.pack + open.path : "";
+    const folderAsset = open && typeof open.metadata.file === "string";
+    const asset = open ? (folderAsset ? open.path : open.pack + open.path) : "";
     const p = new URLSearchParams(
       Object.entries({
         ...query,
         ...(!SHOWCASE && { list, only: showPicks ? "1" : "" }),
         asset,
+        assetPack: folderAsset ? open.pack : "",
       }).filter(([, v]) => v),
     );
     history.replaceState(null, "", p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname);
@@ -229,8 +235,12 @@ export function App() {
     const linked = params.get("asset");
     if (!linked) return;
     const split = linked.indexOf("/");
+    const linkedPack = params.get("assetPack");
     // An asset since removed from the catalog opens nothing.
-    loadAsset(linked.slice(0, split), linked.slice(split)).then(setOpen, () => {});
+    loadAsset(linkedPack ?? linked.slice(0, split), linkedPack ? linked : linked.slice(split)).then(
+      setOpen,
+      () => {},
+    );
   }, []);
   useEffect(() => {
     // A single letter can match most asset names, so give the next letter longer to arrive.
@@ -240,7 +250,10 @@ export function App() {
   }, [typed]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "/" && document.activeElement !== search.current) {
+      if (
+        event.key === "/" &&
+        !document.activeElement?.closest("input, textarea, [contenteditable], [role=dialog]")
+      ) {
         event.preventDefault();
         search.current?.focus();
       }
@@ -333,6 +346,22 @@ export function App() {
       packPreferences: { ...previous.packPreferences, [pack]: preferences },
     }));
     void load();
+  };
+  const refreshGenerated = () => {
+    void loadCatalog()
+      .then(applyCatalog)
+      .catch(() => {});
+    void refreshPicks().catch(() => {});
+    void load();
+  };
+  const browseGenerated = (pack: string) => {
+    setGenerate(null);
+    setTyped("");
+    setShowPicks(false);
+    filter({ q: "", pack, kind: "sound", packScope: "", tag: "", skeleton: "" });
+    void loadCatalog()
+      .then(applyCatalog)
+      .catch(() => {});
   };
   const browsePacks = (scope: PackScope, pack: string) => {
     filter({ packScope: scope === "all" ? "" : scope, pack });
@@ -467,6 +496,9 @@ export function App() {
                 value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
                 onChange={chooseProject}
               />
+              <Button variant="outline" onClick={() => setGenerate({})}>
+                Generate
+              </Button>
               <Button variant="outline" onClick={() => setImportOpen(true)}>
                 Import
               </Button>
@@ -725,8 +757,10 @@ export function App() {
               path={assetCopyPath(asset)}
               className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-2 -translate-y-1/2"}
               onTogglePick={() => void togglePick(asset)}
-              onAddToProject={() =>
-                addToProject({ pack: asset.pack, path: asset.path }, asset.name)
+              onAddToProject={
+                typeof asset.metadata.file === "string"
+                  ? undefined
+                  : () => addToProject({ pack: asset.pack, path: asset.path }, asset.name)
               }
             />
           </div>
@@ -770,12 +804,30 @@ export function App() {
           filter({ q: tag });
         }}
         onOpen={setOpen}
+        onGenerate={(asset) => {
+          const meta = generatedSound(asset);
+          if (!meta) return;
+          setOpen(null);
+          setGenerate({ pack: asset.pack, prompt: meta.prompt, duration: meta.duration });
+        }}
+        onDeleteGenerated={() => {
+          setOpen(null);
+          refreshGenerated();
+        }}
         prev={step(-1)}
         next={step(1)}
         onClose={() => setOpen(null)}
       />
       {!SHOWCASE && (
         <>
+          {generate && (
+            <GenerateDialog
+              initial={generate}
+              onClose={() => setGenerate(null)}
+              onBrowse={browseGenerated}
+              onChange={refreshGenerated}
+            />
+          )}
           <ProjectsDialog
             open={managing}
             onOpenChange={setManaging}
@@ -825,7 +877,7 @@ function CardActions({
   path: string;
   className: string;
   onTogglePick: () => void;
-  onAddToProject: () => void;
+  onAddToProject?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const hover =
@@ -847,16 +899,18 @@ function CardActions({
       </Tip>
       {!SHOWCASE && (
         <>
-          <Tip label={`Add to ${project || "a project"}…`}>
-            <button
-              type="button"
-              aria-label={`Add to ${project || "a project"}`}
-              className={`${action} ${hover}`}
-              onClick={onAddToProject}
-            >
-              <FolderPlus className="size-4" />
-            </button>
-          </Tip>
+          {onAddToProject && (
+            <Tip label={`Add to ${project || "a project"}…`}>
+              <button
+                type="button"
+                aria-label={`Add to ${project || "a project"}`}
+                className={`${action} ${hover}`}
+                onClick={onAddToProject}
+              >
+                <FolderPlus className="size-4" />
+              </button>
+            </Tip>
+          )}
           <Tip label={pickLabel}>
             <button
               type="button"

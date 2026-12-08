@@ -53,6 +53,7 @@ export function importJob(db, embedder, settings) {
     }
   };
   return {
+    busy: () => Boolean(run && !run.endedAt),
     overview() {
       // Only one scan at a time even if several tabs request the report.
       return report ??= Promise.all([

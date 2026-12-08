@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { execFile, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { openCatalog, search } from '../src/catalog.js';
+import { customPacks } from '../src/custom-packs.js';
+import { addFolder, scanFolders } from '../src/folders.js';
+import { serve } from '../src/server.js';
+
+const exec = promisify(execFile);
+const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const fake = fileURLToPath(new URL('./fake-generate-worker.mjs', import.meta.url));
+const tools = ['ffmpeg', 'ffprobe'].every(tool => spawnSync(tool, ['-version']).status === 0);
+
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-generation-'));
+  const file = join(directory, 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
+  return { db, file, directory, previews: `${file}.previews` };
+}
+
+test('generate.target: custom packs include empty packs and reject unsafe names, duplicates and overlaps', t => {
+  const { db, file, directory } = fixture(t);
+  const packs = customPacks(db, file);
+  assert.deepEqual(packs.list(), []);
+  for (const name of ['../escape', '.hidden', 'C:\\escape', 'CON.txt', 'LPT¹', 'Name.', 'Name ', 'two..dots', '', 'a'.repeat(65)]) {
+    assert.throws(() => packs.create(name), /Windows-safe/);
+  }
+  const pack = packs.create('Jail Foley');
+  assert.deepEqual(packs.list(), [pack]);
+  assert.equal(pack.sounds, 0);
+  assert.throws(() => packs.create('jail FOLEY'), /already exists/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM folders').get().n, 1);
+  const overlapping = join(directory, 'generated', 'nested');
+  assert.throws(() => customPacks(db, file, overlapping).create('More Foley'), /overlaps/);
+  assert.ok(!existsSync(overlapping));
+  const separate = join(directory, 'regular-source');
+  mkdirSync(separate);
+  addFolder(db, separate);
+  assert.throws(() => packs.target(separate), /custom pack/);
+});
+
+test('generate.saved: CLI, API and scan agree on saved, searchable, playable takes', { skip: !tools, timeout: 15_000 }, async t => {
+  const { db, file, directory, previews } = fixture(t);
+  const original = process.env.ASSET_BROWSER_GENERATE_WORKER;
+  process.env.ASSET_BROWSER_GENERATE_WORKER = fake;
+  const server = await serve(db, previews, 0, null, null, null, { file });
+  if (original === undefined) delete process.env.ASSET_BROWSER_GENERATE_WORKER;
+  else process.env.ASSET_BROWSER_GENERATE_WORKER = original;
+  const port = server.address().port;
+  t.after(async () => { await server.stopGeneration(); server.close(); });
+  const read = async (route, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/${route}`, body && {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    return data;
+  };
+  const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args], {
+    env: { ...process.env, XDG_CONFIG_HOME: directory, ASSET_BROWSER_GENERATE_WORKER: fake },
+  })).stdout);
+  const { pack } = (await run('packs', 'create', 'Jail Foley', '--server', String(port))).pack;
+  assert.deepEqual(await read('custom-packs'), await run('packs', 'custom', '--db', file));
+  const prompt = 'Dry heavy key turns then unmistakeable reverberation';
+  const { results } = await run('generate', prompt, '--pack', 'Jail Foley', '--duration', '1.5', '--takes', '2', '--seed', '123', '--server', String(port));
+  assert.equal(results.length, 2);
+  assert.deepEqual((await read('generate')).jobs[0].results, results);
+  for (const [i, { path, file: wav, preview, seed }] of results.entries()) {
+    assert.equal(seed, 123 + i);
+    assert.match(path, /dry-heavy-key-turns-then_12[34]\.wav$/);
+    assert.equal(readFileSync(wav).toString('ascii', 0, 4), 'RIFF');
+    const sidecar = JSON.parse(readFileSync(`${wav}.json`, 'utf8'));
+    assert.deepEqual([sidecar.prompt, sidecar.seed, sidecar.duration, sidecar.model], [prompt, seed, 1.5, 'stabilityai/stable-audio-3-medium']);
+    const playable = await fetch(`http://127.0.0.1:${port}${preview}`);
+    assert.equal(playable.headers.get('content-type'), 'audio/ogg');
+    assert.equal(Buffer.from(await playable.arrayBuffer()).toString('ascii', 0, 4), 'OggS');
+  }
+  const { results: [collision] } = await run('generate', prompt, '--pack', pack, '--seed', '123', '--db', file);
+  assert.match(collision.path, /123-2\.wav$/);
+  assert.deepEqual(Object.keys(collision), Object.keys(results[0]));
+  assert.equal(JSON.parse(readFileSync(`${results[0].file}.json`, 'utf8')).duration, 1.5);
+  assert.equal((await read('search?q=reverberation&in=source')).results.length, 3);
+  assert.equal(readdirSync(join(directory, 'generated', 'Jail Foley')).length, 6);
+
+  const rebuiltFile = join(directory, 'rebuilt.sqlite');
+  const rebuilt = openCatalog(rebuiltFile);
+  try {
+    customPacks(rebuilt, rebuiltFile).registerExisting();
+    await scanFolders(rebuilt, previews, { signal: new AbortController().signal, log() {} });
+    const found = await search(rebuilt, 'reverberation', { fields: ['source'], limit: 30, offset: 0 }, previews);
+    assert.equal(found.results.length, 3);
+    assert.equal(found.results[0].metadata.generated.prompt, prompt);
+  } finally { rebuilt.close(); }
+
+  const outside = join(directory, 'outside.wav');
+  writeFileSync(outside, 'leave this alone');
+  const del = body => read('generated/delete', body);
+  await assert.rejects(del({ pack: 'fab-pack', path: results[0].path }), /custom pack/);
+  await assert.rejects(del({ pack, path: '../outside.wav' }), /generated WAV/);
+  await assert.rejects(del({ pack, path: outside }), /generated WAV/);
+  const plain = 'plain.wav';
+  writeFileSync(join(directory, 'generated', 'Jail Foley', plain), readFileSync(results[0].file));
+  await scanFolders(db, previews, { signal: new AbortController().signal, log() {} });
+  await assert.rejects(del({ pack, path: plain }), /Only generated/);
+  assert.deepEqual(await run('generated', 'delete', pack, results[0].path, '--server', String(port)), { deleted: true });
+  assert.ok(!existsSync(results[0].file) && !existsSync(`${results[0].file}.json`) && existsSync(outside));
+  assert.equal((await read('search?q=reverberation&in=source')).results.length, 2);
+
+  const stream = await fetch(`http://127.0.0.1:${port}/api/generate/events`);
+  const reader = stream.body.getReader();
+  try {
+    assert.match(Buffer.from((await reader.read()).value).toString(), /event: snapshot/);
+    const { job: active } = await read('generate', { pack, prompt: 'slow', takes: 3 });
+    const { job: queued } = await read('generate', { pack, prompt: 'fail' });
+    let seen = '';
+    while (!seen.includes('Generating take 1 of 3')) seen += Buffer.from((await reader.read()).value);
+    assert.deepEqual(await run('generate', '--stop', active.id, '--server', String(port)), { stopping: true });
+    const since = Date.now();
+    let jobs;
+    do {
+      ({ jobs } = await run('generate', '--status', '--server', String(port)));
+      if (jobs.find(job => job.id === queued.id).endedAt) break;
+      await sleep(25);
+    } while (Date.now() - since < 4000);
+    const stopped = jobs.find(job => job.id === active.id);
+    const failed = jobs.find(job => job.id === queued.id);
+    assert.equal(stopped.state, 'stopped');
+    assert.equal(stopped.results.length, 1);
+    assert.equal(failed.state, 'failed');
+    assert.equal(failed.error, 'Fake model failure');
+    await assert.rejects(read('generate', { pack, prompt: 'bad duration', duration: 0.1 }), /Duration/);
+    await assert.rejects(read('generate', { pack, prompt: 'bad seed', seed: 4294967295, takes: 2 }), /Seed/);
+  } finally { await reader.cancel(); }
+});

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const BARS = 160;
 
 // A waveform of the whole sound; clicking it seeks and plays from there.
-export function SoundView({ src }: { src: string }) {
+export function SoundView({ src, compact = false }: { src: string; compact?: boolean }) {
   const audio = useRef<HTMLAudioElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<number[] | null>(null);
@@ -54,7 +55,10 @@ export function SoundView({ src }: { src: string }) {
     <div className="flex flex-col gap-2">
       <canvas
         ref={canvas}
-        className="h-24 w-full cursor-pointer rounded-lg bg-muted text-primary"
+        className={cn(
+          "w-full cursor-pointer rounded-lg bg-muted text-primary",
+          compact ? "h-8" : "h-24",
+        )}
         onClick={(event) => {
           const player = audio.current;
           if (!player?.duration) return;
@@ -66,6 +70,7 @@ export function SoundView({ src }: { src: string }) {
       <div className="flex items-center gap-2">
         <Button
           variant="outline"
+          size={compact ? "sm" : "default"}
           onClick={() => (playing ? audio.current?.pause() : void audio.current?.play())}
         >
           {playing ? "Pause" : "Play"}

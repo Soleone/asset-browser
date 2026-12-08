@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
-import { basename, extname, join, relative, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { saveAssets, store } from './catalog.js';
 import { nativePath } from './windows.js';
@@ -16,14 +16,26 @@ const LOOSE = '';
 export const folders = db => db.prepare('SELECT path FROM folders ORDER BY path COLLATE NOCASE').all()
   .map(({ path }) => ({ path, found: existsSync(nativePath(path)) }));
 
+// Resolve existing ancestors too, so a not-yet-created source cannot slip under a listed folder through an alias.
+function physicalPath(path) {
+  if (existsSync(path)) return realpathSync(path);
+  const parent = dirname(path);
+  return parent === path ? path : join(physicalPath(parent), basename(path));
+}
+
+export function assertFolderDoesNotOverlap(db, path) {
+  const physical = physicalPath(path);
+  const overlap = folders(db).find(listed => {
+    const other = physicalPath(resolve(nativePath(listed.path)));
+    return [relative(other, physical), relative(physical, other)].some(part => part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part));
+  });
+  if (overlap) throw new Error(`${path} overlaps ${overlap.path}, which is already listed`);
+}
+
 export function addFolder(db, input) {
   const path = resolve(nativePath(input));
   if (!existsSync(path) || !statSync(path).isDirectory()) throw new Error(`No folder at ${path}`);
-  const overlap = folders(db).find(listed => {
-    const other = resolve(nativePath(listed.path));
-    return [relative(other, path), relative(path, other)].some(part => !part.startsWith('..') && !/^([a-z]:|\/)/i.test(part));
-  });
-  if (overlap) throw new Error(`${path} overlaps ${overlap.path}, which is already listed`);
+  assertFolderDoesNotOverlap(db, path);
   db.prepare('INSERT INTO folders(path) VALUES (?)').run(path);
   return folders(db);
 }
@@ -35,7 +47,7 @@ export function removeFolder(db, path) {
   return folders(db);
 }
 
-const packId = (folder, name) => name === LOOSE ? folder : `${folder}/${name}`;
+export const packId = (folder, name) => name === LOOSE ? folder : `${folder}/${name}`;
 const packsOf = (db, folder) => db.prepare('SELECT DISTINCT pack FROM assets WHERE pack = ?1 OR substr(pack, 1, length(?1) + 1) = ?1 || \'/\'')
   .all(folder).map(row => row.pack);
 
@@ -56,8 +68,24 @@ async function convert(previewDir, kind, file, stamp) {
   const { extension, bytes } = await convertMedia(role, file);
   const stored = store(previewDir, bytes, extension);
   const previews = kind === 'texture' ? [stored] : [];
-  return { kind, source: JSON.stringify({ file, stamp, ...await probe(kind, file) }), previews: JSON.stringify(previews),
+  let generated;
+  if (kind === 'sound' && extname(file).toLowerCase() === '.wav') {
+    try {
+      const meta = JSON.parse(readFileSync(`${file}.json`, 'utf8'));
+      if (meta?.model === 'stabilityai/stable-audio-3-medium' && typeof meta.prompt === 'string' && Number.isInteger(meta.seed)) generated = meta;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+    }
+  }
+  return { kind, source: JSON.stringify({ file, stamp, ...await probe(kind, file), generated }), previews: JSON.stringify(previews),
     previewKey: previews.join(':'), media: [{ role, file: stored, bytes: bytes.length }] };
+}
+
+export async function indexFolderSound(db, previewDir, pack, file) {
+  const { size, mtimeMs } = statSync(file);
+  const path = basename(file);
+  saveAssets(db, pack, [{ path, name: basename(path, extname(path)),
+    ...await convert(previewDir, 'sound', file, `${size}:${Math.round(mtimeMs)}`) }], { prune: false });
 }
 
 // Brings each listed folder's sounds and pictures into the catalog. A file whose size and time are unchanged keeps

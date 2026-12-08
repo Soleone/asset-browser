@@ -10,6 +10,8 @@ import { addPicks, changeTags, coverage, defaultDb, ingest, kinds, openCatalog, 
   tagCounts } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
+import { customPacks } from './custom-packs.js';
+import { generationJobs } from './generate.js';
 import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
@@ -26,6 +28,11 @@ const help = `Usage:
                        [--min-animations n] [--with-animation words ...] [--include-mannequin]
                        [--pack-scope scope] [--in fields | --text-only] [--limit 30] [--offset 0]
                        [--with-coverage] [--cache path] [--db path | --server port]
+  asset-browser packs custom [--db path | --server port]
+  asset-browser packs create <name> [--db path | --server port]
+  asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
+  asset-browser generate --status | --stop <job-id> [--server port]
+  asset-browser generated delete <pack> <path> [--db path | --server port]
   asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
   asset-browser packs set <pack-id> <favorite|hidden|keep> <true|false> [--db path | --server port]
   asset-browser packs remove <pack-id> [--scratch path] [--db path | --server port]
@@ -86,7 +93,7 @@ runs the import with the settings file's lanes and limits, shows its progress an
 Selection prints the latest browser selection (pack, path and name) from the running server, without saving a pick list.
 It uses the configured port or 4317 unless --server is given.
 Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
-Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe and audioModels
+Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe, audioModels, generatedSounds and generatePython
 (absolute paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
 Import does every step still missing: it reads the Fab library (a short editor window), brings in the listed folders, queues packs it hasn't seen
 or that Fab updated, downloads and exports them, renders models, animations and materials from their exported files in a
@@ -116,7 +123,7 @@ Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL f
 
 // Settings that would otherwise be typed on every run, by the flag each one fills in.
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'asset-browser', 'config.json');
-const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null, audioModels: null,
+const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null, audioModels: null, generatedSounds: null, generatePython: null,
   vision: 'vision', limits: null, editors: 'editors' };
 
 function readConfig(file) {
@@ -195,6 +202,26 @@ async function fetchOnServer(port, target, apply, endpoint = 'fetch') {
   }
 }
 
+async function generateOnServer(port, input) {
+  let { job } = await serverJson(port, 'generate', input);
+  let last;
+  while (!job.endedAt) {
+    if (job.progress !== last) console.error(last = job.progress);
+    await sleep(500);
+    ({ jobs: [job] } = await serverJson(port, `generate?id=${job.id}`));
+    if (!job) throw new Error('Generation job no longer available');
+  }
+  return generationResult(job);
+}
+
+function generationResult(job) {
+  if (job.state !== 'done') {
+    process.exitCode = 1;
+    return { results: job.results, error: job.error ?? job.progress };
+  }
+  return { results: job.results };
+}
+
 async function picksOnServer(port, list, { add, pack }) {
   if (add && !list) throw new Error('picks --add needs a list name');
   const added = add ? (await serverJson(port, 'picks', { list, paths: add, pack })).added : undefined;
@@ -213,6 +240,7 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop']], ['generated', ['server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
@@ -226,7 +254,11 @@ async function main([command, ...args]) {
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
     : command === 'packs' ? (positionals[0] === 'set' ? positionals.length !== 4 || !['true', 'false'].includes(positionals[3])
-      : ['remove', 'download'].includes(positionals[0]) ? positionals.length !== 2 : positionals.length > 1)
+      : ['remove', 'download', 'create'].includes(positionals[0]) ? positionals.length !== 2 : positionals.length > 1)
+    : command === 'generate' ? (values.status || values.stop !== undefined
+      ? positionals.length > 0 || (values.status && values.stop !== undefined) || Object.keys(values).some(key => !['status', 'stop', 'server'].includes(key))
+      : positionals.length !== 1 || !values.pack)
+    : command === 'generated' ? positionals.length !== 3 || positionals[0] !== 'delete'
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
@@ -236,6 +268,12 @@ async function main([command, ...args]) {
   if (values.in !== undefined && values['text-only']) throw new Error('Use --in or --text-only, not both');
   const fields = values.in?.split(',') ?? (values['text-only'] ? searchTextFields : undefined);
   const packScope = values['pack-scope'];
+  const packAction = command === 'packs' && ['custom', 'create'].includes(positionals[0]) ? positionals[0] : null;
+  const generationStatus = command === 'generate' && (values.status || values.stop !== undefined);
+  const generationInput = command === 'generate' && !generationStatus && { pack, prompt: positionals[0],
+    duration: values.duration === undefined ? 3 : Number(values.duration),
+    takes: integer(values.takes, 1, 'takes', 1, 4), seed: integer(values.seed, undefined, 'seed', 0, 2 ** 32 - 1) };
+  const generatedAsset = command === 'generated' && { pack: positionals[1], path: positionals[2] };
   const packChange = command === 'packs' && positionals[0] === 'set'
     ? { pack: positionals[1], key: positionals[2], value: positionals[3] === 'true' } : null;
   const packRemoval = command === 'packs' && positionals[0] === 'remove' ? { pack: positionals[1] } : null;
@@ -243,7 +281,7 @@ async function main([command, ...args]) {
   const inventoryFilters = command === 'packs' && !packChange && !packRemoval && !packDownload
     ? { scope: values.scope ?? (positionals[0] ? 'including-hidden' : 'all'), q: values.query ?? '', ...(positionals[0] && { pack: positionals[0] }) } : null;
   if (command === 'fetch' && !project && !values.status) throw new Error('fetch needs --project or --status');
-  if (values.status && Object.keys(values).some(key => !['status', 'server'].includes(key))) throw new Error('fetch --status only accepts --server');
+  if (command === 'fetch' && values.status && Object.keys(values).some(key => !['status', 'server'].includes(key))) throw new Error('fetch --status only accepts --server');
   const config = readConfig(configFile());
   if (command === 'config') {
     console.log(JSON.stringify({ file: configFile(), settings: config }, null, 2));
@@ -256,7 +294,13 @@ async function main([command, ...args]) {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  if (command === 'fetch' && values.server === undefined && values.db === undefined) {
+  if (generationStatus) {
+    const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
+    const result = values.status ? await serverJson(port, 'generate') : await serverJson(port, 'generate/stop', { id: values.stop });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if ((['fetch', 'generate', 'generated'].includes(command) || packAction) && values.server === undefined && values.db === undefined) {
     const port = integer(String(config.port ?? 4317), null, 'server', 1, 65535);
     if (await fetchServerAvailable(port)) values.server = String(port);
     else console.error(`No Asset Browser server on port ${port}; using the local catalog.`);
@@ -289,8 +333,14 @@ async function main([command, ...args]) {
   const includeMannequin = values['include-mannequin'];
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
+    if (generationInput || generatedAsset) {
+      const result = generationInput ? await generateOnServer(port, generationInput) : await serverJson(port, 'generated/delete', generatedAsset);
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
     if (command === 'packs') {
-      const result = packChange ? await serverJson(port, 'packs/preferences', packChange)
+      const result = packAction ? await serverJson(port, 'custom-packs', packAction === 'create' ? { name: positionals[1] } : undefined)
+        : packChange ? await serverJson(port, 'packs/preferences', packChange)
         : packDownload ? await fetchOnServer(port, packDownload, !values.plan, 'packs/download')
         : packRemoval ? await serverJson(port, 'packs/remove', packRemoval)
           : await serverJson(port, `packs/inventory?${new URLSearchParams(inventoryFilters)}`);
@@ -334,6 +384,7 @@ async function main([command, ...args]) {
   const file = resolve(values.db ?? defaultDb());
   const previews = `${file}.previews`;
   const db = openCatalog(file, { readOnly: command === 'audit-materials' || (command === 'backfill-materials' && !values.apply) });
+  const sounds = customPacks(db, file, config.generatedSounds);
   if (command === 'serve') {
     const stage = values['stage-worker'] || values.scratch || values.cache;
     if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
@@ -344,14 +395,14 @@ async function main([command, ...args]) {
     const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib,
       executablePath: process.env.ASSET_BROWSER_CHROME,
       stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
-    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing);
+    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing, { ...config, file });
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
     let stopping = false;
     const stop = () => {
       if (stopping) return;
       stopping = true;
       server.close();
-      void Promise.all([server.imports.stop(), server.stopFetch()]).finally(() => {
+      void Promise.all([server.imports.stop(), server.stopFetch(), server.stopGeneration()]).finally(() => {
         db.close();
         process.exit();
       });
@@ -363,6 +414,22 @@ async function main([command, ...args]) {
   }
   try {
     let result;
+    if (packAction) result = packAction === 'create' ? { pack: sounds.create(positionals[1]) } : { packs: sounds.list() };
+    if (generatedAsset) result = sounds.delete(generatedAsset);
+    if (generationInput) {
+      const generation = generationJobs(db, previews, sounds, config.generatePython);
+      let job;
+      const interrupt = () => { if (job && !job.endedAt && job.state !== 'stopping') generation.stop(job.id); };
+      process.once('SIGINT', interrupt).once('SIGTERM', interrupt);
+      try {
+        job = generation.enqueue(generationInput);
+        await generation.wait();
+        result = generationResult(job);
+      } finally {
+        process.off('SIGINT', interrupt).off('SIGTERM', interrupt);
+        await generation.shutdown();
+      }
+    }
     if (command === 'backfill-materials') {
       const report = JSON.parse(readFileSync(positionals[0], 'utf8'));
       const { jobs, ...details } = backfillPlan(db, report, { pack, paths: path, limit: values.limit ? limit : Infinity });
@@ -389,6 +456,7 @@ async function main([command, ...args]) {
       const visions = visionsOf(values.vision);
       if (command === 'status') result = queueStatus(db, visions.map(vision => vision.analyzer), (await loadEmbedder()).id);
       if (command === 'import') {
+        sounds.registerExisting();
         const stages = !values['no-stage'] && (values['stage-worker'] || values.scratch || values.cache);
         if (stages && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('import needs all of stageWorker, scratch and cache');
         if (values.pack && !values.redo) throw new Error('--pack picks what --redo does again');
@@ -461,7 +529,7 @@ async function main([command, ...args]) {
       result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
     }
     const scratchRoot = values.scratch && resolve(values.scratch);
-    if (command === 'packs' && !packDownload) result = packChange ? setPackPreference(db, packChange)
+    if (command === 'packs' && !packDownload && !packAction) result = packChange ? setPackPreference(db, packChange)
       : packRemoval ? await removeKeptCopy(db, packRemoval, scratchRoot)
         : await packInventory(db, previews, values.cache && resolve(values.cache), { ...inventoryFilters, scratchRoot });
     if (command === 'coverage') result = { packs: coverage(db, values) };

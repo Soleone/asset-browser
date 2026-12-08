@@ -251,12 +251,25 @@ export function saveAssets(db, pack, records, { packages = [], prune = true } = 
     let removed = 0;
     for (const { id, path } of db.prepare('SELECT id, path FROM assets WHERE pack = ?').all(pack)) {
       if (seen.has(path)) continue;
-      db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(id);
-      db.prepare('DELETE FROM asset_steps WHERE asset = ?').run(id);
-      db.prepare('DELETE FROM assets WHERE id = ?').run(id);
+      deleteAssetRow(db, id);
       removed++;
     }
     return removed;
+  });
+}
+
+function deleteAssetRow(db, id) {
+  db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(id);
+  db.prepare('DELETE FROM asset_steps WHERE asset = ?').run(id);
+  db.prepare('DELETE FROM assets WHERE id = ?').run(id);
+}
+
+export function deleteAsset(db, { id, pack, path }) {
+  transaction(db, () => {
+    deleteAssetRow(db, id);
+    db.prepare('DELETE FROM picks WHERE pack = ? AND path = ?').run(pack, path);
+    db.prepare('DELETE FROM user_tags WHERE pack = ? AND path = ?').run(pack, path);
+    db.prepare('UPDATE work_revision SET n = n + 1').run();
   });
 }
 

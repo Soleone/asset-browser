@@ -19,10 +19,14 @@ import {
   type TagCount,
   SHOWCASE,
   assetCopyPath,
+  assetKey,
+  generatedSound,
   loadLinks,
   loadSimilar,
 } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
+import { GeneratedDelete } from "@/Generate";
+import { Button } from "@/components/ui/button";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
 import { Badge } from "@/components/ui/badge";
@@ -56,6 +60,8 @@ type Props = {
   /** Lists everything on a skeleton, given as its stored Skeleton value. */
   onSkeleton: (skeleton: string) => void;
   onOpen: (asset: Asset) => void;
+  onGenerate: (asset: Asset) => void;
+  onDeleteGenerated: () => void;
   /** The assets before and after this one in the results: null at either end, or for an asset opened from a link. */
   prev: Asset | null;
   next: Asset | null;
@@ -80,6 +86,8 @@ export function AssetDetail({
   onTag,
   onSkeleton,
   onOpen,
+  onGenerate,
+  onDeleteGenerated,
   prev,
   next,
   onClose,
@@ -113,6 +121,7 @@ export function AssetDetail({
   const shown = links && asset && links.path === asset.path ? links : null;
   const file = typeof asset?.metadata.file === "string" ? asset.metadata.file : undefined;
   const copyPath = asset ? assetCopyPath(asset) : "";
+  const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const length = fact("Length");
   const fab = fact("Fab page");
@@ -213,6 +222,25 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                {generated && (
+                  <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
+                    <h3 className="text-xs font-medium text-muted-foreground">Generation prompt</h3>
+                    <p className="wrap-anywhere whitespace-pre-wrap">{generated.prompt}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      Seed {generated.seed}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button variant="outline" size="sm" onClick={() => onGenerate(asset)}>
+                        Generate more like this
+                      </Button>
+                      <GeneratedDelete
+                        key={assetKey(asset)}
+                        asset={asset}
+                        onDeleted={onDeleteGenerated}
+                      />
+                    </div>
+                  </section>
+                )}
                 {!SHOWCASE && (
                   <section className="flex flex-col gap-2 rounded-lg border p-3">
                     <h3 className="text-xs font-medium text-muted-foreground">Your tags</h3>
