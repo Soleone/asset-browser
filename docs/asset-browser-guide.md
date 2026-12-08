@@ -44,6 +44,10 @@ Unreal sometimes draws a thumbnail while shaders still compile, so the asset sho
 
 Each manifest is a **complete snapshot for one pack key**; re-importing that key removes missing rows. Use distinct keys for different packs or partial exports. Preview files are copied into the catalog's content-addressed cache. Keep a separate project for staging packs, and migrate only selected assets into your game.
 
+### Try sound generation from WSL
+
+[Set up the standalone Stable Audio 3 Medium test](../audio/README.md#sound-generation-spike) to generate a WAV on an NVIDIA GPU. This test writes a file outside the catalog; generating into packs in Asset Browser is not available yet.
+
 ### Audit 3D material coverage
 
 ```sh
