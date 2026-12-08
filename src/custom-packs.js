@@ -20,12 +20,33 @@ export function customPacks(db, catalog, configured) {
     const folder = register();
     return entries().filter(entry => entry.isDirectory()).map(({ name: title }) => ({ pack: packId(folder, title), title }));
   };
-  function target(id) {
+  function findTarget(id) {
     const pack = targets().find(pack => pack.pack === id || pack.title.toLowerCase() === id.toLowerCase());
-    if (!pack) throw new Error('Choose an existing custom pack');
+    if (!pack) return;
     const directory = join(root, pack.title);
     if (dirname(realpathSync(directory)) !== realpathSync(root)) throw new Error('Custom pack is outside the generated sounds folder');
     return { ...pack, directory };
+  }
+  function soundFile(pack, path, generatedOnly) {
+    if (typeof pack !== 'string' || typeof path !== 'string') return;
+    const parts = path.split('/');
+    if (parts.some(part => !part || part === '.' || part === '..' || /[\\:\x00]/.test(part))) return;
+    const target = findTarget(pack);
+    if (!target) return;
+    const asset = db.prepare("SELECT id, pack, path, source FROM assets WHERE pack = ? AND path = ? AND kind = 'sound'")
+      .get(target.pack, path);
+    if (!asset) return;
+    const source = JSON.parse(asset.source);
+    const generated = source.generated && /\.wav$/i.test(path);
+    if (generatedOnly && (!generated || basename(path) !== path)) return;
+    const file = join(target.directory, ...parts);
+    if (typeof source.file !== 'string' || key(resolve(nativePath(source.file))) !== key(file)
+      || !lstatSync(file, { throwIfNoEntry: false })?.isFile()
+      || key(realpathSync(file)) !== key(join(realpathSync(target.directory), ...parts))) return;
+    const sidecar = generated ? `${file}.json` : undefined;
+    const sidecarStat = sidecar && lstatSync(sidecar, { throwIfNoEntry: false });
+    if (sidecarStat && !sidecarStat.isFile()) return;
+    return { asset, file, sidecar: sidecarStat ? sidecar : undefined };
   }
   return {
     list() {
@@ -45,22 +66,23 @@ export function customPacks(db, catalog, configured) {
       mkdirSync(join(root, name));
       return { pack: packId(folder, name), title: name, sounds: 0 };
     },
-    target,
-    delete({ pack, path }) {
-      if (typeof pack !== 'string' || typeof path !== 'string' || basename(path) !== path || !/\.wav$/i.test(path)) {
-        throw new Error('Choose a generated WAV in a custom pack');
-      }
-      const { directory, pack: id } = target(pack);
-      const asset = db.prepare("SELECT id, pack, path, source FROM assets WHERE pack = ? AND path = ? AND kind = 'sound'").get(id, path);
-      const source = asset && JSON.parse(asset.source);
-      const file = join(directory, path);
-      const sidecar = `${file}.json`;
-      const sidecarStat = lstatSync(sidecar, { throwIfNoEntry: false });
-      if (!source?.generated || typeof source.file !== 'string' || key(resolve(nativePath(source.file))) !== key(file)
-        || !lstatSync(file, { throwIfNoEntry: false })?.isFile() || dirname(realpathSync(file)) !== realpathSync(directory)
-        || (sidecarStat && !sidecarStat.isFile())) throw new Error('Only generated WAVs in custom packs can be deleted');
+    target(id) {
+      const pack = findTarget(id);
+      if (!pack) throw new Error('Choose an existing custom pack');
+      return pack;
+    },
+    canDeleteSound(pack, path) {
+      const folder = listed();
+      return Boolean(folder && pack.startsWith(`${folder}/`) && soundFile(pack, path, false));
+    },
+    delete({ pack, path }, { generatedOnly = true } = {}) {
+      const sound = soundFile(pack, path, generatedOnly);
+      if (!sound) throw new Error(generatedOnly
+        ? 'Only generated WAVs in custom packs can be deleted'
+        : 'Only sound files in custom packs can be deleted');
+      const { asset, file, sidecar } = sound;
       unlinkSync(file);
-      if (sidecarStat) unlinkSync(sidecar);
+      if (sidecar) unlinkSync(sidecar);
       deleteAsset(db, asset);
       return { deleted: true };
     },

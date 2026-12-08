@@ -7,6 +7,6 @@
 | `generate.model`    | The user opens Generate or uses its model control         | Opening warms the model if needed. The icon loads or unloads it when idle; a spinner replaces it during loading or unloading. |
 | `generate.progress` | Generation is queued, running or stopped                  | The dialog shows its state live. Stop keeps the current take and skips the rest.                                              |
 | `generate.saved`    | A take finishes                                           | Its WAV and prompt metadata are saved, and it is playable and searchable in Browse.                                           |
-| `generate.delete`   | The user confirms deletion of a generated take            | The WAV, sidecar and catalog entry are removed without deleting the pack or other sounds.                                     |
+| `generate.delete`   | The user confirms deletion of a sound in a custom pack    | The sound and catalog entry are removed, along with generation metadata if present. Other assets and packs are protected.     |
 | `generate.again`    | The user chooses Generate more like this in sound details | The dialog uses the sound's original prompt, duration and pack, with no seed selected.                                        |
 | `generate.setup`    | The local generation environment is missing               | The dialog shows setup guidance instead of an enabled Generate action. The showcase hides generation.                         |

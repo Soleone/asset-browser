@@ -810,7 +810,7 @@ export function App() {
           setOpen(null);
           setGenerate({ pack: asset.pack, prompt: meta.prompt, duration: meta.duration });
         }}
-        onDeleteGenerated={() => {
+        onDeleteSound={() => {
           setOpen(null);
           refreshGenerated();
         }}

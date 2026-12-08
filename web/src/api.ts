@@ -143,8 +143,8 @@ export const createCustomPack = (name: string) =>
 export const startGeneration = (input: GenerationInput) =>
   api<{ job: GenerationJob }>("/api/generate", input);
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
-export const deleteGenerated = ({ pack, path }: Pick<Asset, "pack" | "path">) =>
-  api<{ deleted: true }>("/api/generated/delete", { pack, path });
+export const deleteCustomSound = ({ pack, path }: Pick<Asset, "pack" | "path">) =>
+  api<{ deleted: true }>("/api/custom-packs/delete-sound", { pack, path });
 
 export function generatedSound(asset: Asset): GeneratedSound | null {
   const meta = asset.metadata.generated as Partial<GeneratedSound> | undefined;
@@ -221,6 +221,7 @@ export const loadLinks = (asset: Asset) =>
     skeleton: string | null;
     animations: Asset[];
     mesh: Asset | null;
+    canDeleteSound: boolean;
   }>(`/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
 
 /** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */

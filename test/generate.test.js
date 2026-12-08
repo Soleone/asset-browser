@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openCatalog, search } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
-import { addFolder, scanFolders } from '../src/folders.js';
+import { addFolder, packId, scanFolders } from '../src/folders.js';
 import { serve } from '../src/server.js';
 
 const exec = promisify(execFile);
@@ -93,6 +93,53 @@ test('generate.model: warm and unload the model without starting a take', { time
   } finally { await reader.cancel(); }
 });
 
+test('generate.delete: delete only sound files owned by a custom pack', { skip: !tools }, async t => {
+  const { db, file, directory, previews } = fixture(t);
+  const { read } = await serveGeneration(t, { db, file, previews });
+  const { pack } = (await read('custom-packs', { name: 'Foley' })).pack;
+  const root = join(directory, 'generated', 'Foley');
+  const nested = join(root, 'Doors');
+  mkdirSync(nested);
+  const path = 'Doors/latch.flac';
+  const sound = join(nested, 'latch.flac');
+  await exec('ffmpeg', ['-f', 'lavfi', '-i', 'sine=duration=0.5', sound]);
+  writeFileSync(`${sound}.json`, 'unrelated user data');
+  const { default: sharp } = await import('sharp');
+  const picture = join(root, 'cover.png');
+  await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toFile(picture);
+  const ordinary = join(directory, 'regular-source');
+  mkdirSync(join(ordinary, 'Foley'), { recursive: true });
+  const ordinarySound = join(ordinary, 'Foley', 'latch.flac');
+  copyFileSync(sound, ordinarySound);
+  addFolder(db, ordinary);
+  const outsidePack = packId(ordinary, 'Foley');
+  await scanFolders(db, previews, { signal: new AbortController().signal, log() {} });
+
+  const canDelete = async (pack, path) => (await read(`links?${new URLSearchParams({ pack, path })}`)).canDeleteSound;
+  const remove = (pack, path) => read('custom-packs/delete-sound', { pack, path });
+  assert.equal(await canDelete(pack, path), true);
+  assert.equal(await canDelete(outsidePack, 'latch.flac'), false);
+  assert.equal(await canDelete(pack, 'cover.png'), false);
+  await assert.rejects(remove(outsidePack, 'latch.flac'), /Only sound files in custom packs/);
+  await assert.rejects(remove(pack, 'cover.png'), /Only sound files in custom packs/);
+  await assert.rejects(remove(pack, '../latch.flac'), /Only sound files in custom packs/);
+
+  const moved = join(directory, 'moved');
+  renameSync(nested, moved);
+  symlinkSync(moved, nested, 'junction');
+  await assert.rejects(remove(pack, path), /Only sound files in custom packs/);
+  assert.ok(existsSync(join(moved, 'latch.flac')));
+  rmSync(nested);
+  renameSync(moved, nested);
+
+  assert.deepEqual(await remove(pack, path), { deleted: true });
+  assert.ok(!existsSync(sound));
+  assert.equal(readFileSync(`${sound}.json`, 'utf8'), 'unrelated user data');
+  assert.ok(existsSync(ordinarySound) && existsSync(picture));
+  assert.equal((await read(`search?pack=${encodeURIComponent(pack)}&kind=sound`)).results.length, 0);
+  assert.equal((await read('custom-packs')).packs[0].sounds, 0);
+});
+
 test('generate.saved: CLI, API and scan agree on saved, searchable, playable takes', { skip: !tools, timeout: 15_000 }, async t => {
   const { db, file, directory, previews } = fixture(t);
   const { port, read } = await serveGeneration(t, { db, file, previews });
@@ -145,6 +192,9 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
   assert.deepEqual(await run('generated', 'delete', pack, results[0].path, '--server', String(port)), { deleted: true });
   assert.ok(!existsSync(results[0].file) && !existsSync(`${results[0].file}.json`) && existsSync(outside));
   assert.equal((await read('search?q=reverberation&in=source')).results.length, 2);
+  assert.deepEqual(await read('custom-packs/delete-sound', { pack, path: results[1].path }), { deleted: true });
+  assert.ok(!existsSync(results[1].file) && !existsSync(`${results[1].file}.json`));
+  assert.deepEqual((await read('generate')).jobs[0].results, []);
 
   const stream = await fetch(`http://127.0.0.1:${port}/api/generate/events`);
   const reader = stream.body.getReader();

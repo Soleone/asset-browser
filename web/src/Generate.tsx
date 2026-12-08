@@ -6,7 +6,7 @@ import {
   type GenerationJob,
   type GenerationSnapshot,
   createCustomPack,
-  deleteGenerated,
+  deleteCustomSound,
   loadCustomPacks,
   setGenerationModel,
   startGeneration,
@@ -356,7 +356,7 @@ export function GenerateDialog({
                       <p className="wrap-anywhere text-sm font-medium">{take.path}</p>
                       <p className="text-xs text-muted-foreground tabular-nums">Seed {take.seed}</p>
                     </div>
-                    <GeneratedDelete asset={take} onDeleted={onChange} />
+                    <CustomSoundDelete asset={take} onDeleted={onChange} />
                   </div>
                   <SoundView src={take.preview} compact />
                 </li>
@@ -369,7 +369,7 @@ export function GenerateDialog({
   );
 }
 
-export function GeneratedDelete({
+export function CustomSoundDelete({
   asset,
   onDeleted,
 }: {
@@ -382,7 +382,7 @@ export function GeneratedDelete({
   const remove = async () => {
     setPending(true);
     try {
-      await deleteGenerated(asset);
+      await deleteCustomSound(asset);
       onDeleted();
     } catch (problem) {
       setError((problem as Error).message);
@@ -393,15 +393,15 @@ export function GeneratedDelete({
   if (!confirm)
     return (
       <Button variant="ghost" size="sm" onClick={() => setConfirm(true)}>
-        Delete
+        Delete sound
       </Button>
     );
   return (
     <div className="flex min-w-0 flex-col gap-1.5 text-sm">
-      <p>Delete the WAV from disk?</p>
+      <p className="wrap-anywhere">Permanently delete {asset.path} from disk?</p>
       <div className="flex flex-wrap gap-2">
         <Button variant="destructive" size="sm" disabled={pending} onClick={() => void remove()}>
-          Delete WAV
+          Delete from disk
         </Button>
         <Button
           variant="ghost"

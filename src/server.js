@@ -117,9 +117,12 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, forPage(assetAt(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir)));
   }
   if (req.method === 'GET' && url.pathname === '/api/links') {
-    const found = links(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    const pack = url.searchParams.get('pack') ?? '';
+    const path = url.searchParams.get('path') ?? '';
+    const found = links(db, pack, path, previewDir);
     const page = item => item.kind ? forPage(item) : item;
-    return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), animations: found.animations.map(forPage), uses: found.uses.map(page), usedBy: found.usedBy.map(page) });
+    return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), animations: found.animations.map(forPage), uses: found.uses.map(page), usedBy: found.usedBy.map(page),
+      canDeleteSound: sounds?.canDeleteSound(pack, path) ?? false });
   }
   if (req.method === 'GET' && url.pathname === '/api/similar') {
     const found = similar(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
@@ -210,10 +213,10 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     generation.stop((await readJson(req)).id);
     return sendJson(res, 200, { stopping: true });
   }
-  if (sounds && req.method === 'POST' && url.pathname === '/api/generated/delete') {
+  if (sounds && req.method === 'POST' && ['/api/custom-packs/delete-sound', '/api/generated/delete'].includes(url.pathname)) {
     const input = await readJson(req);
-    if (importing?.busy()) throw new Error('Stop the import before deleting generated sounds');
-    const result = sounds.delete(input);
+    if (importing?.busy()) throw new Error('Stop the import before deleting custom sounds');
+    const result = sounds.delete(input, { generatedOnly: url.pathname === '/api/generated/delete' });
     generation.forget({ ...input, pack: sounds.target(input.pack).pack });
     return sendJson(res, 200, result);
   }

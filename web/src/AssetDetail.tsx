@@ -25,7 +25,7 @@ import {
   loadSimilar,
 } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
-import { GeneratedDelete } from "@/Generate";
+import { CustomSoundDelete } from "@/Generate";
 import { Button } from "@/components/ui/button";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
@@ -61,7 +61,7 @@ type Props = {
   onSkeleton: (skeleton: string) => void;
   onOpen: (asset: Asset) => void;
   onGenerate: (asset: Asset) => void;
-  onDeleteGenerated: () => void;
+  onDeleteSound: () => void;
   /** The assets before and after this one in the results: null at either end, or for an asset opened from a link. */
   prev: Asset | null;
   next: Asset | null;
@@ -87,7 +87,7 @@ export function AssetDetail({
   onSkeleton,
   onOpen,
   onGenerate,
-  onDeleteGenerated,
+  onDeleteSound,
   prev,
   next,
   onClose,
@@ -98,18 +98,13 @@ export function AssetDetail({
     await navigator.clipboard.writeText(value);
     setCopied(value);
   };
-  const [links, setLinks] = useState<{
-    path: string;
-    uses: Linked[];
-    usedBy: Linked[];
-    skeleton: string | null;
-    animations: Asset[];
-    mesh: Asset | null;
-  } | null>(null);
+  const [links, setLinks] = useState<
+    (Awaited<ReturnType<typeof loadLinks>> & { key: string }) | null
+  >(null);
   useEffect(() => {
     if (!asset) return;
     let current = true;
-    void loadLinks(asset).then((found) => current && setLinks({ path: asset.path, ...found }));
+    void loadLinks(asset).then((found) => current && setLinks({ key: assetKey(asset), ...found }));
     return () => {
       current = false;
     };
@@ -118,7 +113,7 @@ export function AssetDetail({
     () => [prev, next].filter((a) => a !== null).filter(shows3d),
     [prev, next],
   );
-  const shown = links && asset && links.path === asset.path ? links : null;
+  const shown = links && asset && links.key === assetKey(asset) ? links : null;
   const file = typeof asset?.metadata.file === "string" ? asset.metadata.file : undefined;
   const copyPath = asset ? assetCopyPath(asset) : "";
   const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
@@ -229,15 +224,10 @@ export function AssetDetail({
                     <p className="text-xs text-muted-foreground tabular-nums">
                       Seed {generated.seed}
                     </p>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div>
                       <Button variant="outline" size="sm" onClick={() => onGenerate(asset)}>
                         Generate more like this
                       </Button>
-                      <GeneratedDelete
-                        key={assetKey(asset)}
-                        asset={asset}
-                        onDeleted={onDeleteGenerated}
-                      />
                     </div>
                   </section>
                 )}
@@ -292,9 +282,18 @@ export function AssetDetail({
                       </div>
                     ))}
                 </dl>
-                <div className="flex max-w-full items-center gap-1.5 self-start text-xs text-muted-foreground">
-                  <Folder className="size-3.5 shrink-0" />
-                  <Clipped text={asset.path} />
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <Folder className="size-3.5 shrink-0" />
+                    <Clipped text={asset.path} />
+                  </div>
+                  {!SHOWCASE && shown?.canDeleteSound && (
+                    <CustomSoundDelete
+                      key={assetKey(asset)}
+                      asset={asset}
+                      onDeleted={onDeleteSound}
+                    />
+                  )}
                 </div>
                 {shown?.skeleton && (
                   <LinkList
