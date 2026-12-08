@@ -198,7 +198,23 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (generation && req.method === 'POST' && url.pathname === '/api/generate') {
     const input = await readJson(req);
     if (importing?.busy()) throw new Error('Stop the import before generating sounds');
-    return sendJson(res, 200, { job: generation.enqueue(input) });
+    return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace }) });
+  }
+  const takePreview = url.pathname.match(/^\/api\/generate\/preview\/([\w-]+)\/([\w-]+)$/);
+  if (generation && req.method === 'GET' && takePreview) {
+    const bytes = generation.preview(takePreview[1], takePreview[2]);
+    if (!bytes) return sendJson(res, 404, { error: 'That take is no longer available' });
+    res.writeHead(200, { 'Content-Type': 'audio/ogg', 'Content-Length': bytes.length, 'Cache-Control': 'no-store' });
+    return res.end(bytes);
+  }
+  if (generation && req.method === 'POST' && url.pathname === '/api/generate/pick') {
+    const input = await readJson(req);
+    if (importing?.busy()) throw new Error('Stop the import before picking a take');
+    return sendJson(res, 200, { take: await generation.pick(input) });
+  }
+  if (generation && req.method === 'POST' && url.pathname === '/api/generate/discard') {
+    generation.discard((await readJson(req)).id);
+    return sendJson(res, 200, { discarded: true });
   }
   if (generation && req.method === 'POST' && url.pathname === '/api/generate/model') {
     const { load } = await readJson(req);

@@ -1,13 +1,16 @@
-import { LoaderCircle, Power, Square } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { Check, LoaderCircle, Power, Square } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   type CustomPack,
   type GenerationInput,
   type GenerationJob,
   type GenerationSnapshot,
+  type GenerationTake,
   createCustomPack,
   deleteCustomSound,
+  discardGeneration,
   loadCustomPacks,
+  pickGenerationTake,
   setGenerationModel,
   startGeneration,
   stopGeneration,
@@ -51,7 +54,8 @@ export function GenerateDialog({
   const [seed, setSeed] = useState("");
   const [state, setState] = useState<GenerationSnapshot | null>(null);
   const [selected, setSelected] = useState<string>();
-  const [editing, setEditing] = useState(Boolean(initial.prompt));
+  const batch = useRef<Promise<string | undefined>>(undefined);
+  const [editing, setEditing] = useState(true);
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -68,7 +72,6 @@ export function GenerateDialog({
     }
   };
   const warmOnOpen = useEffectEvent((signal: AbortSignal) => changeModel(true, signal));
-  const updateBrowse = useEffectEvent(onChange);
   useEffect(() => {
     const controller = new AbortController();
     void loadCustomPacks(controller.signal).then(
@@ -101,18 +104,20 @@ export function GenerateDialog({
             jobs: [job, ...current.jobs.filter(({ id }) => id !== job.id)].slice(0, 24),
           },
       );
-      if (job.endedAt && job.results.length) updateBrowse();
     });
     stream.onerror = () => setConnected(false);
+    const discardBatch = () => {
+      void batch.current?.then((id) => (id ? discardGeneration(id) : undefined)).catch(() => {});
+    };
+    window.addEventListener("pagehide", discardBatch);
     return () => {
       controller.abort();
       stream.close();
+      window.removeEventListener("pagehide", discardBatch);
+      discardBatch();
     };
   }, []);
-  const job =
-    state?.jobs.find(({ id }) => id === selected) ??
-    state?.jobs.find(({ endedAt }) => !endedAt) ??
-    (!initial.prompt ? state?.jobs[0] : undefined);
+  const job = state?.jobs.find(({ id }) => id === selected);
   const running = Boolean(job && !job.endedAt);
   const model = modelAction ?? state?.model;
   const modelReady = model === "ready";
@@ -122,13 +127,13 @@ export function GenerateDialog({
       ? pack
       : (packs?.[0]?.pack ?? NEW_PACK);
   const locked = submitting || running || !packs || !state || !!state.setup || !connected;
-  const showingSaved = Boolean(job?.endedAt && job.results.length && !editing);
+  const reviewing = Boolean(job?.endedAt && job.results.length && !editing);
 
   const submit = async () => {
     if (locked) return;
     setError("");
     setSubmitting(true);
-    try {
+    const starting = (async () => {
       let id = target;
       if (target === NEW_PACK) {
         const { pack: created } = await createCustomPack(name.trim());
@@ -138,13 +143,23 @@ export function GenerateDialog({
       }
       setPack(id);
       localStorage.setItem("generatedPack", id);
-      const { job } = await startGeneration({
-        pack: id,
-        prompt,
-        duration: Number(duration),
-        takes: Number(takes),
-        ...(seed && { seed: Number(seed) }),
-      });
+      return startGeneration(
+        {
+          pack: id,
+          prompt,
+          duration: Number(duration),
+          takes: Number(takes),
+          ...(seed && { seed: Number(seed) }),
+        },
+        selected,
+      );
+    })();
+    batch.current = starting.then(
+      ({ job }) => job.id,
+      () => selected,
+    );
+    try {
+      const { job } = await starting;
       setSelected(job.id);
       setEditing(false);
       setState(
@@ -191,7 +206,8 @@ export function GenerateDialog({
               ))}
           </div>
           <DialogDescription>
-            Describe a sound effect. Every take is saved as a WAV in your custom pack.
+            Pick the takes you want to save. Unpicked takes are discarded when you close or generate
+            again.
           </DialogDescription>
         </DialogHeader>
         {state?.setup && (
@@ -212,7 +228,7 @@ export function GenerateDialog({
             Reconnecting to the generation service…
           </p>
         )}
-        {!state?.setup && !showingSaved && (
+        {!state?.setup && !reviewing && (
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -307,7 +323,11 @@ export function GenerateDialog({
             </fieldset>
             <DialogFooter>
               <p role="status" className="mr-auto self-center text-sm text-muted-foreground">
-                {submitting ? "Starting…" : (job?.progress ?? (!state || !packs ? "Loading…" : ""))}
+                {submitting
+                  ? "Starting…"
+                  : !state || !packs
+                    ? "Loading…"
+                    : !editing && job?.progress}
               </p>
               {running && job ? (
                 <Button
@@ -321,9 +341,21 @@ export function GenerateDialog({
                   Stop
                 </Button>
               ) : (
-                <Button type="submit" disabled={locked || !prompt.trim()}>
-                  Generate
-                </Button>
+                <>
+                  {editing && !!job?.results.length && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={submitting}
+                      onClick={() => setEditing(false)}
+                    >
+                      Back to takes
+                    </Button>
+                  )}
+                  <Button type="submit" disabled={locked || !prompt.trim()}>
+                    Generate
+                  </Button>
+                </>
               )}
             </DialogFooter>
           </form>
@@ -333,39 +365,125 @@ export function GenerateDialog({
             {error || job?.error}
           </p>
         )}
-        {job && job.results.length > 0 && (showingSaved || running) && (
-          <section className="flex flex-col gap-3 border-t pt-3" aria-label="Saved takes">
+        {job && job.results.length > 0 && (reviewing || running) && (
+          <section className="flex flex-col gap-3 border-t pt-3" aria-label="Generated takes">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-medium">Saved takes</h3>
+              <h3 className="text-sm font-medium">Generated takes</h3>
               <div className="flex flex-wrap gap-1.5">
-                {showingSaved && (
+                {reviewing && (
                   <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
                     New generation
                   </Button>
                 )}
-                <Button variant="outline" size="sm" onClick={() => onBrowse(job.pack)}>
-                  Show in Browse
-                </Button>
+                {job.results.some((take) => take.path) && (
+                  <Button variant="outline" size="sm" onClick={() => onBrowse(job.pack)}>
+                    Show in Browse
+                  </Button>
+                )}
               </div>
             </div>
             <ul className="flex flex-col gap-3">
-              {job.results.map((take) => (
-                <li key={take.path} className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="wrap-anywhere text-sm font-medium">{take.path}</p>
+              {job.results.map(
+                (take, index) =>
+                  take.id && (
+                    <li
+                      key={take.id}
+                      className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3"
+                    >
+                      <p className="wrap-anywhere text-sm font-medium">
+                        {take.path ?? `Take ${index + 1}`}
+                      </p>
                       <p className="text-xs text-muted-foreground tabular-nums">Seed {take.seed}</p>
-                    </div>
-                    <CustomSoundDelete asset={take} onDeleted={onChange} />
-                  </div>
-                  <SoundView src={take.preview} compact />
-                </li>
-              ))}
+                      <SoundView
+                        src={take.preview}
+                        compact
+                        action={
+                          <PickTake
+                            take={take}
+                            id={take.id}
+                            job={job.id}
+                            number={index + 1}
+                            onPick={(saved) => {
+                              setState(
+                                (current) =>
+                                  current && {
+                                    ...current,
+                                    jobs: current.jobs.map((entry) =>
+                                      entry.id === job.id
+                                        ? {
+                                            ...entry,
+                                            results: entry.results.map((result) =>
+                                              result.id === saved.id ? saved : result,
+                                            ),
+                                          }
+                                        : entry,
+                                    ),
+                                  },
+                              );
+                              onChange();
+                            }}
+                          />
+                        }
+                      />
+                    </li>
+                  ),
+              )}
             </ul>
           </section>
         )}
       </AnchoredDialogContent>
     </Dialog>
+  );
+}
+
+function PickTake({
+  take,
+  id,
+  job,
+  number,
+  onPick,
+}: {
+  take: GenerationTake;
+  id: string;
+  job: string;
+  number: number;
+  onPick: (take: GenerationTake) => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const pick = async () => {
+    setPending(true);
+    setError("");
+    try {
+      const saved = await pickGenerationTake(job, id);
+      onPick(saved.take);
+    } catch (problem) {
+      setError((problem as Error).message);
+    } finally {
+      setPending(false);
+    }
+  };
+  return take.path ? (
+    <span role="status" className="flex items-center gap-1 text-sm text-muted-foreground">
+      <Check className="size-4" aria-hidden /> Saved
+    </span>
+  ) : (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={pending}
+        aria-label={`Pick take ${number}`}
+        onClick={() => void pick()}
+      >
+        {pending ? "Saving…" : "Pick"}
+      </Button>
+      {error && (
+        <span role="alert" className="text-xs text-destructive">
+          {error}
+        </span>
+      )}
+    </>
   );
 }
 

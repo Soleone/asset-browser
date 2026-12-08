@@ -1,11 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const BARS = 160;
 
 // A waveform of the whole sound; clicking it seeks and plays from there.
-export function SoundView({ src, compact = false }: { src: string; compact?: boolean }) {
+export function SoundView({
+  src,
+  compact = false,
+  action,
+}: {
+  src: string;
+  compact?: boolean;
+  action?: ReactNode;
+}) {
   const audio = useRef<HTMLAudioElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<number[] | null>(null);
@@ -13,16 +21,17 @@ export function SoundView({ src, compact = false }: { src: string; compact?: boo
   const [time, setTime] = useState(0);
 
   useEffect(() => {
-    let current = true;
+    const request = new AbortController();
     const context = new AudioContext();
-    void fetch(src)
+    void fetch(src, { signal: request.signal })
       .then((res) => res.arrayBuffer())
       .then((bytes) => context.decodeAudioData(bytes))
-      .then((buffer) => current && setPeaks(peaksOf(buffer.getChannelData(0))))
+      .then((buffer) => !request.signal.aborted && setPeaks(peaksOf(buffer.getChannelData(0))))
+      .catch((error) => {
+        if (!request.signal.aborted) throw error;
+      })
       .finally(() => void context.close());
-    return () => {
-      current = false;
-    };
+    return () => request.abort();
   }, [src]);
 
   useEffect(() => {
@@ -75,6 +84,7 @@ export function SoundView({ src, compact = false }: { src: string; compact?: boo
         >
           {playing ? "Pause" : "Play"}
         </Button>
+        {action}
         <span className="text-sm text-muted-foreground tabular-nums">{time.toFixed(1)} s</span>
       </div>
       <audio

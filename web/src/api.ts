@@ -121,11 +121,12 @@ export type GenerationInput = {
   seed?: number;
 };
 export type CustomPack = { pack: string; title: string; sounds: number };
+export type GenerationTake = { id?: string; path?: string; preview: string; seed: number };
 export type GenerationJob = GenerationInput & {
   id: string;
   state: "queued" | "running" | "stopping" | "stopped" | "done" | "failed";
   progress: string;
-  results: { pack: string; path: string; preview: string; seed: number }[];
+  results: GenerationTake[];
   error?: string;
   endedAt?: number;
 };
@@ -140,8 +141,17 @@ export const loadCustomPacks = (signal?: AbortSignal) =>
   api<{ packs: CustomPack[] }>("/api/custom-packs", undefined, signal);
 export const createCustomPack = (name: string) =>
   api<{ pack: CustomPack }>("/api/custom-packs", { name });
-export const startGeneration = (input: GenerationInput) =>
-  api<{ job: GenerationJob }>("/api/generate", input);
+export const startGeneration = (input: GenerationInput, replace?: string) =>
+  api<{ job: GenerationJob }>("/api/generate", { ...input, draft: true, replace });
+export const pickGenerationTake = (id: string, take: string) =>
+  api<{ take: GenerationTake }>("/api/generate/pick", { id, take });
+export const discardGeneration = (id: string) =>
+  fetch("/api/generate/discard", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+    keepalive: true,
+  });
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
 export const deleteCustomSound = ({ pack, path }: Pick<Asset, "pack" | "path">) =>
   api<{ deleted: true }>("/api/custom-packs/delete-sound", { pack, path });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, linkSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, linkSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { assetAt } from './catalog.js';
 import { startAudioWorker } from './audio-worker.js';
@@ -50,6 +51,8 @@ export function generationJobs(db, previews, packs, configuredPython) {
     ...(windowsCache && existsSync(windowsCache) && !process.env.HF_HUB_CACHE && { HF_HUB_CACHE: windowsCache }) };
   const setup = () => fake || (python && existsSync(python)) ? null : 'Set up Stable Audio 3 Medium in the generation Python environment (see audio/README.md).';
   const recent = new Map();
+  const drafts = new Map();
+  const picks = new Set();
   const pages = new Set();
   const closing = new AbortController();
   let tail = Promise.resolve();
@@ -59,7 +62,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
   let loading;
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
   const modelState = () => loading ? 'loading' : draining ? 'unloading' : worker ? 'ready' : 'off';
-  const list = () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model: modelState() });
+  const list = () => ({ jobs: [...recent.values()].reverse().filter(job => !drafts.get(job.id)?.discarded), setup: setup(), model: modelState() });
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const broadcast = (event, data) => {
     for (const page of pages) if (!page.write(frame(event, data))) page.destroy();
@@ -106,8 +109,37 @@ export function generationJobs(db, previews, packs, configuredPython) {
     return loading;
   };
 
+  function removeDraft(id) {
+    const draft = drafts.get(id);
+    if (draft) rmSync(draft.directory, { recursive: true, force: true });
+    drafts.delete(id);
+    recent.delete(id);
+  }
+
+  function discard(id) {
+    const draft = drafts.get(id);
+    if (!draft) return;
+    const job = recent.get(id);
+    if (job.endedAt) return removeDraft(id);
+    draft.discarded = true;
+  }
+
+  async function saveTake(pack, directory, temporary, metadata) {
+    const file = publishTake(directory, temporary, metadata);
+    try { await indexFolderSound(db, previews, pack, file); }
+    catch (error) {
+      rmSync(file, { force: true });
+      rmSync(`${file}.json`, { force: true });
+      throw error;
+    }
+    const path = basename(file);
+    const asset = assetAt(db, pack, path, previews);
+    return { pack, path, file, seed: metadata.seed, preview: `/previews/${basename(asset.media.find(entry => entry.role === 'audio').file)}` };
+  }
+
   async function run(job) {
-    const stopped = () => job.state === 'stopping' || closing.signal.aborted;
+    const draft = drafts.get(job.id);
+    const stopped = () => job.state === 'stopping' || closing.signal.aborted || draft?.discarded;
     try {
       if (stopped()) return;
       job.state = 'running';
@@ -121,48 +153,50 @@ export function generationJobs(db, previews, packs, configuredPython) {
         job.progress = `Generating take ${i + 1} of ${job.takes}`;
         publish(job);
         const { directory } = packs.target(job.pack);
-        const temporary = join(directory, `.${randomUUID()}.part`);
+        const id = randomUUID();
+        const temporary = join(draft?.directory ?? directory, `.${id}.part`);
         try {
           const seed = job.seed === undefined ? undefined : job.seed + i;
           const answer = await worker.ask(JSON.stringify({ prompt: job.prompt, duration: job.duration, seed, out: temporary }));
           if (answer.error) throw new Error(answer.error);
           if (answer.file !== temporary || !Number.isInteger(answer.seed) || answer.seed < 0 || answer.seed > maxSeed
             || (seed !== undefined && seed !== answer.seed)) throw new Error('Invalid response from the generation worker');
-          if (closing.signal.aborted) break;
-          if (packs.target(job.pack).directory !== directory) throw new Error('The custom pack moved during generation');
-          const file = publishTake(directory, temporary, { prompt: job.prompt, seed: answer.seed, duration: job.duration, model, createdAt: new Date().toISOString() });
-          try { await indexFolderSound(db, previews, job.pack, file); }
-          catch (error) {
-            rmSync(file, { force: true });
-            rmSync(`${file}.json`, { force: true });
-            throw error;
+          if (closing.signal.aborted || draft?.discarded) break;
+          const metadata = { prompt: job.prompt, seed: answer.seed, duration: job.duration, model, createdAt: new Date().toISOString() };
+          if (draft) {
+            const { convertMedia } = await import('./media.js');
+            const { bytes } = await convertMedia('audio', temporary);
+            if (closing.signal.aborted || draft.discarded) break;
+            draft.takes.set(id, { temporary, metadata, bytes });
+            job.results.push({ id, seed: answer.seed, preview: `/api/generate/preview/${job.id}/${id}` });
+          } else {
+            if (packs.target(job.pack).directory !== directory) throw new Error('The custom pack moved during generation');
+            job.results.push(await saveTake(job.pack, directory, temporary, metadata));
           }
-          const path = basename(file);
-          const asset = assetAt(db, job.pack, path, previews);
-          job.results.push({ pack: job.pack, path, file, seed: answer.seed, preview: `/previews/${basename(asset.media.find(entry => entry.role === 'audio').file)}` });
           publish(job);
-        } finally { rmSync(temporary, { force: true }); }
+        } finally { if (!draft?.takes.has(id)) rmSync(temporary, { force: true }); }
       }
     } catch (error) {
       job.error = String(error.stderr || error.message).trim();
       await unload();
     } finally {
       job.state = stopped() ? 'stopped' : job.error ? 'failed' : 'done';
-      job.progress = job.state === 'done' ? 'Saved to pack' : job.state === 'stopped' ? 'Stopped' : 'Generation failed';
+      job.progress = job.state === 'done' ? (draft ? 'Ready to preview' : 'Saved to pack') : job.state === 'stopped' ? 'Stopped' : 'Generation failed';
       job.endedAt = Date.now();
+      if (draft?.discarded) removeDraft(job.id);
+      else publish(job);
       resetIdle();
-      publish(job);
     }
   }
 
   return {
-    busy: () => Boolean(loading) || hasJobs(),
+    busy: () => Boolean(loading) || hasJobs() || picks.size > 0,
     list, unload, warm,
     async stopModel() {
       if (loading || hasJobs()) throw new Error('Wait until model loading or generation finishes before unloading');
       await unload();
     },
-    enqueue(input) {
+    enqueue(input, { draft = false, replace } = {}) {
       closing.signal.throwIfAborted();
       const missing = setup();
       if (missing) throw new Error(missing);
@@ -170,17 +204,56 @@ export function generationJobs(db, previews, packs, configuredPython) {
       if (active >= 8) throw new Error('The generation queue is full');
       const spec = request(input);
       const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] };
+      if (draft) {
+        drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'asset-browser-takes-')), takes: new Map() });
+        discard(replace);
+      }
       recent.set(job.id, job);
-      if (recent.size > 24) recent.delete([...recent.values()].find(job => job.endedAt).id);
+      if (recent.size > 24) removeDraft([...recent.values()].find(job => job.endedAt).id);
       publish(job);
       tail = tail.then(() => run(job));
       return job;
     },
     wait: () => tail,
+    discard,
+    preview(id, take) {
+      const draft = drafts.get(id);
+      return !draft?.discarded && draft?.takes.get(take)?.bytes;
+    },
+    async pick({ id, take }) {
+      closing.signal.throwIfAborted();
+      const job = recent.get(id);
+      const draft = drafts.get(id);
+      const audio = draft?.takes.get(take);
+      if (!audio || draft.discarded) throw new Error('That take is no longer available');
+      const current = job.results.find(result => result.id === take);
+      if (current.path) return current;
+      if (audio.saving) throw new Error('That take is already being saved');
+      const { directory } = packs.target(job.pack);
+      const staged = join(directory, `.${randomUUID()}.part`);
+      const saving = (async () => {
+        try {
+          copyFileSync(audio.temporary, staged, constants.COPYFILE_EXCL);
+          const saved = { ...await saveTake(job.pack, directory, staged, audio.metadata), id: take, preview: current.preview };
+          rmSync(audio.temporary, { force: true });
+          job.results = job.results.map(result => result.id === take ? saved : result);
+          if (drafts.has(id) && !draft.discarded) publish(job);
+          return saved;
+        } finally { rmSync(staged, { force: true }); }
+      })();
+      audio.saving = true;
+      picks.add(saving);
+      try { return await saving; }
+      finally {
+        audio.saving = false;
+        picks.delete(saving);
+      }
+    },
     forget({ pack, path }) {
       for (const job of recent.values()) {
         const results = job.results.filter(take => take.pack !== pack || take.path !== path);
         if (results.length === job.results.length) continue;
+        for (const take of job.results) if (!results.includes(take)) drafts.get(job.id)?.takes.delete(take.id);
         job.results = results;
         publish(job);
       }
@@ -206,6 +279,8 @@ export function generationJobs(db, previews, packs, configuredPython) {
       pages.clear();
       await loading?.catch(() => {});
       await tail;
+      await Promise.allSettled(picks);
+      for (const id of drafts.keys()) removeDraft(id);
       await closed;
     },
   };

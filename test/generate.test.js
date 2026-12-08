@@ -140,6 +140,57 @@ test('generate.delete: delete only sound files owned by a custom pack', { skip: 
   assert.equal((await read('custom-packs')).packs[0].sounds, 0);
 });
 
+test('generate.discard: preview drafts, pick only the wanted take, and discard on replacement or close', { skip: !tools, timeout: 10_000 }, async t => {
+  const { directory, db, file, previews } = fixture(t);
+  const { port, read } = await serveGeneration(t, { db, file, previews });
+  const { pack } = (await read('custom-packs', { name: 'Foley' })).pack;
+  const packDir = join(directory, 'generated', 'Foley');
+  const start = async (input = {}) => (await read('generate', {
+    draft: true, pack, prompt: 'Scraping latch', takes: 2, seed: 42, ...input,
+  })).job;
+  const waitFor = async (id, ready) => {
+    for (;;) {
+      const { jobs: [job] } = await read(`generate?id=${id}`);
+      if (job && ready(job)) return job;
+      await sleep(20);
+    }
+  };
+  const preview = take => fetch(`http://127.0.0.1:${port}${take.preview}`);
+  const pick = (id, take) => read('generate/pick', { id, take: take.id });
+  const discard = id => read('generate/discard', { id });
+  const first = await start();
+  const { results: [wanted, unwanted] } = await waitFor(first.id, job => job.endedAt);
+  assert.equal(Buffer.from(await (await preview(wanted)).arrayBuffer()).toString('ascii', 0, 4), 'OggS');
+  assert.deepEqual(readdirSync(packDir), []);
+  assert.equal((await read('search?q=scraping&in=source')).results.length, 0);
+
+  const { take: saved } = await pick(first.id, wanted);
+  assert.deepEqual(await pick(first.id, wanted), { take: saved });
+  assert.equal(saved.preview, wanted.preview);
+  assert.equal((await read('search?q=scraping&in=source')).results.length, 1);
+  assert.equal(JSON.parse(readFileSync(`${saved.file}.json`, 'utf8')).seed, wanted.seed);
+  assert.deepEqual(readdirSync(packDir).sort(), [saved.path, `${saved.path}.json`]);
+
+  // A rejected submission must not discard the takes the user was reviewing.
+  await assert.rejects(start({ replace: first.id, duration: 0 }), /Duration/);
+  assert.equal((await preview(unwanted)).status, 200);
+  const second = await start({ replace: first.id });
+  assert.equal((await preview(unwanted)).status, 404);
+  await assert.rejects(pick(first.id, unwanted), /no longer available/);
+  const { results: [secondDraft] } = await waitFor(second.id, job => job.endedAt);
+  await discard(second.id);
+  assert.equal((await preview(secondDraft)).status, 404);
+
+  // Closing mid-take must not expose the result when the worker finishes later.
+  const active = await start({ prompt: 'slow', takes: 3 });
+  await waitFor(active.id, job => job.progress === 'Generating take 1 of 3');
+  await discard(active.id);
+  const next = await start({ takes: 1 });
+  await waitFor(next.id, job => job.endedAt);
+  assert.deepEqual((await read(`generate?id=${active.id}`)).jobs, []);
+  assert.deepEqual(readdirSync(packDir).sort(), [saved.path, `${saved.path}.json`]);
+});
+
 test('generate.saved: CLI, API and scan agree on saved, searchable, playable takes', { skip: !tools, timeout: 15_000 }, async t => {
   const { db, file, directory, previews } = fixture(t);
   const { port, read } = await serveGeneration(t, { db, file, previews });
