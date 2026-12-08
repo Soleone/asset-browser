@@ -197,6 +197,15 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (importing?.busy()) throw new Error('Stop the import before generating sounds');
     return sendJson(res, 200, { job: generation.enqueue(input) });
   }
+  if (generation && req.method === 'POST' && url.pathname === '/api/generate/model') {
+    const { load } = await readJson(req);
+    if (typeof load !== 'boolean') throw new Error('Choose whether to load or unload the model');
+    if (load) {
+      if (importing?.busy()) throw new Error('Stop the import before loading the sound model');
+      await generation.warm();
+    } else await generation.stopModel();
+    return sendJson(res, 200, { model: generation.list().model });
+  }
   if (generation && req.method === 'POST' && url.pathname === '/api/generate/stop') {
     generation.stop((await readJson(req)).id);
     return sendJson(res, 200, { stopping: true });
@@ -230,9 +239,9 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (req.method === 'GET' && url.pathname === '/api/import/events') return importing.follow(res);
   if (req.method === 'POST' && url.pathname === '/api/import/start') {
     const { stage } = await readJson(req);
-    if (generation?.busy()) throw new Error('Stop sound generation before starting an import');
+    if (generation?.busy()) throw new Error('Wait for the sound model to load or stop generation before starting an import');
     await generation?.unload();
-    if (generation?.busy()) throw new Error('Stop sound generation before starting an import');
+    if (generation?.busy()) throw new Error('Wait for the sound model to load or stop generation before starting an import');
     sounds?.registerExisting();
     return sendJson(res, 200, { job: importing.start(Boolean(stage)) });
   }

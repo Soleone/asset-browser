@@ -1,3 +1,4 @@
+import { LoaderCircle, Power, Square } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import {
   type CustomPack,
@@ -7,6 +8,7 @@ import {
   createCustomPack,
   deleteGenerated,
   loadCustomPacks,
+  setGenerationModel,
   startGeneration,
   stopGeneration,
 } from "@/api";
@@ -22,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
 import { FilterSelect } from "@/FilterSelect";
+import { IconButton } from "@/Tip";
 import { SoundView } from "@/viewers/SoundView";
 
 const NEW_PACK = "new";
@@ -52,6 +55,19 @@ export function GenerateDialog({
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [modelAction, setModelAction] = useState<"loading" | "unloading">();
+  const changeModel = async (load: boolean, signal?: AbortSignal) => {
+    setModelAction(load ? "loading" : "unloading");
+    setError("");
+    try {
+      await setGenerationModel(load, signal);
+    } catch (problem) {
+      if (!signal?.aborted) setError((problem as Error).message);
+    } finally {
+      if (!signal?.aborted) setModelAction(undefined);
+    }
+  };
+  const warmOnOpen = useEffectEvent((signal: AbortSignal) => changeModel(true, signal));
   const updateBrowse = useEffectEvent(onChange);
   useEffect(() => {
     const controller = new AbortController();
@@ -62,9 +78,19 @@ export function GenerateDialog({
       },
     );
     const stream = new EventSource("/api/generate/events");
+    let firstSnapshot = true;
     stream.addEventListener("snapshot", (event: MessageEvent<string>) => {
+      const snapshot = JSON.parse(event.data) as GenerationSnapshot;
       setConnected(true);
-      setState(JSON.parse(event.data) as GenerationSnapshot);
+      setState(snapshot);
+      if (firstSnapshot && !snapshot.setup && snapshot.model === "off") {
+        void warmOnOpen(controller.signal);
+      }
+      firstSnapshot = false;
+    });
+    stream.addEventListener("model", (event: MessageEvent<string>) => {
+      const model = JSON.parse(event.data) as GenerationSnapshot["model"];
+      setState((current) => current && { ...current, model });
     });
     stream.addEventListener("job", (event: MessageEvent<string>) => {
       const job = JSON.parse(event.data) as GenerationJob;
@@ -88,6 +114,9 @@ export function GenerateDialog({
     state?.jobs.find(({ endedAt }) => !endedAt) ??
     (!initial.prompt ? state?.jobs[0] : undefined);
   const running = Boolean(job && !job.endedAt);
+  const model = modelAction ?? state?.model;
+  const modelReady = model === "ready";
+  const modelChanging = model === "loading" || model === "unloading";
   const target =
     pack === NEW_PACK || packs?.some((entry) => entry.pack === pack)
       ? pack
@@ -136,7 +165,31 @@ export function GenerateDialog({
     <Dialog open onOpenChange={(open) => open || onClose()}>
       <AnchoredDialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Generate sound</DialogTitle>
+          <div className="flex min-h-7 items-center gap-2">
+            <DialogTitle>Generate sound</DialogTitle>
+            {state &&
+              !state.setup &&
+              (modelChanging ? (
+                <span
+                  className="grid size-7 place-items-center text-muted-foreground"
+                  role="status"
+                >
+                  <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
+                  <span className="sr-only">
+                    {model === "loading" ? "Loading sound model" : "Unloading sound model"}
+                  </span>
+                </span>
+              ) : (
+                <IconButton
+                  size="icon-sm"
+                  label={modelReady ? "Unload sound model" : "Load sound model"}
+                  disabled={!connected || submitting || state.jobs.some(({ endedAt }) => !endedAt)}
+                  onClick={() => void changeModel(!modelReady)}
+                >
+                  {modelReady ? <Square /> : <Power />}
+                </IconButton>
+              ))}
+          </div>
           <DialogDescription>
             Describe a sound effect. Every take is saved as a WAV in your custom pack.
           </DialogDescription>

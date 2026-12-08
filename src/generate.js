@@ -56,19 +56,54 @@ export function generationJobs(db, previews, packs, configuredPython) {
   let worker;
   let idle;
   let draining;
-  const busy = () => [...recent.values()].some(job => !job.endedAt);
-  const list = () => ({ jobs: [...recent.values()].reverse(), setup: setup() });
+  let loading;
+  const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
+  const modelState = () => loading ? 'loading' : draining ? 'unloading' : worker ? 'ready' : 'off';
+  const list = () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model: modelState() });
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  const publish = job => {
-    for (const page of pages) if (!page.write(frame('job', job))) page.destroy();
+  const broadcast = (event, data) => {
+    for (const page of pages) if (!page.write(frame(event, data))) page.destroy();
   };
+  const publish = job => broadcast('job', job);
+  const publishModel = () => broadcast('model', modelState());
   const unload = () => {
     clearTimeout(idle);
     if (!worker) return draining;
     const old = worker;
     worker = undefined;
-    draining = old.close();
+    draining = old.close().finally(() => {
+      draining = undefined;
+      publishModel();
+    });
+    publishModel();
     return draining;
+  };
+  const resetIdle = () => {
+    clearTimeout(idle);
+    if (worker && !hasJobs()) idle = setTimeout(unload, 5 * 60_000).unref();
+  };
+  const warm = () => {
+    closing.signal.throwIfAborted();
+    const missing = setup();
+    if (missing) throw new Error(missing);
+    if (loading) return loading;
+    if (worker) return resetIdle();
+    loading = (async () => {
+      await draining;
+      closing.signal.throwIfAborted();
+      worker = startAudioWorker({ task: 'generation', module: 'generate', python, fake, env, signal: closing.signal });
+      const answer = await worker.next();
+      if (!answer.ready) throw new Error(answer.error || 'The generator did not report that it was ready');
+    })().catch(async error => {
+      await unload();
+      throw error;
+    }).finally(() => {
+      loading = undefined;
+      resetIdle();
+      publishModel();
+    });
+    publishModel();
+    return loading;
   };
 
   async function run(job) {
@@ -77,15 +112,11 @@ export function generationJobs(db, previews, packs, configuredPython) {
       if (stopped()) return;
       job.state = 'running';
       clearTimeout(idle);
-      if (draining) await draining;
-      if (stopped()) return;
-      if (!worker) {
+      if (modelState() !== 'ready') {
         job.progress = 'Loading Stable Audio 3 Medium';
         publish(job);
-        worker = startAudioWorker({ task: 'generation', module: 'generate', python, fake, env, signal: closing.signal });
-        const answer = await worker.next();
-        if (!answer.ready) throw new Error(answer.error || 'The generator did not report that it was ready');
       }
+      await warm();
       for (let i = 0; i < job.takes && !stopped(); i++) {
         job.progress = `Generating take ${i + 1} of ${job.takes}`;
         publish(job);
@@ -119,13 +150,18 @@ export function generationJobs(db, previews, packs, configuredPython) {
       job.state = stopped() ? 'stopped' : job.error ? 'failed' : 'done';
       job.progress = job.state === 'done' ? 'Saved to pack' : job.state === 'stopped' ? 'Stopped' : 'Generation failed';
       job.endedAt = Date.now();
-      if (worker) idle = setTimeout(unload, 5 * 60_000).unref();
+      resetIdle();
       publish(job);
     }
   }
 
   return {
-    busy, list, unload,
+    busy: () => Boolean(loading) || hasJobs(),
+    list, unload, warm,
+    async stopModel() {
+      if (loading || hasJobs()) throw new Error('Wait until model loading or generation finishes before unloading');
+      await unload();
+    },
     enqueue(input) {
       closing.signal.throwIfAborted();
       const missing = setup();
@@ -167,6 +203,8 @@ export function generationJobs(db, previews, packs, configuredPython) {
       const closed = unload();
       closing.abort(new Error('Generation interrupted'));
       for (const page of pages) page.end();
+      pages.clear();
+      await loading?.catch(() => {});
       await tail;
       await closed;
     },

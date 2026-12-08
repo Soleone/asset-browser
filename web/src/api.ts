@@ -129,7 +129,13 @@ export type GenerationJob = GenerationInput & {
   error?: string;
   endedAt?: number;
 };
-export type GenerationSnapshot = { jobs: GenerationJob[]; setup: string | null };
+export type GenerationSnapshot = {
+  jobs: GenerationJob[];
+  setup: string | null;
+  model: "off" | "loading" | "ready" | "unloading";
+};
+export const setGenerationModel = (load: boolean, signal?: AbortSignal) =>
+  api<Pick<GenerationSnapshot, "model">>("/api/generate/model", { load }, signal);
 export const loadCustomPacks = (signal?: AbortSignal) =>
   api<{ packs: CustomPack[] }>("/api/custom-packs", undefined, signal);
 export const createCustomPack = (name: string) =>

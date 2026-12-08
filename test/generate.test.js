@@ -46,8 +46,7 @@ test('generate.target: custom packs include empty packs and reject unsafe names,
   assert.throws(() => packs.target(separate), /custom pack/);
 });
 
-test('generate.saved: CLI, API and scan agree on saved, searchable, playable takes', { skip: !tools, timeout: 15_000 }, async t => {
-  const { db, file, directory, previews } = fixture(t);
+async function serveGeneration(t, { db, file, previews }) {
   const original = process.env.ASSET_BROWSER_GENERATE_WORKER;
   process.env.ASSET_BROWSER_GENERATE_WORKER = fake;
   const server = await serve(db, previews, 0, null, null, null, { file });
@@ -63,6 +62,40 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
     if (!res.ok) throw new Error(data.error);
     return data;
   };
+  return { port, read };
+}
+
+test('generate.model: warm and unload the model without starting a take', { timeout: 5000 }, async t => {
+  const { port, read } = await serveGeneration(t, fixture(t));
+  const stream = await fetch(`http://127.0.0.1:${port}/api/generate/events`);
+  const reader = stream.body.getReader();
+  let events = '';
+  const waitForModel = async model => {
+    const event = `event: model\ndata: "${model}"\n\n`;
+    while (!events.includes(event)) {
+      const { value, done } = await reader.read();
+      assert.ok(!done, `stream ended before ${model}`);
+      events += Buffer.from(value).toString();
+    }
+    events = events.slice(events.indexOf(event) + event.length);
+  };
+  try {
+    assert.equal((await read('generate')).model, 'off');
+    const warm = () => read('generate/model', { load: true });
+    assert.deepEqual(await Promise.all([warm(), warm()]), [{ model: 'ready' }, { model: 'ready' }]);
+    await waitForModel('loading');
+    await waitForModel('ready');
+    assert.deepEqual((await read('generate')).jobs, []);
+    assert.deepEqual(await read('generate/model', { load: false }), { model: 'off' });
+    await waitForModel('unloading');
+    await waitForModel('off');
+    assert.deepEqual(await warm(), { model: 'ready' });
+  } finally { await reader.cancel(); }
+});
+
+test('generate.saved: CLI, API and scan agree on saved, searchable, playable takes', { skip: !tools, timeout: 15_000 }, async t => {
+  const { db, file, directory, previews } = fixture(t);
+  const { port, read } = await serveGeneration(t, { db, file, previews });
   const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args], {
     env: { ...process.env, XDG_CONFIG_HOME: directory, ASSET_BROWSER_GENERATE_WORKER: fake },
   })).stdout);
@@ -121,6 +154,7 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
     const { job: queued } = await read('generate', { pack, prompt: 'fail' });
     let seen = '';
     while (!seen.includes('Generating take 1 of 3')) seen += Buffer.from((await reader.read()).value);
+    await assert.rejects(read('generate/model', { load: false }), /before unloading/);
     assert.deepEqual(await run('generate', '--stop', active.id, '--server', String(port)), { stopping: true });
     const since = Date.now();
     let jobs;

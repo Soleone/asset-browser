@@ -1,11 +1,12 @@
 # Sound generation
 
-| Rule                | When                                                      | Then                                                                                                         |
-| ------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `generate.target`   | The user chooses a pack                                   | Only custom packs are offered, including empty ones. Fab and ordinary folder packs are not writable targets. |
-| `generate.new-pack` | The user submits with a new pack name                     | A custom pack is created and used as the target; duplicate or unsafe names are rejected.                     |
-| `generate.progress` | Generation is queued, running or stopped                  | The dialog shows its state live. Stop keeps the current take and skips the rest.                             |
-| `generate.saved`    | A take finishes                                           | Its WAV and prompt metadata are saved, and it is playable and searchable in Browse.                          |
-| `generate.delete`   | The user confirms deletion of a generated take            | The WAV, sidecar and catalog entry are removed without deleting the pack or other sounds.                    |
-| `generate.again`    | The user chooses Generate more like this in sound details | The dialog uses the sound's original prompt, duration and pack, with no seed selected.                       |
-| `generate.setup`    | The local generation environment is missing               | The dialog shows setup guidance instead of an enabled Generate action. The showcase hides generation.        |
+| Rule                | When                                                      | Then                                                                                                                          |
+| ------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `generate.target`   | The user chooses a pack                                   | Only custom packs are offered, including empty ones. Fab and ordinary folder packs are not writable targets.                  |
+| `generate.new-pack` | The user submits with a new pack name                     | A custom pack is created and used as the target; duplicate or unsafe names are rejected.                                      |
+| `generate.model`    | The user opens Generate or uses its model control         | Opening warms the model if needed. The icon loads or unloads it when idle; a spinner replaces it during loading or unloading. |
+| `generate.progress` | Generation is queued, running or stopped                  | The dialog shows its state live. Stop keeps the current take and skips the rest.                                              |
+| `generate.saved`    | A take finishes                                           | Its WAV and prompt metadata are saved, and it is playable and searchable in Browse.                                           |
+| `generate.delete`   | The user confirms deletion of a generated take            | The WAV, sidecar and catalog entry are removed without deleting the pack or other sounds.                                     |
+| `generate.again`    | The user chooses Generate more like this in sound details | The dialog uses the sound's original prompt, duration and pack, with no seed selected.                                        |
+| `generate.setup`    | The local generation environment is missing               | The dialog shows setup guidance instead of an enabled Generate action. The showcase hides generation.                         |
