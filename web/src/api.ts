@@ -319,6 +319,7 @@ export type FetchPhase = {
     | "copying"
     | "retaining"
     | "rescanning"
+    | "importing"
     | "done";
   startedAt: number;
   pack?: string;

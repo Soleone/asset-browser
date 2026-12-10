@@ -50,6 +50,8 @@ export function phaseLabel(phase?: FetchPhase) {
       return "Saving the kept copy";
     case "rescanning":
       return "Rescanning the project editor";
+    case "importing":
+      return `Importing ${phase.files} generated meshes`;
     case "done":
       return "Done";
     default:
@@ -128,7 +130,7 @@ function RunningFetch({ job }: { job: FetchJob }) {
         <Button
           size="sm"
           variant="outline"
-          disabled={stopping || ["copying", "retaining", "rescanning"].includes(phase?.name ?? "")}
+          disabled={stopping || ["copying", "retaining", "rescanning", "importing"].includes(phase?.name ?? "")}
           onClick={() => void stop()}
         >
           {stopping ? "Stopping…" : "Stop"}
