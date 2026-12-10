@@ -87,9 +87,9 @@ Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blend
 ```
 
 To generate a batch overnight with [factory](https://github.com/Soleone/factory) on the GPU machine, queue the
-`asset-batch` blueprint (a workwork blueprint of the user's, with Kind, Assets, Pack and Style as parameters) on this
-repo: on the factory page under Candidates with **Customize parameters**, or
-`factory add --blueprint asset-batch --repo <asset-browser checkout> --machine --parameters '{"Assets": ["..."]}'`.
+`asset-batch` blueprint (a workwork blueprint of the user's, with Kind, Assets, Pack and Style as parameters). It needs
+no repo: on the factory page use Add work → Blueprints → **Run on…** → **No project**, or
+`factory add --blueprint asset-batch --machine --parameters '{"Assets": ["..."]}'`.
 
 ### Audit 3D material coverage
 
