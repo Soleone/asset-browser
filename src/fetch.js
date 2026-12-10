@@ -15,6 +15,7 @@ import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
 const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
+const importScript = fileURLToPath(new URL('../unreal/import_generated.py', import.meta.url));
 const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
 const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 const relative = name => name.replace(/^\/Game\//, '');
@@ -22,14 +23,39 @@ const phaseMinutes = { starting: 20, downloading: 91, dependencies: 16, exportin
 const phaseLimits = Object.fromEntries(Object.entries(phaseMinutes).map(([phase, minutes]) => [phase, minutes * 60_000]));
 const stalled = (phase, ms) => new Error(`Fetch stalled in ${phase} after ${ms / 1000} seconds`);
 
-// A project can keep every fetched pack under one folder: asset-browser.json beside the .uproject holding
-// {"packsFolder": "/Game/Packs"} puts /Game/DarkRuins/SM_Wall at /Game/Packs/DarkRuins/SM_Wall.
-function packsFolder(project) {
+// A project's asset-browser.json, beside the .uproject. {"packsFolder": "/Game/Packs"} keeps every fetched pack under
+// one folder: /Game/DarkRuins/SM_Wall lands at /Game/Packs/DarkRuins/SM_Wall. Generated characters are imported on
+// "characterSkeleton" with "characterPostProcess" as their post-process Anim Blueprint.
+function projectSettings(project) {
   const settings = join(dirname(project), 'asset-browser.json');
-  if (!existsSync(settings)) return undefined;
-  const { packsFolder: folder } = JSON.parse(readFileSync(settings, 'utf8'));
-  if (folder !== undefined && !/^\/Game(\/\w+)+$/.test(folder)) throw new Error(`${settings}: packsFolder must be a folder under /Game, such as /Game/Packs`);
-  return folder;
+  if (!existsSync(settings)) return {};
+  const values = JSON.parse(readFileSync(settings, 'utf8'));
+  for (const key of ['packsFolder', 'characterSkeleton', 'characterPostProcess']) {
+    if (values[key] !== undefined && !/^\/Game(\/\w+)+$/.test(values[key])) throw new Error(`${settings}: ${key} must be a ${key === 'packsFolder' ? 'folder' : 'path'} under /Game, such as /Game/Packs`);
+  }
+  return values;
+}
+const packsFolder = project => projectSettings(project).packsFolder;
+
+// Generated meshes import from their FBX into a fresh folder each: re-importing over old textures keeps stale ones.
+function planGenerated(db, picks, project, content) {
+  const { packsFolder: folder = '/Game', characterSkeleton, characterPostProcess } = projectSettings(project);
+  const get = db.prepare('SELECT kind, source FROM assets WHERE pack = ? AND path = ?');
+  const blockers = [];
+  const conflicts = [];
+  const items = picks.map(({ pack, path }) => {
+    const { kind, source } = get.get(pack, path);
+    const fbx = JSON.parse(source).file.replace(/\.glb$/i, '.fbx');
+    const to = `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
+    if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
+    if (existsSync(join(content, relative(to)))) conflicts.push({ package: to, file: join(content, relative(to)) });
+    return { pack, path, kind, fbx, to, ...(kind === 'skeletal-mesh' && { skeleton: characterSkeleton, postProcess: characterPostProcess }) };
+  });
+  if (items.some(item => item.kind === 'skeletal-mesh' && !item.skeleton)) {
+    blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters`);
+  }
+  if (conflicts.length) blockers.push(`${conflicts.length} generated meshes were already imported; delete their folders to import them again`);
+  return { items, blockers, conflicts };
 }
 const placed = (name, folder) => folder ? name.replace(/^\/Game(?=\/)/, folder) : name;
 
@@ -106,9 +132,12 @@ function catalogPackages(db, pack) {
 
 // Plans copying picked assets and every package they need into an Unreal project. Fab only downloads whole packs,
 // so we stage whole packs when necessary, but copy only the closure. Planning touches nothing.
-export function planFetch(db, picks, project) {
+export function planFetch(db, chosen, project) {
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
+  const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated.kind') IS NOT NULL");
+  const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content);
+  const picks = chosen.filter(pick => !isGenerated.get(pick.pack, pick.path));
   const folder = packsFolder(project);
   const owner = new Map();
   const conflicts = [];
@@ -140,7 +169,8 @@ export function planFetch(db, picks, project) {
       bytes: found.values().reduce((sum, bytes) => sum + bytes, 0) };
   });
   if (conflicts.length) blockers.push(`${conflicts.length} packages already exist in the project or come from two packs`);
-  return { project, engine, content, ...(folder && { packsFolder: folder }), packs, conflicts, blockers };
+  return { project, engine, content, ...(folder && { packsFolder: folder }), packs, conflicts: [...conflicts, ...generated.conflicts],
+    blockers: [...blockers, ...generated.blockers], ...(generated.items.length && { generated: generated.items }) };
 }
 
 export function planPackDownload(db, { pack, keep = true }, settings) {
@@ -158,12 +188,16 @@ export function planPackDownload(db, { pack, keep = true }, settings) {
     packs: [{ ...info, pack, picked, downloadBytes: estimatedBytes || null }], blockers: [] };
 }
 
+const windowsPath = path => (process.platform === 'win32' ? path : execFileSync('wslpath', ['-w', path], { encoding: 'utf8', timeout: 5_000 }).trim()).replaceAll('/', '\\');
+
+// The Python of the editor that has the project open, through its MCP server: { python }, { warning } when it can't
+// be reached, or nothing when no editor has the project open.
 // shortcut: only discovers Windows editors for projects on a Windows drive.
-async function rescanEditor(project, roots) {
+async function projectEditor(project) {
   const windows = process.platform === 'win32';
   if (!windows && !/^\/mnt\/[a-z]\//i.test(project)) return;
   try {
-    const file = (windows ? project : execFileSync('wslpath', ['-w', project], { encoding: 'utf8', timeout: 5_000 }).trim()).replaceAll('/', '\\');
+    const file = windowsPath(project);
     const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       `Get-CimInstance Win32_Process -Filter "Name='UnrealEditor.exe'" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress`],
     { timeout: 10_000 });
@@ -175,21 +209,48 @@ async function rescanEditor(project, roots) {
     const port = Number(/-ModelContextProtocolPort=(\d+)\b/i.exec(editor.CommandLine)?.[1] ?? /^\s*ServerPortNumber\s*=\s*(\d+)\s*$/im.exec(settings)?.[1] ?? 8000);
     const path = /^\s*ServerUrlPath\s*=\s*(\/[\w/-]*)\s*$/im.exec(settings)?.[1] ?? '/mcp';
     try {
-      const python = await connectPython(`http://127.0.0.1:${port}${path}`, { file, name: basename(project, '.uproject'), pid: editor.ProcessId }, 'project');
-      await python(`import unreal\nunreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous(${JSON.stringify([...roots])}, True)\n{'scanned': True}`, 90_000);
+      return { python: await connectPython(`http://127.0.0.1:${port}${path}`, { file, name: basename(project, '.uproject'), pid: editor.ProcessId }, 'project'),
+        pid: editor.ProcessId };
     } catch (error) {
-      return `Restart Unreal Editor (PID ${editor.ProcessId}) to see the new assets; MCP rescan failed: ${error.message}`;
+      return { warning: `Unreal Editor (PID ${editor.ProcessId}) did not answer over MCP: ${error.message}` };
     }
   } catch (error) {
-    return `If the project is open in Unreal Editor, restart it to see the new assets; editor discovery failed: ${error.message}`;
+    return { warning: `Editor discovery failed: ${error.message}` };
   }
+}
+
+async function rescanEditor(project, roots) {
+  const editor = await projectEditor(project);
+  if (editor?.warning) return `If the project is open in Unreal Editor, restart it to see the new assets. ${editor.warning}`;
+  try {
+    await editor?.python(`import unreal\nunreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous(${JSON.stringify([...roots])}, True)\n{'scanned': True}`, 90_000);
+  } catch (error) {
+    return `Restart Unreal Editor (PID ${editor.pid}) to see the new assets; MCP rescan failed: ${error.message}`;
+  }
+}
+
+// Generated meshes are imported by the project's own editor, which has to be open: Unreal turns FBX into assets.
+async function importGenerated(plan, onPhase) {
+  onPhase?.('importing', { files: plan.generated.length });
+  const editor = await projectEditor(plan.project);
+  if (!editor?.python) throw new Error(`Open ${basename(plan.project)} in Unreal Editor to import generated meshes${editor?.warning ? `: ${editor.warning}` : ''}`);
+  const items = plan.generated.map(({ fbx, to, kind, skeleton, postProcess }) => ({ fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess }));
+  const script = readFileSync(importScript, 'utf8') + `\nrun(${JSON.stringify(items)})\n`;
+  return (await editor.python(script, 30 * 60_000)).imported;
 }
 
 // Stages each pack with the queue's worker, then copies the closure from its fresh manifest: the live asset registry
 // is authoritative over the catalog. Files are never overwritten. A failed pack keeps its workspace for inspection.
-export async function applyFetch(plan, { db, worker, scratch, cache, catalog, signal, onProgress, onPhase, minFreeGib = 10, limits = phaseLimits }) {
-  signal?.throwIfAborted();
+export async function applyFetch(plan, options) {
+  options.signal?.throwIfAborted();
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
+  const copied = plan.packs?.length || plan.download ? await applyPacks(plan, options) : { project: plan.project, copied: [] };
+  if (!plan.generated) return copied;
+  options.signal?.throwIfAborted();
+  return { ...copied, imported: await importGenerated(plan, options.onPhase) };
+}
+
+async function applyPacks(plan, { db, worker, scratch, cache, catalog, signal, onProgress, onPhase, minFreeGib = 10, limits = phaseLimits }) {
   let lock = editorLock(catalog, { skipBusy: !!plan.download });
   while (!lock) {
     await sleep(500, undefined, { signal });

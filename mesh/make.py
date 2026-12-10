@@ -1,0 +1,113 @@
+"""Text to game-ready FBX in WSL: reference images, then mesh, cleanup and (characters) a rig on the UE mannequin.
+
+usage: python3 make.py images <kind> <out> <description> [--takes 4] [--seed 0]
+       python3 make.py build <kind> <out> <image>... [--height m] [--seeds 42 1 2]
+kind is prop or character. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
+Python env, so this file needs only the standard library. Progress goes to stdout as "step: ..." lines and each result
+as one JSON line. build writes <out>/{cutout,mesh,clean/<take>,rig} and <out>/<image>.json, which lists every take's
+open edges and the pick: the take with the fewest, which matched a human's pick in testing.
+"""
+import argparse, json, os, re, subprocess, sys
+from pathlib import Path
+
+HERE = Path(__file__).parent
+if "HF_HOME" not in os.environ or "MESH_MODELS" not in os.environ:
+    sys.exit("Set MESH_MODELS and HF_HOME (see mesh/README.md); without HF_HOME every model downloads again")
+MODELS = Path(os.environ["MESH_MODELS"])
+IMAGE_PY = MODELS / "image/.venv/bin/python"
+TRELLIS = MODELS / "trellis2"
+BLENDER = MODELS / "blender"
+# setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
+POSE = MODELS / "mannequin/pose.png"
+MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
+
+# Props keep thin walls solid on a coarse grid and need few triangles; characters need a fine grid, 30k triangles and
+# 4K textures for faces to survive up close. Character height is rescaled to the mannequin when rigging.
+KINDS = {
+    "prop": {"tris": 5000, "low_resolution": 192, "texture": 2048, "seeds": [42, 1, 2]},
+    "character": {"tris": 30000, "low_resolution": 512, "texture": 4096, "seeds": [42, 1, 2], "height": 1.8},
+}
+
+
+def step(text):
+    print(f"step: {text}", flush=True)
+
+
+def run(*cmd, env=None):
+    # Stage output goes to stderr so stdout stays steps and results.
+    subprocess.run([str(c) for c in cmd], check=True, stdout=sys.stderr, env={**os.environ, **(env or {})})
+
+
+def blender(script, *args):
+    run(BLENDER, "-b", "--python", HERE / script, "--", *args)
+
+
+def images(kind, out, description, takes, seed):
+    name = re.sub(r"[^a-z0-9]+", "-", description.lower())[:40].strip("-") or "asset"
+    prompts = out / f".{name}.json"
+    out.mkdir(parents=True, exist_ok=True)
+    prompts.write_text(json.dumps({name: description}))
+    step(f"Drawing {takes} reference images")
+    pose = ["--pose", POSE] if kind == "character" else []
+    try:
+        run(IMAGE_PY, HERE / "image.py", out, prompts, "--seeds", *range(seed, seed + takes), *pose)
+    finally:
+        prompts.unlink()
+    print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in range(seed, seed + takes)]}), flush=True)
+
+
+def build(kind, out, picks, height, seeds):
+    settings = KINDS[kind]
+    height = height or settings.get("height")
+    if not height:
+        sys.exit("props need --height in meters")
+    seeds = seeds or settings["seeds"]
+    trellis = TRELLIS / "env/bin/python"
+    # One process per stage for all images: loading TRELLIS from a Windows drive takes minutes.
+    step("Cutting out the reference")
+    run(trellis, HERE / "cutout.py", out / "cutout", *picks)
+    cutouts = [out / "cutout" / f"{image.stem}.png" for image in picks]
+    step(f"Building {len(seeds) * len(cutouts)} meshes (loading the model takes a few minutes)")
+    run(trellis, HERE / "mesh_trellis.py", out / "mesh", *cutouts, "--seeds", *seeds, "--lows", settings["tris"],
+        "--low-resolution", settings["low_resolution"], env={"PYTHONPATH": str(TRELLIS / "TRELLIS.2")})
+    for cutout in cutouts:
+        takes = {}
+        for i, seed in enumerate(seeds):
+            take = f"{cutout.stem}-s{seed}"
+            step(f"Cleaning up take {i + 1} of {len(seeds)}")
+            blender("cleanup.py", out / "mesh" / f"{take}.ply", out / "clean" / take, "--height", height,
+                    "--tris", settings["tris"], "--texture", settings["texture"])
+            stats = json.loads((out / "clean" / take / f"{take}.json").read_text())
+            takes[take] = sum(v for k, v in stats.items() if k.endswith("_open_edges"))
+        pick = min(takes, key=takes.get)
+        low = out / "clean" / pick / f"{pick}_{settings['tris']}"
+        result = {"kind": kind, "image": str(cutout), "open_edges": takes, "pick": pick, "glb": f"{low}.glb",
+                  "preview": f"{low}-preview.png", "fbx": f"{low}.fbx", "stats": f"{low.parent / pick}.json"}
+        if kind == "character":
+            step("Rigging on the mannequin")
+            blender("rig.py", MANNEQUIN, f"{low}.fbx", out / "rig")
+            result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")
+            result["rig"] = str(out / "rig" / f"{pick}.json")
+        (out / f"{cutout.stem}.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps(result), flush=True)
+
+
+parser = argparse.ArgumentParser()
+sub = parser.add_subparsers(dest="step", required=True)
+p = sub.add_parser("images")
+p.add_argument("kind", choices=KINDS)
+p.add_argument("out", type=Path)
+p.add_argument("description")
+p.add_argument("--takes", type=int, default=4)
+p.add_argument("--seed", type=int, default=0)
+p = sub.add_parser("build")
+p.add_argument("kind", choices=KINDS)
+p.add_argument("out", type=Path)
+p.add_argument("picks", type=Path, nargs="+")
+p.add_argument("--height", type=float)
+p.add_argument("--seeds", type=int, nargs="+")
+args = parser.parse_args()
+if args.step == "images":
+    images(args.kind, args.out, args.description, args.takes, args.seed)
+else:
+    build(args.kind, args.out, args.picks, args.height, args.seeds)

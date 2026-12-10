@@ -1,0 +1,290 @@
+"""Stage 3: raw generated mesh -> UE-ready FBX, headless in Blender.
+
+usage: blender -b --python cleanup.py -- in.glb out_dir --height 0.6 [--tris 5000 20000] [--texture 2048]
+For each budget writes <out_dir>/<name>_<tris>.fbx with baked base color and normal textures and a UCX_ convex hull,
+the same mesh as .glb (without the hull, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
+"""
+import argparse, json, math, sys, time
+from pathlib import Path
+
+import bmesh
+import bpy
+import numpy as np
+import xatlas  # not bundled with Blender: setup installs it into Blender's Python
+from mathutils import Matrix, Vector
+
+parser = argparse.ArgumentParser()
+parser.add_argument("input", type=Path)
+parser.add_argument("out", type=Path)
+parser.add_argument("--height", type=float, required=True, help="real height in meters")
+parser.add_argument("--tris", type=int, nargs="+", default=[5000, 20000])
+parser.add_argument("--texture", type=int, default=2048)
+args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+args.out.mkdir(parents=True, exist_ok=True)
+name = args.input.stem
+stats = {"input": str(args.input), "height_m": args.height}
+
+
+def timed(key):
+    start = time.perf_counter()
+    return lambda: stats.__setitem__(key, round(time.perf_counter() - start, 2))
+
+
+def tri_count(obj):
+    return sum(len(p.vertices) - 2 for p in obj.data.polygons)
+
+
+def use_cycles(samples):
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = samples
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA"):
+        try:
+            prefs.compute_device_type = kind
+            prefs.get_devices()
+            if any(d.type == kind for d in prefs.devices):
+                for d in prefs.devices:
+                    d.use = d.type == kind
+                scene.cycles.device = "GPU"
+                return kind
+        except TypeError:
+            continue
+    return "CPU"
+
+
+# --- import as one high-poly object, in meters, origin at the base -----------------------------
+done = timed("import_s")
+bpy.ops.wm.read_factory_settings(use_empty=True)
+if args.input.suffix.lower() in (".glb", ".gltf"):
+    bpy.ops.import_scene.gltf(filepath=str(args.input))
+else:
+    bpy.ops.wm.ply_import(filepath=str(args.input))
+meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+bpy.ops.object.select_all(action="DESELECT")
+for o in meshes:
+    o.select_set(True)
+bpy.context.view_layer.objects.active = meshes[0]
+if len(meshes) > 1:
+    bpy.ops.object.join()
+high = bpy.context.view_layer.objects.active
+high.parent = None
+bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+# Exporters split vertices at flat-shaded edges and UV seams; decimation needs them welded.
+bm = bmesh.new()
+bm.from_mesh(high.data)
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+bm.to_mesh(high.data)
+bm.free()
+for o in list(bpy.context.scene.objects):
+    if o is not high:
+        bpy.data.objects.remove(o)
+corners = np.array([v.co[:] for v in high.data.vertices])
+low_c, high_c = corners.min(0), corners.max(0)
+scale = args.height / (high_c[2] - low_c[2])
+base = Vector(((low_c[0] + high_c[0]) / 2, (low_c[1] + high_c[1]) / 2, low_c[2]))
+fit = Matrix.Diagonal((scale, scale, scale, 1)) @ Matrix.Translation(-base)
+high.data.transform(fit)
+high.data.update()
+stats["size_m"] = [round(float(x), 3) for x in (high_c - low_c) * scale]
+stats["input_tris"] = tri_count(high)
+
+# A mesh with vertex colors and no image texture (TRELLIS export) gets a material that shows them.
+has_image = any(n.type == "TEX_IMAGE" for m in high.data.materials if m and m.node_tree for n in m.node_tree.nodes)
+if not has_image and high.data.color_attributes:
+    mat = bpy.data.materials.new("vertex_color")
+    nodes = mat.node_tree.nodes
+    attr = nodes.new("ShaderNodeVertexColor")
+    attr.layer_name = high.data.color_attributes[0].name
+    mat.node_tree.links.new(attr.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+    high.data.materials.clear()
+    high.data.materials.append(mat)
+done()
+stats["device"] = use_cycles(16)
+
+# --- one low-poly per budget: decimate, unwrap, bake base color from the high-poly ------------------
+def make_low(tris):
+    # TRELLIS meshes are open shells with non-manifold patches, where Blender's decimate stalls far above the budget
+    # (90k to 380k tris for a 5k target). mesh_trellis.py simplifies them on the GPU and leaves <name>_<tris>.ply
+    # beside the input; use that when it's there.
+    simplified = args.input.with_name(f"{name}_{tris}.ply")
+    if simplified.exists():
+        bpy.ops.wm.ply_import(filepath=str(simplified))
+        low = bpy.context.view_layer.objects.active
+        low.data.transform(fit)
+        low.data.materials.clear()
+    else:
+        low = high.copy()
+        low.data = high.data.copy()
+        bpy.context.collection.objects.link(low)
+        mod = low.modifiers.new("decimate", "DECIMATE")
+        mod.ratio = min(1.0, tris / max(1, tri_count(high)))
+        bpy.context.view_layer.objects.active = low
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    # Simplified TRELLIS meshes come with many triangles wound inward. Blender renders both sides, so its previews
+    # look fine, but Unreal culls back faces and the mesh shows up shredded.
+    bm = bmesh.new()
+    bm.from_mesh(low.data)
+    before = [f.normal.copy() for f in bm.faces]
+    bmesh.ops.triangulate(bm, faces=bm.faces)  # xatlas takes triangles
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    stats[f"lod{tris}_flipped"] = sum(f.normal.dot(n) < 0 for f, n in zip(bm.faces, before))
+    bm.to_mesh(low.data)
+    bm.free()
+    # Flat shading shows every facet of a 20k-triangle mesh; smooth all but real creases.
+    low.data.shade_smooth()
+    low.data.set_sharp_from_angle(angle=math.radians(40))
+    low.name = f"{name}_{tris}"
+    bpy.context.view_layer.objects.active = low
+    bpy.ops.object.select_all(action="DESELECT")
+    low.select_set(True)
+    stats[f"lod{tris}_uv_coverage"], stats[f"lod{tris}_uv_charts"] = unwrap(low)
+    return low
+
+
+def unwrap(low):
+    """UVs from xatlas: smart_project cut simplified meshes into thousands of tiny islands that left most of the texture
+    black, so texels were coarse and seams bled black into the colour."""
+    mesh = low.data
+    vertices = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", vertices)
+    faces = np.empty(len(mesh.polygons) * 3, np.int32)
+    mesh.polygons.foreach_get("vertices", faces)
+    atlas = xatlas.Atlas()
+    atlas.add_mesh(vertices.reshape(-1, 3), faces.reshape(-1, 3))
+    pack = xatlas.PackOptions()
+    pack.resolution = args.texture
+    pack.padding = 4
+    atlas.generate(pack_options=pack)
+    _, indices, uvs = atlas[0]
+    while mesh.uv_layers:
+        mesh.uv_layers.remove(mesh.uv_layers[0])
+    mesh.uv_layers.new(name="UVMap").data.foreach_set("uv", uvs[indices.reshape(-1)].reshape(-1))
+    return round(atlas.utilization, 3), atlas.chart_count
+
+
+def bake_textures(low, size):
+    """Base color, and the high-poly's surface detail as a tangent-space normal map, so a low budget still shows it."""
+    mat = bpy.data.materials.new(f"M_{low.name}")
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    bsdf = nodes["Principled BSDF"]
+    bsdf.inputs["Roughness"].default_value = 0.8
+    low.data.materials.clear()
+    low.data.materials.append(mat)
+    bpy.ops.object.select_all(action="DESELECT")
+    high.select_set(True)
+    low.select_set(True)
+    bpy.context.view_layer.objects.active = low
+    bake = bpy.context.scene.render.bake
+    bake.use_selected_to_active = True
+    bake.cage_extrusion = 0.02 * args.height
+    bake.margin = 16  # wide enough that lower mips of small charts do not pull in the black background
+    textures = {}
+    for kind, bake_type, colorspace in (("BaseColor", "DIFFUSE", "sRGB"), ("Normal", "NORMAL", "Non-Color")):
+        image = bpy.data.images.new(f"T_{low.name}_{kind}", size, size)
+        image.colorspace_settings.name = colorspace
+        tex = nodes.new("ShaderNodeTexImage")
+        tex.image = image
+        nodes.active = tex
+        bpy.ops.object.bake(type=bake_type, pass_filter={"COLOR"} if bake_type == "DIFFUSE" else set())
+        image.filepath_raw = str(args.out / f"{image.name}.png")
+        image.file_format = "PNG"
+        image.save()
+        textures[kind] = tex
+    links.new(textures["BaseColor"].outputs["Color"], bsdf.inputs["Base Color"])
+    normal_map = nodes.new("ShaderNodeNormalMap")
+    links.new(textures["Normal"].outputs["Color"], normal_map.inputs["Color"])
+    links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
+
+
+def add_collision(low):
+    hull = bpy.data.objects.new(f"UCX_{low.name}_00", bpy.data.meshes.new(f"UCX_{low.name}_00"))
+    bm = bmesh.new()
+    bm.from_mesh(low.data)
+    bmesh.ops.convex_hull(bm, input=bm.verts, use_existing_faces=False)
+    bm.to_mesh(hull.data)
+    bm.free()
+    bpy.context.collection.objects.link(hull)
+    return hull
+
+
+def export_fbx(objects, path):
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objects:
+        o.select_set(True)
+    bpy.ops.export_scene.fbx(
+        filepath=str(path), use_selection=True, apply_scale_options="FBX_SCALE_UNITS",
+        axis_forward="-Y", axis_up="Z", mesh_smooth_type="FACE", path_mode="COPY", embed_textures=True,
+        bake_space_transform=False, add_leaf_bones=False,
+    )
+
+
+def export_glb(low, path):
+    bpy.ops.object.select_all(action="DESELECT")
+    low.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=str(path), use_selection=True, export_format="GLB")
+
+
+def render_preview(low, path):
+    scene = bpy.context.scene
+    for o in scene.objects:
+        o.hide_render = o is not low
+    scene.render.resolution_x = scene.render.resolution_y = 512
+    scene.render.film_transparent = False
+    world = bpy.data.worlds.new("grey")
+    world.node_tree.nodes["Background"].inputs[0].default_value = (0.4, 0.4, 0.42, 1)
+    world.node_tree.nodes["Background"].inputs[1].default_value = 1.0
+    scene.world = world
+    sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
+    sun.data.energy = 3
+    sun.rotation_euler = (math.radians(50), 0, math.radians(30))
+    scene.collection.objects.link(sun)
+    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    size = max(stats["size_m"])
+    center = Vector((0, 0, stats["size_m"][2] / 2))
+    tiles = []
+    for i, yaw in enumerate((30, 120, 210, 300)):
+        direction = Vector((math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.45)).normalized()
+        cam.location = center + direction * size * 2.2
+        cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
+        tile = str(path.with_name(f"_{low.name}_tile{i}.png"))
+        scene.render.filepath = tile
+        bpy.ops.render.render(write_still=True)
+        img = bpy.data.images.load(tile)
+        tiles.append(np.array(img.pixels[:]).reshape(512, 512, 4))
+        bpy.data.images.remove(img)
+        Path(tile).unlink()
+    sheet = np.concatenate([np.concatenate(tiles[2:], 1), np.concatenate(tiles[:2], 1)], 0)
+    out = bpy.data.images.new("sheet", 1024, 1024)
+    out.pixels = sheet.ravel()
+    out.filepath_raw = str(path)
+    out.file_format = "PNG"
+    out.save()
+    bpy.data.objects.remove(sun)
+    bpy.data.objects.remove(cam)
+    for o in scene.objects:
+        o.hide_render = False
+
+
+for tris in args.tris:
+    done = timed(f"lod{tris}_s")
+    low = make_low(tris)
+    bake_textures(low, args.texture)
+    hull = add_collision(low)
+    export_fbx([low, hull], args.out / f"{low.name}.fbx")
+    export_glb(low, args.out / f"{low.name}.glb")
+    render_preview(low, args.out / f"{low.name}-preview.png")
+    stats[f"lod{tris}_tris"] = tri_count(low)
+    # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
+    bm = bmesh.new()
+    bm.from_mesh(low.data)
+    stats[f"lod{tris}_open_edges"] = sum(e.is_boundary for e in bm.edges)
+    bm.free()
+    bpy.data.objects.remove(hull)
+    low.hide_set(True)
+    done()
+
+(args.out / f"{name}.json").write_text(json.dumps(stats, indent=2))
+print(json.dumps(stats))

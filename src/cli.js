@@ -12,6 +12,7 @@ import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { customPacks } from './custom-packs.js';
 import { generationJobs } from './generate.js';
+import { meshJobs } from './mesh-generate.js';
 import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
@@ -31,6 +32,8 @@ const help = `Usage:
   asset-browser packs custom [--db path | --server port]
   asset-browser packs create <name> [--db path | --server port]
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
+  asset-browser generate <prompt> --kind prop|character [--takes n]       reference images to pick from
+  asset-browser generate <prompt> --kind prop|character --pack <name> [--image file] [--height meters] [--db path | --server port]
   asset-browser generate --status | --stop <job-id> [--server port]
   asset-browser generated delete <pack> <path> [--db path | --server port]
   asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
@@ -93,7 +96,7 @@ runs the import with the settings file's lanes and limits, shows its progress an
 Selection prints the latest browser selection (pack, path and name) from the running server, without saving a pick list.
 It uses the configured port or 4317 unless --server is given.
 Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
-Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe, audioModels, generatedSounds and generatePython
+Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe, audioModels, generatedSounds, generatePython and meshModels
 (absolute paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
 Import does every step still missing: it reads the Fab library (a short editor window), brings in the listed folders, queues packs it hasn't seen
 or that Fab updated, downloads and exports them, renders models, animations and materials from their exported files in a
@@ -123,7 +126,7 @@ Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL f
 
 // Settings that would otherwise be typed on every run, by the flag each one fills in.
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'asset-browser', 'config.json');
-const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null, audioModels: null, generatedSounds: null, generatePython: null,
+const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null, audioModels: null, generatedSounds: null, generatePython: null, meshModels: null,
   vision: 'vision', limits: null, editors: 'editors' };
 
 function readConfig(file) {
@@ -214,6 +217,18 @@ async function generateOnServer(port, input) {
   return generationResult(job);
 }
 
+async function meshOnServer(port, input) {
+  let { job } = await serverJson(port, 'meshes', input);
+  let last;
+  while (!job.endedAt) {
+    if (job.progress !== last) console.error(last = job.progress);
+    await sleep(2000);
+    ({ jobs: [job] } = await serverJson(port, `meshes?id=${job.id}`));
+    if (!job) throw new Error('Mesh job no longer available');
+  }
+  return generationResult(job);
+}
+
 function generationResult(job) {
   if (job.state !== 'done') {
     process.exitCode = 1;
@@ -240,7 +255,7 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
-    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop']], ['generated', ['server']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'height']], ['generated', ['server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
@@ -257,7 +272,8 @@ async function main([command, ...args]) {
       : ['remove', 'download', 'create'].includes(positionals[0]) ? positionals.length !== 2 : positionals.length > 1)
     : command === 'generate' ? (values.status || values.stop !== undefined
       ? positionals.length > 0 || (values.status && values.stop !== undefined) || Object.keys(values).some(key => !['status', 'stop', 'server'].includes(key))
-      : positionals.length !== 1 || !values.pack)
+      : positionals.length !== 1 || (!values.pack && !values.kind) || (values.kind && (values.duration || values.seed))
+        || (!values.kind && (values.image || values.height)))
     : command === 'generated' ? positionals.length !== 3 || positionals[0] !== 'delete'
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
@@ -270,7 +286,10 @@ async function main([command, ...args]) {
   const packScope = values['pack-scope'];
   const packAction = command === 'packs' && ['custom', 'create'].includes(positionals[0]) ? positionals[0] : null;
   const generationStatus = command === 'generate' && (values.status || values.stop !== undefined);
-  const generationInput = command === 'generate' && !generationStatus && { pack, prompt: positionals[0],
+  const meshInput = command === 'generate' && !generationStatus && values.kind && { kind: values.kind, prompt: positionals[0], pack,
+    image: values.image && resolve(values.image), height: values.height === undefined ? undefined : Number(values.height),
+    takes: integer(values.takes, 4, 'takes', 1, 8) };
+  const generationInput = command === 'generate' && !generationStatus && !meshInput && { pack, prompt: positionals[0],
     duration: values.duration === undefined ? 3 : Number(values.duration),
     takes: integer(values.takes, 1, 'takes', 1, 4), seed: integer(values.seed, undefined, 'seed', 0, 2 ** 32 - 1) };
   const generatedAsset = command === 'generated' && { pack: positionals[1], path: positionals[2] };
@@ -296,7 +315,8 @@ async function main([command, ...args]) {
   }
   if (generationStatus) {
     const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
-    const result = values.status ? await serverJson(port, 'generate') : await serverJson(port, 'generate/stop', { id: values.stop });
+    const stop = id => serverJson(port, 'generate/stop', { id }).catch(() => serverJson(port, 'meshes/stop', { id }));
+    const result = values.status ? { ...await serverJson(port, 'generate'), meshes: (await serverJson(port, 'meshes')).jobs } : await stop(values.stop);
     console.log(JSON.stringify(result, null, 2));
     return;
   }
@@ -324,7 +344,7 @@ async function main([command, ...args]) {
     console.log(JSON.stringify(await response.json(), null, 2));
     return;
   }
-  const unknownKind = values.kind?.replace(/^-/, '').split(',').find(kind => !kinds.includes(kind));
+  const unknownKind = command !== 'generate' && values.kind?.replace(/^-/, '').split(',').find(kind => !kinds.includes(kind));
   if (unknownKind) throw new Error(`Unknown kind: ${unknownKind}`);
   const limit = integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
   const offset = integer(values.offset, 0, 'offset', 0, Number.MAX_SAFE_INTEGER);
@@ -333,8 +353,9 @@ async function main([command, ...args]) {
   const includeMannequin = values['include-mannequin'];
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
-    if (generationInput || generatedAsset) {
-      const result = generationInput ? await generateOnServer(port, generationInput) : await serverJson(port, 'generated/delete', generatedAsset);
+    if (generationInput || generatedAsset || meshInput) {
+      const result = meshInput ? await meshOnServer(port, meshInput) : generationInput ? await generateOnServer(port, generationInput)
+        : await serverJson(port, 'generated/delete', generatedAsset);
       console.log(JSON.stringify(result, null, 2));
       return;
     }
@@ -416,6 +437,22 @@ async function main([command, ...args]) {
     let result;
     if (packAction) result = packAction === 'create' ? { pack: sounds.create(positionals[1]) } : { packs: sounds.list() };
     if (generatedAsset) result = sounds.delete(generatedAsset);
+    if (meshInput) {
+      const meshes = meshJobs(db, previews, sounds, config);
+      let job;
+      const interrupt = () => { if (job && !job.endedAt && job.state !== 'stopping') meshes.stop(job.id); };
+      process.once('SIGINT', interrupt).once('SIGTERM', interrupt);
+      const progress = setInterval(() => { if (job?.progress !== progress.last) console.error(progress.last = job?.progress); }, 2000);
+      try {
+        job = meshes.enqueue(meshInput);
+        await meshes.wait();
+        result = generationResult(job);
+      } finally {
+        clearInterval(progress);
+        process.off('SIGINT', interrupt).off('SIGTERM', interrupt);
+        await meshes.shutdown();
+      }
+    }
     if (generationInput) {
       const generation = generationJobs(db, previews, sounds, config.generatePython);
       let job;

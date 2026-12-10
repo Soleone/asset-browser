@@ -7,7 +7,10 @@ import { nativePath } from './windows.js';
 
 const exec = promisify(execFile);
 const kinds = { '.wav': 'sound', '.mp3': 'sound', '.ogg': 'sound', '.opus': 'sound', '.flac': 'sound', '.m4a': 'sound',
-  '.aif': 'sound', '.aiff': 'sound', '.png': 'texture', '.jpg': 'texture', '.jpeg': 'texture', '.webp': 'texture' };
+  '.aif': 'sound', '.aiff': 'sound', '.png': 'texture', '.jpg': 'texture', '.jpeg': 'texture', '.webp': 'texture', '.glb': 'static-mesh' };
+// A generated mesh keeps its picture and reference image beside it; they belong to the mesh, not the pack's textures.
+const meshPicture = /^(.+)-(?:preview|reference)\.png$/i;
+const isMeshPicture = (directory, name) => existsSync(join(directory, `${meshPicture.exec(name)?.[1]}.glb`));
 // Each subfolder of a source is a pack, as in a folder of downloaded packs; files beside them form a pack of the source.
 const LOOSE = '';
 
@@ -61,8 +64,31 @@ async function probe(kind, file) {
   return Number.isFinite(parseFloat(stdout)) ? { durationSeconds: Math.round(parseFloat(stdout) * 10) / 10 } : {};
 }
 
-// Makes an asset from a file: Opus audio, or a 1024 px WebP that is also its picture.
+function generatedMesh(file) {
+  try {
+    const meta = JSON.parse(readFileSync(`${file}.json`, 'utf8'));
+    if (typeof meta?.prompt === 'string' && ['prop', 'character'].includes(meta.kind)) return meta;
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+  }
+}
+
+// A GLB keeps its own materials; a generated one has its Blender render beside it as the picture, and a character is
+// a skeletal mesh.
+async function convertMesh(previewDir, file, stamp) {
+  const { convertMedia } = await import('./media.js');
+  const { extension, bytes } = await convertMedia('model', file, { keepMaterials: true });
+  const picture = file.replace(/\.glb$/i, '-preview.png');
+  const previews = existsSync(picture) ? [store(previewDir, (await convertMedia('texture', picture)).bytes, '.webp')] : [];
+  const generated = generatedMesh(file);
+  return { kind: generated?.kind === 'character' ? 'skeletal-mesh' : 'static-mesh',
+    source: JSON.stringify({ file, stamp, embeddedMaterials: true, generated }), previews: JSON.stringify(previews),
+    previewKey: previews.join(':'), media: [{ role: 'model', file: store(previewDir, bytes, extension), bytes: bytes.length }] };
+}
+
+// Makes an asset from a file: Opus audio, a 1024 px WebP that is also its picture, or a model.
 async function convert(previewDir, kind, file, stamp) {
+  if (kind === 'static-mesh') return convertMesh(previewDir, file, stamp);
   const { convertMedia } = await import('./media.js');
   const role = kind === 'sound' ? 'audio' : 'texture';
   const { extension, bytes } = await convertMedia(role, file);
@@ -81,6 +107,13 @@ async function convert(previewDir, kind, file, stamp) {
     previewKey: previews.join(':'), media: [{ role, file: stored, bytes: bytes.length }] };
 }
 
+export async function indexFolderMesh(db, previewDir, pack, file) {
+  const { size, mtimeMs } = statSync(file);
+  const path = basename(file);
+  saveAssets(db, pack, [{ path, name: basename(path, extname(path)),
+    ...await convertMesh(previewDir, file, `${size}:${Math.round(mtimeMs)}`) }], { prune: false });
+}
+
 export async function indexFolderSound(db, previewDir, pack, file) {
   const { size, mtimeMs } = statSync(file);
   const path = basename(file);
@@ -97,7 +130,7 @@ export async function scanFolders(db, previewDir, { log, signal, onSaved, found 
     const root = nativePath(folder);
     if (!existsSync(root)) { log(`folder ${folder} is not reachable; its assets stay as they are`); continue; }
     const byPack = Map.groupBy(readdirSync(root, { recursive: true, withFileTypes: true })
-      .filter(entry => entry.isFile() && kinds[extname(entry.name).toLowerCase()])
+      .filter(entry => entry.isFile() && kinds[extname(entry.name).toLowerCase()] && !isMeshPicture(entry.parentPath, entry.name))
       .map(entry => relative(root, join(entry.parentPath, entry.name)).split(sep)), parts => parts.length > 1 ? parts[0] : LOOSE);
     for (const gone of packsOf(db, folder).filter(pack => ![...byPack.keys()].some(name => packId(folder, name) === pack))) {
       log(`${gone} is gone from its folder; removed ${saveAssets(db, gone, [])} assets`);

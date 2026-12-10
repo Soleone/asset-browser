@@ -23,7 +23,8 @@ export function fetchJobs(db, fetching) {
       if (!fetching) throw new Error('Start serve with --stage-worker, --scratch and --cache to apply fetches');
       if ([...recent.values()].filter(job => !job.endedAt).length >= 16) return null;
       const plan = makePlan();
-      const picked = plan.download ? [] : plan.packs.flatMap(pack => pack.picked.map(path => path.split('.').at(-1)));
+      const picked = plan.download ? [] : [...plan.packs.flatMap(pack => pack.picked.map(path => path.split('.').at(-1))),
+        ...(plan.generated ?? []).map(item => item.path)];
       const job = { id: randomUUID(), project: target.project, ...(plan.download && { download: plan.download.pack }), source: target.source === 'cli' ? 'cli' : 'page',
         assets: picked.length, picked, packs: plan.packs.map(p => p.title ?? p.pack), state: 'queued', progress: [],
         phases: [{ name: 'queued', startedAt: Date.now() }] };

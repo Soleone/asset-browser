@@ -9,6 +9,7 @@ import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
+import { meshJobs } from './mesh-generate.js';
 import { customPacks } from './custom-packs.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
@@ -49,7 +50,7 @@ function fetchPlan(db, previewDir, input) {
   return planFetch(db, fetchChoices(db, input, previewDir), target.file);
 }
 
-async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, req, res) {
+async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, meshes, req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
   // browser ask before a cross-site POST, which this server never allows.
@@ -198,6 +199,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (generation && req.method === 'POST' && url.pathname === '/api/generate') {
     const input = await readJson(req);
     if (importing?.busy()) throw new Error('Stop the import before generating sounds');
+    if (meshes.busy()) throw new Error('Wait for mesh generation to finish before generating sounds');
     return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace }) });
   }
   const takePreview = url.pathname.match(/^\/api\/generate\/preview\/([\w-]+)\/([\w-]+)$/);
@@ -221,9 +223,24 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (typeof load !== 'boolean') throw new Error('Choose whether to load or unload the model');
     if (load) {
       if (importing?.busy()) throw new Error('Stop the import before loading the sound model');
+      if (meshes.busy()) throw new Error('Wait for mesh generation to finish before loading the sound model');
       await generation.warm();
     } else await generation.stopModel();
     return sendJson(res, 200, { model: generation.list().model });
+  }
+  if (meshes && req.method === 'GET' && url.pathname === '/api/meshes') {
+    const status = meshes.list();
+    const id = url.searchParams.get('id');
+    if (id) status.jobs = status.jobs.filter(job => job.id === id);
+    return sendJson(res, 200, status);
+  }
+  if (meshes && req.method === 'POST' && url.pathname === '/api/meshes') {
+    if (importing?.busy()) throw new Error('Stop the import before generating meshes');
+    return sendJson(res, 200, { job: meshes.enqueue(await readJson(req)) });
+  }
+  if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/stop') {
+    meshes.stop((await readJson(req)).id);
+    return sendJson(res, 200, { stopping: true });
   }
   if (generation && req.method === 'POST' && url.pathname === '/api/generate/stop') {
     generation.stop((await readJson(req)).id);
@@ -259,6 +276,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (req.method === 'POST' && url.pathname === '/api/import/start') {
     const { stage } = await readJson(req);
     if (generation?.busy()) throw new Error('Wait for the sound model to load or stop generation before starting an import');
+    if (meshes?.busy()) throw new Error('Wait for mesh generation to finish before starting an import');
     await generation?.unload();
     if (generation?.busy()) throw new Error('Wait for the sound model to load or stop generation before starting an import');
     sounds?.registerExisting();
@@ -310,7 +328,8 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   const imports = importing && importJob(db, embedder, importing);
   const sounds = soundSettings && customPacks(db, soundSettings.file, soundSettings.generatedSounds);
   const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings.generatePython);
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, req, res)
+  const meshes = sounds && meshJobs(db, previewDir, sounds, soundSettings, generation);
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
@@ -328,7 +347,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
         const timer = setInterval(prune, 15 * 60_000).unref();
         server.once('close', () => clearInterval(timer));
       }
-      done(Object.assign(server, { imports, stopFetch: adds.shutdown, stopGeneration: generation?.shutdown }));
+      done(Object.assign(server, { imports, stopFetch: adds.shutdown, stopGeneration: async () => { await meshes?.shutdown(); await generation?.shutdown(); } }));
     });
   });
 }

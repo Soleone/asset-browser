@@ -63,6 +63,29 @@ asset-browser generated delete "Jail Foley" heavy-iron-key-turns-and_42.wav
 
 The CLI uses the running app by default. Pass `--server <port>` to select one or `--db <path>` to run directly on a catalog that no app is serving. Each command returns JSON. Use `asset-browser generate --status` and `asset-browser generate --stop <job-id>` to inspect or stop server jobs. Powered by Stability AI. See the [model licenses](../audio/README.md#model-licenses) for commercial registration, attribution, and the separate Gemma terms.
 
+### Generate props and characters
+
+[Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack: FLUX.2 klein draws reference images, TRELLIS.2 builds three meshes from the one you pick and keeps the take with the fewest holes, and Blender cleans it up and bakes its textures. A character is drawn in the UE5 mannequin's pose and rigged on its skeleton, so mannequin animations play on it.
+
+Pick the reference yourself, or let the build draw one:
+
+```sh
+asset-browser packs create "Dungeon Props"
+asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --takes 4
+asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --height 0.6 --image /tmp/asset-browser-mesh-x/images/an-old-wooden-treasure-chest-bound-with-2.png
+asset-browser generate "a wiry green-skinned goblin warrior with leather scraps" --kind character --pack "Dungeon Props"
+```
+
+The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. A prop takes about 6 minutes and a character about 8, most of it loading models, so the CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
+
+Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blender render, the reference image and a JSON sidecar with the prompt, models, seed pick and, for characters, the rig fit. Props are static meshes; characters are skeletal meshes.
+
+`fetch` imports generated meshes through the project's own editor, so open the project in Unreal first. Each mesh gets a fresh folder under `Generated/<pack>`, under the project's `packsFolder` when it has one, and its materials are two-sided. For characters, set the skeleton and post-process Anim Blueprint in the project's `asset-browser.json`:
+
+```json
+{ "characterSkeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin", "characterPostProcess": "/Game/Characters/Mannequins/Rigs/ABP_Manny_PostProcess" }
+```
+
 ### Audit 3D material coverage
 
 ```sh
