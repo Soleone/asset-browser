@@ -153,6 +153,24 @@ export const discardGeneration = (id: string) =>
     keepalive: true,
   });
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
+export type MeshKind = "prop" | "character";
+export type MeshInput = {
+  kind: MeshKind;
+  prompt: string;
+  pack?: string;
+  image?: string;
+  height?: number;
+  takes?: number;
+};
+/** An images-only job lists drawn images; a build lists the mesh it saved. */
+export type MeshResult = { image: string } | { pack: string; path: string; kind: string };
+export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
+  MeshInput & { results: MeshResult[] };
+export const loadMeshJobs = (signal?: AbortSignal) =>
+  api<{ jobs: MeshJob[]; setup: string | null }>("/api/meshes", undefined, signal);
+export const startMesh = (input: MeshInput) => api<{ job: MeshJob }>("/api/meshes", input);
+export const stopMesh = (id: string) => api<{ stopping: true }>("/api/meshes/stop", { id });
+export const meshImageUrl = (job: string, take: number) => `/api/meshes/image/${job}/${take}`;
 export const deleteCustomSound = ({ pack, path }: Pick<Asset, "pack" | "path">) =>
   api<{ deleted: true }>("/api/custom-packs/delete-sound", { pack, path });
 

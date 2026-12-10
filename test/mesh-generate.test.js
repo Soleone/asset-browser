@@ -34,6 +34,7 @@ test('mesh.images: a prompt without a pack gives image takes to pick from', asyn
   assert.equal(job.state, 'done', job.error);
   assert.equal(job.results.length, 3);
   for (const { image } of job.results) assert.ok(existsSync(image));
+  assert.equal(meshes.image(job.id, 1), job.results[1].image);
 });
 
 test('mesh.build: a picked image becomes a mesh in the pack, with its picture, FBX and reference', async t => {

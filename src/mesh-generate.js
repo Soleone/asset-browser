@@ -144,6 +144,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       return job;
     },
     wait: () => tail,
+    // A reference image an images-only job drew, for the page to show.
+    image: (id, take) => recent.get(id)?.results[take]?.image,
     stop(id) {
       const job = recent.get(id);
       if (!job || job.endedAt) throw new Error('That mesh job is no longer running');

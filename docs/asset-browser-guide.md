@@ -67,7 +67,7 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 [Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack: FLUX.2 klein draws reference images, TRELLIS.2 builds three meshes from the one you pick and keeps the take with the fewest holes, and Blender cleans it up and bakes its textures. A character is drawn in the UE5 mannequin's pose and rigged on its skeleton, so mannequin animations play on it.
 
-Pick the reference yourself, or let the build draw one:
+In Browse, **Generate → Prop or character** draws four references from a description; pick one, choose the pack (and a prop's height) and build it. From the CLI, pick the reference yourself, or let the build draw one:
 
 ```sh
 asset-browser packs create "Dungeon Props"

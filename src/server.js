@@ -238,6 +238,13 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (importing?.busy()) throw new Error('Stop the import before generating meshes');
     return sendJson(res, 200, { job: meshes.enqueue(await readJson(req)) });
   }
+  const meshImage = url.pathname.match(/^\/api\/meshes\/image\/([\w-]+)\/(\d+)$/);
+  if (meshes && req.method === 'GET' && meshImage) {
+    const file = meshes.image(meshImage[1], Number(meshImage[2]));
+    if (!file) return sendJson(res, 404, { error: 'That image is no longer available' });
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+    return createReadStream(file).on('error', () => res.end()).pipe(res);
+  }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/stop') {
     meshes.stop((await readJson(req)).id);
     return sendJson(res, 200, { stopping: true });

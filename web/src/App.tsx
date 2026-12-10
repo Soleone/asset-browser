@@ -49,6 +49,8 @@ import { Facet } from "@/Facet";
 import { activeFetch, FetchActivity, fetchSummary, useFetchActivity } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
 import { GenerateDialog } from "@/Generate";
+import { GenerateMeshDialog } from "@/GenerateMesh";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
 import { StepDot } from "@/Steps";
@@ -128,6 +130,7 @@ export function App() {
   const [dismissedFetch, setDismissedFetch] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
   const [generate, setGenerate] = useState<Partial<GenerationInput> | null>(null);
+  const [generateMesh, setGenerateMesh] = useState(false);
   const [tagging, setTagging] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);
@@ -354,11 +357,12 @@ export function App() {
     void refreshPicks().catch(() => {});
     void load();
   };
-  const browseGenerated = (pack: string) => {
+  const browseGenerated = (pack: string, kind = "sound") => {
     setGenerate(null);
+    setGenerateMesh(false);
     setTyped("");
     setShowPicks(false);
-    filter({ q: "", pack, kind: "sound", packScope: "", tag: "", skeleton: "" });
+    filter({ q: "", pack, kind, packScope: "", tag: "", skeleton: "" });
     void loadCatalog()
       .then(applyCatalog)
       .catch(() => {});
@@ -496,9 +500,21 @@ export function App() {
                 value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
                 onChange={chooseProject}
               />
-              <Button variant="outline" onClick={() => setGenerate({})}>
-                Generate
-              </Button>
+              <Popover>
+                <PopoverTrigger render={<Button variant="outline" />}>Generate</PopoverTrigger>
+                <PopoverContent align="end" className="w-auto">
+                  <Button variant="ghost" className="justify-start" onClick={() => setGenerate({})}>
+                    Sound
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="justify-start"
+                    onClick={() => setGenerateMesh(true)}
+                  >
+                    Prop or character
+                  </Button>
+                </PopoverContent>
+              </Popover>
               <Button variant="outline" onClick={() => setImportOpen(true)}>
                 Import
               </Button>
@@ -826,6 +842,15 @@ export function App() {
               onClose={() => setGenerate(null)}
               onBrowse={browseGenerated}
               onChange={refreshGenerated}
+            />
+          )}
+          {generateMesh && (
+            <GenerateMeshDialog
+              onClose={() => {
+                setGenerateMesh(false);
+                refreshGenerated();
+              }}
+              onBrowse={browseGenerated}
             />
           )}
           <ProjectsDialog
