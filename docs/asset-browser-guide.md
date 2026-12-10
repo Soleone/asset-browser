@@ -86,9 +86,10 @@ Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blend
 { "characterSkeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin", "characterPostProcess": "/Game/Characters/Mannequins/Rigs/ABP_Manny_PostProcess" }
 ```
 
-To generate a batch overnight with [factory](https://github.com/Soleone/factory) on the GPU machine, copy
-[mesh/factory-job.md](../mesh/factory-job.md), fill in its Request and queue it as a machine job, so nothing else uses
-the GPU meanwhile: `factory add --prompt job.md --tier communicator --repo <asset-browser checkout> --machine --title "Crypt props"`.
+To generate a batch overnight with [factory](https://github.com/Soleone/factory) on the GPU machine, queue the
+`asset-batch` blueprint (a workwork blueprint of the user's, with Kind, Assets, Pack and Style as parameters) on this
+repo: on the factory page under Candidates with **Customize parameters**, or
+`factory add --blueprint asset-batch --repo <asset-browser checkout> --machine --parameters '{"Assets": ["..."]}'`.
 
 ### Audit 3D material coverage
 
