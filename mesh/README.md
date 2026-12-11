@@ -7,8 +7,8 @@
 2. [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) (MIT) cuts the object out.
 3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds three meshes from different seeds. The
    take with the fewest holes wins.
-4. Blender, headless, rebuilds the low-poly mesh and unwraps it with xatlas. It bakes base color and normal maps,
-   adds a convex collision hull and writes FBX for Unreal, GLB for Browse and a preview render.
+4. Blender unwraps the low-poly mesh with xatlas and bakes base color, normal, roughness and metallic maps.
+   It adds a convex collision hull and writes FBX for Unreal, GLB for Browse and a preview render.
 5. Characters are rigged on the mannequin skeleton by copying its skin weights (`rig.py`).
 
 `make.py` chains these steps; each one runs in its own Python environment in WSL. Settings per kind are in its
@@ -21,6 +21,12 @@
 
 Props stay low because the baked normal map carries the detail. Characters need more triangles and a finer grid,
 or faces turn to mush up close.
+
+`mesh_trellis.py` saves linear roughness and metallic in `<take>.material.npy`, in the high-poly PLY's vertex
+order. Keep the pair together if re-baking. Without this file, older meshes still use the matte fallback. FBX
+embeds separate grayscale images; GLB packs roughness in green and metallic in blue. FBX uses legacy Phong
+slots, so check the actual material connections in Unreal when changing importers. To test both exports:
+`$MESH_MODELS/trellis2/env/bin/python test/mesh_materials_test.py` from the repository root.
 
 ## Timing
 

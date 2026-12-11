@@ -1,7 +1,8 @@
 """Stage 2: reference image -> high-poly mesh with TRELLIS.2-4B (MIT).
 
 usage: python mesh_trellis.py <out_dir> <image>... [--type 1024_cascade] [--seeds 42 7]
-Writes <out_dir>/<stem>.ply (vertex base color; <stem>-s<seed> with several seeds), <stem>_<tris>.ply per --lows
+Writes <out_dir>/<stem>.ply (vertex base color; <stem>-s<seed> with several seeds), <stem>.material.npy
+(roughness and metallic in PLY vertex order), <stem>_<tris>.ply per --lows
 budget (rebuilt on a coarse voxel grid, then simplified on the GPU, since Blender's decimate stalls on these meshes;
 cleanup.py picks them up) and a .json with model, seed, seconds and sizes.
 The raw surface is rebuilt and tidied the way TRELLIS's own exporter does it (o_voxel.postprocess.to_glb, remesh=True):
@@ -14,6 +15,7 @@ import argparse, json, time
 from pathlib import Path
 
 import cumesh
+import numpy as np
 import torch
 import trimesh
 from PIL import Image
@@ -98,6 +100,9 @@ def make_take(path, seed, stem):
     rgba = (torch.cat([color, torch.ones_like(color[:, :1])], 1) * 255).round().byte().cpu().numpy()
     out = args.out / f"{stem}.ply"
     trimesh.Trimesh(vertices.cpu().numpy(), faces.cpu().numpy(), vertex_colors=rgba, process=False).export(out)
+    # Blender's PLY importer keeps RGB but not custom vertex properties. Keep linear material values alongside it.
+    material = torch.cat([attrs[:, pipeline.pbr_attr_layout[k]] for k in ("roughness", "metallic")], dim=1)
+    np.save(out.with_suffix(".material.npy"), (material * 255).round().byte().cpu().numpy())
     stats = {
         "model": MODEL, "image": str(path), "seed": seed, "pipeline_type": args.type,
         "load_seconds": round(load_seconds, 2), "generate_seconds": round(generate_seconds, 2),

@@ -1,0 +1,42 @@
+"""Run with $MESH_MODELS/trellis2/env/bin/python test/mesh_materials_test.py. No model weights needed."""
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+import trimesh
+
+
+class MeshMaterialsTest(unittest.TestCase):
+    def test_cleanup_preserves_linear_material_values(self):
+        blender = Path(os.environ["MESH_MODELS"]) / "blender"
+        cleanup = Path(__file__).resolve().parents[1] / "mesh" / "cleanup.py"
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            sphere = trimesh.creation.icosphere(subdivisions=4)
+            sphere.visual.vertex_colors = [160, 90, 40, 255]
+            sphere.export(root / "sphere.ply")
+            np.save(root / "sphere.material.npy", np.tile(np.uint8([73, 181]), (len(sphere.vertices), 1)))
+            subprocess.run([blender, "-b", "--python-exit-code", "1", "--python", cleanup, "--", root / "sphere.ply",
+                            root, "--height", "1", "--texture", "256", "--tris", "1000"], check=True)
+            mesh = trimesh.load(root / "sphere_1000.glb", force="mesh", process=False)
+            packed = np.asarray(mesh.visual.material.metallicRoughnessTexture)
+            np.testing.assert_allclose(np.median(packed[:, :, 1:3], axis=(0, 1)), [73, 181], atol=1)
+            # FBX must work after publishing without loose PNGs beside it.
+            for path in root.glob("*.png"):
+                path.unlink()
+            subprocess.run([blender, "-b", "--python-exit-code", "1", "--python-expr", '''
+import bpy, sys
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.fbx(filepath=sys.argv[-1])
+bsdf = bpy.data.materials[0].node_tree.nodes["Principled BSDF"]
+for name in ("Roughness", "Metallic"):
+    image = bsdf.inputs[name].links[0].from_node.image
+    assert image.size[0] == 256 and image.colorspace_settings.name == "Non-Color", name
+''', "--", root / "sphere_1000.fbx"], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

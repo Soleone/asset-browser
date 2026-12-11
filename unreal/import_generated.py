@@ -9,9 +9,13 @@ import unreal
 def fix_materials(folder):
     for path in unreal.EditorAssetLibrary.list_assets(folder, recursive=True):
         asset = unreal.EditorAssetLibrary.load_asset(path)
-        if isinstance(asset, unreal.Texture2D) and asset.get_name().endswith("_Normal"):
-            # Blender bakes OpenGL normal maps; Unreal reads DirectX ones.
-            asset.set_editor_property("flip_green_channel", True)
+        if isinstance(asset, unreal.Texture2D):
+            if asset.get_name().endswith("_Normal"):
+                # Blender bakes OpenGL normal maps; Unreal reads DirectX ones.
+                asset.set_editor_property("flip_green_channel", True)
+            elif asset.get_name().endswith(("_Roughness", "_Metallic")):
+                # These are linear scalar values, not colors.
+                asset.set_editor_property("srgb", False)
         elif isinstance(asset, unreal.MaterialInstanceConstant):
             # Generated shells keep small gaps, which one-sided materials show as holes.
             overrides = asset.get_editor_property("base_property_overrides")

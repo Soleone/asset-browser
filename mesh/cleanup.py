@@ -1,7 +1,7 @@
 """Stage 3: raw generated mesh -> UE-ready FBX, headless in Blender.
 
 usage: blender -b --python cleanup.py -- in.glb out_dir --height 0.6 [--tris 5000 20000] [--texture 2048]
-For each budget writes <out_dir>/<name>_<tris>.fbx with baked base color and normal textures and a UCX_ convex hull,
+For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and a UCX_ convex hull,
 the same mesh as .glb (without the hull, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
 """
 import argparse, json, math, sys, time
@@ -70,6 +70,17 @@ if len(meshes) > 1:
 high = bpy.context.view_layer.objects.active
 high.parent = None
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+# Attach TRELLIS's linear data before welding changes vertex order. Older PLYs only have base color.
+channels = ()
+material_path = args.input.with_suffix(".material.npy")
+if args.input.suffix == ".ply" and material_path.exists():
+    channels = ("Roughness", "Metallic")
+    values = np.load(material_path)
+    if values.shape != (len(high.data.vertices), len(channels)) or values.dtype != np.uint8:
+        raise ValueError(f"{material_path} does not match {args.input}")
+    for channel, data in zip(channels, values.T):
+        attr = high.data.attributes.new(channel, "FLOAT", "POINT")
+        attr.data.foreach_set("value", data.astype(np.float32) / 255)
 # Exporters split vertices at flat-shaded edges and UV seams; decimation needs them welded.
 bm = bmesh.new()
 bm.from_mesh(high.data)
@@ -179,10 +190,10 @@ def bake_textures(low, size):
     bake.use_selected_to_active = True
     bake.cage_extrusion = 0.02 * args.height
     bake.margin = 16  # wide enough that lower mips of small charts do not pull in the black background
-    textures = {}
-    for kind, bake_type, colorspace in (("BaseColor", "DIFFUSE", "sRGB"), ("Normal", "NORMAL", "Non-Color")):
+
+    def bake_map(kind, bake_type):
         image = bpy.data.images.new(f"T_{low.name}_{kind}", size, size)
-        image.colorspace_settings.name = colorspace
+        image.colorspace_settings.name = "sRGB" if kind == "BaseColor" else "Non-Color"
         tex = nodes.new("ShaderNodeTexImage")
         tex.image = image
         nodes.active = tex
@@ -190,11 +201,27 @@ def bake_textures(low, size):
         image.filepath_raw = str(args.out / f"{image.name}.png")
         image.file_format = "PNG"
         image.save()
-        textures[kind] = tex
-    links.new(textures["BaseColor"].outputs["Color"], bsdf.inputs["Base Color"])
+        return tex.outputs["Color"]
+
+    links.new(bake_map("BaseColor", "DIFFUSE"), bsdf.inputs["Base Color"])
     normal_map = nodes.new("ShaderNodeNormalMap")
-    links.new(textures["Normal"].outputs["Color"], normal_map.inputs["Color"])
+    links.new(bake_map("Normal", "NORMAL"), normal_map.inputs["Color"])
     links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
+    if channels:
+        # Emission copies the scalar without lighting. FBX needs separate images; glTF packs G/B on export.
+        tree = high.active_material.node_tree
+        surface = tree.nodes["Material Output"].inputs["Surface"]
+        original = surface.links[0].from_socket
+        attr = tree.nodes.new("ShaderNodeAttribute")
+        emission = tree.nodes.new("ShaderNodeEmission")
+        tree.links.new(attr.outputs["Fac"], emission.inputs["Color"])
+        tree.links.new(emission.outputs[0], surface)
+        for channel in channels:
+            attr.attribute_name = channel
+            links.new(bake_map(channel, "EMIT"), bsdf.inputs[channel])
+        tree.links.new(original, surface)
+        tree.nodes.remove(emission)
+        tree.nodes.remove(attr)
 
 
 def add_collision(low):
