@@ -64,6 +64,7 @@ test('mesh.character: without an image it draws one, builds and rigs into a skel
   assert.equal(job.state, 'done', job.error);
   assert.equal(job.results[0].kind, 'skeletal-mesh');
   const meta = JSON.parse(readFileSync(job.results[0].file + '.json', 'utf8'));
+  assert.equal(meta.referenceDetail, false);
   assert.deepEqual(meta.rig, { spanRatio: 1.01, limbOffsetCm: { lowerarm_l: 0.8 } });
 });
 

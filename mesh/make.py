@@ -39,7 +39,7 @@ def run(*cmd, env=None):
 
 
 def blender(script, *args):
-    run(BLENDER, "-b", "--python", HERE / script, "--", *args)
+    run(BLENDER, "-b", "--python-exit-code", 1, "--python", HERE / script, "--", *args)
 
 
 def images(kind, out, description, takes, seed):
@@ -71,19 +71,23 @@ def build(kind, out, picks, height, seeds):
     run(trellis, HERE / "mesh_trellis.py", out / "mesh", *cutouts, "--seeds", *seeds, "--lows", settings["tris"],
         "--low-resolution", settings["low_resolution"], env={"PYTHONPATH": str(TRELLIS / "TRELLIS.2")})
     for cutout in cutouts:
+        reference = ["--reference", cutout] if kind == "character" else []
         takes = {}
+        details = {}
         for i, seed in enumerate(seeds):
-            take = f"{cutout.stem}-s{seed}"
+            take = f"{cutout.stem}-s{seed}" if len(seeds) > 1 else cutout.stem
             step(f"Cleaning up take {i + 1} of {len(seeds)}")
             blender("cleanup.py", out / "mesh" / f"{take}.ply", out / "clean" / take, "--height", height,
-                    "--tris", settings["tris"], "--texture", settings["texture"])
+                    "--tris", settings["tris"], "--texture", settings["texture"], *reference)
             stats = json.loads((out / "clean" / take / f"{take}.json").read_text())
+            details[take] = stats.get("reference_detail")
             takes[take] = sum(v for k, v in stats.items() if k.endswith("_open_edges"))
         pick = min(takes, key=takes.get)
         low = out / "clean" / pick / f"{pick}_{settings['tris']}"
         result = {"kind": kind, "image": str(cutout), "open_edges": takes, "pick": pick, "glb": f"{low}.glb",
                   "preview": f"{low}-preview.png", "fbx": f"{low}.fbx", "stats": f"{low.parent / pick}.json"}
         if kind == "character":
+            result["reference_detail"] = details[pick]
             step("Rigging on the mannequin")
             blender("rig.py", MANNEQUIN, f"{low}.fbx", out / "rig")
             result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")

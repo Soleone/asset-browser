@@ -33,6 +33,7 @@ if (step === 'images') {
   const result = { kind, image: join(out, basename(image)), open_edges: { 'fake-s42': 3 }, pick: 'fake-s42',
     glb: `${low}.glb`, preview: `${low}-preview.png`, fbx: `${low}.fbx` };
   if (kind === 'character') {
+    result.reference_detail = false;
     result.rig = join(out, 'rig.json');
     writeFileSync(result.rig, JSON.stringify({ span_ratio: 1.01, limb_offset_cm: { lowerarm_l: 0.8 } }));
   }

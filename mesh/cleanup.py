@@ -4,8 +4,9 @@ usage: blender -b --python cleanup.py -- in.glb out_dir --height 0.6 [--tris 500
 For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and a UCX_ convex hull,
 the same mesh as .glb (without the hull, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
 """
-import argparse, json, math, sys, time
+import argparse, json, math, os, subprocess, sys, time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import bmesh
 import bpy
@@ -19,6 +20,7 @@ parser.add_argument("out", type=Path)
 parser.add_argument("--height", type=float, required=True, help="real height in meters")
 parser.add_argument("--tris", type=int, nargs="+", default=[5000, 20000])
 parser.add_argument("--texture", type=int, default=2048)
+parser.add_argument("--reference", type=Path, help="front-view character cutout for detail recovery")
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 args.out.mkdir(parents=True, exist_ok=True)
 name = args.input.stem
@@ -174,6 +176,23 @@ def unwrap(low):
     return round(atlas.utilization, 3), atlas.chart_count
 
 
+def recover_detail(low, image):
+    # Use the same low mesh and UVs that will be exported. Vertex colors alone undersample eyes and teeth.
+    mesh = low.data
+    indices = np.array([loop.vertex_index for loop in mesh.loops]).reshape(-1, 3)
+    python = Path(os.environ["MESH_MODELS"]) / "trellis2/env/bin/python"
+    with TemporaryDirectory() as temp:
+        geometry = Path(temp) / "surface.npz"
+        np.savez(geometry, height=args.height, positions=np.array([v.co[:] for v in mesh.vertices])[indices],
+                 normals=np.array([v.normal[:] for v in mesh.vertices])[indices],
+                 uv=np.array([p.uv[:] for p in mesh.uv_layers.active.data]).reshape(-1, 3, 2))
+        status = subprocess.check_output([python, Path(__file__).with_name("reference_detail.py"), geometry,
+                                         args.reference, image.filepath_raw], text=True)
+    stats["reference_detail"] = status.strip() == "applied"
+    if stats["reference_detail"]:
+        image.reload()
+
+
 def bake_textures(low, size):
     """Base color, and the high-poly's surface detail as a tangent-space normal map, so a low budget still shows it."""
     mat = bpy.data.materials.new(f"M_{low.name}")
@@ -201,6 +220,8 @@ def bake_textures(low, size):
         image.filepath_raw = str(args.out / f"{image.name}.png")
         image.file_format = "PNG"
         image.save()
+        if kind == "BaseColor" and args.reference:
+            recover_detail(low, image)
         return tex.outputs["Color"]
 
     links.new(bake_map("BaseColor", "DIFFUSE"), bsdf.inputs["Base Color"])

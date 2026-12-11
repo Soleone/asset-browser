@@ -22,6 +22,12 @@
 Props stay low because the baked normal map carries the detail. Characters need more triangles and a finer grid,
 or faces turn to mush up close.
 
+Characters also recover detail from the front-view cutout directly on the baked base color. `reference_detail.py`
+checks silhouette overlap and head alignment, then blends fine contrast onto visible face and upper-body texels.
+It skips poor matches and never changes geometry. Check `referenceDetail` in the published `.glb.json` to see if
+it ran. Review eyes and seams from an angle: the silhouette check can't detect every mismatch inside the outline.
+Test the visibility and alignment checks with `$MESH_MODELS/trellis2/env/bin/python test/mesh_reference_test.py`.
+
 `mesh_trellis.py` saves linear roughness and metallic in `<take>.material.npy`, in the high-poly PLY's vertex
 order. Keep the pair together if re-baking. Without this file, older meshes still use the matte fallback. FBX
 embeds separate grayscale images; GLB packs roughness in green and metallic in blue. FBX uses legacy Phong
@@ -34,8 +40,8 @@ Measured on an RTX 4090 with the Unreal editor open:
 
 - Images: about 2 s each, plus 3 minutes to load the model from `/mnt/d`.
 - Meshes: about 70 s per seed, plus about 3 minutes to load TRELLIS.
-- Cleanup: about 36 s per take for a 30k character at 4K.
-- Total: a character takes about 6 to 8 minutes with three seeds.
+- Cleanup: about 55 s for a 30k mesh at 4K with material maps, plus about 12 s for character detail (measured
+  separately on a 4090).
 
 Dense props (a chest) can need 20 GB of GPU memory to rebuild; close the editor for those.
 
