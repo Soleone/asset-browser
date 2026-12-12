@@ -32,6 +32,8 @@ and new intersections between triangles without shared vertices. If the checks d
 original mesh. This improves fit without adding triangles; it doesn't repair existing holes or restore missing
 anatomy. Check `lod<budget>_refit` in the cleanup JSON. For manual bakes pass the same `--low-resolution` as
 in `mesh_trellis.py`; omit it to keep the original positions. `make.py` passes it automatically.
+For a replayable build pass `--retain` to `make.py build`. Only the winning take goes into `<image>.master`: colored high PLY, aligned scalar data if present, matching simplified PLY, source, cutout and a checksummed recipe. No model tensors. `python3 mesh/make.py export prop /tmp/new-job <image>.master 75000 direct` runs the CuMesh environment and Blender, without loading AI models. Use an empty output folder. `grid` at the original target reads the saved simplified PLY. The application also caches the original FBX for exact restoration. Run `python3 test/mesh_master_test.py` for archive integrity and a model-free replay check.
+
 Test the geometry guards with `$MESH_MODELS/blender -b --python-exit-code 1 --python test/mesh_surface_test.py`.
 
 Characters also recover detail from the front-view cutout directly on the baked base color. `reference_detail.py`

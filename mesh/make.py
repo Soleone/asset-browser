@@ -11,6 +11,7 @@ import argparse, json, os, re, subprocess, sys
 from pathlib import Path
 
 from selection import pick_character
+from master import retain, restore
 
 HERE = Path(__file__).parent
 if "HF_HOME" not in os.environ or "MESH_MODELS" not in os.environ:
@@ -58,7 +59,7 @@ def images(kind, out, description, takes, seed):
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in range(seed, seed + takes)]}), flush=True)
 
 
-def build(kind, out, picks, height, seeds):
+def build(kind, out, picks, height, seeds, keep):
     settings = KINDS[kind]
     height = height or settings.get("height")
     if not height:
@@ -72,7 +73,25 @@ def build(kind, out, picks, height, seeds):
     step(f"Building {len(seeds) * len(cutouts)} meshes (loading the model takes a few minutes)")
     run(trellis, HERE / "mesh_trellis.py", out / "mesh", *cutouts, "--seeds", *seeds, "--lows", settings["tris"],
         "--low-resolution", settings["low_resolution"], env={"PYTHONPATH": str(TRELLIS / "TRELLIS.2")})
-    for cutout in cutouts:
+    finish(kind, out, picks, cutouts, height, seeds, settings, 'grid', keep)
+
+
+def replay(kind, out, archive, target, route):
+    settings = KINDS[kind]
+    if not settings['tris'] <= target <= (120000 if kind == 'character' else 75000):
+        raise ValueError('Target outside supported triangle range')
+    step('Checking retained inputs')
+    recipe = restore(archive, out, kind, settings)
+    grid = settings['low_resolution'] if route == 'grid' else 0
+    if target != settings['tris'] or not grid:
+        step('Simplifying the winning surface')
+        run(TRELLIS / 'env/bin/python', HERE / 'simplify.py', out / 'mesh/winner.ply', target, grid)
+    finish(kind, out, [out / 'reference.png'], [out / 'winner.png'], recipe['height'],
+           [recipe['reconstruction']['seed']], dict(settings, tris=target, low_resolution=grid), route, False, True)
+
+
+def finish(kind, out, picks, cutouts, height, seeds, settings, route, keep, replaying=False):
+    for source, cutout in zip(picks, cutouts):
         reference = ["--reference", cutout] if kind == "character" else []
         takes = {}
         candidates = {}
@@ -108,7 +127,7 @@ def build(kind, out, picks, height, seeds):
         reconstruction = json.loads((out / "mesh" / f"{pick}.json").read_text())
         lod = f"lod{settings['tris']}"
         warnings = []
-        if not stats[f"{lod}_refit"]:
+        if route == 'grid' and not stats[f"{lod}_refit"]:
             warnings.append("Surface refit skipped; kept original simplified geometry.")
         if not (out / "mesh" / f"{pick}.material.npy").exists():
             warnings.append("Missing scalar maps; used matte fallback.")
@@ -117,7 +136,7 @@ def build(kind, out, picks, height, seeds):
                               "bakeSeconds": stats[f"{lod}_s"], "requestedTriangles": settings["tris"],
                               "triangles": stats[f"{lod}_tris"], "sourceTriangles": stats["input_tris"],
                               "textureSize": settings["texture"], "grid": settings["low_resolution"],
-                              "refit": stats[f"{lod}_refit"], "warnings": warnings}
+                              "route": route, "recipe": 1, "refit": stats.get(f"{lod}_refit", False), "warnings": warnings}
         if kind == "character":
             if not candidates[pick]["reference_detail"]:
                 warnings.append("Reference alignment failed; kept baked color.")
@@ -129,6 +148,15 @@ def build(kind, out, picks, height, seeds):
             result["reference_detail"] = candidates[pick]["reference_detail"]
             result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")
             result["rig"] = str(out / "rig" / f"{pick}.json")
+        if replaying:
+            if not 0 < result['delivery']['triangles'] <= settings['tris'] * 1.05:
+                raise ValueError('Invalid export triangle count')
+            if kind == 'character' and (candidates[pick]['forearm_cm'] > 2 or candidates[pick]['max_stretch_mm'] > 100):
+                raise ValueError('Unsafe character deformation; keeping previous delivery')
+        if keep:
+            archive = out / f'{cutout.stem}.master'
+            retain(archive, out / 'mesh' / f'{pick}.ply', source, cutout, kind, settings, height, reconstruction)
+            result['master'] = str(archive)
         (out / f"{cutout.stem}.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result), flush=True)
 
@@ -147,8 +175,17 @@ p.add_argument("out", type=Path)
 p.add_argument("picks", type=Path, nargs="+")
 p.add_argument("--height", type=float)
 p.add_argument("--seeds", type=int, nargs="+")
+p.add_argument('--retain', action='store_true')
+p = sub.add_parser('export')
+p.add_argument('kind', choices=KINDS)
+p.add_argument('out', type=Path)
+p.add_argument('archive', type=Path)
+p.add_argument('target', type=int)
+p.add_argument('route', choices=['grid', 'direct'])
 args = parser.parse_args()
 if args.step == "images":
     images(args.kind, args.out, args.description, args.takes, args.seed)
+elif args.step == 'export':
+    replay(args.kind, args.out, args.archive, args.target, args.route)
 else:
-    build(args.kind, args.out, args.picks, args.height, args.seeds)
+    build(args.kind, args.out, args.picks, args.height, args.seeds, args.retain)

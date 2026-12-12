@@ -1,0 +1,50 @@
+"""Portable winning inputs. Only fixed member names are ever read back to disk."""
+import hashlib
+import json
+from zipfile import ZipFile
+
+
+def retain(path, high, source, cutout, kind, settings, height, reconstruction):
+    tris = settings['tris']
+    files = {'high.ply': high, 'low.ply': high.with_name(f'{high.stem}_{tris}.ply'),
+             'reference.png': source, 'cutout.png': cutout}
+    material = high.with_suffix('.material.npy')
+    if material.exists():
+        files['high.material.npy'] = material
+    recipe = dict(version=1, kind=kind, height=height, axes='Z up, base centered',
+                  triangles=tris, texture=settings['texture'], grid=settings['low_resolution'],
+                  reconstruction={k: v for k, v in reconstruction.items() if k != 'image'}, sha256={})
+    with ZipFile(path, 'x') as archive:
+        for name, file in files.items():
+            data = file.read_bytes()
+            recipe['sha256'][name] = hashlib.sha256(data).hexdigest()
+            archive.writestr(name, data)
+        # The reconstruction worker records this pair at the point of sampling, before any welding.
+        for name, field in [('high.ply', 'ply_sha256'), ('high.material.npy', 'material_sha256')]:
+            if field in reconstruction and recipe['sha256'].get(name) != reconstruction[field]:
+                raise ValueError(f'Winning input changed after reconstruction: {name}')
+        archive.writestr('recipe.json', json.dumps(recipe))
+    with ZipFile(path) as archive:
+        if archive.testzip():
+            raise ValueError('Failed to save winning inputs')
+
+
+def restore(path, out, kind, settings):
+    with ZipFile(path) as archive:
+        recipe = json.loads(archive.read('recipe.json'))
+        if (recipe['version'], recipe['kind'], recipe['triangles'], recipe['texture'], recipe['grid']) != (
+                1, kind, settings['tris'], settings['texture'], settings['low_resolution']):
+            raise ValueError('Incompatible master recipe')
+        mesh = out / 'mesh'
+        mesh.mkdir(parents=True)
+        files = {'high.ply': mesh / 'winner.ply', 'low.ply': mesh / f"winner_{settings['tris']}.ply",
+                 'reference.png': out / 'reference.png', 'cutout.png': out / 'winner.png'}
+        if 'high.material.npy' in recipe['sha256']:
+            files['high.material.npy'] = mesh / 'winner.material.npy'
+        for name, file in files.items():
+            data = archive.read(name)
+            if hashlib.sha256(data).hexdigest() != recipe['sha256'][name]:
+                raise ValueError(f'Master checksum mismatch: {name}')
+            file.write_bytes(data)
+        (mesh / 'winner.json').write_text(json.dumps(recipe['reconstruction']))
+        return recipe

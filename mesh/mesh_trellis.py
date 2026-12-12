@@ -12,9 +12,11 @@ Exports without o_voxel.to_glb: that bakes through nvdiffrast, whose license is 
 import os
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import argparse, json, time
+from hashlib import sha256
 from pathlib import Path
 
 import cumesh
+from simplify import remesh, simplify
 import numpy as np
 import torch
 import trimesh
@@ -44,29 +46,10 @@ pipeline = Trellis2ImageTo3DPipeline.from_pretrained(MODEL)
 pipeline.cuda()
 load_seconds = time.perf_counter() - started
 
-def remesh(vertices, faces, resolution, center, size):
-    """Rebuilds the surface on a voxel grid of `resolution` cells across `size`: closed, no duplicate or inward faces."""
-    surface = cumesh.CuMesh()
-    surface.init(*cumesh.remeshing.remesh_narrow_band_dc(
-        vertices, faces, center=center, scale=size * (resolution + 3) / resolution,
-        resolution=resolution, band=1, project_back=0, bvh=cumesh.cuBVH(vertices, faces)))
-    return surface
-
-
 def on_surface(points, vertices, faces):
     # The rebuilt surface sits up to a voxel off the raw one; colors sampled there come out dark in creases.
     _, face_id, uvw = cumesh.cuBVH(vertices, faces).unsigned_distance(points, return_uvw=True)
     return (vertices[faces[face_id.long()]] * uvw.unsqueeze(-1)).sum(1)
-
-
-def simplify(surface, faces):
-    surface.simplify(faces)
-    surface.remove_duplicate_faces()
-    surface.repair_non_manifold_edges()
-    surface.remove_small_connected_components(1e-5)
-    surface.fill_holes(max_hole_perimeter=3e-2)
-    surface.unify_face_orientations()
-    return surface.read()
 
 
 def make_take(path, seed, stem):
@@ -108,7 +91,9 @@ def make_take(path, seed, stem):
         "load_seconds": round(load_seconds, 2), "generate_seconds": round(generate_seconds, 2),
         "export_seconds": round(time.perf_counter() - started - generate_seconds, 2),
         "raw_faces": raw_faces, "rebuilt_faces": rebuilt_faces, "resolution": resolution,
-        "faces": int(faces.shape[0]), "low_resolution": args.low_resolution,
+        "faces": int(faces.shape[0]), "vertices": int(vertices.shape[0]), "low_resolution": args.low_resolution,
+        "ply_sha256": sha256(out.read_bytes()).hexdigest(),
+        "material_sha256": sha256(out.with_suffix('.material.npy').read_bytes()).hexdigest(),
         "metallic_mean": round(float(attrs[:, pipeline.pbr_attr_layout["metallic"]].mean()), 3),
         "roughness_mean": round(float(attrs[:, pipeline.pbr_attr_layout["roughness"]].mean()), 3),
         "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
