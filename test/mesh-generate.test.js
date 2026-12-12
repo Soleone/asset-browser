@@ -53,7 +53,10 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   assert.equal(meta.imageSeed, 0);
   assert.equal(meta.delivery.triangles, 1);
   assert.deepEqual(result.warnings, ['Test warning']);
-  // A rescan keeps the mesh and does not list its picture or reference as textures.
+  // A rescan after Unreal import must not split the embedded FBX maps into more assets.
+  const extracted = result.fbx.replace(/\.fbx$/, '.fbm');
+  mkdirSync(extracted);
+  writeFileSync(join(extracted, 'T_reference-s42_5000_BaseColor.png'), readFileSync(image));
   await scanFolders(db, previews, { log: () => {}, signal: new AbortController().signal });
   const rows = db.prepare('SELECT path, kind, source, previews, media FROM assets WHERE pack = ?').all(pack.pack);
   assert.deepEqual(rows.map(row => [row.path, row.kind]), [['an-iron-bound-chest_1.glb', 'static-mesh']]);

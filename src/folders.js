@@ -10,7 +10,14 @@ const kinds = { '.wav': 'sound', '.mp3': 'sound', '.ogg': 'sound', '.opus': 'sou
   '.aif': 'sound', '.aiff': 'sound', '.png': 'texture', '.jpg': 'texture', '.jpeg': 'texture', '.webp': 'texture', '.glb': 'static-mesh' };
 // A generated mesh keeps its picture and reference image beside it; they belong to the mesh, not the pack's textures.
 const meshPicture = /^(.+)-(?:preview|reference)\.png$/i;
-const isMeshPicture = (directory, name) => existsSync(join(directory, `${meshPicture.exec(name)?.[1]}.glb`));
+function isMeshPicture(directory, name) {
+  const picture = meshPicture.exec(name);
+  if (picture && existsSync(join(directory, `${picture[1]}.glb`))) return true;
+  // Unreal extracts the FBX's embedded maps beside the original when it imports it.
+  if (!/\.fbm$/i.test(directory) || !/\.png$/i.test(name)) return false;
+  const mesh = directory.slice(0, -4) + '.glb';
+  return existsSync(mesh) && Boolean(generatedMesh(mesh));
+}
 // Each subfolder of a source is a pack, as in a folder of downloaded packs; files beside them form a pack of the source.
 const LOOSE = '';
 
