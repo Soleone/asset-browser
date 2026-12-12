@@ -80,7 +80,8 @@ def build(kind, out, picks, height, seeds):
             take = f"{cutout.stem}-s{seed}" if len(seeds) > 1 else cutout.stem
             step(f"Cleaning up take {i + 1} of {len(seeds)}")
             blender("cleanup.py", out / "mesh" / f"{take}.ply", out / "clean" / take, "--height", height,
-                    "--tris", settings["tris"], "--texture", settings["texture"], *reference)
+                    "--tris", settings["tris"], "--texture", settings["texture"],
+                    "--low-resolution", settings["low_resolution"], *reference)
             stats = json.loads((out / "clean" / take / f"{take}.json").read_text())
             takes[take] = stats[f"lod{settings['tris']}_open_edges"]
             if kind == "character":

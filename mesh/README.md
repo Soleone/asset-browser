@@ -26,6 +26,14 @@
 Props stay low because the baked normal map carries the detail. Characters need more triangles and a finer grid,
 or faces turn to mush up close.
 
+The coarse rebuild also pads the shape. Before unwrapping, `cleanup.py` moves each simplified vertex at most
+one grid cell toward the nearest point of the high-poly source. It backs off at folds, collapsing triangles
+and new intersections between triangles without shared vertices. If the checks don't converge, it keeps the
+original mesh. This improves fit without adding triangles; it doesn't repair existing holes or restore missing
+anatomy. Check `lod<budget>_refit` in the cleanup JSON. For manual bakes pass the same `--low-resolution` as
+in `mesh_trellis.py`; omit it to keep the original positions. `make.py` passes it automatically.
+Test the geometry guards with `$MESH_MODELS/blender -b --python-exit-code 1 --python test/mesh_surface_test.py`.
+
 Characters also recover detail from the front-view cutout directly on the baked base color. `reference_detail.py`
 checks silhouette overlap and head alignment, then blends fine contrast onto visible face and upper-body texels.
 It skips poor matches and never changes geometry. Check `referenceDetail` in the published `.glb.json` to see if

@@ -14,12 +14,16 @@ import numpy as np
 import xatlas  # not bundled with Blender: setup installs it into Blender's Python
 from mathutils import Matrix, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from surface_fit import refit
+
 parser = argparse.ArgumentParser()
 parser.add_argument("input", type=Path)
 parser.add_argument("out", type=Path)
 parser.add_argument("--height", type=float, required=True, help="real height in meters")
 parser.add_argument("--tris", type=int, nargs="+", default=[5000, 20000])
 parser.add_argument("--texture", type=int, default=2048)
+parser.add_argument("--low-resolution", type=int, default=0, help="CuMesh rebuild grid, for one-cell surface refitting")
 parser.add_argument("--reference", type=Path, help="front-view character cutout for detail recovery")
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 args.out.mkdir(parents=True, exist_ok=True)
@@ -144,6 +148,9 @@ def make_low(tris):
     stats[f"lod{tris}_flipped"] = sum(f.normal.dot(n) < 0 for f, n in zip(bm.faces, before))
     bm.to_mesh(low.data)
     bm.free()
+    if args.low_resolution > 0 and simplified.exists():
+        bpy.context.view_layer.update()
+        stats[f"lod{tris}_refit"] = refit(low.data, high, max(high.dimensions) / args.low_resolution)
     # Flat shading shows every facet of a 20k-triangle mesh; smooth all but real creases.
     low.data.shade_smooth()
     low.data.set_sharp_from_angle(angle=math.radians(40))

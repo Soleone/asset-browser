@@ -18,10 +18,16 @@ class MeshMaterialsTest(unittest.TestCase):
             sphere = trimesh.creation.icosphere(subdivisions=4)
             sphere.visual.vertex_colors = [160, 90, 40, 255]
             sphere.export(root / "sphere.ply")
+            # A coarse shell offset by one rebuild cell must fit the source before baking.
+            shell = trimesh.creation.icosphere(subdivisions=2, radius=1.02)
+            shell.export(root / "sphere_1000.ply")
             np.save(root / "sphere.material.npy", np.tile(np.uint8([73, 181]), (len(sphere.vertices), 1)))
             subprocess.run([blender, "-b", "--python-exit-code", "1", "--python", cleanup, "--", root / "sphere.ply",
-                            root, "--height", "1", "--texture", "256", "--tris", "1000"], check=True)
+                            root, "--height", "1", "--texture", "256", "--tris", "1000", "--low-resolution", "100"],
+                           check=True)
             mesh = trimesh.load(root / "sphere_1000.glb", force="mesh", process=False)
+            self.assertEqual(len(mesh.faces), len(shell.faces))
+            np.testing.assert_allclose(mesh.extents, [1, 1, 1], atol=.001)
             packed = np.asarray(mesh.visual.material.metallicRoughnessTexture)
             np.testing.assert_allclose(np.median(packed[:, :, 1:3], axis=(0, 1)), [73, 181], atol=1)
             # FBX must work after publishing without loose PNGs beside it.
