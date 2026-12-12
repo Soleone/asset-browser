@@ -247,7 +247,9 @@ export async function applyFetch(plan, options) {
   const copied = plan.packs?.length || plan.download ? await applyPacks(plan, options) : { project: plan.project, copied: [] };
   if (!plan.generated) return copied;
   options.signal?.throwIfAborted();
-  return { ...copied, imported: await importGenerated(plan, options.onPhase) };
+  const imported = await importGenerated(plan, options.onPhase);
+  const warning = [copied.warning, ...imported.flatMap(item => item.warnings.map(text => `${item.to}: ${text}`))].filter(Boolean).join('\n');
+  return { ...copied, imported, ...(warning && { warning }) };
 }
 
 async function applyPacks(plan, { db, worker, scratch, cache, catalog, signal, onProgress, onPhase, minFreeGib = 10, limits = phaseLimits }) {

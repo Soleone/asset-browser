@@ -94,8 +94,14 @@ export function fetchSummary(job: FetchJob) {
     if (job.state === "stopping") return `${title}: Stopping download`;
     return `${title}: ${phaseLabel(job.phases.at(-1))}`;
   }
-  if (job.state === "done")
-    return `Added to ${job.project}: ${job.result?.copied?.reduce((sum, entry) => sum + entry.files, 0) ?? 0} files copied${job.result?.warning ? " (rescan warning)" : ""}`;
+  if (job.state === "done") {
+    const files = job.result?.copied?.reduce((sum, entry) => sum + entry.files, 0) ?? 0;
+    const meshes = job.result?.imported?.length ?? 0;
+    const summary = meshes ? `${meshes} ${meshes === 1 ? "mesh" : "meshes"} imported` : "";
+    const results = [files || !meshes ? `${files} files copied` : "", summary].filter(Boolean);
+    const warning = meshes ? " (warning)" : " (rescan warning)";
+    return `Added to ${job.project}: ${results.join(", ")}${job.result?.warning ? warning : ""}`;
+  }
   if (job.state === "failed") return `Adding to ${job.project} failed`;
   if (job.state === "stopped") return `Stopped adding to ${job.project}`;
   if (job.state === "stopping") return `Stopping fetch for ${job.project}`;
@@ -231,6 +237,11 @@ export function FetchActivity({
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground">{description(job)}</p>
+                  {job.result?.imported?.map(({ to, nanite }) => (
+                    <p key={to} className="text-xs text-muted-foreground">
+                      {to} · Nanite {nanite ? "on" : "off"}
+                    </p>
+                  ))}
                   {(job.error || job.result?.warning) && (
                     <p className="text-xs text-muted-foreground">
                       {job.error ?? job.result?.warning}

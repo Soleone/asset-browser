@@ -90,7 +90,7 @@ Check the saved `.glb.json` for `imageOrigin`, `imageSeed` (if known), selected 
 
 Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blender render, the reference image and a JSON sidecar with the prompt, models, seed pick and, for characters, the rig fit. Props are static meshes; characters are skeletal meshes.
 
-`fetch` imports generated meshes through the project's own editor, so open the project in Unreal first. Each mesh gets a fresh folder under `Generated/<pack>`, under the project's `packsFolder` when it has one, and its materials are two-sided. For characters, set the skeleton and post-process Anim Blueprint in the project's `asset-browser.json`:
+`fetch` imports generated meshes through the project's own editor, so open the project in Unreal first. Each mesh gets a fresh folder under `Generated/<pack>`, under the project's `packsFolder` when it has one, and its materials are two-sided. Fetch activity and CLI results report the imported Nanite setting, not a project-wide preference. The importer compiles the parent material for Nanite only if the mesh already uses it. If Unreal reports invalid bind poses, check the time-zero fallback in the editor Output Log and inspect the running animation before accepting the character. Log detection is best effort; a custom or buffered editor log can hide warnings. For characters, set the skeleton and post-process Anim Blueprint in the project's `asset-browser.json`:
 
 ```json
 { "characterSkeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin", "characterPostProcess": "/Game/Characters/Mannequins/Rigs/ABP_Manny_PostProcess" }

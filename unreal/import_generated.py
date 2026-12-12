@@ -3,15 +3,21 @@
 fetch sends this file with a call to run(items) appended; each item is {"fbx", "to", "kind"} plus "skeleton" and
 "postProcess" for characters. Runs inside the project's editor through MCP and saves what it imports.
 """
+from pathlib import Path
+
 import unreal
 
 
-def pbr_material(folder, textures, skeletal):
+def pbr_material(folder, textures, mesh):
     # Interchange's Phong parent interprets roughness as shininess and drops metallic entirely.
     material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
         "M_GeneratedPBR", folder, unreal.Material, unreal.MaterialFactoryNew())
     material.set_editor_property("two_sided", True)
-    material.set_editor_property("used_with_skeletal_mesh", skeletal)
+    material.set_editor_property("used_with_skeletal_mesh", isinstance(mesh, unreal.SkeletalMesh))
+    # Interchange can enable Nanite on static imports. Compile the matching shaders before saving,
+    # otherwise the first draw after a restart can use the checkerboard fallback.
+    if mesh.get_editor_property("nanite_settings").get_editor_property("enabled"):
+        material.set_editor_property("used_with_nanite", True)
     edit = unreal.MaterialEditingLibrary
     prop = unreal.MaterialProperty
     sampler = unreal.MaterialSamplerType
@@ -31,7 +37,7 @@ def pbr_material(folder, textures, skeletal):
     return material
 
 
-def fix_materials(folder):
+def fix_materials(folder, mesh):
     # Each generated mesh imports into its own fresh folder with one material and one set of textures.
     assets = [unreal.EditorAssetLibrary.load_asset(p) for p in unreal.EditorAssetLibrary.list_assets(folder, recursive=True)]
     textures = {a.get_name().rsplit("_", 1)[-1]: a for a in assets if isinstance(a, unreal.Texture2D)}
@@ -41,7 +47,7 @@ def fix_materials(folder):
     if {"BaseColor", "Normal", "Roughness", "Metallic"} <= textures.keys():
         for name in ("Roughness", "Metallic"):
             textures[name].set_editor_property("srgb", False)
-        material = pbr_material(folder, textures, any(isinstance(a, unreal.SkeletalMesh) for a in assets))
+        material = pbr_material(folder, textures, mesh)
     else:
         material = None  # Older exports have just base color and normals. Keep their Phong parent.
     for asset in assets:
@@ -54,6 +60,21 @@ def fix_materials(folder):
             overrides.set_editor_property("two_sided", True)
             asset.set_editor_property("base_property_overrides", overrides)
             unreal.MaterialEditingLibrary.update_material_instance(asset)
+    return material is not None
+
+
+def bind_pose_warning(log, start, fbx):
+    # Interchange reports this fallback only in the editor log, not on AssetImportTask.
+    try:
+        with log.open("rb") as stream:
+            stream.seek(start)
+            for line in stream:
+                text = line.decode("utf-8", errors="replace").replace("\\", "/").lower()
+                if fbx.replace("\\", "/").lower() in text and "invalid bind poses" in text:
+                    return "Unreal reported invalid bind poses. Check the time zero pose and animation."
+    except OSError:
+        return "Could not check bind poses. Review the Unreal Output Log."
+    return None
 
 
 def import_one(item):
@@ -75,20 +96,33 @@ def import_one(item):
         ui.import_textures = True
         ui.create_physics_asset = False
         task.options = ui
+    log_dir = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_log_dir()))
+    log = log_dir / Path(unreal.Paths.get_project_file_path()).with_suffix(".log").name
+    start = log.stat().st_size if log.is_file() else 0
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
     imported = [str(path) for path in task.imported_object_paths]
     if not imported:
         raise RuntimeError(f"Unreal imported nothing from {item['fbx']}; see the Output Log")
-    fix_materials(item["to"])
+    warnings = []
+    expected = unreal.SkeletalMesh if item["kind"] == "skeletal-mesh" else unreal.StaticMesh
+    meshes = [asset for asset in map(unreal.load_asset, imported) if isinstance(asset, expected)]
+    if len(meshes) != 1:
+        raise RuntimeError(f"Expected one {item['kind']} in {item['to']}, got {len(meshes)}")
+    mesh = meshes[0]
+    if not fix_materials(item["to"], mesh):
+        warnings.append("Missing PBR textures; kept the imported material parent.")
     if item.get("postProcess"):
         # Imported meshes get no post-process graph, so wrist rolls in clips twist the forearms into a ribbon.
         post = unreal.load_asset(item["postProcess"]).generated_class()
-        for path in imported:
-            mesh = unreal.load_asset(path)
-            if isinstance(mesh, unreal.SkeletalMesh):
-                mesh.set_editor_property("post_process_anim_blueprint", post)
-    unreal.EditorAssetLibrary.save_directory(item["to"])
-    return {"to": item["to"], "assets": imported}
+        mesh.set_editor_property("post_process_anim_blueprint", post)
+    if not unreal.EditorAssetLibrary.save_directory(item["to"]):
+        raise RuntimeError(f"Could not save {item['to']}")
+    if item["kind"] == "skeletal-mesh":
+        warning = bind_pose_warning(log, start, item["fbx"])
+        if warning:
+            warnings.append(warning)
+    nanite = mesh.get_editor_property("nanite_settings").get_editor_property("enabled")
+    return {"to": item["to"], "assets": imported, "nanite": nanite, "warnings": warnings}
 
 
 def run(items):

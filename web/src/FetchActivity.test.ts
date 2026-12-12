@@ -36,4 +36,6 @@ test("browse.adding: the banner keeps copy success distinct from a rescan warnin
   };
   expect(fetchSummary(job)).toBe("Added to TestGame: 9 files copied (rescan warning)");
   expect(fetchSummary({ ...job, state: "stopped" })).toBe("Stopped adding to TestGame");
+  job.result = { imported: [{ to: "/Game/Goblin", nanite: false }], warning: "Time zero pose" };
+  expect(fetchSummary(job)).toBe("Added to TestGame: 1 mesh imported (warning)");
 });
