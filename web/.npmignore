@@ -1,0 +1,1 @@
+# The root package includes web/dist. Do not inherit web/.gitignore's dist exclusion.

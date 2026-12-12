@@ -11,6 +11,10 @@
   },
   "files": [
     "src",
+    "audio/*.py",
+    "mesh/*.py",
+    "mesh/setup.sh",
+    "mesh/README.md",
     "unreal",
     "web/dist"
   ],
