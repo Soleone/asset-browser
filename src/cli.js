@@ -34,7 +34,9 @@ const help = `Usage:
   asset-browser packs create <name> [--db path | --server port]
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
   asset-browser generate <prompt> --kind prop|character [--takes n]       reference images to pick from
-  asset-browser generate <prompt> --kind prop|character --pack <name> [--image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters] [--db path | --server port]
+  asset-browser generate <prompt> --kind prop|character --pack <name> [--image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters] [--no-master] [--db path | --server port]
+  asset-browser master inspect|purge <pack> <file.glb> [--db path | --server port]
+  asset-browser master export <pack> <file.glb> --triangles n [--route grid|direct] [--db path | --server port]
   asset-browser generate --status | --stop <job-id> [--server port]
   asset-browser generated delete <pack> <path> [--db path | --server port]
   asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
@@ -256,7 +258,8 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
-    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'height']], ['generated', ['server']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'height', 'no-master']], ['generated', ['server']],
+    ['master', ['triangles', 'route', 'server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
@@ -265,7 +268,7 @@ async function main([command, ...args]) {
   const options = [...commandOptions.get(command)];
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin', 'no-master'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
@@ -276,6 +279,8 @@ async function main([command, ...args]) {
       : positionals.length !== 1 || (!values.pack && !values.kind) || (values.kind && (values.duration || values.seed))
         || (!values.kind && (values.image || values.height))
         || (!values.image && (values['image-origin'] !== undefined || values['image-seed'] !== undefined)))
+    : command === 'master' ? positionals.length !== 3 || !['inspect', 'purge', 'export'].includes(positionals[0])
+      || (positionals[0] === 'export' ? !values.triangles : values.triangles !== undefined || values.route !== undefined)
     : command === 'generated' ? positionals.length !== 3 || positionals[0] !== 'delete'
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
@@ -288,7 +293,9 @@ async function main([command, ...args]) {
   const packScope = values['pack-scope'];
   const packAction = command === 'packs' && ['custom', 'create'].includes(positionals[0]) ? positionals[0] : null;
   const generationStatus = command === 'generate' && (values.status || values.stop !== undefined);
-  const meshInput = command === 'generate' && !generationStatus && values.kind && { kind: values.kind, prompt: positionals[0], pack,
+  const meshInput = command === 'master' ? { action: positionals[0], pack: positionals[1], path: positionals[2], route: values.route,
+    triangles: integer(values.triangles, undefined, 'triangles', 5000, 120000) }
+    : command === 'generate' && !generationStatus && values.kind && { kind: values.kind, prompt: positionals[0], pack, retain: !values['no-master'],
     image: values.image && resolve(values.image), imageOrigin: values['image-origin'],
     imageSeed: integer(values['image-seed'], undefined, 'image-seed', 0, Number.MAX_SAFE_INTEGER), height: values.height === undefined ? undefined : Number(values.height),
     takes: integer(values.takes, 4, 'takes', 1, 8) };
@@ -323,7 +330,7 @@ async function main([command, ...args]) {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  if ((['fetch', 'generate', 'generated'].includes(command) || packAction) && values.server === undefined && values.db === undefined) {
+  if ((['fetch', 'generate', 'generated', 'master'].includes(command) || packAction) && values.server === undefined && values.db === undefined) {
     const port = integer(String(config.port ?? 4317), null, 'server', 1, 65535);
     if (await fetchServerAvailable(port)) values.server = String(port);
     else console.error(`No Asset Browser server on port ${port}; using the local catalog.`);
@@ -357,6 +364,7 @@ async function main([command, ...args]) {
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
     if (generationInput || generatedAsset || meshInput) {
+      if ((meshInput?.action || meshInput?.retain === false) && !(await serverJson(port, 'meshes')).masters) throw new Error('Restart with a master-aware server or use --db');
       // A WSL image path may be private to the client, not visible to the Windows server.
       if (meshInput?.image) {
         if (!(await serverJson(port, 'meshes')).acceptsImageData) throw new Error('Restart with the updated Asset Browser server or use --db for a local image build');

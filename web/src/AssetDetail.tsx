@@ -21,10 +21,12 @@ import {
   assetCopyPath,
   assetKey,
   generatedSound,
+  masterLimits,
   loadLinks,
   loadSimilar,
 } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
+import { MeshDelivery } from "@/MeshDelivery";
 import { CustomSoundDelete } from "@/Generate";
 import { Button } from "@/components/ui/button";
 import { Thumb } from "@/Thumb";
@@ -116,6 +118,7 @@ export function AssetDetail({
   const shown = links && asset && links.key === assetKey(asset) ? links : null;
   const file = typeof asset?.metadata.file === "string" ? asset.metadata.file : undefined;
   const copyPath = asset ? assetCopyPath(asset) : "";
+  const limits = !SHOWCASE && asset ? masterLimits(asset) : null;
   const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const length = fact("Length");
@@ -217,6 +220,7 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                {limits && <MeshDelivery key={assetKey(asset)} asset={asset} {...limits} />}
                 {generated && (
                   <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
                     <h3 className="text-xs font-medium text-muted-foreground">Generation prompt</h3>

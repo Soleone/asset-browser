@@ -160,6 +160,7 @@ export type MeshInput = {
   pack?: string;
   image?: string;
   imageData?: string;
+  retain?: boolean;
   imageOrigin?: "supplied" | "openai" | "local";
   height?: number;
   takes?: number;
@@ -169,7 +170,38 @@ type MeshResult =
   | { image: string }
   | { pack: string; path: string; kind: string; warnings?: string[] };
 export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
-  MeshInput & { results: MeshResult[] };
+  MeshInput & { action?: string; results: MeshResult[] };
+
+export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
+  const meta = asset.metadata.generated as { kind?: string } | undefined;
+  if (asset.kind === "static-mesh" && meta?.kind === "prop") return { min: 5000, max: 75000 };
+  if (asset.kind === "skeletal-mesh" && meta?.kind === "character")
+    return { min: 30000, max: 120000 };
+  return null;
+}
+
+export type MasterResult = {
+  available: boolean;
+  bytes?: number;
+  reused?: boolean;
+  delivery?: { triangles: number; requestedTriangles: number; route?: string; warnings?: string[] };
+};
+type MasterJob = Omit<MeshJob, "results" | "kind"> & { results: MasterResult[] };
+export const startMaster = (
+  asset: Asset,
+  action: "inspect" | "export" | "purge",
+  triangles?: number,
+  route?: string,
+) =>
+  api<{ job: MasterJob }>("/api/meshes", {
+    action,
+    pack: asset.pack,
+    path: asset.path,
+    triangles,
+    route,
+  });
+export const loadMaster = (id: string, signal: AbortSignal) =>
+  api<{ jobs: MasterJob[] }>(`/api/meshes?id=${id}`, undefined, signal);
 export const loadMeshJobs = (signal?: AbortSignal) =>
   api<{ jobs: MeshJob[]; setup: string | null }>("/api/meshes", undefined, signal);
 export function uploadedReference(dataUrl: string) {

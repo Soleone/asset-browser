@@ -9,6 +9,7 @@ import { assetAt } from './catalog.js';
 import { indexFolderMesh } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
+import { masterAction, saveMaster } from './mesh-master.js';
 
 const kinds = ['prop', 'character'];
 const script = fileURLToPath(new URL('../mesh/make.py', import.meta.url));
@@ -16,7 +17,13 @@ const windows = process.platform === 'win32';
 // The mesh models only run in WSL, so on Windows every path the pipeline sees is its /mnt form.
 const linuxPath = path => windows ? path.replace(/^([a-z]):[\\/]/i, (_, drive) => `/mnt/${drive.toLowerCase()}/`).replaceAll('\\', '/') : path;
 
-function request({ kind, prompt, pack, image, imageData, height, takes = 4 }) {
+function request({ kind, prompt, pack, image, imageData, height, takes = 4, retain = true, action, path, triangles, route = 'grid' }) {
+  if (action !== undefined) {
+    if (!['inspect', 'purge', 'export'].includes(action) || !['grid', 'direct'].includes(route)
+      || typeof pack !== 'string' || typeof path !== 'string') throw new Error('Invalid master request');
+    return { action, pack, path, triangles, route, prompt: `${action}: ${path}` };
+  }
+  if (typeof retain !== 'boolean') throw new Error('Choose whether to retain the master');
   if (!kinds.includes(kind)) throw new Error(`Choose a kind: ${kinds.join(' or ')}`);
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a prompt of 1 to 2000 characters');
   if (pack !== undefined && (typeof pack !== 'string' || !pack)) throw new Error('Choose a custom pack');
@@ -24,7 +31,7 @@ function request({ kind, prompt, pack, image, imageData, height, takes = 4 }) {
   if (height !== undefined && (!Number.isFinite(height) || height <= 0 || height > 100)) throw new Error('Height must be from 0 to 100 meters');
   if (kind === 'prop' && pack !== undefined && height === undefined) throw new Error('Props need a height in meters');
   if (!Number.isInteger(takes) || takes < 1 || takes > 8) throw new Error('Choose 1 to 8 image takes');
-  return { kind, prompt: prompt.trim(), pack, height, takes };
+  return { kind, prompt: prompt.trim(), pack, height, takes, retain };
 }
 
 // Publish the GLB last so a scanner never sees it without its metadata and preview.
@@ -65,11 +72,20 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let current;
   let saving;
   let child;
+  function stopWorker() {
+    if (!child?.pid) return;
+    if (windows) child.kill();
+    else {
+      // make.py waits on Blender or TRELLIS. Stop the whole group before the next queued GPU job.
+      try { process.kill(-child.pid, 'SIGTERM'); }
+      catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+  }
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
   function command(args) {
     if (fake) return [process.execPath, [fake, ...args]];
-    const env = [`MESH_MODELS=${linuxPath(meshModels)}`, `HF_HOME=${linuxPath(hf)}`];
+    const env = [`MESH_MODELS=${linuxPath(meshModels)}`, `HF_HOME=${linuxPath(hf ?? meshModels)}`];
     return windows ? ['wsl.exe', ['-e', 'env', ...env, 'python3', linuxPath(script), ...args]]
       : ['env', [...env, 'python3', script, ...args]];
   }
@@ -77,7 +93,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   // Runs make.py, showing its steps as the job's progress; resolves the JSON lines it printed.
   function make(job, args) {
     const [cmd, argv] = command(args.map(arg => linuxPath(String(arg))));
-    child = spawn(cmd, argv, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    child = spawn(cmd, argv, { stdio: ['ignore', 'pipe', 'pipe'], detached: !windows, windowsHide: true });
     let stderr = '';
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
     const results = [];
@@ -94,7 +110,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         child = undefined;
         if (job.state === 'stopping') reject(new Error('Stopped'));
         else if (job.error) reject(new Error(job.error));
-        else if (code) reject(new Error(stderr.trim().split('\n').slice(-3).join('\n') || `make.py exited with ${code}`));
+        else if (code) reject(new Error(stderr.trim().split('\n').slice(-20).join('\n') || `make.py exited with ${code}`));
         else resolve(results);
       });
     });
@@ -108,6 +124,17 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       work = mkdtempSync(join(tmpdir(), 'asset-browser-mesh-'));
       // One GPU job at a time: the sound model leaves the card before a mesh job starts.
       if (job.state === 'stopping') throw new Error('Stopped');
+      if (job.action) {
+        job.results = [await masterAction(db, packs, job, async (kind, archive) => {
+          if (!fake && !meshModels) throw new Error('Set meshModels to export from a master');
+          await sounds?.unload();
+          if (job.state === 'stopping') throw new Error('Stopped');
+          const [built] = await make(job, ['export', kind, join(work, 'export'), archive, job.triangles, job.route]);
+          saving = job;
+          return built;
+        })];
+        return;
+      }
       let image;
       if (bytes) {
         await validateReference(bytes);
@@ -128,7 +155,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         image = nativePath(images[0]);
         job.imageSeed = referenceFile(image).imageSeed;
       }
-      const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, ...(job.height ? ['--height', job.height] : [])]);
+      const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, ...(job.height ? ['--height', job.height] : []), ...(job.retain ? ['--retain'] : [])]);
       const files = Object.fromEntries(Object.entries(built).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value]));
       const { directory, pack } = packs.target(job.pack);
       const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
@@ -139,10 +166,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };
       saving = job;
       job.progress = 'Saving to pack';
-      const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file));
+      const discard = job.retain && saveMaster(packs.masterRoot, files, metadata);
+      const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file))
+        .catch(error => { if (discard) discard(); throw error; });
       const path = basename(glb);
       const asset = assetAt(db, pack, path, previews);
-      job.results = [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: asset.kind, warnings: built.delivery?.warnings }];
+      job.results = [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: asset.kind, master: metadata.master, warnings: built.delivery?.warnings }];
     } catch (error) {
       if (job.state !== 'stopping') job.error = error.message;
     } finally {
@@ -159,15 +188,15 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   return {
     busy: hasJobs,
-    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), acceptsImageData: true }),
+    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), acceptsImageData: true, masters: true }),
     enqueue(input) {
       const missing = setup();
-      if (missing) throw new Error(missing);
+      if (missing && !input.action) throw new Error(missing);
       if (sounds?.busy()) throw new Error('Wait for sound generation to finish before generating meshes');
       if ([...recent.values()].filter(job => !job.endedAt).length >= 32) throw new Error('The mesh queue is full');
       const spec = request(input);
       if (spec.pack) spec.pack = packs.target(spec.pack).pack;
-      const { bytes, ...origin } = reference(input);
+      const { bytes, ...origin } = spec.action ? {} : reference(input);
       const job = { ...spec, ...origin, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] };
       recent.set(job.id, job);
       if (recent.size > 50) recent.delete([...recent.values()].find(old => old.endedAt)?.id);
@@ -184,11 +213,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       job.state = 'stopping';
       job.progress = 'Stopping';
       // shortcut: on Windows this ends wsl.exe; the WSL side may finish its current stage first.
-      if (job === current) child?.kill();
+      if (job === current) stopWorker();
     },
     async shutdown() {
       for (const job of recent.values()) if (!job.endedAt && job !== saving) job.state = 'stopping';
-      child?.kill();
+      stopWorker();
       await tail;
     },
   };

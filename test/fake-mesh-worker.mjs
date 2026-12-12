@@ -36,6 +36,17 @@ if (step === 'images') {
   writeFileSync(`${low}-preview.png`, await png('#404040'));
   const result = { kind, delivery: { triangles: 1, seed: 42, warnings: ['Test warning'] }, image: join(out, basename(image)), open_edges: { 'fake-s42': 3 }, pick: 'fake-s42',
     glb: `${low}.glb`, preview: `${low}-preview.png`, fbx: `${low}.fbx` };
+  result.delivery.requestedTriangles = kind === 'character' ? 30000 : 5000;
+  result.delivery.route = 'grid';
+  if (rest.includes('--retain')) {
+    result.master = join(out, 'winner.master');
+    writeFileSync(result.master, 'winning master');
+  }
+  if (step === 'export') {
+    result.delivery.requestedTriangles = Number(rest[1]);
+    result.delivery.route = rest[2];
+    writeFileSync(result.fbx, `export ${rest[1]} ${rest[2]}`);
+  }
   if (kind === 'character') {
     result.reference_detail = false;
     result.candidates = { 'fake-s42': { open_edges: 3, reference_detail: false, forearm_cm: 0.8, max_stretch_mm: 31, stretched_edges: 16 } };

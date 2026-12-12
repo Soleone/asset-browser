@@ -28,6 +28,67 @@ const run = async (meshes, input) => {
   return job;
 };
 
+test('mesh.master: switch one delivery, restore after failure, reuse after restart and purge privately', async t => {
+  const { db, meshes, pack, packs, previews } = fixture(t);
+  const input = { kind: 'prop', prompt: 'Chest', height: 0.7, pack: pack.title };
+  const [original] = (await run(meshes, input)).results;
+  const glb = readFileSync(original.file);
+  const receipt = readFileSync(`${original.file}.json`);
+  const target = { pack: pack.title, path: original.path };
+  const request = { ...target, action: 'export', route: 'direct', triangles: 75000 };
+  assert.ok((await run(meshes, { ...target, action: 'inspect' })).results[0].bytes > 0);
+  db.exec("CREATE TRIGGER fail BEFORE UPDATE ON assets BEGIN SELECT RAISE(ABORT, 'catalog failure'); END");
+  assert.match((await run(meshes, request)).error, /catalog failure/);
+  assert.equal(readFileSync(original.fbx, 'utf8'), 'fbx');
+  assert.deepEqual(readFileSync(`${original.file}.json`), receipt);
+  db.exec('DROP TRIGGER fail');
+  const fresh = meshJobs(db, previews, packs, {});
+  const retry = await run(fresh, request);
+  assert.equal(retry.state, 'done', retry.error);
+  assert.equal(retry.results[0].reused, true);
+  assert.equal(readFileSync(original.fbx, 'utf8'), 'export 75000 direct');
+  assert.deepEqual(readFileSync(original.file), glb);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 1);
+  assert.equal((await run(fresh, { ...request, route: 'grid', triangles: 5000 })).results[0].reused, true);
+  assert.equal(readFileSync(original.fbx, 'utf8'), 'fbx');
+  assert.match((await run(fresh, { ...request, triangles: 75001 })).error, /5000 to 75000/);
+  writeFileSync(join(packs.masterRoot, original.master.id, 'inputs'), 'corrupt');
+  assert.match((await run(fresh, request)).error, /checksum/);
+  assert.equal((await run(fresh, { ...target, action: 'purge' })).results[0].available, false);
+  assert.match((await run(fresh, request)).error, /still be fetched/);
+  assert.equal(readFileSync(original.fbx, 'utf8'), 'fbx');
+  const portable = (await run(fresh, { ...input, retain: false })).results[0];
+  assert.equal(portable.master, undefined);
+  assert.equal((await run(fresh, { ...target, path: portable.path, action: 'inspect' })).results[0].bytes, 0);
+  assert.deepEqual(readdirSync(packs.masterRoot), []);
+});
+
+test('mesh.master: recover an interrupted swap and refuse to overwrite an external edit', async t => {
+  const { db, meshes, pack, packs, previews } = fixture(t);
+  const [asset] = (await run(meshes, { kind: 'character', prompt: 'Goblin', pack: pack.title })).results;
+  const inspect = { pack: pack.title, path: asset.path, action: 'inspect' };
+  const original = readFileSync(`${asset.file}.json`);
+  const pending = join(packs.masterRoot, asset.master.id, 'pending');
+  mkdirSync(pending);
+  writeFileSync(join(pending, 'receipt'), original);
+  writeFileSync(join(pending, 'old'), readFileSync(asset.fbx));
+  const before = JSON.parse(original).delivery.sha256;
+  const detailed = await run(meshes, { ...inspect, action: 'export', triangles: 60000 });
+  assert.equal(detailed.state, 'done', detailed.error);
+  // Simulate interruption after installing a new pair but before committing the catalog.
+  mkdirSync(pending);
+  writeFileSync(join(pending, 'receipt'), original);
+  writeFileSync(join(pending, 'old'), 'fbx');
+  writeFileSync(join(pending, 'ready'), JSON.stringify({ before, after: detailed.results[0].delivery.sha256 }));
+  const restarted = meshJobs(db, previews, packs, {});
+  assert.equal((await run(restarted, inspect)).results[0].delivery.sha256, before);
+  assert.deepEqual(readFileSync(`${asset.file}.json`), original);
+  assert.equal(readFileSync(asset.fbx, 'utf8'), 'fbx');
+  writeFileSync(asset.fbx, 'hand-edited');
+  assert.match((await run(restarted, { ...inspect, action: 'export', triangles: 60000 })).error, /changed/);
+  assert.equal(readFileSync(asset.fbx, 'utf8'), 'hand-edited');
+});
+
 test('mesh.images: a prompt without a pack gives image takes to pick from', async t => {
   const { meshes } = fixture(t);
   const job = await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', takes: 3 });
@@ -116,6 +177,7 @@ test('mesh.publish: a broken GLB fails indexing without leaving a partial pack',
   const job = await run(meshes, { kind: 'character', prompt: 'Goblin', pack: pack.title });
   assert.equal(job.state, 'failed');
   assert.deepEqual(readdirSync(packs.target(pack.pack).directory), []);
+  assert.deepEqual(readdirSync(packs.masterRoot), []);
   assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 0);
 });
 

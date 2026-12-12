@@ -1,8 +1,9 @@
 # Mesh generation
 
-| Rule                 | When                             | Then                                                                                                                             |
-| -------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `generate.reference` | The user chooses an existing PNG | Preview and select it without drawing. Build from the same bytes, with an explicit source or unknown, in the chosen custom pack. |
+| Rule                 | When                                         | Then                                                                                                                                                                                                                                    |
+| -------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generate.reference` | The user chooses an existing PNG             | Preview and select it without drawing. Build from the same bytes, with an explicit source or unknown, in the chosen custom pack.                                                                                                        |
+| `generate.master`    | The user builds or inspects a generated mesh | Remember whether to retain the winner. Offer bounded exports, explicit experimental direct simplification, disk use and confirmed purge in mesh details. Keep a single preview and active FBX. Missing masters never trigger inference. |
 
 # Sound generation
 

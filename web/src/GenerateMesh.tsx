@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
@@ -40,6 +41,7 @@ export function GenerateMeshDialog({
   const [name, setName] = useState("");
   const [kind, setKind] = useState<MeshKind>("prop");
   const [prompt, setPrompt] = useState("");
+  const [retain, setRetain] = useState(localStorage.getItem("retainMeshMaster") !== "false");
   const [height, setHeight] = useState("1");
   const [jobs, setJobs] = useState<MeshJob[]>([]);
   const [setup, setSetup] = useState<string | null>(null);
@@ -71,7 +73,7 @@ export function GenerateMeshDialog({
       (state) => {
         setJobs(state.jobs);
         setSetup(state.setup);
-        const busy = state.jobs.find((job) => !job.endedAt);
+        const busy = state.jobs.find((job) => !job.action && !job.endedAt);
         if (busy?.pack) setBuildId(busy.id);
         else if (busy) setDrawId(busy.id);
       },
@@ -162,6 +164,7 @@ export function GenerateMeshDialog({
     await start(
       {
         kind: buildKind,
+        retain,
         prompt: draw?.prompt ?? prompt,
         pack: id,
         ...(upload ? { imageData: upload, imageOrigin: origin } : { image: images[picked] }),
@@ -292,6 +295,17 @@ export function GenerateMeshDialog({
                 </button>
               ))}
             </div>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                disabled={locked}
+                checked={retain}
+                onCheckedChange={(value) => {
+                  setRetain(value);
+                  localStorage.setItem("retainMeshMaster", String(value));
+                }}
+              />
+              Keep the winning mesh for later exports (uses extra disk space)
+            </label>
             <fieldset disabled={locked} className="flex flex-wrap items-end gap-3 text-sm">
               {upload && (
                 <div className="flex flex-col gap-1.5">

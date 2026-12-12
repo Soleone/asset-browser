@@ -1,5 +1,16 @@
 import { expect, test } from "vite-plus/test";
-import { assetCopyPath, uploadedReference } from "@/api";
+import { assetCopyPath, masterLimits, uploadedReference } from "@/api";
+
+test("generate.master: limit targets by generated kind and leave normal assets alone", () => {
+  expect(
+    masterLimits({ kind: "skeletal-mesh", metadata: { generated: { kind: "character" } } }),
+  ).toEqual({ min: 30000, max: 120000 });
+  expect(masterLimits({ kind: "static-mesh", metadata: { generated: { kind: "prop" } } })).toEqual({
+    min: 5000,
+    max: 75000,
+  });
+  expect(masterLimits({ kind: "static-mesh", metadata: {} })).toBeNull();
+});
 
 test("generate.reference: preserve PNG bytes and reject a renamed file", () => {
   const png = "iVBORw0KGgoAAAANSUhEUg==";
