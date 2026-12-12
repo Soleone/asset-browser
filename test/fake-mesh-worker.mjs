@@ -1,4 +1,5 @@
 // Stands in for mesh/make.py: same arguments, steps and JSON lines, tiny files instead of models.
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -15,7 +16,10 @@ if (step === 'images') {
   const images = [];
   for (let i = 0; i < takes; i++) {
     images.push(join(out, `fake-${i}.png`));
-    writeFileSync(images[i], await png('#806040'));
+    const bytes = await png('#806040');
+    writeFileSync(images[i], bytes);
+    writeFileSync(join(out, `fake-${i}.json`), JSON.stringify({ model: 'black-forest-labs/FLUX.2-klein-4B',
+      seed: i, sha256: createHash('sha256').update(bytes).digest('hex') }));
   }
   console.log(JSON.stringify({ images }));
 } else {
@@ -27,10 +31,10 @@ if (step === 'images') {
   const prim = doc.createPrimitive().setAttribute('POSITION', position).setMaterial(doc.createMaterial('M_fake'));
   doc.createScene().addChild(doc.createNode('fake').setMesh(doc.createMesh().addPrimitive(prim)));
   const low = join(out, 'fake_5000');
-  writeFileSync(`${low}.glb`, await new NodeIO().writeBinary(doc));
+  writeFileSync(`${low}.glb`, process.env.FAKE_INVALID_GLB ? 'invalid' : await new NodeIO().writeBinary(doc));
   writeFileSync(`${low}.fbx`, 'fbx');
   writeFileSync(`${low}-preview.png`, await png('#404040'));
-  const result = { kind, image: join(out, basename(image)), open_edges: { 'fake-s42': 3 }, pick: 'fake-s42',
+  const result = { kind, delivery: { triangles: 1, seed: 42, warnings: ['Test warning'] }, image: join(out, basename(image)), open_edges: { 'fake-s42': 3 }, pick: 'fake-s42',
     glb: `${low}.glb`, preview: `${low}-preview.png`, fbx: `${low}.fbx` };
   if (kind === 'character') {
     result.reference_detail = false;

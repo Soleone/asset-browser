@@ -1,5 +1,11 @@
 import { expect, test } from "vite-plus/test";
-import { assetCopyPath } from "@/api";
+import { assetCopyPath, uploadedReference } from "@/api";
+
+test("generate.reference: preserve PNG bytes and reject a renamed file", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUg==";
+  expect(uploadedReference(`data:image/png;base64,${png}`)).toBe(png);
+  expect(() => uploadedReference("data:image/png;base64,SGVsbG8=")).toThrow(/PNG/);
+});
 
 test("browse.copy-path: folder assets copy the full original file path", () => {
   const file = "D:\\Sound Library\\audio\\ui-audio\\click.ogg";

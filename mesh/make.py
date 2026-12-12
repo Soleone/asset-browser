@@ -104,7 +104,27 @@ def build(kind, out, picks, height, seeds):
         low = out / "clean" / pick / f"{pick}_{settings['tris']}"
         result = {"kind": kind, "image": str(cutout), "open_edges": takes, "pick": pick, "glb": f"{low}.glb",
                   "preview": f"{low}-preview.png", "fbx": f"{low}.fbx", "stats": f"{low.parent / pick}.json"}
+        stats = json.loads(Path(result["stats"]).read_text())
+        reconstruction = json.loads((out / "mesh" / f"{pick}.json").read_text())
+        lod = f"lod{settings['tris']}"
+        warnings = []
+        if not stats[f"{lod}_refit"]:
+            warnings.append("Surface refit skipped; kept original simplified geometry.")
+        if not (out / "mesh" / f"{pick}.material.npy").exists():
+            warnings.append("Missing scalar maps; used matte fallback.")
+        result["delivery"] = {"seed": reconstruction["seed"], "pipeline": reconstruction["pipeline_type"],
+                              "model": reconstruction["model"], "cutoutModel": "ZhengPeng7/BiRefNet",
+                              "bakeSeconds": stats[f"{lod}_s"], "requestedTriangles": settings["tris"],
+                              "triangles": stats[f"{lod}_tris"], "sourceTriangles": stats["input_tris"],
+                              "textureSize": settings["texture"], "grid": settings["low_resolution"],
+                              "refit": stats[f"{lod}_refit"], "warnings": warnings}
         if kind == "character":
+            if not candidates[pick]["reference_detail"]:
+                warnings.append("Reference alignment failed; kept baked color.")
+            if candidates[pick]["forearm_cm"] > 2:
+                warnings.append("Forearm offset exceeds 2 cm.")
+            if candidates[pick]["max_stretch_mm"] > 100:
+                warnings.append("Pose test stretched an edge by more than 10 cm.")
             result["candidates"] = candidates
             result["reference_detail"] = candidates[pick]["reference_detail"]
             result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")

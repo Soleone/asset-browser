@@ -5,7 +5,7 @@ prompts.json maps a name to a description. With --pose, each image redresses the
 character on the mannequin's pose and proportions) instead of making a prop. Writes <out_dir>/<name>-<seed>.png and a .json beside each
 with prompt, seed, model and seconds.
 """
-import argparse, json, time
+import argparse, hashlib, json, time
 from pathlib import Path
 
 import torch
@@ -63,6 +63,7 @@ for name, prompt in prompts.items():
         image.save(stem.with_suffix(".png"))
         stem.with_suffix(".json").write_text(json.dumps({
             "model": MODEL, "prompt": prompt, "pose": str(args.pose) if args.pose else None, "seed": seed, "steps": args.steps, "seconds": round(seconds, 2),
+            "sha256": hashlib.sha256(stem.with_suffix(".png").read_bytes()).hexdigest(),
             "batch_load_seconds": round(load_seconds, 2),
             "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
         }, indent=2))

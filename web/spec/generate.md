@@ -1,3 +1,9 @@
+# Mesh generation
+
+| Rule                 | When                             | Then                                                                                                                             |
+| -------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `generate.reference` | The user chooses an existing PNG | Preview and select it without drawing. Build from the same bytes, with an explicit source or unknown, in the chosen custom pack. |
+
 # Sound generation
 
 | Rule                | When                                                      | Then                                                                                                                          |

@@ -13,6 +13,7 @@ import { addFolder, folders, removeFolder } from './folders.js';
 import { customPacks } from './custom-packs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
+import { reference } from './mesh-reference.js';
 import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
@@ -33,7 +34,7 @@ const help = `Usage:
   asset-browser packs create <name> [--db path | --server port]
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
   asset-browser generate <prompt> --kind prop|character [--takes n]       reference images to pick from
-  asset-browser generate <prompt> --kind prop|character --pack <name> [--image file] [--height meters] [--db path | --server port]
+  asset-browser generate <prompt> --kind prop|character --pack <name> [--image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters] [--db path | --server port]
   asset-browser generate --status | --stop <job-id> [--server port]
   asset-browser generated delete <pack> <path> [--db path | --server port]
   asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
@@ -255,7 +256,7 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
-    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'height']], ['generated', ['server']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'height']], ['generated', ['server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
@@ -273,7 +274,8 @@ async function main([command, ...args]) {
     : command === 'generate' ? (values.status || values.stop !== undefined
       ? positionals.length > 0 || (values.status && values.stop !== undefined) || Object.keys(values).some(key => !['status', 'stop', 'server'].includes(key))
       : positionals.length !== 1 || (!values.pack && !values.kind) || (values.kind && (values.duration || values.seed))
-        || (!values.kind && (values.image || values.height)))
+        || (!values.kind && (values.image || values.height))
+        || (!values.image && (values['image-origin'] !== undefined || values['image-seed'] !== undefined)))
     : command === 'generated' ? positionals.length !== 3 || positionals[0] !== 'delete'
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
@@ -287,7 +289,8 @@ async function main([command, ...args]) {
   const packAction = command === 'packs' && ['custom', 'create'].includes(positionals[0]) ? positionals[0] : null;
   const generationStatus = command === 'generate' && (values.status || values.stop !== undefined);
   const meshInput = command === 'generate' && !generationStatus && values.kind && { kind: values.kind, prompt: positionals[0], pack,
-    image: values.image && resolve(values.image), height: values.height === undefined ? undefined : Number(values.height),
+    image: values.image && resolve(values.image), imageOrigin: values['image-origin'],
+    imageSeed: integer(values['image-seed'], undefined, 'image-seed', 0, Number.MAX_SAFE_INTEGER), height: values.height === undefined ? undefined : Number(values.height),
     takes: integer(values.takes, 4, 'takes', 1, 8) };
   const generationInput = command === 'generate' && !generationStatus && !meshInput && { pack, prompt: positionals[0],
     duration: values.duration === undefined ? 3 : Number(values.duration),
@@ -354,6 +357,13 @@ async function main([command, ...args]) {
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
     if (generationInput || generatedAsset || meshInput) {
+      // A WSL image path may be private to the client, not visible to the Windows server.
+      if (meshInput?.image) {
+        if (!(await serverJson(port, 'meshes')).acceptsImageData) throw new Error('Restart with the updated Asset Browser server or use --db for a local image build');
+        const { bytes, imageOrigin, imageSeed } = reference(meshInput);
+        Object.assign(meshInput, { imageData: bytes.toString('base64'), imageOrigin, imageSeed });
+        delete meshInput.image;
+      }
       const result = meshInput ? await meshOnServer(port, meshInput) : generationInput ? await generateOnServer(port, generationInput)
         : await serverJson(port, 'generated/delete', generatedAsset);
       console.log(JSON.stringify(result, null, 2));

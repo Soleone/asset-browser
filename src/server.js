@@ -38,10 +38,15 @@ function sendJson(res, status, body, catalogTiming) {
   res.end(payload);
 }
 
-async function readJson(req) {
-  let raw = '';
-  for await (const chunk of req) raw += chunk;
-  return JSON.parse(raw);
+async function readJson(req, limit = Infinity) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Error('Mesh request too large; choose a PNG up to 16 MiB');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 function fetchPlan(db, previewDir, input) {
@@ -236,7 +241,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes') {
     if (importing?.busy()) throw new Error('Stop the import before generating meshes');
-    return sendJson(res, 200, { job: meshes.enqueue(await readJson(req)) });
+    return sendJson(res, 200, { job: meshes.enqueue(await readJson(req, 22 * 1024 * 1024)) });
   }
   const meshImage = url.pathname.match(/^\/api\/meshes\/image\/([\w-]+)\/(\d+)$/);
   if (meshes && req.method === 'GET' && meshImage) {

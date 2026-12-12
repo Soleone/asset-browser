@@ -49,6 +49,10 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
     'an-iron-bound-chest_1.fbx', 'an-iron-bound-chest_1.glb', 'an-iron-bound-chest_1.glb.json']);
   const meta = JSON.parse(readFileSync(join(directory, 'an-iron-bound-chest_1.glb.json'), 'utf8'));
   assert.deepEqual([meta.kind, meta.height, meta.pick], ['prop', 0.6, 'fake-s42']);
+  assert.equal(meta.imageOrigin, 'local');
+  assert.equal(meta.imageSeed, 0);
+  assert.equal(meta.delivery.triangles, 1);
+  assert.deepEqual(result.warnings, ['Test warning']);
   // A rescan keeps the mesh and does not list its picture or reference as textures.
   await scanFolders(db, previews, { log: () => {}, signal: new AbortController().signal });
   const rows = db.prepare('SELECT path, kind, source, previews, media FROM assets WHERE pack = ?').all(pack.pack);
@@ -56,6 +60,60 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   assert.equal(JSON.parse(rows[0].previews).length, 1);
   assert.equal(JSON.parse(rows[0].media)[0].role, 'model');
   assert.equal(JSON.parse(rows[0].source).generated.prompt, 'An iron-bound chest');
+});
+
+test('generate.reference: queued images keep their bytes, not a path or an inferred provider', async t => {
+  const { meshes, pack, directory } = fixture(t);
+  const input = { kind: 'prop', prompt: 'Old chest', pack: pack.title, height: 1 };
+  const [{ image }] = (await run(meshes, { kind: 'prop', prompt: 'Chest', takes: 1 })).results;
+  const bytes = readFileSync(image);
+  const path = join(directory, 'openai.png');
+  writeFileSync(path, bytes);
+  const first = meshes.enqueue({ ...input, image: path });
+  writeFileSync(path, 'replaced');
+  const imageData = bytes.toString('base64');
+  const second = meshes.enqueue({ ...input, imageData, imageOrigin: 'openai' });
+  assert.ok(!JSON.stringify(meshes.list()).includes(imageData));
+  await meshes.wait();
+  for (const job of [first, second]) {
+    assert.equal(job.state, 'done', job.error);
+    const [{ file }] = job.results;
+    assert.deepEqual(readFileSync(file.replace(/\.glb$/, '-reference.png')), bytes);
+    const meta = JSON.parse(readFileSync(file + '.json'));
+    assert.equal(meta.imageOrigin, job === first ? 'supplied' : 'openai');
+    assert.equal(meta.imageModel, null);
+    assert.equal(meta.imageSeed, undefined);
+  }
+});
+
+test('mesh.failure: invalid or stopped uploads leave the pack alone and the queue usable', async t => {
+  const { meshes, pack, packs } = fixture(t);
+  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
+  assert.throws(() => meshes.enqueue({ ...input, imageData: 'a'.repeat(23_000_000) }), /16 MiB/);
+  assert.throws(() => meshes.enqueue({ ...input, imageOrigin: 'openai' }), /need an image/);
+  const broken = meshes.enqueue({ ...input, imageData: 'iVBORw0KGgo=' });
+  const stopped = meshes.enqueue(input);
+  meshes.stop(stopped.id);
+  await meshes.wait();
+  assert.match(broken.error, /readable PNG/);
+  assert.equal(stopped.state, 'stopped');
+  const { directory } = packs.target(pack.pack);
+  assert.deepEqual(readdirSync(directory), []);
+  writeFileSync(join(directory, 'goblin_1.glb'), 'prior');
+  const next = await run(meshes, input);
+  assert.equal(next.results[0].path, 'goblin_2.glb');
+  assert.equal(readFileSync(join(directory, 'goblin_1.glb'), 'utf8'), 'prior');
+  assert.deepEqual(readdirSync(directory).filter(name => name.startsWith('goblin_1')), ['goblin_1.glb']);
+});
+
+test('mesh.publish: a broken GLB fails indexing without leaving a partial pack', async t => {
+  const { meshes, pack, packs, db } = fixture(t);
+  process.env.FAKE_INVALID_GLB = '1';
+  t.after(() => { delete process.env.FAKE_INVALID_GLB; });
+  const job = await run(meshes, { kind: 'character', prompt: 'Goblin', pack: pack.title });
+  assert.equal(job.state, 'failed');
+  assert.deepEqual(readdirSync(packs.target(pack.pack).directory), []);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 0);
 });
 
 test('mesh.character: without an image it draws one, builds and rigs into a skeletal mesh', async t => {

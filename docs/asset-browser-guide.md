@@ -67,7 +67,15 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 [Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack: FLUX.2 klein draws reference images, TRELLIS.2 builds three meshes from the one you pick, and Blender cleans them up and bakes their textures. Props keep the take with the fewest open edges. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
 
-In Browse, **Generate → Prop or character** draws four references from a description; pick one, choose the pack (and a prop's height) and build it. From the CLI, pick the reference yourself, or let the build draw one:
+In Browse, choose **Generate → Prop or character**, set the kind and describe the asset. **Draw references** draws four locally with FLUX.2 klein. Pick one, or choose an existing PNG (16 MiB and 16 megapixels maximum) instead. Check the preview, set the source if known, choose a custom pack and enter a prop's height in meters. **Build mesh** uses that image without redrawing it. Choosing OpenAI labels the source only; nothing is sent to a provider.
+
+For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
+
+> Match this front-facing A-pose and joint positions. One full-body [character], [distinctive silhouette and materials]. Show both feet and hands, with clear space between limbs and torso. Neutral diffuse light, plain contrasting backdrop, no floor shadow, no text or props. Leave a narrow margin all around.
+
+For props, omit the guide and ask for a single three-quarter view. Reject cropped feet, fused limbs, hidden handles, strong highlights and shapes that disappear at thumbnail size. Save the best take as PNG. In the CLI, use `--image ./take.png --image-origin openai` for a known OpenAI take, `--image-origin local --image-seed 0` for a known FLUX.2 klein 4B take with seed zero, or omit origin for unknown sources. Local draws with an intact matching JSON receipt carry their seed automatically. A filename never identifies the provider.
+
+From the CLI, pick the reference yourself, or let the build draw one:
 
 ```sh
 asset-browser packs create "Dungeon Props"
@@ -77,6 +85,8 @@ asset-browser generate "a wiry green-skinned goblin warrior with leather scraps"
 ```
 
 The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. A prop takes about 6 minutes and a character about 8, most of it loading models, so the CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
+
+Check the saved `.glb.json` for `imageOrigin`, `imageSeed` (if known), selected reconstruction seed, requested and actual triangle counts and warnings in `delivery`. An unknown image model is null. Older packs may lack these fields. Check the mesh in motion and from behind before accepting it; the automatic checks cannot certify anatomy or catch all holes.
 
 Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blender render, the reference image and a JSON sidecar with the prompt, models, seed pick and, for characters, the rig fit. Props are static meshes; characters are skeletal meshes.
 

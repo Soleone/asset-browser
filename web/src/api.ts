@@ -159,15 +159,25 @@ export type MeshInput = {
   prompt: string;
   pack?: string;
   image?: string;
+  imageData?: string;
+  imageOrigin?: "supplied" | "openai" | "local";
   height?: number;
   takes?: number;
 };
 /** An images-only job lists drawn images; a build lists the mesh it saved. */
-export type MeshResult = { image: string } | { pack: string; path: string; kind: string };
+type MeshResult =
+  | { image: string }
+  | { pack: string; path: string; kind: string; warnings?: string[] };
 export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
   MeshInput & { results: MeshResult[] };
 export const loadMeshJobs = (signal?: AbortSignal) =>
   api<{ jobs: MeshJob[]; setup: string | null }>("/api/meshes", undefined, signal);
+export function uploadedReference(dataUrl: string) {
+  if (!dataUrl.startsWith("data:image/png;base64,iVBORw0KGgo")) {
+    throw new Error("Choose a readable PNG.");
+  }
+  return dataUrl.slice("data:image/png;base64,".length);
+}
 export const startMesh = (input: MeshInput) => api<{ job: MeshJob }>("/api/meshes", input);
 export const stopMesh = (id: string) => api<{ stopping: true }>("/api/meshes/stop", { id });
 export const meshImageUrl = (job: string, take: number) => `/api/meshes/image/${job}/${take}`;
@@ -362,7 +372,11 @@ export type FetchJob = {
   endedAt?: number;
   phases: FetchPhase[];
   progress: string[];
-  result?: { copied?: { pack: string; files: number }[]; warning?: string };
+  result?: {
+    copied?: { pack: string; files: number }[];
+    imported?: { to: string; nanite: boolean }[];
+    warning?: string;
+  };
   error?: string;
   workspace?: string;
 };
