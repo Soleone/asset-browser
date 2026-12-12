@@ -130,7 +130,10 @@ function RunningFetch({ job }: { job: FetchJob }) {
         <Button
           size="sm"
           variant="outline"
-          disabled={stopping || ["copying", "retaining", "rescanning", "importing"].includes(phase?.name ?? "")}
+          disabled={
+            stopping ||
+            ["copying", "retaining", "rescanning", "importing"].includes(phase?.name ?? "")
+          }
           onClick={() => void stop()}
         >
           {stopping ? "Stopping…" : "Stop"}
