@@ -230,10 +230,11 @@ character.matrix_parent_inverse = armature.matrix_world.inverted()
 character.modifiers.new("armature", "ARMATURE").object = armature
 stats["rig_s"] = round(time.perf_counter() - started, 2)
 
-# Export the rig with the character only. An armature object named "Armature" doesn't become an extra root bone.
+# Blender imports Manny's root as the armature object. Unreal strips an object named Armature,
+# losing the root and the IK branches unless the FBX already has an explicit root bone.
 body.hide_set(True)
 body.hide_render = True
-armature.name = "Armature"
+armature.name = "Armature" if "root" in armature.data.bones else "root"
 bpy.ops.object.select_all(action="DESELECT")
 armature.select_set(True)
 character.select_set(True)

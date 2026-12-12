@@ -30,9 +30,15 @@ Test the visibility and alignment checks with `$MESH_MODELS/trellis2/env/bin/pyt
 
 `mesh_trellis.py` saves linear roughness and metallic in `<take>.material.npy`, in the high-poly PLY's vertex
 order. Keep the pair together if re-baking. Without this file, older meshes still use the matte fallback. FBX
-embeds separate grayscale images; GLB packs roughness in green and metallic in blue. FBX uses legacy Phong
-slots, so check the actual material connections in Unreal when changing importers. To test both exports:
+embeds separate grayscale images; GLB packs roughness in green and metallic in blue. Test both exports with
 `$MESH_MODELS/trellis2/env/bin/python test/mesh_materials_test.py` from the repository root.
+
+Use Browse or `fetch` to import into Unreal. Dragging the FBX directly into Interchange treats roughness as
+shininess and leaves metallic disconnected. `unreal/import_generated.py` instead gives the imported instance a
+two-sided `M_GeneratedPBR` parent with four explicit texture inputs. After changing the exporter or importer,
+check the saved parent graph and linear scalar maps in a fresh project. On characters, check that the imported
+bone tree starts at `root`, not `pelvis`, and includes `ik_foot_root` and `ik_hand_root`. An assigned skeleton
+alone does not prove that Unreal merged the bone tree.
 
 ## Timing
 

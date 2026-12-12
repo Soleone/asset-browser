@@ -6,17 +6,48 @@ fetch sends this file with a call to run(items) appended; each item is {"fbx", "
 import unreal
 
 
+def pbr_material(folder, textures, skeletal):
+    # Interchange's Phong parent interprets roughness as shininess and drops metallic entirely.
+    material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+        "M_GeneratedPBR", folder, unreal.Material, unreal.MaterialFactoryNew())
+    material.set_editor_property("two_sided", True)
+    material.set_editor_property("used_with_skeletal_mesh", skeletal)
+    edit = unreal.MaterialEditingLibrary
+    prop = unreal.MaterialProperty
+    sampler = unreal.MaterialSamplerType
+    inputs = [("BaseColor", prop.MP_BASE_COLOR, sampler.SAMPLERTYPE_COLOR, "RGB"),
+              ("Normal", prop.MP_NORMAL, sampler.SAMPLERTYPE_NORMAL, "RGB"),
+              ("Roughness", prop.MP_ROUGHNESS, sampler.SAMPLERTYPE_LINEAR_COLOR, "R"),
+              ("Metallic", prop.MP_METALLIC, sampler.SAMPLERTYPE_LINEAR_COLOR, "R")]
+    for row, (name, target, sample, output) in enumerate(inputs):
+        node = edit.create_material_expression(material, unreal.MaterialExpressionTextureSample, -400, row * 300)
+        node.set_editor_property("texture", textures[name])
+        node.set_editor_property("sampler_type", sample)
+        if not edit.connect_material_property(node, output, target):
+            raise RuntimeError(f"Could not connect {name} in {folder}")
+    errors = edit.recompile_material(material)
+    if errors:
+        raise RuntimeError(f"Could not compile {folder}/M_GeneratedPBR: {errors}")
+    return material
+
+
 def fix_materials(folder):
-    for path in unreal.EditorAssetLibrary.list_assets(folder, recursive=True):
-        asset = unreal.EditorAssetLibrary.load_asset(path)
-        if isinstance(asset, unreal.Texture2D):
-            if asset.get_name().endswith("_Normal"):
-                # Blender bakes OpenGL normal maps; Unreal reads DirectX ones.
-                asset.set_editor_property("flip_green_channel", True)
-            elif asset.get_name().endswith(("_Roughness", "_Metallic")):
-                # These are linear scalar values, not colors.
-                asset.set_editor_property("srgb", False)
-        elif isinstance(asset, unreal.MaterialInstanceConstant):
+    # Each generated mesh imports into its own fresh folder with one material and one set of textures.
+    assets = [unreal.EditorAssetLibrary.load_asset(p) for p in unreal.EditorAssetLibrary.list_assets(folder, recursive=True)]
+    textures = {a.get_name().rsplit("_", 1)[-1]: a for a in assets if isinstance(a, unreal.Texture2D)}
+    if "Normal" in textures:
+        # Blender bakes OpenGL normal maps; Unreal reads DirectX ones.
+        textures["Normal"].set_editor_property("flip_green_channel", True)
+    if {"BaseColor", "Normal", "Roughness", "Metallic"} <= textures.keys():
+        for name in ("Roughness", "Metallic"):
+            textures[name].set_editor_property("srgb", False)
+        material = pbr_material(folder, textures, any(isinstance(a, unreal.SkeletalMesh) for a in assets))
+    else:
+        material = None  # Older exports have just base color and normals. Keep their Phong parent.
+    for asset in assets:
+        if isinstance(asset, unreal.MaterialInstanceConstant):
+            if material:
+                unreal.MaterialEditingLibrary.set_material_instance_parent(asset, material)
             # Generated shells keep small gaps, which one-sided materials show as holes.
             overrides = asset.get_editor_property("base_property_overrides")
             overrides.set_editor_property("override_two_sided", True)
@@ -37,6 +68,8 @@ def import_one(item):
         ui.import_as_skeletal = True
         ui.mesh_type_to_import = unreal.FBXImportType.FBXIT_SKELETAL_MESH
         ui.skeleton = unreal.load_asset(item["skeleton"])
+        if not ui.skeleton:
+            raise RuntimeError(f"Could not load character skeleton {item['skeleton']}")
         ui.import_animations = False
         ui.import_materials = True
         ui.import_textures = True
