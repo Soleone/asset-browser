@@ -90,7 +90,25 @@ Check the saved `.glb.json` for `imageOrigin`, `imageSeed` (if known), selected 
 
 Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blender render, the reference image and a JSON sidecar with the prompt, models, seed pick and, for characters, the rig fit. Props are static meshes; characters are skeletal meshes.
 
-`fetch` imports generated meshes through the project's own editor, so open the project in Unreal first. Each mesh gets a fresh folder under `Generated/<pack>`, under the project's `packsFolder` when it has one, and its materials are two-sided. Fetch activity and CLI results report the imported Nanite setting, not a project-wide preference. The importer compiles the parent material for Nanite only if the mesh already uses it. If Unreal reports invalid bind poses, check the time-zero fallback in the editor Output Log and inspect the running animation before accepting the character. Log detection is best effort; a custom or buffered editor log can hide warnings. For characters, set the skeleton and post-process Anim Blueprint in the project's `asset-browser.json`:
+#### Change the delivery without regenerating
+
+New builds keep the winning inputs by default. Clear **Keep the winning mesh** in Browse (remembered in this browser) or add `--no-master` to `generate` to skip it. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
+
+```sh
+asset-browser master inspect "Dungeon Props" chest_1.glb
+asset-browser master export "Dungeon Props" chest_1.glb --triangles 75000 --route direct
+asset-browser master export "Dungeon Props" chest_1.glb --triangles 5000
+# Irreversible: keep only the currently active delivery and portable pack files.
+asset-browser master purge "Dungeon Props" chest_1.glb
+```
+
+Use the exact GLB name. Props allow 5,000 to 75,000 triangles at 2K, characters 30,000 to 120,000 at 4K. Try 45,000, 60,000 or 90,000 for characters. `grid` is the default route; `direct` bypasses the voxel rebuild and refit and can tear thin surfaces. Review the actual triangle count, warnings, silhouette and motion before use. Selecting the original grid target restores the exact first FBX. A cached recipe reuses its bytes; a new recipe runs simplification, Blender and character checks, never an AI model. GPU simplification alone is not bit reproducible. If an export was interrupted, inspect the master to recover before fetching.
+
+Back up the sibling `generated.masters` directory alongside `generated` (for a configured root, append `.masters`). IDs travel in `.glb.json`, so renaming a pack within that root and rescanning keeps its master. Moving to another root requires moving the matching ID directory too. Purge before deleting a pack by hand; removing it from the catalog does not erase files. Old packs, copies without masters and purged builds still fetch their active FBX. Missing masters are never recreated automatically.
+
+#### Import into Unreal
+
+`fetch` imports generated meshes through the project's own editor, so open the project in Unreal first. For generated props only, use `--nanite on` or `--nanite off`, or the corresponding Add dialog choice. The default `inherit` leaves Unreal's decision alone. This never toggles character Nanite or changes project settings. Each mesh gets a fresh folder under `Generated/<pack>`, under the project's `packsFolder` when it has one, and its materials are two-sided. Fetch activity and CLI results report the imported Nanite setting, not a project-wide preference. The importer compiles the parent material for Nanite only if the mesh already uses it. If Unreal reports invalid bind poses, check the time-zero fallback in the editor Output Log and inspect the running animation before accepting the character. Log detection is best effort; a custom or buffered editor log can hide warnings. For characters, set the skeleton and post-process Anim Blueprint in the project's `asset-browser.json`:
 
 ```json
 { "characterSkeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin", "characterPostProcess": "/Game/Characters/Mannequins/Rigs/ABP_Manny_PostProcess" }

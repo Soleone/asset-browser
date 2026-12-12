@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   type FetchPlan,
   type FetchTarget,
+  type Nanite,
   type Projects,
   changeProjects,
   planFetch,
@@ -16,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
+import { FilterSelect } from "@/FilterSelect";
 import { Input } from "@/components/ui/input";
 
 const size = (bytes: number) =>
@@ -106,7 +108,12 @@ export function AddDialog({
   onClose: () => void;
   onStarted: () => void;
 }) {
-  const [plan, setPlan] = useState<{ target: FetchTarget; plan?: FetchPlan; error?: string }>();
+  const [plan, setPlan] = useState<{
+    target: FetchTarget;
+    plan?: FetchPlan;
+    error?: string;
+    nanite?: Nanite;
+  }>();
   useEffect(() => {
     if (!target) return;
     let current = true;
@@ -123,7 +130,7 @@ export function AddDialog({
   const start = async () => {
     if (!target) return;
     try {
-      await startFetch(target);
+      await startFetch({ ...target, nanite: shown?.nanite });
       onStarted();
     } catch (failed) {
       setPlan({ target, error: (failed as Error).message });
@@ -146,6 +153,26 @@ export function AddDialog({
         {shown?.error && <p className="text-destructive">{shown.error}</p>}
         {shown?.plan && (
           <div className="flex flex-col gap-3">
+            {shown.plan.generated?.map((item) => (
+              <p key={item.path} className="wrap-anywhere">
+                {item.path} · {item.kind}
+              </p>
+            ))}
+            {shown.plan.generated?.some((item) => item.kind === "static-mesh") && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                Nanite for generated props
+                <FilterSelect
+                  label="Nanite for generated props"
+                  value={shown.nanite ?? "inherit"}
+                  onChange={(value) => setPlan({ ...shown, nanite: value as Nanite })}
+                  items={[
+                    { value: "inherit", label: "Use Unreal default" },
+                    { value: "on", label: "On" },
+                    { value: "off", label: "Off" },
+                  ]}
+                />
+              </div>
+            )}
             {shown.plan.packs.map((pack) => (
               <div key={pack.pack}>
                 <p className="font-medium">{pack.title ?? pack.pack}</p>

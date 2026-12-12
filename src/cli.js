@@ -55,7 +55,7 @@ const help = `Usage:
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser folders [add path | remove path] [--db path]
-  asset-browser fetch (--list name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject)
+  asset-browser fetch (--list name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject) [--nanite inherit|on|off]
                       [--apply [--stage-worker path --scratch dir --cache dir]] [--db path | --server port]
   asset-browser fetch --status [--server port]
   asset-browser config
@@ -257,7 +257,7 @@ async function main([command, ...args]) {
     ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'scratch', 'with-coverage', 'server']],
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
     ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'height', 'no-master']], ['generated', ['server']],
     ['master', ['triangles', 'route', 'server']],
     ['status', ['vision']], ['config', []],
@@ -387,7 +387,7 @@ async function main([command, ...args]) {
       return;
     }
     if (command === 'fetch' || command === 'picks') {
-      const result = command === 'fetch' ? await fetchOnServer(port, { project, list, path, pack }, values.apply) : await picksOnServer(port, positionals[0], values);
+      const result = command === 'fetch' ? await fetchOnServer(port, { project, list, path, pack, nanite: values.nanite }, values.apply) : await picksOnServer(port, positionals[0], values);
       console.log(JSON.stringify(result, null, 2));
       return;
     }
@@ -539,7 +539,7 @@ async function main([command, ...args]) {
       const configured = values['stage-worker'] && values.scratch && values.cache;
       const scratch = configured && resolve(values.scratch);
       const plan = packDownload ? planPackDownload(db, packDownload, configured && { scratch })
-        : planFetch(db, fetchChoices(db, { list, path, pack }, previews), projectFile(db, project));
+        : planFetch(db, fetchChoices(db, { list, path, pack }, previews), projectFile(db, project), values.nanite);
       result = plan.download ?? plan;
       if (packDownload ? !values.plan : values.apply) {
         if (!configured) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');

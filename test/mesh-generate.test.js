@@ -215,6 +215,11 @@ test('mesh.fetch: generated meshes plan an import into a fresh folder; character
   assert.deepEqual(plan.packs, []);
   assert.equal(plan.generated[0].to, '/Game/Packs/Generated/Dungeon_Props/an_iron_bound_chest_1');
   assert.equal(plan.generated[0].fbx, prop.fbx);
+  assert.equal(plan.generated[0].nanite, 'inherit');
+  assert.match(plan.generated[0].sha256, /^[a-f0-9]{64}$/);
+  assert.equal(planFetch(db, [prop], project, 'off').generated[0].nanite, 'off');
+  assert.equal(planFetch(db, [prop, character], project, 'on').generated[1].nanite, undefined);
+  assert.throws(() => planFetch(db, [character], project, 'on'), /generated static mesh/);
   assert.match(planFetch(db, [{ pack: character.pack, path: character.path }], project).blockers[0], /characterSkeleton/);
   writeFileSync(join(directory, 'Game', 'asset-browser.json'), JSON.stringify({ characterSkeleton: '/Game/Mannequin/SK_Mannequin' }));
   mkdirSync(join(directory, 'Game', 'Content', 'Generated', 'Dungeon_Props', 'an_iron_bound_chest_1'), { recursive: true });

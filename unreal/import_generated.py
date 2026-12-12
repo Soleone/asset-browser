@@ -3,6 +3,7 @@
 fetch sends this file with a call to run(items) appended; each item is {"fbx", "to", "kind"} plus "skeleton" and
 "postProcess" for characters. Runs inside the project's editor through MCP and saves what it imports.
 """
+from hashlib import sha256
 from pathlib import Path
 
 import unreal
@@ -78,6 +79,8 @@ def bind_pose_warning(log, start, fbx):
 
 
 def import_one(item):
+    if item.get('sha256') and sha256(Path(item['fbx']).read_bytes()).hexdigest() != item['sha256']:
+        raise RuntimeError('FBX changed since planning. Check the master and plan the import again.')
     task = unreal.AssetImportTask()
     task.filename = item["fbx"]
     task.destination_path = item["to"]
@@ -109,6 +112,16 @@ def import_one(item):
     if len(meshes) != 1:
         raise RuntimeError(f"Expected one {item['kind']} in {item['to']}, got {len(meshes)}")
     mesh = meshes[0]
+    override = item.get('nanite', 'inherit')
+    if override != 'inherit':
+        if not isinstance(mesh, unreal.StaticMesh) or override not in ('on', 'off'):
+            raise RuntimeError('Only generated static meshes support Nanite overrides')
+        editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        settings = editor.get_nanite_settings(mesh)
+        settings.set_editor_property('enabled', override == 'on')
+        editor.set_nanite_settings(mesh, settings, True)
+        if editor.get_nanite_settings(mesh).get_editor_property('enabled') != (override == 'on'):
+            raise RuntimeError('Unreal did not apply the requested Nanite setting')
     if not fix_materials(item["to"], mesh):
         warnings.append("Missing PBR textures; kept the imported material parent.")
     if item.get("postProcess"):

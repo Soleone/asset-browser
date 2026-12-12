@@ -38,19 +38,23 @@ function projectSettings(project) {
 const packsFolder = project => projectSettings(project).packsFolder;
 
 // Generated meshes import from their FBX into a fresh folder each: re-importing over old textures keeps stale ones.
-function planGenerated(db, picks, project, content) {
+function planGenerated(db, picks, project, content, nanite) {
   const { packsFolder: folder = '/Game', characterSkeleton, characterPostProcess } = projectSettings(project);
   const get = db.prepare('SELECT kind, source FROM assets WHERE pack = ? AND path = ?');
   const blockers = [];
   const conflicts = [];
   const items = picks.map(({ pack, path }) => {
     const { kind, source } = get.get(pack, path);
-    const fbx = JSON.parse(source).file.replace(/\.glb$/i, '.fbx');
+    const { file, generated } = JSON.parse(source);
+    const fbx = file.replace(/\.glb$/i, '.fbx');
     const to = `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
     if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
     if (existsSync(join(content, relative(to)))) conflicts.push({ package: to, file: join(content, relative(to)) });
-    return { pack, path, kind, fbx, to, ...(kind === 'skeletal-mesh' && { skeleton: characterSkeleton, postProcess: characterPostProcess }) };
+    return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256,
+      ...(kind === 'static-mesh' && { nanite }), ...(kind === 'skeletal-mesh' && { skeleton: characterSkeleton, postProcess: characterPostProcess }) };
   });
+  if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
+  if (nanite !== 'inherit' && !items.some(item => item.kind === 'static-mesh')) throw new Error('Nanite overrides need a generated static mesh');
   if (items.some(item => item.kind === 'skeletal-mesh' && !item.skeleton)) {
     blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters`);
   }
@@ -132,11 +136,11 @@ function catalogPackages(db, pack) {
 
 // Plans copying picked assets and every package they need into an Unreal project. Fab only downloads whole packs,
 // so we stage whole packs when necessary, but copy only the closure. Planning touches nothing.
-export function planFetch(db, chosen, project) {
+export function planFetch(db, chosen, project, nanite = 'inherit') {
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
   const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated.kind') IS NOT NULL");
-  const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content);
+  const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content, nanite);
   const picks = chosen.filter(pick => !isGenerated.get(pick.pack, pick.path));
   const folder = packsFolder(project);
   const owner = new Map();
@@ -234,7 +238,8 @@ async function importGenerated(plan, onPhase) {
   onPhase?.('importing', { files: plan.generated.length });
   const editor = await projectEditor(plan.project);
   if (!editor?.python) throw new Error(`Open ${basename(plan.project)} in Unreal Editor to import generated meshes${editor?.warning ? `: ${editor.warning}` : ''}`);
-  const items = plan.generated.map(({ fbx, to, kind, skeleton, postProcess }) => ({ fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess }));
+  const items = plan.generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256 }) => ({
+    fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256 }));
   const script = readFileSync(importScript, 'utf8') + `\nrun(${JSON.stringify(items)})\n`;
   return (await editor.python(script, 30 * 60_000)).imported;
 }

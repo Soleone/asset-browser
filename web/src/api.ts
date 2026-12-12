@@ -350,10 +350,12 @@ export const changeProjects = (change: { add: string } | { remove: string }) =>
   api<Projects>("/api/projects", change);
 
 /** What gets added: a whole pick list or one asset. */
+export type Nanite = "inherit" | "on" | "off";
 export type FetchTarget = { project: string } & ({ list: string } | { pack: string; path: string });
 
 export type FetchPlan = {
   engine: string;
+  generated?: { kind: string; path: string }[];
   packs: {
     pack: string;
     title: string | null;
@@ -414,7 +416,8 @@ export type FetchJob = {
 };
 
 export const planFetch = (target: FetchTarget) => api<FetchPlan>("/api/fetch/plan", target);
-export const startFetch = (target: FetchTarget) => api<{ job: FetchJob }>("/api/fetch", target);
+export const startFetch = (target: FetchTarget & { nanite?: Nanite }) =>
+  api<{ job: FetchJob }>("/api/fetch", target);
 export const stopFetch = (id: string) => api<{ stopping: true }>("/api/fetch/stop", { id });
 
 /** The import as started from the page; status holds the lines its terminal would show, refreshed each second. */
