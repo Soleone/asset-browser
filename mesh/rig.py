@@ -14,7 +14,7 @@ from mathutils import Euler, Matrix, Vector
 
 mannequin_path, character_path, out = (Path(a) for a in sys.argv[sys.argv.index("--") + 1:])
 out.mkdir(parents=True, exist_ok=True)
-name = character_path.stem.split("_")[0]
+name = character_path.stem.rsplit("_", 1)[0]
 started = time.perf_counter()
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -84,7 +84,10 @@ def reach(points, side):
     shoulder, axis = arm_line(side)
     along = (points - shoulder) @ axis
     off_line = np.linalg.norm(points - shoulder - along[:, None] * axis, axis=1)
-    return along[off_line < 0.15].max()
+    near = along[off_line < 0.15]
+    if not len(near) or near.max() <= 0:
+        raise ValueError(f"No arm near the mannequin's {side} shoulder-to-wrist line")
+    return near.max()
 
 
 rest_body = [v.co.copy() for v in body.data.vertices]
@@ -157,6 +160,8 @@ def segment(bone, stop):
 def direction(points, head, long_bone):
     """Where a limb segment points from its joint: at its far end (the next joint) for long bones, at its centre for
     hands and feet. A centre near the joint (an elbow guard) would make the direction to it meaningless."""
+    if not len(points):
+        raise ValueError("No vertices for a mannequin limb segment")
     center = points.mean(0)
     toward = center - np.array(head[:])
     if not long_bone:
@@ -205,6 +210,15 @@ for side in ("l", "r"):
     for index in sorted(fingers, reverse=True):
         character.vertex_groups.remove(character.vertex_groups[index])
 
+# Adjacent vertices on loose clothing can pick opposite legs from the nearest surface. Blend along
+# mesh edges, never across the gap between two limbs. Limit influences before measuring and exporting.
+bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.8, repeat=8)
+bpy.ops.object.vertex_group_clean(group_select_mode="ALL", limit=0.01, keep_single=True)
+bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=8)
+bpy.ops.object.vertex_group_normalize_all(lock_active=False)
+bpy.ops.object.mode_set(mode="OBJECT")
+
 bpy.ops.object.select_all(action="DESELECT")
 bpy.context.view_layer.objects.active = armature
 armature.select_set(True)
@@ -223,6 +237,8 @@ for bone, stop in (limb for limb in LIMBS if limb[1]):
     axis = axis - head
     axis /= np.linalg.norm(axis)
     offsets = char_points[np.isin(char_dominant, segment(bone, stop))] - head
+    if not len(offsets):
+        raise ValueError(f"No vertices follow {bone} after weight transfer")
     beside = offsets.mean(0) - (offsets.mean(0) @ axis) * axis
     stats["limb_offset_cm"][bone] = round(float(np.linalg.norm(beside)) * 100, 1)
 character.parent = armature
@@ -266,11 +282,30 @@ TEST_POSE = {
     "upperarm_l": (0, 0, 50), "upperarm_r": (0, 0, -50), "lowerarm_l": (0, 0, 60), "lowerarm_r": (0, 0, -60),
     "thigh_l": (0, 0, 45), "calf_l": (0, 0, -70), "spine_03": (0, 25, 0), "head": (20, 0, 0),
 }
-tiles = []
-for posed in (False, True):
+
+
+def set_pose(pose):
     for bone in armature.pose.bones:
         bone.rotation_mode = "XYZ"
-        bone.rotation_euler = Euler([math.radians(a) for a in TEST_POSE.get(bone.name, (0, 0, 0))]) if posed else Euler()
+        bone.rotation_euler = Euler([math.radians(a) for a in pose.get(bone.name, (0, 0, 0))])
+    bpy.context.view_layer.update()
+
+
+# Measure actual deformation after skinning. A few badly weighted edges can stretch across an entire leg.
+a, b = np.array([e.vertices[:] for e in character.data.edges]).T
+rest = np.linalg.norm(char_points[a] - char_points[b], axis=1)
+growth = np.zeros_like(rest)
+for pose in (TEST_POSE, {"thigh_r": (0, 0, 45), "calf_r": (0, 0, -70)}):
+    set_pose(pose)
+    posed = character.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    points = np.array([(posed.matrix_world @ v.co)[:] for v in posed.data.vertices])
+    growth = np.maximum(growth, np.linalg.norm(points[a] - points[b], axis=1) - rest)
+stats["max_stretch_mm"] = round(float(growth.max()) * 1000, 1)
+stats["stretched_edges"] = int((growth > 0.02).sum())
+
+tiles = []
+for pose in ({}, TEST_POSE):
+    set_pose(pose)
     for yaw in (0, 90):
         direction = Vector((math.sin(math.radians(yaw)), -math.cos(math.radians(yaw)), 0))
         cam.location = Vector((0, 0, 0.95)) + direction * 5

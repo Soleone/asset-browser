@@ -34,6 +34,7 @@ if (step === 'images') {
     glb: `${low}.glb`, preview: `${low}-preview.png`, fbx: `${low}.fbx` };
   if (kind === 'character') {
     result.reference_detail = false;
+    result.candidates = { 'fake-s42': { open_edges: 3, reference_detail: false, forearm_cm: 0.8, max_stretch_mm: 31, stretched_edges: 16 } };
     result.rig = join(out, 'rig.json');
     writeFileSync(result.rig, JSON.stringify({ span_ratio: 1.01, limb_offset_cm: { lowerarm_l: 0.8 } }));
   }

@@ -5,11 +5,15 @@
 1. [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0) draws reference images.
    Characters are drawn over the UE5 mannequin's A-pose, so they fit its skeleton.
 2. [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) (MIT) cuts the object out.
-3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds three meshes from different seeds. The
-   take with the fewest holes wins.
+3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds three meshes from different seeds.
 4. Blender unwraps the low-poly mesh with xatlas and bakes base color, normal, roughness and metallic maps.
    It adds a convex collision hull and writes FBX for Unreal, GLB for Browse and a preview render.
-5. Characters are rigged on the mannequin skeleton by copying its skin weights (`rig.py`).
+5. Props keep the take with the fewest open edges. For characters, `rig.py` transfers mannequin skin weights,
+   smooths them along connected edges, limits them to eight influences and tests both legs in bent poses.
+   `selection.py` compares all rigged takes. It avoids large increases in open edges, stretch spikes over 10 cm
+   and forearm offsets over 2 cm, then prefers successful reference alignment. It counts edges growing by over
+   2 cm in either pose and breaks near ties (within 10%) by open edges. These are heuristics, not a cloth or
+   animation simulation. Check `candidates` in the published `.glb.json` for per-take measurements.
 
 `make.py` chains these steps; each one runs in its own Python environment in WSL. Settings per kind are in its
 `KINDS` table:

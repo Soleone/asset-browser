@@ -5,10 +5,12 @@ usage: python3 make.py images <kind> <out> <description> [--takes 4] [--seed 0]
 kind is prop or character. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
 Python env, so this file needs only the standard library. Progress goes to stdout as "step: ..." lines and each result
 as one JSON line. build writes <out>/{cutout,mesh,clean/<take>,rig} and <out>/<image>.json, which lists every take's
-open edges and the pick: the take with the fewest, which matched a human's pick in testing.
+open edges and the pick. Characters also report pose and reference checks for each take.
 """
 import argparse, json, os, re, subprocess, sys
 from pathlib import Path
+
+from selection import pick_character
 
 HERE = Path(__file__).parent
 if "HF_HOME" not in os.environ or "MESH_MODELS" not in os.environ:
@@ -73,23 +75,37 @@ def build(kind, out, picks, height, seeds):
     for cutout in cutouts:
         reference = ["--reference", cutout] if kind == "character" else []
         takes = {}
-        details = {}
+        candidates = {}
         for i, seed in enumerate(seeds):
             take = f"{cutout.stem}-s{seed}" if len(seeds) > 1 else cutout.stem
             step(f"Cleaning up take {i + 1} of {len(seeds)}")
             blender("cleanup.py", out / "mesh" / f"{take}.ply", out / "clean" / take, "--height", height,
                     "--tris", settings["tris"], "--texture", settings["texture"], *reference)
             stats = json.loads((out / "clean" / take / f"{take}.json").read_text())
-            details[take] = stats.get("reference_detail")
-            takes[take] = sum(v for k, v in stats.items() if k.endswith("_open_edges"))
-        pick = min(takes, key=takes.get)
+            takes[take] = stats[f"lod{settings['tris']}_open_edges"]
+            if kind == "character":
+                step(f"Rigging and checking take {i + 1} of {len(seeds)}")
+                fbx = out / "clean" / take / f"{take}_{settings['tris']}.fbx"
+                try:
+                    blender("rig.py", MANNEQUIN, fbx, out / "rig")
+                except subprocess.CalledProcessError:
+                    # A malformed candidate (e.g. a missing arm) must not discard the other rigs.
+                    print(f"Skipping {take}: rigging failed", file=sys.stderr)
+                    candidates[take] = {"rig_failed": True}
+                    continue
+                rig = json.loads((out / "rig" / f"{take}.json").read_text())
+                candidates[take] = {
+                    "open_edges": takes[take], "reference_detail": stats["reference_detail"],
+                    "forearm_cm": max(rig["limb_offset_cm"][f"lowerarm_{s}"] for s in ("l", "r")),
+                    "max_stretch_mm": rig["max_stretch_mm"], "stretched_edges": rig["stretched_edges"],
+                }
+        pick = pick_character(candidates) if kind == "character" else min(takes, key=takes.get)
         low = out / "clean" / pick / f"{pick}_{settings['tris']}"
         result = {"kind": kind, "image": str(cutout), "open_edges": takes, "pick": pick, "glb": f"{low}.glb",
                   "preview": f"{low}-preview.png", "fbx": f"{low}.fbx", "stats": f"{low.parent / pick}.json"}
         if kind == "character":
-            result["reference_detail"] = details[pick]
-            step("Rigging on the mannequin")
-            blender("rig.py", MANNEQUIN, f"{low}.fbx", out / "rig")
+            result["candidates"] = candidates
+            result["reference_detail"] = candidates[pick]["reference_detail"]
             result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")
             result["rig"] = str(out / "rig" / f"{pick}.json")
         (out / f"{cutout.stem}.json").write_text(json.dumps(result, indent=2))

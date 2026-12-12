@@ -108,7 +108,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
       const metadata = { prompt: job.prompt, kind: job.kind, height: job.height ?? null, imageModel: 'black-forest-labs/FLUX.2-klein-4B',
         model: 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
-        referenceDetail: built.reference_detail,
+        referenceDetail: built.reference_detail, candidates: built.candidates,
         ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };
       const glb = publish(directory, { ...files, image }, metadata);
       await indexFolderMesh(db, previews, pack, glb);
