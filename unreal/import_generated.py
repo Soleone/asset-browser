@@ -4,7 +4,9 @@ fetch sends this file with a call to run(items) appended; each item is {"fbx", "
 "postProcess" for characters. Runs inside the project's editor through MCP and saves what it imports.
 """
 from hashlib import sha256
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import unreal
 
@@ -78,7 +80,33 @@ def bind_pose_warning(log, start, fbx):
     return None
 
 
+def record_import(saved, folder, item, mesh_name, slot, nanite):
+    # Only claim an exact, self-contained generated package set. Never adopt adjacent user content.
+    if not slot.startswith('M_') or not slot[2:]:
+        raise ValueError('Unexpected generated material slot')
+    names = {mesh_name, 'M_GeneratedPBR', slot}
+    names.update(f'T_{slot[2:]}_{channel}' for channel in ('BaseColor', 'Normal', 'Metallic', 'Roughness'))
+    packages = list(folder.iterdir())
+    if (len(names) != 7 or {p.name for p in packages} != {name + '.uasset' for name in names}
+            or any(p.is_symlink() or not p.is_file() for p in packages)):
+        raise ValueError('Unexpected generated package set')
+    receipt = {key: item[key] for key in ('masterId', 'sha256', 'to', 'kind')}
+    receipt.update(version=1, mesh=mesh_name, slot=slot, nanite=nanite,
+                   packages={p.name: sha256(p.read_bytes()).hexdigest() for p in packages})
+    store = saved / 'AssetBrowser' / 'Imports'
+    store.mkdir(parents=True, exist_ok=True)
+    target = store / (sha256(item['to'].encode()).hexdigest() + '.json')
+    with TemporaryDirectory(dir=store) as staging:
+        temp = Path(staging) / target.name
+        temp.write_text(json.dumps(receipt, indent=2), encoding='utf8')
+        temp.replace(target)
+
+
 def import_one(item):
+    paths = unreal.Paths
+    folder = Path(paths.convert_relative_path_to_full(paths.project_content_dir())) / item['to'].removeprefix('/Game/')
+    if folder.exists() or unreal.EditorAssetLibrary.list_assets(item['to'], recursive=True):
+        raise RuntimeError(f"{item['to']} already exists. Fetch will not overwrite it.")
     if item.get('sha256') and sha256(Path(item['fbx']).read_bytes()).hexdigest() != item['sha256']:
         raise RuntimeError('FBX changed since planning. Check the master and plan the import again.')
     task = unreal.AssetImportTask()
@@ -122,7 +150,8 @@ def import_one(item):
         editor.set_nanite_settings(mesh, settings, True)
         if editor.get_nanite_settings(mesh).get_editor_property('enabled') != (override == 'on'):
             raise RuntimeError('Unreal did not apply the requested Nanite setting')
-    if not fix_materials(item["to"], mesh):
+    pbr = fix_materials(item["to"], mesh)
+    if not pbr:
         warnings.append("Missing PBR textures; kept the imported material parent.")
     if item.get("postProcess"):
         # Imported meshes get no post-process graph, so wrist rolls in clips twist the forearms into a ribbon.
@@ -135,6 +164,15 @@ def import_one(item):
         if warning:
             warnings.append(warning)
     nanite = mesh.get_editor_property("nanite_settings").get_editor_property("enabled")
+    if pbr and item.get('masterId') and item.get('sha256'):
+        try:
+            slots = mesh.get_editor_property('static_materials' if isinstance(mesh, unreal.StaticMesh) else 'materials')
+            if len(slots) != 1:
+                raise ValueError('Expected one generated material slot')
+            saved = Path(paths.convert_relative_path_to_full(paths.project_saved_dir()))
+            record_import(saved, folder, item, mesh.get_name(), str(slots[0].get_editor_property('material_slot_name')), nanite)
+        except (OSError, ValueError, RuntimeError) as error:
+            warnings.append(f'Imported, but could not record a baseline for reimport: {error}')
     return {"to": item["to"], "assets": imported, "nanite": nanite, "warnings": warnings}
 
 

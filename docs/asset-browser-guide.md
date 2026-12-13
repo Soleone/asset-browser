@@ -108,6 +108,8 @@ Back up the sibling `generated.masters` directory alongside `generated` (for a c
 
 #### Import into Unreal
 
+Fetch never replaces an existing generated folder. Do not delete one to change quality: placed actors and material overrides may depend on its paths. For new master-backed imports with the standard four maps, Unreal records the master ID, FBX checksum, material slot, Nanite state and seven package checksums in `Saved/AssetBrowser/Imports` inside the project. This local receipt is not a backup. Clearing `Saved` loses the baseline, not the imported assets. Replacing existing imports is not enabled.
+
 `fetch` imports generated meshes through the project's own editor, so open the project in Unreal first. For generated props only, use `--nanite on` or `--nanite off`, or the corresponding Add dialog choice. The default `inherit` leaves Unreal's decision alone. This never toggles character Nanite or changes project settings. Each mesh gets a fresh folder under `Generated/<pack>`, under the project's `packsFolder` when it has one, and its materials are two-sided. Fetch activity and CLI results report the imported Nanite setting, not a project-wide preference. The importer compiles the parent material for Nanite only if the mesh already uses it. If Unreal reports invalid bind poses, check the time-zero fallback in the editor Output Log and inspect the running animation before accepting the character. Log detection is best effort; a custom or buffered editor log can hide warnings. For characters, set the skeleton and post-process Anim Blueprint in the project's `asset-browser.json`:
 
 ```json
