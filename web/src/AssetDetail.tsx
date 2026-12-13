@@ -22,6 +22,7 @@ import {
   assetKey,
   generatedSound,
   masterLimits,
+  canAddToProject,
   loadLinks,
   loadSimilar,
 } from "@/api";
@@ -116,7 +117,6 @@ export function AssetDetail({
     [prev, next],
   );
   const shown = links && asset && links.key === assetKey(asset) ? links : null;
-  const file = typeof asset?.metadata.file === "string" ? asset.metadata.file : undefined;
   const copyPath = asset ? assetCopyPath(asset) : "";
   const limits = !SHOWCASE && asset ? masterLimits(asset) : null;
   const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
@@ -165,8 +165,7 @@ export function AssetDetail({
                     <Star className={picked ? "fill-primary text-primary" : ""} />
                   </IconButton>
                 )}
-                {/* An asset from a folder source is a file to use as is, not an Unreal asset to fetch. */}
-                {!SHOWCASE && !file && (
+                {!SHOWCASE && canAddToProject(asset) && (
                   <IconButton
                     label={`Add to ${project || "a project"}…`}
                     onClick={() => onAddToProject(asset)}

@@ -1,5 +1,35 @@
-import { expect, test } from "vite-plus/test";
-import { assetCopyPath, masterLimits, uploadedReference } from "@/api";
+import { expect, test, vi } from "vite-plus/test";
+import { assetCopyPath, canAddToProject, masterLimits, startFetch, uploadedReference } from "@/api";
+
+test("browse.update: offer Add for generated files but not ordinary folder meshes", () => {
+  const file = "assets/chest.glb";
+  expect(canAddToProject({ kind: "static-mesh", metadata: { file } })).toBe(false);
+  expect(
+    canAddToProject({ kind: "static-mesh", metadata: { file, generated: { kind: "prop" } } }),
+  ).toBe(true);
+  expect(
+    canAddToProject({
+      kind: "skeletal-mesh",
+      metadata: { file, generated: { kind: "character" } },
+    }),
+  ).toBe(true);
+});
+
+test("browse.update: normal adds never send approval; updates send the reviewed token", async () => {
+  const bodies: unknown[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+    bodies.push(JSON.parse(init.body));
+    return Response.json({ job: {} });
+  });
+  try {
+    const target = { project: "Trial", pack: "Props", path: "chest.glb" };
+    await startFetch(target);
+    await startFetch({ ...target, update: "reviewed" });
+    expect(bodies).toEqual([target, { ...target, update: "reviewed" }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("generate.master: limit targets by generated kind and leave normal assets alone", () => {
   expect(

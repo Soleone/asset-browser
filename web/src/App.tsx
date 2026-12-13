@@ -25,6 +25,7 @@ import {
   type TagChange,
   SHOWCASE,
   assetCopyPath,
+  canAddToProject,
   assetKey,
   changeTags,
   createList,
@@ -774,9 +775,9 @@ export function App() {
               className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-2 -translate-y-1/2"}
               onTogglePick={() => void togglePick(asset)}
               onAddToProject={
-                typeof asset.metadata.file === "string"
-                  ? undefined
-                  : () => addToProject({ pack: asset.pack, path: asset.path }, asset.name)
+                canAddToProject(asset)
+                  ? () => addToProject({ pack: asset.pack, path: asset.path }, asset.name)
+                  : undefined
               }
             />
           </div>

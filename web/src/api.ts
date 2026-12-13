@@ -172,6 +172,10 @@ type MeshResult =
 export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
   MeshInput & { action?: string; results: MeshResult[] };
 
+// Generated meshes are folder files with a matching Unreal delivery.
+export const canAddToProject = (asset: Pick<Asset, "kind" | "metadata">) =>
+  typeof asset.metadata.file !== "string" || masterLimits(asset) !== null;
+
 export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
   const meta = asset.metadata.generated as { kind?: string } | undefined;
   if (asset.kind === "static-mesh" && meta?.kind === "prop") return { min: 5000, max: 75000 };
@@ -355,7 +359,8 @@ export type FetchTarget = { project: string } & ({ list: string } | { pack: stri
 
 export type FetchPlan = {
   engine: string;
-  generated?: { kind: string; path: string }[];
+  generated?: { kind: string; path: string; to: string; triangles?: number; route?: string }[];
+  review?: { token: string; recover?: boolean; nanite?: boolean };
   packs: {
     pack: string;
     title: string | null;
@@ -416,7 +421,7 @@ export type FetchJob = {
 };
 
 export const planFetch = (target: FetchTarget) => api<FetchPlan>("/api/fetch/plan", target);
-export const startFetch = (target: FetchTarget & { nanite?: Nanite }) =>
+export const startFetch = (target: FetchTarget & { nanite?: Nanite; update?: string }) =>
   api<{ job: FetchJob }>("/api/fetch", target);
 export const stopFetch = (id: string) => api<{ stopping: true }>("/api/fetch/stop", { id });
 

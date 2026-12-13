@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
 import { FilterSelect } from "@/FilterSelect";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 
 const size = (bytes: number) =>
@@ -113,6 +114,7 @@ export function AddDialog({
     plan?: FetchPlan;
     error?: string;
     nanite?: Nanite;
+    closed?: boolean;
   }>();
   useEffect(() => {
     if (!target) return;
@@ -126,11 +128,17 @@ export function AddDialog({
     };
   }, [target]);
   const shown = plan?.target === target ? plan : undefined;
-  const blocked = !shown?.plan || shown.plan.blockers.length > 0;
+  const review = shown?.plan?.review;
+  const blocked = !shown?.plan || (review ? !shown.closed : shown.plan.blockers.length > 0);
+  const action = review?.recover
+    ? "Recover update"
+    : review
+      ? "Update in Unreal"
+      : "Add to project";
   const start = async () => {
     if (!target) return;
     try {
-      await startFetch({ ...target, nanite: shown?.nanite });
+      await startFetch({ ...target, nanite: shown?.nanite, update: review?.token });
       onStarted();
     } catch (failed) {
       setPlan({ target, error: (failed as Error).message });
@@ -141,12 +149,21 @@ export function AddDialog({
       <AnchoredDialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="break-all">
-            Add {label} to {target?.project}
+            {review
+              ? `${action}: ${label} in ${target?.project}`
+              : `Add ${label} to ${target?.project}`}
           </DialogTitle>
           <DialogDescription>
-            Fab downloads whole packs unless the needed files were kept from a previous fetch. Only
-            the files these assets need are copied into Content. Nothing is overwritten. You can
-            leave Unreal open. Fetches run one at a time.
+            {review ? (
+              <>
+                Close the project and keep it closed until the job finishes.{" "}
+                {review.recover
+                  ? "Recover the interrupted update before choosing another export."
+                  : `Replace the mesh and its four textures in place. Keep the original material, scene references and Nanite setting (${review.nanite ? "on" : "off"}).`}
+              </>
+            ) : (
+              "Fab downloads whole packs unless the needed files were kept from a previous fetch. Only the files these assets need are copied into Content. Nothing is overwritten. You can leave Unreal open. Fetches run one at a time."
+            )}
           </DialogDescription>
         </DialogHeader>
         {!shown && <p className="text-muted-foreground">Working out what is needed…</p>}
@@ -156,9 +173,14 @@ export function AddDialog({
             {shown.plan.generated?.map((item) => (
               <p key={item.path} className="wrap-anywhere">
                 {item.path} · {item.kind}
+                {review &&
+                  !review.recover &&
+                  item.triangles &&
+                  ` · ${item.triangles.toLocaleString()} triangles (${item.route})`}
+                {review && <span className="block text-muted-foreground">{item.to}</span>}
               </p>
             ))}
-            {shown.plan.generated?.some((item) => item.kind === "static-mesh") && (
+            {!review && shown.plan.generated?.some((item) => item.kind === "static-mesh") && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 Nanite for generated props
                 <FilterSelect
@@ -189,14 +211,23 @@ export function AddDialog({
                 </p>
               </div>
             ))}
-            {shown.plan.blockers.length > 0 && (
+            {!review && shown.plan.blockers.length > 0 && (
               <ul className="list-disc pl-5 text-destructive">
                 {shown.plan.blockers.map((blocker) => (
                   <li key={blocker}>{blocker}</li>
                 ))}
               </ul>
             )}
-            {shown.plan.conflicts.length > 0 && (
+            {review && (
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={shown.closed ?? false}
+                  onCheckedChange={(closed) => setPlan({ ...shown, closed })}
+                />
+                I’ve closed this project in Unreal.
+              </label>
+            )}
+            {!review && shown.plan.conflicts.length > 0 && (
               <ul className="text-xs break-all text-muted-foreground">
                 {shown.plan.conflicts.map((conflict) => (
                   <li key={conflict.package}>
@@ -218,7 +249,7 @@ export function AddDialog({
             Cancel
           </Button>
           <Button disabled={blocked || !canApply} onClick={() => void start()}>
-            Add to project
+            {action}
           </Button>
         </DialogFooter>
       </AnchoredDialogContent>
