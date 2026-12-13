@@ -52,7 +52,7 @@ async function readJson(req, limit = Infinity) {
 function fetchPlan(db, previewDir, input) {
   const target = projects(db).find(p => p.name === input.project);
   if (!target) throw new Error(`Unknown project ${input.project}`);
-  return planFetch(db, fetchChoices(db, input, previewDir), target.file, input.nanite);
+  return planFetch(db, fetchChoices(db, input, previewDir), target.file, input.nanite, input.update);
 }
 
 async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, meshes, req, res) {

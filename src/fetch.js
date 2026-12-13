@@ -11,6 +11,7 @@ import { checkSpace, editorLock } from './queue.js';
 import { setPackPreference } from './pack-management.js';
 import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPack, retainedPack, touchRetainedPack } from './retained-packs.js';
 import { connectPython } from './unreal-mcp.js';
+import { reviewUpdate, updateGenerated } from './mesh-update.js';
 import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
@@ -51,6 +52,7 @@ function planGenerated(db, picks, project, content, nanite) {
     if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
     if (existsSync(join(content, relative(to)))) conflicts.push({ package: to, file: join(content, relative(to)) });
     return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256, masterId: generated.master?.id,
+      triangles: generated.delivery?.triangles, route: generated.delivery?.route,
       ...(kind === 'static-mesh' && { nanite }), ...(kind === 'skeletal-mesh' && { skeleton: characterSkeleton, postProcess: characterPostProcess }) };
   });
   if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
@@ -58,7 +60,6 @@ function planGenerated(db, picks, project, content, nanite) {
   if (items.some(item => item.kind === 'skeletal-mesh' && !item.skeleton)) {
     blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters`);
   }
-  if (conflicts.length) blockers.push(`${conflicts.length} generated meshes were already imported; fetch does not replace existing folders`);
   return { items, blockers, conflicts };
 }
 const placed = (name, folder) => folder ? name.replace(/^\/Game(?=\/)/, folder) : name;
@@ -136,11 +137,26 @@ function catalogPackages(db, pack) {
 
 // Plans copying picked assets and every package they need into an Unreal project. Fab only downloads whole packs,
 // so we stage whole packs when necessary, but copy only the closure. Planning touches nothing.
-export function planFetch(db, chosen, project, nanite = 'inherit') {
+export function planFetch(db, chosen, project, nanite = 'inherit', update) {
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
   const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated.kind') IS NOT NULL");
   const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content, nanite);
+  let review;
+  if (chosen.length === 1 && generated.items.length && engine === '5.9') {
+    try {
+      const candidate = reviewUpdate(project, generated.items[0]);
+      if (candidate.recover || !generated.blockers.length) review = candidate;
+    } catch (error) {
+      if (generated.conflicts.length || update !== undefined) generated.blockers.push(error.message);
+    }
+  }
+  if (update !== undefined) {
+    if (!review || review.token !== update || nanite !== 'inherit') throw new Error('Update not approved for this delivery. Review the fetch plan again.');
+    if (review.recover) generated.blockers = [];
+  } else if (generated.conflicts.length || review?.recover) {
+    generated.blockers.push(review?.recover ? 'Recover the interrupted update before fetching.' : 'Generated mesh already imported. Normal fetch cannot overwrite it.');
+  }
   const picks = chosen.filter(pick => !isGenerated.get(pick.pack, pick.path));
   const folder = packsFolder(project);
   const owner = new Map();
@@ -173,7 +189,7 @@ export function planFetch(db, chosen, project, nanite = 'inherit') {
       bytes: found.values().reduce((sum, bytes) => sum + bytes, 0) };
   });
   if (conflicts.length) blockers.push(`${conflicts.length} packages already exist in the project or come from two packs`);
-  return { project, engine, content, ...(folder && { packsFolder: folder }), packs, conflicts: [...conflicts, ...generated.conflicts],
+  return { project, engine, content, ...(review && { review }), ...(update && { update }), ...(folder && { packsFolder: folder }), packs, conflicts: [...conflicts, ...generated.conflicts],
     blockers: [...blockers, ...generated.blockers], ...(generated.items.length && { generated: generated.items }) };
 }
 
@@ -249,6 +265,7 @@ async function importGenerated(plan, onPhase) {
 export async function applyFetch(plan, options) {
   options.signal?.throwIfAborted();
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
+  if (plan.update) return updateGenerated(plan, options, windowsPath);
   const copied = plan.packs?.length || plan.download ? await applyPacks(plan, options) : { project: plan.project, copied: [] };
   if (!plan.generated) return copied;
   options.signal?.throwIfAborted();

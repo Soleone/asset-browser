@@ -40,7 +40,7 @@ def pbr_material(folder, textures, mesh):
     return material
 
 
-def fix_materials(folder, mesh):
+def fix_materials(folder, mesh, reuse_parent=False):
     # Each generated mesh imports into its own fresh folder with one material and one set of textures.
     assets = [unreal.EditorAssetLibrary.load_asset(p) for p in unreal.EditorAssetLibrary.list_assets(folder, recursive=True)]
     textures = {a.get_name().rsplit("_", 1)[-1]: a for a in assets if isinstance(a, unreal.Texture2D)}
@@ -50,6 +50,9 @@ def fix_materials(folder, mesh):
     if {"BaseColor", "Normal", "Roughness", "Metallic"} <= textures.keys():
         for name in ("Roughness", "Metallic"):
             textures[name].set_editor_property("srgb", False)
+        if reuse_parent:
+            # Offline staging keeps the original compiled parent and instance packages.
+            return True
         material = pbr_material(folder, textures, mesh)
     else:
         material = None  # Older exports have just base color and normals. Keep their Phong parent.
@@ -91,6 +94,8 @@ def record_import(saved, folder, item, mesh_name, slot, nanite):
             or any(p.is_symlink() or not p.is_file() for p in packages)):
         raise ValueError('Unexpected generated package set')
     receipt = {key: item[key] for key in ('masterId', 'sha256', 'to', 'kind')}
+    if item['kind'] == 'skeletal-mesh':
+        receipt.update(skeleton=item['skeleton'], postProcess=item.get('postProcess'))
     receipt.update(version=1, mesh=mesh_name, slot=slot, nanite=nanite,
                    packages={p.name: sha256(p.read_bytes()).hexdigest() for p in packages})
     store = saved / 'AssetBrowser' / 'Imports'
@@ -102,9 +107,13 @@ def record_import(saved, folder, item, mesh_name, slot, nanite):
         temp.replace(target)
 
 
-def import_one(item):
+def import_one(item, *, reuse_parent=False):
     paths = unreal.Paths
     folder = Path(paths.convert_relative_path_to_full(paths.project_content_dir())) / item['to'].removeprefix('/Game/')
+    saved = Path(paths.convert_relative_path_to_full(paths.project_saved_dir()))
+    pending = saved / 'AssetBrowser' / 'Imports' / (sha256(item['to'].encode()).hexdigest() + '.pending')
+    if pending.exists():
+        raise RuntimeError('Recover the interrupted update before importing this mesh.')
     if folder.exists() or unreal.EditorAssetLibrary.list_assets(item['to'], recursive=True):
         raise RuntimeError(f"{item['to']} already exists. Fetch will not overwrite it.")
     if item.get('sha256') and sha256(Path(item['fbx']).read_bytes()).hexdigest() != item['sha256']:
@@ -150,7 +159,7 @@ def import_one(item):
         editor.set_nanite_settings(mesh, settings, True)
         if editor.get_nanite_settings(mesh).get_editor_property('enabled') != (override == 'on'):
             raise RuntimeError('Unreal did not apply the requested Nanite setting')
-    pbr = fix_materials(item["to"], mesh)
+    pbr = fix_materials(item["to"], mesh, reuse_parent)
     if not pbr:
         warnings.append("Missing PBR textures; kept the imported material parent.")
     if item.get("postProcess"):
@@ -169,7 +178,6 @@ def import_one(item):
             slots = mesh.get_editor_property('static_materials' if isinstance(mesh, unreal.StaticMesh) else 'materials')
             if len(slots) != 1:
                 raise ValueError('Expected one generated material slot')
-            saved = Path(paths.convert_relative_path_to_full(paths.project_saved_dir()))
             record_import(saved, folder, item, mesh.get_name(), str(slots[0].get_editor_property('material_slot_name')), nanite)
         except (OSError, ValueError, RuntimeError) as error:
             warnings.append(f'Imported, but could not record a baseline for reimport: {error}')
