@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs, promisify } from 'node:util';
+import sharp from 'sharp';
 import { nativePath } from './windows.js';
 import { referenceFile } from './mesh-reference.js';
 
@@ -127,7 +128,12 @@ export async function collection(args, root, defaultPort, api, mesh, decide = ju
             save();
           }
           const preview = nativePath(attempt.result.file).replace(/\.glb$/, '-preview.png');
-          attempt.review = await decide(`Check this generated ${kind} preview against: ${item.prompt}. Flag obvious missing parts, severe distortion, slabs, holes or a wrong subject. Minor imperfections are acceptable. This is only a visual screen.`, reviewSchema, [readFileSync(preview)]);
+          const views = [readFileSync(preview)];
+          if (kind === 'character') {
+            // Lower-right tile of the Blender contact sheet: front three-quarter view.
+            views.push(await sharp(views[0]).extract({ left: 512, top: 512, width: 512, height: 512 }).resize(1024).png().toBuffer());
+          }
+          attempt.review = await decide(`Screen the rendered ${kind} for catastrophic failures only. These are multiple views of ONE mesh. Mark usable false only for a clearly different subject, obvious missing major parts, severe distortion, large holes or a flat slab. Accept variations in clothing, poses, colors, accessories and effects. Describe uncertainty or minor differences in the reason without rejecting. Do not infer rig quality. Design: ${item.prompt}`, reviewSchema, views);
           item.done = attempt.review.usable === true;
           console.error(`${attempt.result.path}: ${attempt.review.reason}`);
           save();
