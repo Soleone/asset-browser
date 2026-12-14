@@ -1,5 +1,46 @@
 import { expect, test, vi } from "vite-plus/test";
-import { assetCopyPath, canAddToProject, masterLimits, startFetch, uploadedReference } from "@/api";
+import {
+  assetCopyPath,
+  canAddToProject,
+  masterLimits,
+  startFetch,
+  uploadedReference,
+  packSource,
+  animationCandidates,
+  lastMesh,
+  selectAnimationMesh,
+  setCandidate,
+} from "@/api";
+
+test("browse.pack-source: generated packs take precedence over registered folder roots", () => {
+  const catalog = { generatedRoot: "D:/Generated", folderRoots: ["D:/Generated", "D:/Music"] };
+  expect(packSource(catalog, "D:/Generated/Undead")).toBe("Generated");
+  expect(packSource(catalog, "D:/Music/Generated")).toBe("Folders");
+  expect(packSource(catalog, "D:/Music")).toBe("Folders");
+  expect(packSource(catalog, "fab-id")).toBe("Fab");
+});
+
+test("preview.manny: prefer a linked character once and clear it when unmarked", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k),
+  });
+  try {
+    setCandidate("A", true);
+    setCandidate("B", true);
+    setCandidate("B", true);
+    selectAnimationMesh("B");
+    expect(animationCandidates()).toEqual(["A", "B"]);
+    expect(lastMesh()).toBe("B");
+    setCandidate("B", false);
+    expect(lastMesh()).toBeNull();
+    expect(animationCandidates()).toEqual(["A"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("browse.update: offer Add for generated files but not ordinary folder meshes", () => {
   const file = "assets/chest.glb";

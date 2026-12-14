@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openCatalog, packs, scene, search, workRevision } from '../src/catalog.js';
+import { openCatalog, packs, scene, search, workRevision, links, mannequinClip } from '../src/catalog.js';
 import { redo } from '../src/steps.js';
 
 function catalog(t) {
@@ -25,6 +25,26 @@ function catalog(t) {
   }
   return { db, file, add };
 }
+
+test('preview.manny: rigged generated models discover playable clips on a known Manny rig without claiming an Unreal skeleton', t => {
+  const { db, add } = catalog(t);
+  const source = { Skeleton: 'MannyRig' };
+  const media = '[{"role":"animation","file":"walk.glb"}]';
+  add('Undead', { kind: 'skeletal-mesh', source: { previewRig: 'manny' } });
+  add('StaticPreview', { kind: 'skeletal-mesh', source: { generated: { kind: 'character' } } });
+  add('SKM_Manny_Simple', { kind: 'skeletal-mesh', pack: 'B', source });
+  add('Walk', { kind: 'animation', pack: 'B', source, media });
+  add('Missing', { kind: 'animation', pack: 'B', source });
+  add('OtherRig', { kind: 'animation', pack: 'B', source: { Skeleton: 'Creature' }, media });
+  add('Unverified', { kind: 'animation', pack: 'C', source, media });
+  const get = name => links(db, 'A', `/Game/${name}.${name}`, 'previews');
+  assert.deepEqual(get('Undead').animations.map(a => a.name), ['Walk']);
+  assert.equal(get('Undead').skeleton, null);
+  assert.deepEqual(get('StaticPreview').animations, []);
+  assert.equal(mannequinClip(db, 'previews'), join('previews', 'walk.glb'));
+  db.exec("INSERT INTO pack_preferences(pack,hidden) VALUES ('B',1)");
+  assert.deepEqual(get('Undead').animations, []);
+});
 
 test('a slot without preview media does not override the model material', t => {
   const { db, add } = catalog(t);

@@ -24,12 +24,15 @@ import {
   masterLimits,
   canAddToProject,
   loadLinks,
+  setCandidate,
+  selectAnimationMesh,
   loadSimilar,
 } from "@/api";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { MeshDelivery } from "@/MeshDelivery";
 import { CustomSoundDelete } from "@/Generate";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
 import { Badge } from "@/components/ui/badge";
@@ -124,6 +127,9 @@ export function AssetDetail({
   const length = fact("Length");
   const fab = fact("Fab page");
   const popup = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    popup.current?.scrollTo(0, 0);
+  }, [asset]);
   const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
   return (
     <Dialog open={asset !== null} onOpenChange={(open) => open || onClose()}>
@@ -219,7 +225,14 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
-                {limits && <MeshDelivery key={assetKey(asset)} asset={asset} {...limits} />}
+                {limits && (
+                  <MeshDelivery
+                    key={assetKey(asset)}
+                    asset={asset}
+                    onPreview={onOpen}
+                    {...limits}
+                  />
+                )}
                 {generated && (
                   <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
                     <h3 className="text-xs font-medium text-muted-foreground">Generation prompt</h3>
@@ -270,7 +283,7 @@ export function AssetDetail({
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                   {shown?.mesh && (
                     <>
-                      <dt className="text-muted-foreground">Mesh</dt>
+                      <dt className="text-muted-foreground">Pack mesh</dt>
                       <dd className="min-w-0">
                         <MeshLink mesh={shown.mesh} onOpen={onOpen} />
                       </dd>
@@ -298,13 +311,21 @@ export function AssetDetail({
                     />
                   )}
                 </div>
-                {shown?.skeleton && (
+                {shown && (shown.skeleton || shown.animations.length > 0) && (
                   <LinkList
-                    key={asset.path + "animations"}
-                    title="Animations"
-                    onTitle={() => onSkeleton(shown.skeleton!)}
+                    key={assetKey(asset) + "animations"}
+                    title={shown.skeleton ? "Animations" : "Mannequin previews"}
+                    searchable
+                    onTitle={shown.skeleton ? () => onSkeleton(shown.skeleton!) : undefined}
                     items={shown.animations}
-                    onOpen={onOpen}
+                    onOpen={(clip) => {
+                      if (asset.kind === "skeletal-mesh") {
+                        if (asset.pack !== clip.pack || !shown.skeleton)
+                          setCandidate(assetKey(asset), true);
+                        selectAnimationMesh(assetKey(asset));
+                      }
+                      onOpen(clip);
+                    }}
                   />
                 )}
                 {media(asset, "audio") && (
@@ -376,20 +397,26 @@ function Preview({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
 const SHOWN_LINKS = 4;
 
 function LinkList({
+  searchable,
   title,
   onTitle,
   items,
   onOpen,
 }: {
   title: string;
+  searchable?: boolean;
   /** Makes the title a button, for a list that has a page of its own. */
   onTitle?: () => void;
   items: Linked[];
   onOpen: (asset: Asset) => void;
 }) {
   const [all, setAll] = useState(false);
+  const [query, setQuery] = useState("");
   if (!items.length) return null;
-  const visible = all ? items : items.slice(0, SHOWN_LINKS);
+  const matches = query
+    ? items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
+    : items;
+  const visible = all ? matches : matches.slice(0, SHOWN_LINKS);
   return (
     <section className="flex flex-col gap-1">
       <h3 className="text-xs text-muted-foreground">
@@ -405,11 +432,24 @@ function LinkList({
           `${title} (${items.length})`
         )}
       </h3>
+      {searchable && items.length > SHOWN_LINKS && (
+        <Input
+          type="search"
+          aria-label="Find animations"
+          placeholder="Find animations…"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setAll(false);
+          }}
+        />
+      )}
+      {!matches.length && <p>No matching animations</p>}
       <ul className="flex flex-col gap-0.5">
         {visible.map((item) => {
           const Icon = item.kind ? kindOf(item)[0] : File;
           return (
-            <li key={item.path} className="min-w-0">
+            <li key={item.kind ? assetKey(item) : item.path} className="min-w-0">
               {item.kind ? (
                 <button
                   type="button"
@@ -429,13 +469,13 @@ function LinkList({
           );
         })}
       </ul>
-      {items.length > SHOWN_LINKS && !all && (
+      {matches.length > SHOWN_LINKS && !all && (
         <button
           type="button"
           className="self-start text-xs text-muted-foreground hover:text-foreground"
           onClick={() => setAll(true)}
         >
-          +{items.length - SHOWN_LINKS} more
+          +{matches.length - SHOWN_LINKS} more
         </button>
       )}
     </section>

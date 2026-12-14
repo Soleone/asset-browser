@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { assetAt } from './catalog.js';
+import { assetAt, mannequinClip } from './catalog.js';
+import { matchMannequin } from './mesh-preview.js';
 import { indexFolderMesh } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
-import { masterAction, saveMaster } from './mesh-master.js';
+import { masterAction, previewSource, saveMaster } from './mesh-master.js';
 
 const kinds = ['prop', 'character'];
 const script = fileURLToPath(new URL('../mesh/make.py', import.meta.url));
@@ -19,7 +20,7 @@ const linuxPath = path => windows ? path.replace(/^([a-z]):[\\/]/i, (_, drive) =
 
 function request({ kind, prompt, pack, image, imageData, height, takes = 4, retain = true, action, path, triangles, route = 'grid' }) {
   if (action !== undefined) {
-    if (!['inspect', 'purge', 'export'].includes(action) || !['grid', 'direct'].includes(route)
+    if (!['inspect', 'purge', 'export', 'preview'].includes(action) || !['grid', 'direct'].includes(route)
       || typeof pack !== 'string' || typeof path !== 'string') throw new Error('Invalid master request');
     return { action, pack, path, triangles, route, prompt: `${action}: ${path}` };
   }
@@ -131,6 +132,26 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       work = mkdtempSync(join(tmpdir(), 'asset-browser-mesh-'));
       // One GPU job at a time: the sound model leaves the card before a mesh job starts.
       if (job.state === 'stopping') throw new Error('Stopped');
+      async function riggedPreview(fbx, clip) {
+        const copy = join(work, 'preview.fbx');
+        copyFileSync(fbx, copy);
+        await make(job, ['preview', copy]);
+        const preview = join(work, 'preview.glb');
+        await matchMannequin(preview, clip);
+        return preview;
+      }
+      if (job.action === 'preview') {
+        const clip = mannequinClip(db, previews);
+        if (!meshModels || !clip) throw new Error('Set up Blender and index a UE5 Manny animation pack first');
+        const source = previewSource(db, packs, job);
+        const rigged = await riggedPreview(source.fbx, clip);
+        if (job.state === 'stopping') throw new Error('Stopped');
+        if (source.sha256 !== previewSource(db, packs, job).sha256) throw new Error('Character changed while preparing preview');
+        saving = job;
+        await indexFolderMesh(db, previews, job.pack, source.file, rigged);
+        job.results = [{ pack: job.pack, path: job.path, previewRig: 'manny' }];
+        return;
+      }
       if (job.action) {
         job.results = [await masterAction(db, packs, job, async (kind, archive) => {
           if (!fake && !meshModels) throw new Error('Set meshModels to export from a master');
@@ -178,6 +199,16 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       }
       const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, ...(job.height ? ['--height', job.height] : []), ...(job.retain ? ['--retain'] : [])]);
       const files = Object.fromEntries(Object.entries(built).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value]));
+      const clip = job.kind === 'character' && !fake && mannequinClip(db, previews);
+      let rigged;
+      if (clip) {
+        try { rigged = await riggedPreview(files.fbx, clip); }
+        catch (error) {
+          if (job.state === 'stopping') throw error;
+          built.delivery.warnings.push(`Static preview only: ${error.message}`);
+        }
+      }
+      if (job.state === 'stopping') throw new Error('Stopped');
       const { directory, pack } = packs.target(job.pack);
       const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
       const metadata = { prompt: job.prompt, kind: job.kind, height: job.height ?? null, collectionItem: job.collectionItem,
@@ -188,7 +219,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       saving = job;
       job.progress = 'Saving to pack';
       const discard = job.retain && saveMaster(packs.masterRoot, files, metadata);
-      const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file))
+      const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file, rigged))
         .catch(error => { if (discard) discard(); throw error; });
       job.results = published(pack, glb, metadata);
     } catch (error) {

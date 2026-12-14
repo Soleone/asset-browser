@@ -126,6 +126,10 @@ Two headless editor runs build and reload the replacement in a private scratch p
 { "characterSkeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin", "characterPostProcess": "/Game/Characters/Mannequins/Rigs/ABP_Manny_PostProcess" }
 ```
 
+In **Packs**, choose **Generated**, **Folders** or **Fab** to narrow the menu without losing selections. For a generated humanoid, open **Mannequin previews** and search for a clip. Choosing it plays it on that character. Marking an animation candidate also makes it the preferred model for compatible clips. This is a Browse preview, not Unreal retargeting. The suggested clips are from visible packs that include a stock UE5 Manny or Quinn on the same skeleton; other rigs, including UE4, are not assumed compatible.
+
+New character builds use the rigged FBX for their catalog preview when a usable local mannequin clip exists. For an older retained character, select **Prepare animation preview** or run `asset-browser master preview <pack> <file.glb> --server 4318`. This requires the WSL Blender setup, a verified FBX and a cataloged UE5 animation. It refreshes the catalog model only; the original GLB, FBX and Unreal assets stay unchanged.
+
 For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine with Codex signed in to ChatGPT. This sends the brief, generated reference images and rendered previews to Codex for planning and visual checks; FLUX, TRELLIS and Blender stay local. Do not run a second catalog writer.
 
 ```sh
@@ -133,6 +137,8 @@ asset-browser generate collection 'Ten distinct medieval dungeon keys, one per f
 ```
 
 Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50), not a cap on saved files. The server creates the pack if needed and publishes each successful build with a retained master immediately. Each design gets four references and up to two attempts. Preview checks happen **after** publication: rejected builds remain in Browse, identified in the report. Inspect them before importing. No automatic Unreal import.
+
+The collection report's `usage` array records completed Codex turns by stage, item and attempt. Cached input tokens are part of input tokens, not extra tokens. These counts exclude Factory, unrelated sessions and local GPU work; they are not subscription percentages.
 
 The CLI must stay running. It writes a local journal and reference copies under `collections` beside its config. Replace `--auto` with `--status` for the saved report. Rerun with the same arguments on the same machine to resume interruptions; do not run multiple coordinators. A disconnected server job can finish in the meantime. An exhausted design stays flagged; use a new brief containing only the failures to try again. `--run another-name` intentionally starts a new collection. Exit status is nonzero if any item is unresolved.
 

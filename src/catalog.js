@@ -655,7 +655,18 @@ export function assetAt(db, pack, path, previewDir) {
 }
 
 // Packages that are not catalog assets (skeletons, material functions) come back as { path, name } only.
-// mesh is the skeletal mesh an animation plays on by default, as in scene(): its own pack's first, else any pack's.
+// Prefer positive evidence from a stock UE5 mesh in the same pack over a skeleton filename alone.
+const mannyClips = `a.kind = 'animation' AND a.media LIKE '%"animation"%' AND (a.pack, json_extract(a.source, '$.Skeleton')) IN
+  (SELECT pack, json_extract(source, '$.Skeleton') FROM assets WHERE kind = 'skeletal-mesh'
+    AND lower(name) IN ('skm_manny', 'skm_manny_simple', 'skm_quinn', 'skm_quinn_simple'))`;
+
+export function mannequinClip(db, previewDir) {
+  const row = db.prepare(`SELECT a.media FROM assets a WHERE ${mannyClips} LIMIT 1`).get();
+  const file = row && JSON.parse(row.media).find(m => m.role === 'animation')?.file;
+  return file && join(previewDir, file);
+}
+
+// mesh is the skeletal mesh an animation plays on by default, its own pack's first.
 export function links(db, pack, path, previewDir) {
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`);
   const resolve = packageName => {
@@ -663,7 +674,7 @@ export function links(db, pack, path, previewDir) {
     return row ? present(previewDir, row) : { path: packageName, name: leaf(packageName) };
   };
   const packageName = packageOf(path);
-  const { skeleton, kind } = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS skeleton, kind FROM assets WHERE pack = ? AND path = ?`)
+  const { skeleton, kind, previewRig } = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS skeleton, kind, json_extract(source, '$.previewRig') AS previewRig FROM assets WHERE pack = ? AND path = ?`)
     .get(pack, path) ?? {};
   const fitting = kind === 'animation' && skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'skeletal-mesh'
     AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%' ORDER BY pack != ?, pack`).all(skeleton, pack) : [];
@@ -672,7 +683,9 @@ export function links(db, pack, path, previewDir) {
     mesh: mesh ? present(previewDir, mesh) : null,
     skeleton: skeleton ?? null,
     // The other animations on the same skeleton, in any pack, its own pack's first.
-    animations: skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'animation' AND json_extract(source, '$.Skeleton') = ?
+    animations: previewRig === 'manny' && kind === 'skeletal-mesh' ? db.prepare(`SELECT ${columns} FROM assets a WHERE ${mannyClips}
+      AND a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1) ORDER BY a.name, a.pack, a.path`).all().map(row => present(previewDir, row))
+      : skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'animation' AND json_extract(source, '$.Skeleton') = ?
       AND NOT (pack = ? AND path = ?) ORDER BY pack != ?, pack, path`).all(skeleton, pack, path, pack).map(row => present(previewDir, row)) : [],
     uses: db.prepare('SELECT uses AS p FROM package_uses WHERE pack = ? AND package = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
     usedBy: db.prepare('SELECT package AS p FROM package_uses WHERE pack = ? AND uses = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),

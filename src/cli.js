@@ -37,7 +37,7 @@ const help = `Usage:
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
   asset-browser generate <prompt> --kind prop|character [--takes n]       reference images to pick from
   asset-browser generate <prompt> --kind prop|character --pack <name> [--image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters] [--no-master] [--db path | --server port]
-  asset-browser master inspect|purge <pack> <file.glb> [--db path | --server port]
+  asset-browser master inspect|purge|preview <pack> <file.glb> [--db path | --server port]
   asset-browser master export <pack> <file.glb> --triangles n [--route grid|direct] [--db path | --server port]
   asset-browser generate --status | --stop <job-id> [--server port]
   asset-browser generated delete <pack> <path> [--db path | --server port]
@@ -291,7 +291,7 @@ async function main([command, ...args]) {
       : positionals.length !== 1 || (!values.pack && !values.kind) || (values.kind && (values.duration || values.seed))
         || (!values.kind && (values.image || values.height))
         || (!values.image && (values['image-origin'] !== undefined || values['image-seed'] !== undefined)))
-    : command === 'master' ? positionals.length !== 3 || !['inspect', 'purge', 'export'].includes(positionals[0])
+    : command === 'master' ? positionals.length !== 3 || !['inspect', 'purge', 'export', 'preview'].includes(positionals[0])
       || (positionals[0] === 'export' ? !values.triangles : values.triangles !== undefined || values.route !== undefined)
     : command === 'generated' ? positionals.length !== 3 || positionals[0] !== 'delete'
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)

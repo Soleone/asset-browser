@@ -82,14 +82,14 @@ function generatedMesh(file) {
 
 // A GLB keeps its own materials; a generated one has its Blender render beside it as the picture, and a character is
 // a skeletal mesh.
-async function convertMesh(previewDir, file, stamp) {
+async function convertMesh(previewDir, file, stamp, rigged) {
   const { convertMedia } = await import('./media.js');
-  const { extension, bytes } = await convertMedia('model', file, { keepMaterials: true });
+  const { extension, bytes } = await convertMedia('model', rigged ?? file, { keepMaterials: true });
   const picture = file.replace(/\.glb$/i, '-preview.png');
   const previews = existsSync(picture) ? [store(previewDir, (await convertMedia('texture', picture)).bytes, '.webp')] : [];
   const generated = generatedMesh(file);
   return { kind: generated?.kind === 'character' ? 'skeletal-mesh' : 'static-mesh',
-    source: JSON.stringify({ file, stamp, embeddedMaterials: true, generated }), previews: JSON.stringify(previews),
+    source: JSON.stringify({ file, stamp, embeddedMaterials: true, generated, previewRig: rigged ? 'manny' : undefined }), previews: JSON.stringify(previews),
     previewKey: previews.join(':'), media: [{ role: 'model', file: store(previewDir, bytes, extension), bytes: bytes.length }] };
 }
 
@@ -114,11 +114,11 @@ async function convert(previewDir, kind, file, stamp) {
     previewKey: previews.join(':'), media: [{ role, file: stored, bytes: bytes.length }] };
 }
 
-export async function indexFolderMesh(db, previewDir, pack, file) {
+export async function indexFolderMesh(db, previewDir, pack, file, rigged) {
   const { size, mtimeMs } = statSync(file);
   const path = basename(file);
   saveAssets(db, pack, [{ path, name: basename(path, extname(path)),
-    ...await convertMesh(previewDir, file, `${size}:${Math.round(mtimeMs)}`) }], { prune: false });
+    ...await convertMesh(previewDir, file, `${size}:${Math.round(mtimeMs)}`, rigged) }], { prune: false });
 }
 
 export async function indexFolderSound(db, previewDir, pack, file) {

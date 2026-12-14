@@ -51,7 +51,15 @@ export type Catalog = {
   tags: TagCount[];
   packPreferences?: Record<string, PackPreference>;
   downloadedPacks?: string[];
+  folderRoots?: string[];
+  generatedRoot?: string;
 };
+
+export function packSource(catalog: Pick<Catalog, "generatedRoot" | "folderRoots">, pack: string) {
+  const under = (root: string) => pack === root || pack.startsWith(`${root}/`);
+  if (catalog.generatedRoot && under(catalog.generatedRoot)) return "Generated";
+  return catalog.folderRoots?.some(under) ? "Folders" : "Fab";
+}
 
 export type PackPreference = { favorite: boolean; hidden: boolean; keep: boolean };
 export type PackScope = "all" | "favorites" | "downloaded" | "pinned" | "hidden";
@@ -190,10 +198,12 @@ export type MasterResult = {
   reused?: boolean;
   delivery?: { triangles: number; requestedTriangles: number; route?: string; warnings?: string[] };
 };
-type MasterJob = Omit<MeshJob, "results" | "kind"> & { results: MasterResult[] };
+type MasterJob = Omit<MeshJob, "results" | "kind"> & {
+  results: (MasterResult | { previewRig: "manny" })[];
+};
 export const startMaster = (
   asset: Asset,
-  action: "inspect" | "export" | "purge",
+  action: "inspect" | "export" | "purge" | "preview",
   triangles?: number,
   route?: string,
 ) =>
@@ -307,8 +317,26 @@ export const loadSimilar = (asset: Asset) =>
 export const loadAsset = (pack: string, path: string) =>
   api<Asset>(`/api/asset?${new URLSearchParams({ pack, path })}`);
 
+export const animationCandidates = (): string[] =>
+  JSON.parse(localStorage.getItem("meshCandidates") ?? "[]");
+export const lastMesh = () => localStorage.getItem("animationMesh");
+export function selectAnimationMesh(key: string) {
+  localStorage.setItem("animationMesh", key);
+}
+export function setCandidate(key: string, enabled: boolean) {
+  const next = animationCandidates().filter((other) => other !== key);
+  if (enabled) next.push(key);
+  else if (lastMesh() === key) localStorage.removeItem("animationMesh");
+  localStorage.setItem("meshCandidates", JSON.stringify(next));
+  return next;
+}
+
 // Kept per URL, so stepping back to an asset, or to one loaded ahead, reuses the same scene.
 const scenes = new Map<string, Promise<Scene>>();
+export function refreshedPreview(asset: Asset) {
+  scenes.clear();
+  return loadAsset(asset.pack, asset.path);
+}
 // mesh and candidates are asset keys: the mesh to play an animation on, and meshes from other packs it may play on.
 export const loadScene = (
   asset: { pack: string; path: string },

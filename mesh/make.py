@@ -176,6 +176,8 @@ p.add_argument("picks", type=Path, nargs="+")
 p.add_argument("--height", type=float)
 p.add_argument("--seeds", type=int, nargs="+")
 p.add_argument('--retain', action='store_true')
+p = sub.add_parser('preview')
+p.add_argument('fbx', type=Path)
 p = sub.add_parser('export')
 p.add_argument('kind', choices=KINDS)
 p.add_argument('out', type=Path)
@@ -185,6 +187,9 @@ p.add_argument('route', choices=['grid', 'direct'])
 args = parser.parse_args()
 if args.step == "images":
     images(args.kind, args.out, args.description, args.takes, args.seed)
+elif args.step == 'preview':
+    step('Preparing animation preview')
+    blender('preview.py', args.fbx)
 elif args.step == 'export':
     replay(args.kind, args.out, args.archive, args.target, args.route)
 else:

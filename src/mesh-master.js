@@ -59,6 +59,14 @@ function locate(db, packs, { pack, path }) {
   return { dir, available, meta, file, sidecar, fbx, receiptHash: hash(sidecar) };
 }
 
+export function previewSource(db, packs, job) {
+  const { file, fbx, meta, dir, available } = locate(db, packs, job);
+  if (meta.kind !== 'character' || !available || existsSync(join(dir, 'pending')) || hash(fbx) !== meta.delivery?.sha256) {
+    throw new Error('Choose a verified character delivery with its retained master');
+  }
+  return { file, fbx, sha256: meta.delivery.sha256 };
+}
+
 // The GLB is always the original lightweight preview. Only switch the active delivery and its receipt.
 function switchDelivery(db, job, asset, mesh, delivery) {
   const { fbx, sidecar, meta } = asset;

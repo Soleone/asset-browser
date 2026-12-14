@@ -14,6 +14,7 @@ type Item = {
   count?: number;
   thumbnailsOnly?: boolean;
   favorite?: boolean;
+  source?: string;
 };
 
 /** Names replace the selection; checkboxes edit it without closing the menu. */
@@ -42,6 +43,7 @@ export function Facet({
 }) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
+  const [source, setSource] = useState("All");
   const search = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const scope = label === "Search in";
@@ -57,8 +59,10 @@ export function Facet({
     : selected.length === 1
       ? (items.find((item) => item.value === selected[0])?.label ?? selected[0])
       : `${selected.length} selected`;
-  const visible = items.filter((item) =>
-    item.label.toLowerCase().includes(term.trim().toLowerCase()),
+  const visible = items.filter(
+    (item) =>
+      (source === "All" || source === item.source) &&
+      item.label.toLowerCase().includes(term.trim().toLowerCase()),
   );
 
   return (
@@ -120,12 +124,31 @@ export function Facet({
           <Button
             variant="ghost"
             size="sm"
-            disabled={!value && !packActions?.scopeLabel}
-            onClick={packActions?.clear ?? (() => onChange(""))}
+            disabled={!value && !packActions?.scopeLabel && source === "All"}
+            onClick={() => {
+              setSource("All");
+              if (packActions) packActions.clear();
+              else onChange("");
+            }}
           >
             {scope ? "Reset to all text" : "Show all"}
           </Button>
         </div>
+        {packActions && (
+          <div role="group" aria-label="Pack source" className="flex flex-wrap gap-1">
+            {["All", "Generated", "Folders", "Fab"].map((group) => (
+              <Button
+                key={group}
+                size="sm"
+                aria-pressed={group === source}
+                variant={group === source ? "secondary" : "ghost"}
+                onClick={() => setSource(group)}
+              >
+                {group}
+              </Button>
+            ))}
+          </div>
+        )}
         {packActions && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
             <Button
@@ -151,7 +174,10 @@ export function Facet({
         <div className="flex flex-wrap justify-between gap-x-3 px-1 text-xs text-muted-foreground">
           {!scope && (
             <span>
-              {term.trim() ? `${visible.length} of ${items.length}` : items.length} {noun}
+              {term.trim() || source !== "All"
+                ? `${visible.length} of ${items.length}`
+                : items.length}{" "}
+              {noun}
             </span>
           )}
           <span>{scope ? "Click a field for one" : "Name for one"} · Checkboxes for several</span>

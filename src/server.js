@@ -75,7 +75,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
     return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
   }
-  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), kinds, lists: pickLists(db), tags: tagCounts(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(db, fetching?.cache, fetching?.scratch) });
+  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), folderRoots: folders(db).map(f => f.path), generatedRoot: sounds?.registeredRoot(), kinds, lists: pickLists(db), tags: tagCounts(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(db, fetching?.cache, fetching?.scratch) });
   if (req.method === 'GET' && url.pathname === '/api/packs/inventory') {
     const stop = new AbortController();
     res.once('close', () => stop.abort());

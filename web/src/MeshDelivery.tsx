@@ -1,10 +1,27 @@
 import { useEffect, useState } from "react";
-import { type Asset, type MasterResult, loadMaster, startMaster, stopMesh } from "@/api";
+import {
+  type Asset,
+  type MasterResult,
+  loadMaster,
+  startMaster,
+  stopMesh,
+  refreshedPreview,
+} from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 
-export function MeshDelivery({ asset, min, max }: { asset: Asset; min: number; max: number }) {
+export function MeshDelivery({
+  asset,
+  min,
+  max,
+  onPreview,
+}: {
+  asset: Asset;
+  min: number;
+  max: number;
+  onPreview: (asset: Asset) => void;
+}) {
   const [result, setResult] = useState<MasterResult>();
   const [job, setJob] = useState<string>();
   const [progress, setProgress] = useState("");
@@ -15,7 +32,7 @@ export function MeshDelivery({ asset, min, max }: { asset: Asset; min: number; m
   const target = Number(triangles);
   const busy = Boolean(progress);
 
-  async function start(action: "inspect" | "export" | "purge") {
+  async function start(action: "inspect" | "export" | "purge" | "preview") {
     setConfirm(false);
     setError("");
     setProgress("Queued");
@@ -47,7 +64,11 @@ export function MeshDelivery({ asset, min, max }: { asset: Asset; min: number; m
           return;
         }
         if (current.state !== "done") throw new Error(current.error ?? current.progress);
-        setResult(current.results[0]);
+        const result = current.results[0];
+        if ("previewRig" in result) {
+          const updated = await refreshedPreview(asset);
+          if (!controller.signal.aborted) onPreview(updated);
+        } else setResult(result);
       } catch (problem) {
         if (controller.signal.aborted) return;
         setError((problem as Error).message);
@@ -60,12 +81,17 @@ export function MeshDelivery({ asset, min, max }: { asset: Asset; min: number; m
       controller.abort();
       clearTimeout(timer);
     };
-  }, [job]);
+  }, [job, asset, onPreview]);
 
   const active = result?.delivery;
   return (
     <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3 text-sm">
       <h3 className="font-medium">Game mesh</h3>
+      {asset.kind === "skeletal-mesh" && asset.metadata.previewRig !== "manny" && (
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void start("preview")}>
+          Prepare animation preview
+        </Button>
+      )}
       {active && (
         <p>
           {active.triangles.toLocaleString()} triangles · {active.route ?? "grid"}

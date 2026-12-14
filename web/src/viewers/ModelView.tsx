@@ -27,7 +27,17 @@ import {
   Vector3,
 } from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { type Asset, type Scene, assetKey, loadMannequin, loadScene } from "@/api";
+import {
+  type Asset,
+  type Scene,
+  assetKey,
+  loadMannequin,
+  loadScene,
+  animationCandidates,
+  lastMesh,
+  selectAnimationMesh,
+  setCandidate,
+} from "@/api";
 import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
 import { AnchoredSelectContent, OverlaySelectTrigger } from "@/components/variants/select";
@@ -37,12 +47,9 @@ export type Materials = Record<string, MeshStandardMaterial>;
 
 // Skeletal meshes marked to show animations from other packs, and the mesh animations last played on, as asset keys.
 // Every animation tries the last mesh, so stepping through animations keeps it wherever it fits.
-const CANDIDATES = "meshCandidates";
-const LAST_MESH = "animationMesh";
-const readCandidates = (): string[] => JSON.parse(localStorage.getItem(CANDIDATES) ?? "[]");
 export const sceneOf = (asset: Asset) =>
   asset.kind === "animation"
-    ? loadScene(asset, localStorage.getItem(LAST_MESH), readCandidates())
+    ? loadScene(asset, lastMesh(), animationCandidates())
     : loadScene(asset, null, []);
 // A slot's baked material is a small glTF ("material"); a slot without one has its textures by map.
 const textureUrls = (scene: Scene) => [
@@ -69,7 +76,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
   const [shown, setShown] = useState<Scene | null>(null);
   const [ahead, setAhead] = useState<Scene[]>([]);
   const [chosen, setChosen] = useState(0);
-  const [candidates, setCandidates] = useState(readCandidates);
+  const [candidates, setCandidates] = useState(animationCandidates);
   const [wireframe, setWireframe] = useState(false);
   const [person, setPerson] = useState(false);
   // The mannequin's model once it has loaded; until then, or when no pack has one, a capsule stands in.
@@ -85,16 +92,13 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
     void Promise.all(neighbours.map(sceneOf)).then(setAhead);
   }, [neighbours]);
   const choose = (mesh: string) => {
-    localStorage.setItem(LAST_MESH, mesh);
+    selectAnimationMesh(mesh);
     setChosen((n) => n + 1);
   };
   const candidate = candidates.includes(assetKey(asset));
   const toggleCandidate = () => {
-    const next = candidate
-      ? candidates.filter((key) => key !== assetKey(asset))
-      : [...candidates, assetKey(asset)];
-    localStorage.setItem(CANDIDATES, JSON.stringify(next));
-    setCandidates(next);
+    setCandidates(setCandidate(assetKey(asset), !candidate));
+    if (!candidate) selectAnimationMesh(assetKey(asset));
   };
   const sphere = shown !== null && !shown.model && !shown.animation;
   const bare = sphere && plain(shown);
@@ -176,20 +180,21 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
           >
             <Ruler />
           </IconButton>
-          {asset.kind === "skeletal-mesh" && (
-            <IconButton
-              label={
-                candidate
-                  ? "Animation candidate: animations from other packs that share its bones play on it"
-                  : "Make it an animation candidate, so animations from other packs that share its bones play on it"
-              }
-              size="icon-sm"
-              variant={candidate ? "secondary" : "ghost"}
-              onClick={toggleCandidate}
-            >
-              <Clapperboard />
-            </IconButton>
-          )}
+          {asset.kind === "skeletal-mesh" &&
+            (!asset.metadata.generated || asset.metadata.previewRig === "manny") && (
+              <IconButton
+                label={
+                  candidate
+                    ? "Animation candidate: animations from other packs that share its bones play on it"
+                    : "Make it an animation candidate, so animations from other packs that share its bones play on it"
+                }
+                size="icon-sm"
+                variant={candidate ? "secondary" : "ghost"}
+                onClick={toggleCandidate}
+              >
+                <Clapperboard />
+              </IconButton>
+            )}
         </div>
       )}
       {pending?.mesh && (

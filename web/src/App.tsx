@@ -21,6 +21,7 @@ import {
   type GenerationInput,
   type PackPreference,
   type PackScope,
+  packSource,
   type Projects,
   type TagChange,
   SHOWCASE,
@@ -338,6 +339,7 @@ export function App() {
     .filter(({ pack }) => packInScope(catalog, pack, query.packScope))
     .map((p) => ({
       value: p.pack,
+      source: packSource(catalog, p.pack),
       label: p.title,
       count: p.assets,
       thumbnailsOnly: !p.withMedia,
