@@ -198,7 +198,15 @@ export function App() {
   useEffect(() => {
     if (index >= 0 && index >= page.results.length - 2) loadMore();
   }, [index, page.results.length, loadMore]);
-  const step = (by: number) => (index >= 0 ? (page.results[index + by] ?? null) : null);
+  // Clips opened from an animation list step through that list instead of the results.
+  const [clips, setClips] = useState<Asset[]>([]);
+  const clipIndex = open ? clips.findIndex((a) => assetKey(a) === assetKey(open)) : -1;
+  const step = (by: number) =>
+    clipIndex >= 0
+      ? (clips[clipIndex + by] ?? null)
+      : index >= 0
+        ? (page.results[index + by] ?? null)
+        : null;
 
   const applyCatalog = useCallback((next: Catalog) => {
     setCatalog((prev) => ({ ...next, lists: prev.lists.length ? prev.lists : next.lists }));
@@ -715,6 +723,7 @@ export function App() {
                 selection.setAnchor(asset);
                 hover(null);
                 setOpenedFrom(event.currentTarget.getBoundingClientRect());
+                setClips([]);
                 setOpen(asset);
               }}
               onPointerEnter={(event) => {
@@ -822,7 +831,10 @@ export function App() {
           setTyped(tag);
           filter({ q: tag });
         }}
-        onOpen={setOpen}
+        onOpen={(asset, within) => {
+          if (within) setClips(within);
+          setOpen(asset);
+        }}
         onGenerate={(asset) => {
           const meta = generatedSound(asset);
           if (!meta) return;

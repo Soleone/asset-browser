@@ -28,6 +28,7 @@ import {
   selectAnimationMesh,
   loadSimilar,
 } from "@/api";
+import { actionCounts, nameHas, uniqueNames } from "@/clips";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { MeshDelivery } from "@/MeshDelivery";
 import { CustomSoundDelete } from "@/Generate";
@@ -65,7 +66,8 @@ type Props = {
   onTag: (tag: string) => void;
   /** Lists everything on a skeleton, given as its stored Skeleton value. */
   onSkeleton: (skeleton: string) => void;
-  onOpen: (asset: Asset) => void;
+  /** within: the clips Previous and Next step through, when one is opened from an animation list. */
+  onOpen: (asset: Asset, within?: Asset[]) => void;
   onGenerate: (asset: Asset) => void;
   onDeleteSound: () => void;
   /** The assets before and after this one in the results: null at either end, or for an asset opened from a link. */
@@ -317,14 +319,14 @@ export function AssetDetail({
                     title={shown.skeleton ? "Animations" : "Mannequin previews"}
                     searchable
                     onTitle={shown.skeleton ? () => onSkeleton(shown.skeleton!) : undefined}
-                    items={shown.animations}
-                    onOpen={(clip) => {
+                    items={uniqueNames(shown.animations)}
+                    onOpen={(clip, within) => {
                       if (asset.kind === "skeletal-mesh") {
                         if (asset.pack !== clip.pack || !shown.skeleton)
                           setCandidate(assetKey(asset), true);
                         selectAnimationMesh(assetKey(asset));
                       }
-                      onOpen(clip);
+                      onOpen(clip, within);
                     }}
                   />
                 )}
@@ -408,14 +410,18 @@ function LinkList({
   /** Makes the title a button, for a list that has a page of its own. */
   onTitle?: () => void;
   items: Linked[];
-  onOpen: (asset: Asset) => void;
+  /** within: the assets the list shows for the current search, in order. */
+  onOpen: (asset: Asset, within: Asset[]) => void;
 }) {
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState("");
   if (!items.length) return null;
-  const matches = query
-    ? items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
-    : items;
+  const matches = query ? items.filter((item) => nameHas(item, query)) : items;
+  const openable = matches.filter((item): item is Asset => item.kind !== undefined);
+  const search = (next: string) => {
+    setQuery(next);
+    setAll(false);
+  };
   const visible = all ? matches : matches.slice(0, SHOWN_LINKS);
   return (
     <section className="flex flex-col gap-1">
@@ -438,11 +444,23 @@ function LinkList({
           aria-label="Find animations"
           placeholder="Find animations…"
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setAll(false);
-          }}
+          onChange={(e) => search(e.target.value)}
         />
+      )}
+      {searchable && items.length > SHOWN_LINKS && (
+        <div className="flex flex-wrap gap-1">
+          {actionCounts(items).map(([action, count]) => (
+            <Button
+              key={action}
+              size="xs"
+              variant={query === action ? "secondary" : "ghost"}
+              aria-pressed={query === action}
+              onClick={() => search(query === action ? "" : action)}
+            >
+              {action} {count}
+            </Button>
+          ))}
+        </div>
       )}
       {!matches.length && <p>No matching animations</p>}
       <ul className="flex flex-col gap-0.5">
@@ -454,7 +472,7 @@ function LinkList({
                 <button
                   type="button"
                   className="flex w-full items-center gap-1.5 text-left hover:underline"
-                  onClick={() => onOpen(item)}
+                  onClick={() => onOpen(item, openable)}
                 >
                   <Icon className="size-3.5 shrink-0 text-muted-foreground" />
                   <Clipped text={item.name} />
