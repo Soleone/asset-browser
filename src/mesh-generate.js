@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, copyFileSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -66,7 +66,7 @@ async function publish(directory, built, metadata, index) {
 export function meshJobs(db, previews, packs, { meshModels, audioModels }, sounds) {
   const fake = process.env.ASSET_BROWSER_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
-  const setup = () => fake || (meshModels && hf) ? null : 'Set up mesh generation in WSL and set meshModels (see mesh/README.md).';
+  const setup = () => fake || (meshModels && hf) ? null : `In the Asset Browser config, set ${!meshModels ? 'meshModels to the WSL models directory (usually /home/<user>/.local/share/asset-gen)' : 'audioModels to the folder containing the hf cache'}. Restart Asset Browser after saving.`;
   const recent = new Map();
   let tail = Promise.resolve();
   let current;
@@ -116,6 +116,13 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     });
   }
 
+  function published(pack, glb, metadata) {
+    const path = basename(glb);
+    const asset = assetAt(db, pack, path, previews);
+    if (!asset) throw new Error(`Check the previous collection publication: ${path} is not indexed`);
+    return [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: asset.kind, master: metadata.master, warnings: metadata.delivery?.warnings }];
+  }
+
   async function run(job, bytes) {
     current = job;
     if (job.state !== 'stopping') job.state = 'running';
@@ -136,6 +143,20 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         return;
       }
       let image;
+      // The CLI may have disconnected after publication, even across a server restart.
+      if (job.collectionItem) {
+        const { directory, pack } = packs.target(job.pack);
+        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+          if (!entry.isFile() || !entry.name.endsWith('.glb.json')) continue;
+          const raw = readFileSync(join(directory, entry.name), 'utf8');
+          if (!raw.includes(job.collectionItem)) continue;
+          const metadata = JSON.parse(raw);
+          if (metadata.collectionItem !== job.collectionItem) continue;
+          if (metadata.prompt !== job.prompt || metadata.kind !== job.kind) throw new Error('Check the previous collection publication before retrying');
+          job.results = published(pack, join(directory, entry.name.slice(0, -5)), metadata);
+          return;
+        }
+      }
       if (bytes) {
         await validateReference(bytes);
         image = join(work, 'reference.png');
@@ -159,7 +180,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const files = Object.fromEntries(Object.entries(built).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value]));
       const { directory, pack } = packs.target(job.pack);
       const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
-      const metadata = { prompt: job.prompt, kind: job.kind, height: job.height ?? null,
+      const metadata = { prompt: job.prompt, kind: job.kind, height: job.height ?? null, collectionItem: job.collectionItem,
         imageOrigin: job.imageOrigin, imageModel: job.imageModel, imageSeed: job.imageSeed, delivery: built.delivery,
         model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
         referenceDetail: built.reference_detail, candidates: built.candidates,
@@ -169,9 +190,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const discard = job.retain && saveMaster(packs.masterRoot, files, metadata);
       const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file))
         .catch(error => { if (discard) discard(); throw error; });
-      const path = basename(glb);
-      const asset = assetAt(db, pack, path, previews);
-      job.results = [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: asset.kind, master: metadata.master, warnings: built.delivery?.warnings }];
+      job.results = published(pack, glb, metadata);
     } catch (error) {
       if (job.state !== 'stopping') job.error = error.message;
     } finally {
@@ -188,7 +207,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   return {
     busy: hasJobs,
-    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), acceptsImageData: true, masters: true }),
+    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), acceptsImageData: true, masters: true, collections: true }),
     enqueue(input) {
       const missing = setup();
       if (missing && !input.action) throw new Error(missing);
@@ -197,6 +216,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const spec = request(input);
       if (spec.pack) spec.pack = packs.target(spec.pack).pack;
       const { bytes, ...origin } = spec.action ? {} : reference(input);
+      if (input.collectionItem !== undefined) {
+        if (!bytes || !spec.retain || typeof input.collectionItem !== 'string' || !/^[a-f0-9-]{36}$/.test(input.collectionItem)) throw new Error('Invalid collection item');
+        spec.collectionItem = input.collectionItem;
+      }
       const job = { ...spec, ...origin, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] };
       recent.set(job.id, job);
       if (recent.size > 50) recent.delete([...recent.values()].find(old => old.endedAt)?.id);

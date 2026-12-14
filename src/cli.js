@@ -13,6 +13,7 @@ import { addFolder, folders, removeFolder } from './folders.js';
 import { customPacks } from './custom-packs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
+import { collection } from './collection.js';
 import { reference } from './mesh-reference.js';
 import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
@@ -32,6 +33,7 @@ const help = `Usage:
                        [--with-coverage] [--cache path] [--db path | --server port]
   asset-browser packs custom [--db path | --server port]
   asset-browser packs create <name> [--db path | --server port]
+  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] --auto | --status
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
   asset-browser generate <prompt> --kind prop|character [--takes n]       reference images to pick from
   asset-browser generate <prompt> --kind prop|character --pack <name> [--image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters] [--no-master] [--db path | --server port]
@@ -232,7 +234,7 @@ async function meshOnServer(port, input) {
     ({ jobs: [job] } = await serverJson(port, `meshes?id=${job.id}`));
     if (!job) throw new Error('Mesh job no longer available');
   }
-  return generationResult(job);
+  return job.state === 'done' ? { results: job.results } : { results: job.results, error: job.error ?? job.progress, stopped: job.state === 'stopped' };
 }
 
 function generationResult(job) {
@@ -254,6 +256,13 @@ async function picksOnServer(port, list, { add, pack }) {
 async function main([command, ...args]) {
   if (!command || command === '--help' || command === 'help' || args.includes('--help')) {
     console.log(help);
+    return;
+  }
+  if (command === 'generate' && args[0] === 'collection' && args[1] && !args[1].startsWith('--')) {
+    const file = configFile();
+    const state = await collection(args.slice(1), join(file, '..', 'collections'), readConfig(file).port ?? 4317, serverJson, meshOnServer);
+    console.log(JSON.stringify(state, null, 2));
+    if (!args.includes('--status') && state.items.some(item => !item.done)) process.exitCode = 1;
     return;
   }
   const commandOptions = new Map([
@@ -377,6 +386,7 @@ async function main([command, ...args]) {
       }
       const result = meshInput ? await meshOnServer(port, meshInput) : generationInput ? await generateOnServer(port, generationInput)
         : await serverJson(port, 'generated/delete', generatedAsset);
+      if (result.error) process.exitCode = 1;
       console.log(JSON.stringify(result, null, 2));
       return;
     }

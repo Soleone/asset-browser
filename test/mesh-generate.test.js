@@ -9,6 +9,7 @@ import { customPacks } from '../src/custom-packs.js';
 import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
 import { meshJobs } from '../src/mesh-generate.js';
+import { collection } from '../src/collection.js';
 
 process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
 
@@ -27,6 +28,47 @@ const run = async (meshes, input) => {
   await meshes.wait();
   return job;
 };
+
+test('collection: retry the next take, recover a lost response after restart and skip completed items', async t => {
+  const { db, directory, packs, previews } = fixture(t);
+  const args = ['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto'];
+  let meshes = meshJobs(db, previews, packs, {});
+  const api = (_, route, body) => route === 'meshes' ? meshes.list() : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
+  let lost = true;
+  let plans = 0;
+  let reviews = 0;
+  const decide = (_, schema, images) => {
+    if (!images) { plans++; return { assets: ['Silver', 'Gold'].map(prompt => ({ prompt, height: 0.1 })) }; }
+    if (schema.properties.pick) return { pick: 1, reason: 'whole' };
+    return { usable: ++reviews > 1, reason: 'visual check' };
+  };
+  const invoke = () => collection(args, directory, 4318, api, async (_, input) => {
+    const job = await run(meshes, input);
+    if (input.pack && lost) { lost = false; throw new Error('Disconnected'); }
+    return job;
+  }, decide);
+  const first = await invoke();
+  assert.equal(first.items[0].error, 'Disconnected');
+  assert.equal(first.items[1].done, true);
+  assert.equal(first.items[1].attempts.length, 2);
+  assert.notEqual(...first.items[1].attempts.map(a => a.choice.name));
+  meshes = meshJobs(db, previews, packs, {});
+  const second = await invoke();
+  assert.ok(second.items.every(item => item.done));
+  assert.equal(plans, 1);
+  assert.equal(reviews, 3);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 3);
+  assert.deepEqual(await invoke(), second);
+  assert.equal(meshes.list().jobs.length, 1);
+});
+
+test('collection: reject an old backend or invalid plan before generating', async t => {
+  const { directory } = fixture(t);
+  const args = ['keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto'];
+  const invoke = collections => collection(args, directory, 4318, () => ({ collections }), null, () => ({ assets: [] }));
+  await assert.rejects(invoke(false), /collection-aware/);
+  await assert.rejects(invoke(true), /incomplete collection/);
+});
 
 test('mesh.master: switch one delivery, restore after failure, reuse after restart and purge privately', async t => {
   const { db, meshes, pack, packs, previews } = fixture(t);
