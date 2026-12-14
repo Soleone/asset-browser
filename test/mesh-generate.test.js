@@ -37,7 +37,8 @@ test('collection: retry the next take, recover a lost response after restart and
   let lost = true;
   let plans = 0;
   let reviews = 0;
-  const decide = (_, schema, images) => {
+  const decide = (_, schema, images, recordUsage) => {
+    recordUsage({ input_tokens: 15, cached_input_tokens: 10, output_tokens: 3 });
     if (!images) { plans++; return { assets: ['Silver', 'Gold'].map(prompt => ({ prompt, height: 0.1 })) }; }
     if (schema.properties.pick) return { pick: 1, reason: 'whole' };
     return { usable: ++reviews > 1, reason: 'visual check' };
@@ -57,6 +58,9 @@ test('collection: retry the next take, recover a lost response after restart and
   assert.ok(second.items.every(item => item.done));
   assert.equal(plans, 1);
   assert.equal(reviews, 3);
+  assert.deepEqual(second.usage.map(u => u.stage), ['plan', 'reference', 'reference', 'preview', 'reference', 'preview', 'preview']);
+  assert.equal(second.usage.at(-1).item, 1);
+  assert.equal(second.usage.at(-1).cached_input_tokens, 10);
   assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 3);
   assert.deepEqual(await invoke(), second);
   assert.equal(meshes.list().jobs.length, 1);
