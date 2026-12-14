@@ -126,6 +126,16 @@ Two headless editor runs build and reload the replacement in a private scratch p
 { "characterSkeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin", "characterPostProcess": "/Game/Characters/Mannequins/Rigs/ABP_Manny_PostProcess" }
 ```
 
+For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine with Codex signed in to ChatGPT. This sends the brief, generated reference images and rendered previews to Codex for planning and visual checks; FLUX, TRELLIS and Blender stay local. Do not run a second catalog writer.
+
+```sh
+asset-browser generate collection 'Ten distinct medieval dungeon keys, one per faction, 15 cm tall' --kind prop --pack 'Dungeon Keys' --count 10 --server 4318 --auto
+```
+
+Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50), not a cap on saved files. The server creates the pack if needed and publishes each successful build with a retained master immediately. Each design gets four references and up to two attempts. Preview checks happen **after** publication: rejected builds remain in Browse, identified in the report. Inspect them before importing. No automatic Unreal import.
+
+The CLI must stay running. It writes a local journal and reference copies under `collections` beside its config. Replace `--auto` with `--status` for the saved report. Rerun with the same arguments on the same machine to resume interruptions; do not run multiple coordinators. A disconnected server job can finish in the meantime. An exhausted design stays flagged; use a new brief containing only the failures to try again. `--run another-name` intentionally starts a new collection. Exit status is nonzero if any item is unresolved.
+
 To generate a batch overnight with [factory](https://github.com/Soleone/factory) on the GPU machine, queue the
 `asset-batch` blueprint (a workwork blueprint of the user's, with Kind, Assets, Pack and Style as parameters). It needs
 no repo: on the factory page use Add work → Blueprints → **Run on…** → **No project**, or
