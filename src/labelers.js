@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -108,22 +108,26 @@ async function run(executable, args, { cwd, signal, provider }) {
   }
 }
 
+const codexExecutable = () => process.env.ASSET_BROWSER_CODEX || 'codex';
+const codexExec = ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
+  '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only', '--skip-git-repo-check', '--json'];
+// -i accepts comma-separated filenames, which is why only the batch's own names go there.
+const codexImages = filenames => filenames.length ? ['-i', filenames.join(',')] : [];
+
+async function codexSignedIn(executable, signal) {
+  const auth = await exec(executable, ['login', 'status'], { timeout: 15_000, signal });
+  if (!/logged in using ChatGPT/i.test(`${auth.stdout}\n${auth.stderr}`)) throw new Error('Codex must be signed in with ChatGPT, not an API key');
+}
+
 function codexAsker({ model, effort, signal }) {
-  const executable = process.env.ASSET_BROWSER_CODEX || 'codex';
+  const executable = codexExecutable();
   let signedIn = false;
   return async (question, answerSchema, images = [], onUsage) => {
-    if (!signedIn) {
-      const auth = await exec(executable, ['login', 'status'], { timeout: 15_000, signal });
-      if (!/logged in using ChatGPT/i.test(`${auth.stdout}\n${auth.stderr}`)) throw new Error('Codex must be signed in with ChatGPT, not an API key');
-      signedIn = true;
-    }
+    if (!signedIn) { await codexSignedIn(executable, signal); signedIn = true; }
     return inBatchDirectory(images, async (cwd, filenames) => {
       await writeFile(join(cwd, 'schema.json'), JSON.stringify(answerSchema));
-      const { stdout } = await run(executable, ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
-        '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only',
-        '--skip-git-repo-check', '--ephemeral', '--json', '-m', model, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
-        // -i accepts comma-separated filenames, which is why only the batch's own names go here.
-        '--output-schema', 'schema.json', '-o', 'answer.json', ...(filenames.length ? ['-i', filenames.join(',')] : []), '--', question],
+      const { stdout } = await run(executable, [...codexExec, '--ephemeral', '-m', model, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
+        '--output-schema', 'schema.json', '-o', 'answer.json', ...codexImages(filenames), '--', question],
       { cwd, signal, provider: 'Codex' });
       for (const line of stdout.split('\n')) {
         const event = line.startsWith('{') && JSON.parse(line);
@@ -153,6 +157,24 @@ function claudeAsker({ model, effort, signal }) {
       if (result.is_error) throw usageLimit('Claude', { stdout }) ?? new Error(`Claude failed: ${String(result.result).slice(0, 300)}`);
       if (result.usage) onUsage?.(result.usage);
       return result.structured_output;
+    });
+  };
+}
+
+// Draws with Codex's built-in image_gen, the ChatGPT plan's image model. Codex keeps what it draws under
+// $CODEX_HOME/generated_images/<thread id>/, so it needs neither a shell nor write access.
+export function codexPainter(signal) {
+  const executable = codexExecutable();
+  let signedIn = false;
+  return async (brief, images = []) => {
+    if (!signedIn) { await codexSignedIn(executable, signal); signedIn = true; }
+    return inBatchDirectory(images, async (cwd, filenames) => {
+      const { stdout } = await run(executable, [...codexExec, ...codexImages(filenames), '--', brief], { cwd, signal, provider: 'Codex' });
+      const thread = stdout.split('\n').map(line => line.startsWith('{') && JSON.parse(line)).find(event => event?.type === 'thread.started')?.thread_id;
+      const dir = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'generated_images', String(thread));
+      const files = (await readdir(dir).catch(() => [])).filter(name => name.endsWith('.png')).sort();
+      if (!files.length) throw new Error('Codex drew no image');
+      return Promise.all(files.map(name => readFile(join(dir, name))));
     });
   };
 }

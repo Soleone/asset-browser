@@ -33,7 +33,7 @@ const help = `Usage:
                        [--with-coverage] [--cache path] [--db path | --server port]
   asset-browser packs custom [--db path | --server port]
   asset-browser packs create <name> [--db path | --server port]
-  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] --auto | --status
+  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images openai|local ...] --auto | --status
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
   asset-browser generate <prompt> --kind prop|character [--takes n]       reference images to pick from
   asset-browser generate <prompt> --kind prop|character --pack <name> [--image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters] [--no-master] [--db path | --server port]
@@ -260,7 +260,8 @@ async function main([command, ...args]) {
   }
   if (command === 'generate' && args[0] === 'collection' && args[1] && !args[1].startsWith('--')) {
     const file = configFile();
-    const state = await collection(args.slice(1), join(file, '..', 'collections'), readConfig(file).port ?? 4317, serverJson, meshOnServer);
+    const state = await collection(args.slice(1), join(file, '..', 'collections'), readConfig(file).port ?? 4317, serverJson, meshOnServer,
+      { pose: join(readConfig(file).meshModels ?? '', 'mannequin', 'pose.png') });
     console.log(JSON.stringify(state, null, 2));
     if (!args.includes('--status') && state.items.some(item => !item.done)) process.exitCode = 1;
     return;

@@ -10,6 +10,7 @@ import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
 import { meshJobs } from '../src/mesh-generate.js';
 import { collection } from '../src/collection.js';
+import sharp from 'sharp';
 
 process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
 
@@ -47,7 +48,7 @@ test('collection: retry the next take, recover a lost response after restart and
     const job = await run(meshes, input);
     if (input.pack && lost) { lost = false; throw new Error('Disconnected'); }
     return job;
-  }, decide);
+  }, { decide });
   const first = await invoke();
   assert.equal(first.items[0].error, 'Disconnected');
   assert.equal(first.items[1].done, true);
@@ -69,7 +70,7 @@ test('collection: retry the next take, recover a lost response after restart and
 test('collection: reject an old backend or invalid plan before generating', async t => {
   const { directory } = fixture(t);
   const args = ['keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto'];
-  const invoke = collections => collection(args, directory, 4318, () => ({ collections }), null, () => ({ assets: [] }));
+  const invoke = collections => collection(args, directory, 4318, () => ({ collections }), null, { decide: () => ({ assets: [] }) });
   await assert.rejects(invoke(false), /collection-aware/);
   await assert.rejects(invoke(true), /incomplete collection/);
 });
@@ -96,6 +97,32 @@ else console.log(JSON.stringify({ is_error: false, usage: { input_tokens: 7 }, s
   const state = await collection([...args.slice(0, -5), '--status'], directory, 4318);
   assert.deepEqual(state.items, [{ prompt: 'Barrel', height: 1, attempts: [] }]);
   assert.equal(state.usage[0].input_tokens, 7);
+});
+
+test('collection: draw references with OpenAI, then local takes once Codex is at its usage limit', async t => {
+  const { db, directory, packs, previews } = fixture(t);
+  const home = join(directory, 'codex-home');
+  const png = join(directory, 'drawn.png');
+  writeFileSync(png, await sharp({ create: { width: 64, height: 64, channels: 3, background: '#888' } }).png().toBuffer());
+  const codex = join(directory, 'codex');
+  writeFileSync(codex, `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
+if (fs.existsSync(${JSON.stringify(join(home, 'generated_images', 't1'))})) { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
+fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}, { recursive: true });
+fs.copyFileSync(${JSON.stringify(png)}, ${JSON.stringify(join(home, 'generated_images', 't1', 'a.png'))});
+console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mode: 0o755 });
+  const env = { ASSET_BROWSER_CODEX: process.env.ASSET_BROWSER_CODEX, CODEX_HOME: process.env.CODEX_HOME };
+  t.after(() => Object.entries(env).forEach(([name, value]) => value === undefined ? delete process.env[name] : process.env[name] = value));
+  Object.assign(process.env, { ASSET_BROWSER_CODEX: codex, CODEX_HOME: home });
+  const meshes = meshJobs(db, previews, packs, {});
+  const api = (_, route, body) => route === 'meshes' ? meshes.list() : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
+  const decide = (_, schema, images) => !images ? { assets: ['Silver', 'Gold'].map(prompt => ({ prompt, height: 0.1 })) }
+    : schema.properties.pick ? { pick: 1, reason: 'whole' } : { usable: true, reason: 'fine' };
+  const state = await collection(['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto', '--images', 'openai', '--images', 'local'],
+    directory, 4318, api, (_, input) => run(meshes, input), { decide });
+  assert.ok(state.items.every(item => item.done));
+  assert.deepEqual(state.items.map(item => item.attempts[0].choice.imageOrigin), ['openai', 'local']);
 });
 
 test('mesh.master: switch one delivery, restore after failure, reuse after restart and purge privately', async t => {

@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import sharp from 'sharp';
 import { nativePath } from './windows.js';
-import { UsageLimit, asker, parseVision } from './labelers.js';
+import { UsageLimit, asker, codexPainter, parseVision } from './labelers.js';
 import { referenceFile } from './mesh-reference.js';
 
 const text = { type: 'string' };
@@ -15,30 +15,35 @@ const planSchema = record({ assets: { type: 'array', items: record({ prompt: tex
 const choiceSchema = record({ pick: { type: 'integer' }, reason: text });
 const reviewSchema = record({ usable: { type: 'boolean' }, reason: text });
 
-// Asks each vision lane in order and moves to the next at its usage limit. When every lane is at its limit, waits for
-// the earliest reset, so an overnight run resumes on its own instead of failing.
-function judges(lanes) {
-  const asks = lanes.map(lane => asker(lane));
-  return async (prompt, schema, images, recordUsage) => {
+// Same wording as mesh/image.py, so either painter draws what the mesh stage expects.
+const briefs = {
+  prop: subject => `${subject}. A single object, the whole object in frame and centered, isolated on a plain light grey background, three-quarter view from slightly above, soft even neutral studio lighting, no cast shadows, no text. Dark fantasy dungeon game prop, weathered, realistic PBR materials.`,
+  character: subject => `Image 1 is a grey mannequin. Turn the grey mannequin into ${subject}. Keep exactly the same pose with arms down and out, the same body proportions, size and position in the frame, the same front view and the plain grey background. Full body, hands open, soft even neutral lighting, no cast shadows. Dark fantasy game character, realistic PBR materials.`,
+};
+
+// Tries each lane in order and moves to the next at its usage limit. When every lane is at its limit, waits for the
+// earliest reset, so an overnight run resumes on its own instead of failing.
+function firstAvailable(lanes) {
+  return async (...args) => {
     for (;;) {
       const resets = [];
-      for (const ask of asks) {
-        try { return await ask(prompt, schema, images, recordUsage); } catch (error) {
+      for (const lane of lanes) {
+        try { return await lane(...args); } catch (error) {
           if (!(error instanceof UsageLimit)) throw error;
           resets.push(error.resetAt ?? Date.now() + 30 * 60_000);
         }
       }
       const until = Math.min(...resets);
-      console.error(`Every judge is at its usage limit; waiting until ${new Date(until).toLocaleString()}`);
+      console.error(`Every lane is at its usage limit; waiting until ${new Date(until).toLocaleString()}`);
       await sleep(until - Date.now() + 60_000);
     }
   };
 }
 
-export async function collection(args, root, defaultPort, api, mesh, decide) {
+export async function collection(args, root, defaultPort, api, mesh, { decide, pose } = {}) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
     ...Object.fromEntries(['pack', 'kind', 'server', 'count', 'run'].map(key => [key, { type: 'string' }])),
-    auto: { type: 'boolean' }, status: { type: 'boolean' }, vision: { type: 'string', multiple: true },
+    auto: { type: 'boolean' }, status: { type: 'boolean' }, vision: { type: 'string', multiple: true }, images: { type: 'string', multiple: true },
   } });
   const [brief] = positionals;
   const { pack, kind, run = 'default' } = values;
@@ -46,8 +51,9 @@ export async function collection(args, root, defaultPort, api, mesh, decide) {
   const count = values.count === undefined ? undefined : Number(values.count);
   if (positionals.length !== 1 || !brief.trim() || brief.length > 16000 || !pack?.trim() || !['prop', 'character'].includes(kind)
     || !Number.isInteger(port) || port < 1 || port > 65535 || (!values.auto && !values.status)
-    || (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 50))) {
-    throw new Error('Use generate collection <brief> --kind prop|character --pack <name> [--count 1..50] --auto or --status');
+    || (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 50))
+    || values.images?.some(lane => !['openai', 'local'].includes(lane))) {
+    throw new Error('Use generate collection <brief> --kind prop|character --pack <name> [--count 1..50] [--images openai|local ...] --auto or --status');
   }
   const spec = { brief, kind, pack, count, port, run };
   const id = createHash('sha256').update(JSON.stringify(spec)).digest('hex').slice(0, 24);
@@ -62,7 +68,27 @@ export async function collection(args, root, defaultPort, api, mesh, decide) {
     lock.exec('BEGIN IMMEDIATE');
     const status = await api(port, 'meshes');
     if (status.setup || !status.collections) throw new Error(status.setup || 'Start a collection-aware Asset Browser server');
-    decide ??= judges((values.vision ?? ['codex:gpt-6-luna:medium']).map(parseVision));
+    decide ??= firstAvailable((values.vision ?? ['claude:claude-sonnet-5-5:medium']).map(spec => asker(parseVision(spec))));
+    const paint = codexPainter();
+    const painters = {
+      local: async input => {
+        const drawn = await mesh(port, { ...input, takes: 4 });
+        if (drawn.stopped || drawn.error) return drawn;
+        return { takes: drawn.results.map(({ image, imageSeed }) => ({ bytes: referenceFile(image).bytes, imageSeed, imageOrigin: 'local' })) };
+      },
+      openai: async input => {
+        try {
+          return { takes: (await paint(`Use your built-in image_gen tool twice to draw two different square takes of this brief, then stop: ${briefs[kind](input.prompt)}`,
+            kind === 'character' ? [readFileSync(pose)] : [])).map(bytes => ({ bytes, imageOrigin: 'openai' })) };
+        } catch (error) {
+          // An image quota message we don't recognize must not fail every remaining item: treat it as a limit.
+          if (error instanceof UsageLimit) throw error;
+          console.error(`OpenAI drawing failed, treating it as a usage limit: ${error.message}`);
+          throw new UsageLimit('Codex image_gen');
+        }
+      },
+    };
+    const draw = firstAvailable((values.images ?? ['local']).map(lane => painters[lane]));
     const state = existsSync(file) ? load() : { ...spec, id, items: [] };
     function save() {
       writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2) + '\n');
@@ -103,13 +129,13 @@ export async function collection(args, root, defaultPort, api, mesh, decide) {
           }
           if (!attempt.result) {
             if (!item.references) {
-              const drawn = await mesh(port, { ...input, takes: 4 });
+              const drawn = await draw(input);
               if (drawn.stopped) { item.error = 'Stopped'; save(); return state; }
               if (drawn.error) { attempt.failure = drawn.error; save(); continue; }
-              item.references = drawn.results.map(({ image, imageSeed }, i) => {
+              item.references = drawn.takes.map(({ bytes, imageSeed, imageOrigin }, i) => {
                 const name = `${attempt.id}-${i}.png`;
-                writeFileSync(join(dir, name), referenceFile(image).bytes);
-                return { name, imageSeed };
+                writeFileSync(join(dir, name), bytes);
+                return { name, imageSeed, imageOrigin };
               });
               save();
             }
@@ -122,7 +148,7 @@ export async function collection(args, root, defaultPort, api, mesh, decide) {
               save();
             }
             const built = await mesh(port, { ...input, pack: state.target, collectionItem: attempt.id, retain: true,
-              imageData: bytes(attempt.choice).toString('base64'), imageOrigin: 'local', imageSeed: attempt.choice.imageSeed });
+              imageData: bytes(attempt.choice).toString('base64'), imageOrigin: attempt.choice.imageOrigin ?? 'local', imageSeed: attempt.choice.imageSeed });
             if (built.stopped) { item.error = 'Stopped'; save(); return state; }
             if (built.error) { attempt.failure = built.error; save(); continue; }
             attempt.result = built.results[0];
