@@ -1,52 +1,44 @@
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { parseArgs, promisify } from 'node:util';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 import sharp from 'sharp';
 import { nativePath } from './windows.js';
+import { UsageLimit, asker, parseVision } from './labelers.js';
 import { referenceFile } from './mesh-reference.js';
 
-const exec = promisify(execFile);
 const text = { type: 'string' };
 const record = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const planSchema = record({ assets: { type: 'array', items: record({ prompt: text, height: { type: 'number' } }) } });
 const choiceSchema = record({ pick: { type: 'integer' }, reason: text });
 const reviewSchema = record({ usable: { type: 'boolean' }, reason: text });
 
-// Same subscription and restricted, ephemeral execution as the catalog vision labeler.
-async function judge(prompt, schema, images = [], recordUsage) {
-  const cwd = mkdtempSync(join(tmpdir(), 'asset-collection-'));
-  try {
-    const names = images.map((bytes, i) => {
-      const name = `${i + 1}.png`;
-      writeFileSync(join(cwd, name), bytes);
-      return name;
-    });
-    writeFileSync(join(cwd, 'schema.json'), JSON.stringify(schema));
-    const call = exec(process.env.ASSET_BROWSER_CODEX || 'codex', ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
-      '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only', '--skip-git-repo-check', '--ephemeral',
-      '--json', '-m', 'gpt-6-luna', '-c', 'model_reasoning_effort="medium"', '--output-schema', 'schema.json', '-o', 'answer.json', ...(names.length ? ['-i', names.join(',')] : []), '--', prompt],
-    { cwd, timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
-    call.child.stdin.end();
-    const { stdout } = await call.catch(error => {
-      throw new Error(`Codex collection review failed: ${error.stderr?.trim().slice(-450) || error.code}`);
-    });
-    for (const line of stdout.trim().split('\n')) {
-      if (!line.startsWith('{')) continue;
-      const event = JSON.parse(line);
-      if (event.type === 'turn.completed' && event.usage) recordUsage(event.usage);
+// Asks each vision lane in order and moves to the next at its usage limit. When every lane is at its limit, waits for
+// the earliest reset, so an overnight run resumes on its own instead of failing.
+function judges(lanes) {
+  const asks = lanes.map(lane => asker(lane));
+  return async (prompt, schema, images, recordUsage) => {
+    for (;;) {
+      const resets = [];
+      for (const ask of asks) {
+        try { return await ask(prompt, schema, images, recordUsage); } catch (error) {
+          if (!(error instanceof UsageLimit)) throw error;
+          resets.push(error.resetAt ?? Date.now() + 30 * 60_000);
+        }
+      }
+      const until = Math.min(...resets);
+      console.error(`Every judge is at its usage limit; waiting until ${new Date(until).toLocaleString()}`);
+      await sleep(until - Date.now() + 60_000);
     }
-    return JSON.parse(readFileSync(join(cwd, 'answer.json'), 'utf8'));
-  } finally { rmSync(cwd, { recursive: true, force: true }); }
+  };
 }
 
-export async function collection(args, root, defaultPort, api, mesh, decide = judge) {
+export async function collection(args, root, defaultPort, api, mesh, decide) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
     ...Object.fromEntries(['pack', 'kind', 'server', 'count', 'run'].map(key => [key, { type: 'string' }])),
-    auto: { type: 'boolean' }, status: { type: 'boolean' },
+    auto: { type: 'boolean' }, status: { type: 'boolean' }, vision: { type: 'string', multiple: true },
   } });
   const [brief] = positionals;
   const { pack, kind, run = 'default' } = values;
@@ -70,10 +62,7 @@ export async function collection(args, root, defaultPort, api, mesh, decide = ju
     lock.exec('BEGIN IMMEDIATE');
     const status = await api(port, 'meshes');
     if (status.setup || !status.collections) throw new Error(status.setup || 'Start a collection-aware Asset Browser server');
-    if (decide === judge) {
-      const auth = await exec(process.env.ASSET_BROWSER_CODEX || 'codex', ['login', 'status'], { timeout: 15000 });
-      if (!/logged in using ChatGPT/i.test(auth.stdout + auth.stderr)) throw new Error('Sign into Codex with ChatGPT');
-    }
+    decide ??= judges((values.vision ?? ['codex:gpt-6-luna:medium']).map(parseVision));
     const state = existsSync(file) ? load() : { ...spec, id, items: [] };
     function save() {
       writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2) + '\n');

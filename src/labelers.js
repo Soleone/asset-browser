@@ -82,13 +82,14 @@ function parseLabels(provider, labels, count) {
   });
 }
 
-// Copies the batch into a fresh directory as image-1.png, image-2.png, ... so no user path reaches the model or its flags.
+// Copies the images into a fresh directory as image-1.png, image-2.png, ... so no user path reaches the model or its flags.
+// An image is a file path or the bytes of a PNG.
 async function inBatchDirectory(images, run) {
   const cwd = await mkdtemp(join(tmpdir(), 'asset-browser-vision-'));
   try {
     const filenames = await Promise.all(images.map(async (image, i) => {
-      const filename = `image-${i + 1}${/\.(png|jpe?g|webp)$/i.exec(image)?.[0] ?? '.png'}`;
-      await writeFile(join(cwd, filename), await readFile(image));
+      const filename = `image-${i + 1}${typeof image === 'string' ? /\.(png|jpe?g|webp)$/i.exec(image)?.[0] ?? '.png' : '.png'}`;
+      await writeFile(join(cwd, filename), typeof image === 'string' ? await readFile(image) : image);
       return filename;
     }));
     return await run(cwd, filenames);
@@ -99,40 +100,44 @@ async function inBatchDirectory(images, run) {
 
 async function run(executable, args, { cwd, signal, provider }) {
   try {
-    const attempt = exec(executable, args, { cwd, timeout: 180_000, maxBuffer: 4 * 1024 * 1024, signal });
+    const attempt = exec(executable, args, { cwd, timeout: 240_000, maxBuffer: 4 * 1024 * 1024, signal });
     attempt.child.stdin.end();
     return await attempt;
   } catch (error) {
-    throw usageLimit(provider, error) ?? new Error(`${provider} batch failed (${error.code ?? error.signal ?? error.message})`);
+    throw usageLimit(provider, error) ?? new Error(`${provider} failed (${error.stderr?.trim().slice(-300) || error.code || error.signal || error.message})`);
   }
 }
 
-function codexLabeler({ model, effort, signal }) {
+function codexAsker({ model, effort, signal }) {
   const executable = process.env.ASSET_BROWSER_CODEX || 'codex';
   let signedIn = false;
-  return async (images, subjects) => {
+  return async (question, answerSchema, images = [], onUsage) => {
     if (!signedIn) {
       const auth = await exec(executable, ['login', 'status'], { timeout: 15_000, signal });
       if (!/logged in using ChatGPT/i.test(`${auth.stdout}\n${auth.stderr}`)) throw new Error('Codex must be signed in with ChatGPT, not an API key');
       signedIn = true;
     }
     return inBatchDirectory(images, async (cwd, filenames) => {
-      await writeFile(join(cwd, 'schema.json'), JSON.stringify(schema));
-      await run(executable, ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
+      await writeFile(join(cwd, 'schema.json'), JSON.stringify(answerSchema));
+      const { stdout } = await run(executable, ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
         '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only',
         '--skip-git-repo-check', '--ephemeral', '--json', '-m', model, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
         // -i accepts comma-separated filenames, which is why only the batch's own names go here.
-        '--output-schema', 'schema.json', '-o', 'labels.json', '-i', filenames.join(','), '--', prompt(subjects)],
+        '--output-schema', 'schema.json', '-o', 'answer.json', ...(filenames.length ? ['-i', filenames.join(',')] : []), '--', question],
       { cwd, signal, provider: 'Codex' });
-      return parseLabels('Codex', JSON.parse(await readFile(join(cwd, 'labels.json'), 'utf8')).labels, images.length);
+      for (const line of stdout.split('\n')) {
+        const event = line.startsWith('{') && JSON.parse(line);
+        if (event?.type === 'turn.completed' && event.usage) onUsage?.(event.usage);
+      }
+      return JSON.parse(await readFile(join(cwd, 'answer.json'), 'utf8'));
     });
   };
 }
 
-function claudeLabeler({ model, effort, signal }) {
+function claudeAsker({ model, effort, signal }) {
   const executable = process.env.ASSET_BROWSER_CLAUDE || 'claude';
   let signedIn = false;
-  return async (images, subjects) => {
+  return async (question, answerSchema, images = [], onUsage) => {
     if (!signedIn) {
       const auth = JSON.parse((await exec(executable, ['auth', 'status'], { timeout: 15_000, signal })).stdout);
       if (auth.authMethod !== 'claude.ai') throw new Error('Claude Code must be signed in with a Claude subscription, not an API key');
@@ -142,16 +147,17 @@ function claudeLabeler({ model, effort, signal }) {
       // Safe and restricted mode: no user settings, hooks, MCP servers or tools beyond reading this directory.
       const { stdout } = await run(executable, ['-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', 'Read',
         '--allowedTools', 'Read', '--permission-mode', 'dontAsk', '--no-session-persistence', '--model', model, '--effort', effort,
-        '--output-format', 'json', '--json-schema', JSON.stringify(schema),
-        `Read ${filenames.join(', ')} in the current directory. ${prompt(subjects)}`], { cwd, signal, provider: 'Claude' });
+        '--output-format', 'json', '--json-schema', JSON.stringify(answerSchema),
+        `${filenames.length ? `Read ${filenames.join(', ')} in the current directory. ` : ''}${question}`], { cwd, signal, provider: 'Claude' });
       const result = JSON.parse(stdout);
-      if (result.is_error) throw usageLimit('Claude', { stdout }) ?? new Error(`Claude batch failed: ${String(result.result).slice(0, 300)}`);
-      return parseLabels('Claude', result.structured_output?.labels, images.length);
+      if (result.is_error) throw usageLimit('Claude', { stdout }) ?? new Error(`Claude failed: ${String(result.result).slice(0, 300)}`);
+      if (result.usage) onUsage?.(result.usage);
+      return result.structured_output;
     });
   };
 }
 
-const providers = { codex: codexLabeler, claude: claudeLabeler };
+const providers = { codex: codexAsker, claude: claudeAsker };
 
 // A vision spec is provider:model:effort, e.g. codex:gpt-6-luna:medium or claude:claude-haiku-5-5:medium.
 export function parseVision(spec) {
@@ -162,4 +168,11 @@ export function parseVision(spec) {
   return { provider, model, effort, analyzer: `${spec}:thumbnail-v1` };
 }
 
-export const labeler = ({ provider, model, effort }, signal) => providers[provider]({ model, effort, signal });
+// Asks one subscription CLI a question about images and returns its answer in the given JSON schema.
+export const asker = ({ provider, model, effort }, signal) => providers[provider]({ model, effort, signal });
+
+export function labeler(vision, signal) {
+  const ask = asker(vision, signal);
+  const name = vision.provider === 'codex' ? 'Codex' : 'Claude';
+  return async (images, subjects) => parseLabels(name, (await ask(prompt(subjects), schema, images))?.labels, images.length);
+}

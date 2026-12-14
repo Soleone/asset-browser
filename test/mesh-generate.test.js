@@ -74,6 +74,30 @@ test('collection: reject an old backend or invalid plan before generating', asyn
   await assert.rejects(invoke(true), /incomplete collection/);
 });
 
+test('collection: a judge at its usage limit hands the question to the next vision lane', async t => {
+  const { directory } = fixture(t);
+  const bin = join(directory, 'bin');
+  mkdirSync(bin);
+  const fake = (name, body) => {
+    writeFileSync(join(bin, name), `#!/usr/bin/env node\n${body}\n`, { mode: 0o755 });
+    return join(bin, name);
+  };
+  const env = { codex: process.env.ASSET_BROWSER_CODEX, claude: process.env.ASSET_BROWSER_CLAUDE };
+  t.after(() => Object.entries(env).forEach(([name, value]) => value === undefined
+    ? delete process.env[`ASSET_BROWSER_${name.toUpperCase()}`] : process.env[`ASSET_BROWSER_${name.toUpperCase()}`] = value));
+  process.env.ASSET_BROWSER_CODEX = fake('codex', `if (process.argv[2] === 'login') console.log('Logged in using ChatGPT');
+else { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }`);
+  process.env.ASSET_BROWSER_CLAUDE = fake('claude', `if (process.argv[2] === 'auth') console.log(JSON.stringify({ authMethod: 'claude.ai' }));
+else console.log(JSON.stringify({ is_error: false, usage: { input_tokens: 7 }, structured_output: { assets: [{ prompt: 'Barrel', height: 1 }] } }));`);
+  const args = ['a barrel', '--kind', 'prop', '--pack', 'Barrels', '--count', '1', '--auto',
+    '--vision', 'codex:gpt-6-luna:medium', '--vision', 'claude:claude-sonnet-5-5:medium'];
+  const api = (_, route) => { if (route === 'meshes') return { collections: true }; throw new Error('Planned'); };
+  await assert.rejects(collection(args, directory, 4318, api, null), /Planned/);
+  const state = await collection([...args.slice(0, -5), '--status'], directory, 4318);
+  assert.deepEqual(state.items, [{ prompt: 'Barrel', height: 1, attempts: [] }]);
+  assert.equal(state.usage[0].input_tokens, 7);
+});
+
 test('mesh.master: switch one delivery, restore after failure, reuse after restart and purge privately', async t => {
   const { db, meshes, pack, packs, previews } = fixture(t);
   const input = { kind: 'prop', prompt: 'Chest', height: 0.7, pack: pack.title };

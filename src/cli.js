@@ -33,7 +33,7 @@ const help = `Usage:
                        [--with-coverage] [--cache path] [--db path | --server port]
   asset-browser packs custom [--db path | --server port]
   asset-browser packs create <name> [--db path | --server port]
-  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] --auto | --status
+  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] --auto | --status
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
   asset-browser generate <prompt> --kind prop|character [--takes n]       reference images to pick from
   asset-browser generate <prompt> --kind prop|character --pack <name> [--image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters] [--no-master] [--db path | --server port]
