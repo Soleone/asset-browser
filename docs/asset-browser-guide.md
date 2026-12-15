@@ -78,7 +78,7 @@ Choose **Generate**, then **Prop** or **Character**, describe the asset and pres
 
 It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh with one mesh take, and waits there for you to save it. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
-**Quality** in the form sets the detail of the mesh model and the triangles of the result together; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail, High with more triangles. The detailed mesh everything is baked from always has up to a million triangles.
+**Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail, High with more triangles. The detailed mesh everything is baked from always has up to a million triangles.
 
 | Model | Draws or builds | Good to know |
 | --- | --- | --- |

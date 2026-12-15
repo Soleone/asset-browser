@@ -31,11 +31,11 @@ export function AssetComposer({
   state: MeshSnapshot;
   onCreated: (draft: Draft) => void;
 }) {
-  const [least] = state.triangleLimits[kind];
+  const limits = state.triangleLimits[kind];
   const [prompt, setPrompt] = useState("");
   const [picture, setPicture] = useState<{ src: string; data: string; name: string } | null>(null);
   const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
-  const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, least));
+  const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
   const [height, setHeight] = useState("1");
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
@@ -154,7 +154,8 @@ export function AssetComposer({
 
         <QualityPicker
           kind={kind}
-          least={least}
+          limits={limits}
+          value={quality}
           usual={(level) =>
             usualSeconds(state.drafts, "mesh", { model: "trellis2", quality: level })
           }
