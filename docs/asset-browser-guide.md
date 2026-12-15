@@ -85,9 +85,11 @@ It stops for you after Picture and Mesh. **Go on without stopping**, or **Build 
 | OpenAI | Pictures | The default. Sends the description, and for characters the mannequin pose, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Asset Browser, and uses that plan's limits. |
 | FLUX 3 Klein, HiDream-O1, FLUX.2 klein | Pictures | Run on your GPU and send nothing. The first two need about 20 GB of free GPU memory. |
 | TRELLIS.2 | Meshes | The default. |
-| Pixal3D | Meshes | Follows the picture more closely. |
+| Pixal3D | Meshes | Follows the image more closely. |
 
 **Models**, above the list, shows all of them with size and license. Turn off the ones you don't want to see in the form, or download another one: FLUX 3 Klein (26 GB), HiDream-O1 (41 GB) or Pixal3D (27 GB, and up to half an hour of compiling). A download goes on while you use the app, and continues where it stopped after a cancel or restart. For FLUX 3 Klein, accept its license on Hugging Face and run `hf auth login` in WSL first. Removing a model means deleting its [folder](../mesh/README.md#other-models).
+
+**Downloads**, at the bottom of **Models**, shows which folder the model files are in, how big they are and what is free there. **Change folder** moves every downloaded model to another folder, also a Windows one like `D:\models`, and later downloads go there too. Models that were in other folders move along. It can be cancelled and continued, and every model keeps working meanwhile, but nothing can be generated until it is done. Models load several times slower from a Windows drive. Python environments stay in `meshModels`, and FLUX.2 klein stays in the Hugging Face cache it shares with the sound models.
 
 Choose both models in the form; each can be changed on its step later. One mesh model is loaded at a time. It loads with the first mesh, waits in system memory (about 20 GB) and unloads after ten idle minutes, when you stop a step or with **Unload**. Trying the other one swaps them, which takes a minute or two each way.
 
@@ -123,6 +125,8 @@ asset-browser models unload mesh    # or: load|unload sound|mesh
 asset-browser models list           # every model Generate knows, installed or not
 asset-browser models install pixal3d
 asset-browser models off hidream    # or: on
+asset-browser models folder         # where the downloads are, and their sizes
+asset-browser models move /mnt/d/models
 ```
 
 The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. `--images local` draws with FLUX.2 klein instead of OpenAI. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.

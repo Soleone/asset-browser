@@ -243,6 +243,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (importing?.busy()) throw new Error('Stop the import before generating meshes');
     return sendJson(res, 200, { job: meshes.enqueue(await readJson(req, 22 * 1024 * 1024)) });
   }
+  if (meshes && req.method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, await meshes.modelFiles());
   if (meshes && req.method === 'POST' && url.pathname === '/api/models') {
     const { action, id } = await readJson(req);
     return sendJson(res, 200, { models: await meshes.changeModel(action, id) });

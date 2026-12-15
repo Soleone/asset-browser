@@ -99,6 +99,8 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
 Each is optional: a folder in `$MESH_MODELS` with its Python environment in `env` and its files in `model`, or links to them.
 **Models** on the Generate page or `asset-browser models install <model>` installs one with `install.py`, which needs `uv` and `git` in WSL.
 While it is incomplete the folder holds `.installing`. To remove one, delete its folder and restart the app.
+After **Change folder** in **Models**, everything here except `env` is a link into the chosen folder, which `$MESH_MODELS/downloads` links to
+(`model_files.py`, also for `trellis2/hf`). Delete the model's folder there too.
 
 | Folder | Also needs | Contents |
 | --- | --- | --- |

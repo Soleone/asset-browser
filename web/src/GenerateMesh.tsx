@@ -74,7 +74,7 @@ export function GenerateMesh({
                 void setMeshModel(load).then(refresh, (failure: Error) => setError(failure.message))
               }
             />
-            <ModelsDialog models={state.models} refresh={refresh} />
+            <ModelsDialog models={state.models} move={state.move} refresh={refresh} />
           </div>
         </AssetGrid>
       </section>

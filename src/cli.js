@@ -45,6 +45,7 @@ const help = `Usage:
   asset-browser draft set <id> [the options of new] [--prompt text]       one asset step by step, as on the Generate page
   asset-browser models [load|unload sound|mesh] [--server port]           which models are in memory
   asset-browser models list | on|off|install|cancel <model> [--server port]   which models Generate offers, and installing more
+  asset-browser models folder | move <folder> | cancel move [--server port]   where downloaded models are kept
   asset-browser master inspect|purge|preview <pack> <file.glb> [--db path | --server port]
   asset-browser master export <pack> <file.glb> --triangles n [--route grid|direct] [--db path | --server port]
   asset-browser generate --status | --stop <job-id> [--server port]
@@ -307,8 +308,8 @@ async function main([command, ...args]) {
         || (values.images && !['openai', 'local'].includes(values.images)))
     : command === 'master' ? positionals.length !== 3 || !['inspect', 'purge', 'export', 'preview'].includes(positionals[0])
       || (positionals[0] === 'export' ? !values.triangles : values.triangles !== undefined || values.route !== undefined)
-    : command === 'models' ? positionals.length > 0 && !(positionals.length === 1 && positionals[0] === 'list')
-      && !(positionals.length === 2 && (['on', 'off', 'install', 'cancel'].includes(positionals[0]) || (['load', 'unload'].includes(positionals[0]) && ['sound', 'mesh'].includes(positionals[1]))))
+    : command === 'models' ? positionals.length > 0 && !(positionals.length === 1 && ['list', 'folder'].includes(positionals[0]))
+      && !(positionals.length === 2 && (['on', 'off', 'install', 'cancel', 'move'].includes(positionals[0]) || (['load', 'unload'].includes(positionals[0]) && ['sound', 'mesh'].includes(positionals[1]))))
     : command === 'generated' ? positionals.length !== 3 || positionals[0] !== 'delete'
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
@@ -354,6 +355,18 @@ async function main([command, ...args]) {
   if (command === 'models') {
     const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
     const [action, name] = positionals;
+    if (action === 'move') {
+      await serverJson(port, 'models', { action, id: name });
+      let move;
+      for (let last; (move = (await serverJson(port, 'drafts')).move).progress; await sleep(1000)) {
+        if (move.progress !== last) console.error(last = move.progress);
+      }
+      if (move.error) throw new Error(move.error);
+    }
+    if (action === 'move' || action === 'folder') {
+      console.log(JSON.stringify(await serverJson(port, 'models'), null, 2));
+      return;
+    }
     if (action && !['load', 'unload'].includes(action)) {
       let models = action === 'list' ? (await serverJson(port, 'drafts')).models : (await serverJson(port, 'models', { action, id: name })).models;
       const named = () => Object.values(models).flat().find(({ id }) => id === name);

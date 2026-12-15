@@ -1,7 +1,8 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
 
 // What can draw a reference image and build a mesh. folder is where mesh/make.py looks for it under meshModels; takes is
 // how many pictures one run draws unless asked otherwise. gigabytes is its size on disk with its Python environment.
@@ -18,7 +19,7 @@ export const imageModels = {
 export const meshModels = {
   trellis2: { label: 'TRELLIS.2', folder: 'trellis2', license: 'MIT', url: 'https://huggingface.co/microsoft/TRELLIS.2-4B', note: 'The best all-rounder.' },
   pixal3d: { label: 'Pixal3D', folder: 'pixal3d', gigabytes: 27, license: 'MIT', url: 'https://huggingface.co/TencentARC/Pixal3D',
-    note: 'Follows the picture more closely. Better on flat and intricate shapes, worse on open frames.' },
+    note: 'Follows the image more closely. Better on flat and intricate shapes, worse on open frames.' },
 };
 const groups = { image: imageModels, mesh: meshModels };
 
@@ -30,8 +31,9 @@ function installedFolders(root) {
   return names.filter(name => !names.includes(`${name}/.installing`));
 }
 
-// Which models there are, which of them are offered, and installing more. command(args) is how to run mesh/install.py.
-export function modelLibrary(db, root, command) {
+// Which models there are, which of them are offered, installing more, and where their files are. python(name, args) is
+// how to run a script of mesh/.
+export function modelLibrary(db, root, python) {
   db.exec('CREATE TABLE IF NOT EXISTS hidden_models (id TEXT PRIMARY KEY)');
   let folders;
   let current;
@@ -53,6 +55,26 @@ export function modelLibrary(db, root, command) {
     throw new Error(`Choose a model: ${Object.values(groups).flatMap(Object.keys).join(', ')}`);
   }
 
+  // One at a time, as current. id is the model being installed, or 'move'.
+  function start(id, script, args) {
+    if (!root) throw new Error('Set meshModels in the Asset Browser config first');
+    if (current) throw new Error(current.id === 'move' ? 'Wait until the models have moved' : 'Wait for the other model to finish installing');
+    delete failures[id];
+    const [cmd, argv] = python(script, args);
+    const child = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const started = current = { id, child, progress: 'Starting', stderr: '' };
+    child.stdin.on('error', () => {});
+    child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
+    createInterface({ input: child.stdout }).on('line', line => { if (line.startsWith('step: ')) started.progress = line.slice(6); });
+    child.on('error', error => { started.stderr = error.message; });
+    started.closed = new Promise(done => child.on('close', code => {
+      if (code !== 0 && !started.cancelled) failures[id] = started.stderr.split(/[\r\n]+/).filter(line => line.trim()).slice(-4).join('\n') || 'It stopped before it was done';
+      current = undefined;
+      folders = undefined;
+      done();
+    }));
+  }
+
   const actions = {
     on(id) {
       if (!find(id).model.installed) throw new Error('Install it first');
@@ -66,26 +88,16 @@ export function modelLibrary(db, root, command) {
       const { model } = find(id);
       if (model.installed) throw new Error('It is already installed');
       if (!model.gigabytes) throw new Error('mesh/setup.sh installs this one');
-      if (!root) throw new Error('Set meshModels in the Asset Browser config first');
-      if (current) throw new Error('Wait for the other model to finish installing');
-      delete failures[id];
-      const [cmd, args] = command([id, String(model.gigabytes)]);
-      const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-      const started = current = { id, child, progress: 'Starting', stderr: '' };
-      child.stdin.on('error', () => {});
-      child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
-      createInterface({ input: child.stdout }).on('line', line => { if (line.startsWith('step: ')) started.progress = line.slice(6); });
-      child.on('error', error => { started.stderr = error.message; });
-      started.closed = new Promise(done => child.on('close', code => {
-        if (code !== 0 && !started.cancelled) failures[id] = started.stderr.split(/[\r\n]+/).filter(line => line.trim()).slice(-4).join('\n') || 'The installation stopped';
-        current = undefined;
-        folders = undefined;
-        done();
-      }));
+      start(id, 'install.py', [id, String(model.gigabytes)]);
     },
-    // What was downloaded stays, so installing again goes on from there.
+    /** Moves every downloaded model to a folder, where later ones go too. */
+    move(folder) {
+      if (typeof folder !== 'string' || !folder.trim()) throw new Error('Enter a folder');
+      start('move', 'model_files.py', ['move', folder.trim()]);
+    },
+    // What was downloaded or moved stays, so doing it again goes on from there.
     async cancel(id) {
-      if (current?.id !== id) throw new Error('That model is not being installed');
+      if (current?.id !== id) throw new Error('That is not running');
       const { child, closed } = current;
       current.cancelled = true;
       current.progress = 'Stopping';
@@ -96,6 +108,13 @@ export function modelLibrary(db, root, command) {
 
   return {
     list,
+    move: () => ({ progress: current?.id === 'move' ? current.progress : undefined, error: failures.move }),
+    /** Which folder downloads go to, what is free there, and the size of each model and whether it is somewhere else. */
+    async files() {
+      if (!root) throw new Error('Set meshModels in the Asset Browser config first');
+      const [cmd, args] = python('model_files.py', ['show']);
+      return JSON.parse((await promisify(execFile)(cmd, args, { windowsHide: true })).stdout);
+    },
     /** The one a new asset starts with. */
     first: type => list()[type].find(({ on }) => on)?.id,
     async change(action, id) {

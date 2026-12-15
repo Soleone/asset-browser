@@ -1,20 +1,17 @@
 """Installs one optional model in MESH_MODELS/<model>: python3 install.py flux3|hidream|pixal3d <GB on disk>
 Prints "step: ..." lines, and ends with everything it started when stdin closes. Run it again to go on where it stopped:
 until it has finished, the folder holds .installing. The versions are the ones each model was tried with."""
-import os, shutil, signal, subprocess, sys, threading, time
+import os, shutil, subprocess, sys
 from pathlib import Path
 
-MODELS = Path(os.environ["MESH_MODELS"])
+from model_files import FILES, MODELS, folder, place, progress, size, step, stop_with_stdin
+
 TRELLIS = MODELS / "trellis2/env"
 name, gigabytes = sys.argv[1], int(sys.argv[2])
 HOME = MODELS / name
 PY = HOME / "env/bin/python"
 # Not on the PATH of a command that Windows starts in WSL.
 UV = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
-
-
-def step(text):
-    print(f"step: {text}", flush=True)
 
 
 def run(*cmd, **env):
@@ -32,37 +29,26 @@ def pip(*packages, **env):
 
 
 def code(url, commit):
-    folder = HOME / "code"
-    run("git", "init", "-q", folder)
-    run("git", "-C", folder, "fetch", "--depth", 1, url, commit)
-    run("git", "-C", folder, "checkout", "-q", "FETCH_HEAD")
+    target = HOME / "code"
+    run("git", "init", "-q", target)
+    run("git", "-C", target, "fetch", "--depth", 1, url, commit)
+    run("git", "-C", target, "checkout", "-q", "FETCH_HEAD")
 
 
-def size(folder):
-    return sum(f.lstat().st_size for f in folder.rglob("*") if not f.is_symlink() and f.is_file())
+def installed():
+    """In GB, with the files that are in the downloads folder instead."""
+    return sum(size(path) for path in (HOME, *(HOME / part for part in FILES[name] if (HOME / part).is_symlink()))) / 1e9
 
 
 def download(repo, *args, **env):
     """Counts what is on disk meanwhile, because several files arrive at once."""
-    done = threading.Event()
-
-    def watch():
-        while not done.wait(3):
-            try:
-                step(f"Downloading, {size(HOME) / 1e9:.1f} of about {gigabytes} GB")
-            except FileNotFoundError:
-                pass  # a partial file was just finished and renamed
-
     step("Downloading")
-    threading.Thread(target=watch, daemon=True).start()
     # The sign-in can sit in the shared HF_HOME or in the home folder.
     tokens = [Path(home) / "token" for home in (os.environ.get("HF_HOME"), Path.home() / ".cache/huggingface") if home]
     token = next((file for file in tokens if file.exists()), None)
-    try:
+    with progress(lambda: f"Downloading, {installed():.1f} of about {gigabytes} GB"):
         run(UV, "tool", "run", "--from", "huggingface_hub", "hf", "download", repo, *args,
             **({"HF_TOKEN_PATH": str(token)} if token else {}), **env)
-    finally:
-        done.set()
 
 
 def flux3():
@@ -97,23 +83,17 @@ def pixal3d():
     run(PY, "-c", "import torch; torch.hub.load('valeoai/NAF', 'naf', pretrained=True, device='cpu', trust_repo=True)", TORCH_HOME=str(HOME / "torch"))
 
 
-def stop_with_stdin():
-    sys.stdin.read()
-    os.killpg(os.getpgrp(), signal.SIGTERM)
-
-
-if os.getpgrp() != os.getpid():
-    os.setpgrp()
-threading.Thread(target=stop_with_stdin, daemon=True).start()
+stop_with_stdin()
 marker = HOME / ".installing"
 if HOME.exists() and not marker.exists():
     sys.exit(f"{HOME} already exists")
 HOME.mkdir(exist_ok=True)
 marker.touch()
-missing = gigabytes - size(HOME) / 1e9
-free = shutil.disk_usage(HOME).free / 1e9
+place(name)
+missing = gigabytes - installed()
+free = shutil.disk_usage(folder()).free / 1e9
 if free < missing + 5:
-    sys.exit(f"Not enough space: it needs {missing:.0f} GB more in {MODELS}, and {free:.0f} GB are free")
+    sys.exit(f"Not enough space: it needs {missing:.0f} GB more in {folder()}, and {free:.0f} GB are free")
 try:
     {"flux3": flux3, "hidream": hidream, "pixal3d": pixal3d}[name]()
 except subprocess.CalledProcessError as error:

@@ -245,7 +245,16 @@ export type GenerationModel = {
   progress?: string;
   error?: string;
 };
-export const changeModel = (action: "on" | "off" | "install" | "cancel", id: string) =>
+/** Where downloads are kept; its sizes are by model, and elsewhere marks one that is still in another folder. */
+export type ModelFiles = {
+  folder: string;
+  free: number;
+  models: Record<string, { bytes: number; elsewhere: boolean }>;
+};
+export const loadModelFiles = () => api<ModelFiles>("/api/models");
+/** "move" takes a folder, and cancel also ends a "move". */
+export type ModelAction = "on" | "off" | "install" | "cancel" | "move";
+export const changeModel = (action: ModelAction, id: string) =>
   api<Pick<MeshSnapshot, "models">>("/api/models", { action, id });
 type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "style" | "height">>;
 type NewDraft = DraftChanges & { kind: MeshKind; imageData?: string; auto?: boolean };
@@ -269,6 +278,8 @@ export type MeshSnapshot = {
   /** What a new asset's style starts as. */
   style: string;
   models: { image: GenerationModel[]; mesh: GenerationModel[] };
+  /** Moving the downloaded models to another folder. */
+  move: { progress?: string; error?: string };
   setup: string | null;
   model: ModelState;
   /** Which mesh model that state is about. */

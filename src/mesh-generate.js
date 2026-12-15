@@ -88,7 +88,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let drawing;
   let model = 'off';
   let loadedModel = 'trellis2';
-  const models = modelLibrary(db, meshModels, args => python('install.py', args));
+  const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
@@ -362,7 +362,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     }
   }
 
+  const staysPut = () => { if (models.move().progress) throw new Error('Wait until the models have moved'); };
+
   function enqueue(job, bytes) {
+    staysPut();
     if ([...recent.values()].filter(({ endedAt }) => !endedAt).length >= 32) throw new Error('The mesh queue is full');
     recent.set(job.id, job);
     if (recent.size > 50) recent.delete([...recent.values()].find(old => old.endedAt)?.id);
@@ -411,8 +414,15 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   return {
     draft,
     draftFile: drafts.file,
-    drafts: () => ({ drafts: drafts.list(), style: drafts.lastStyle(), models: models.list() }),
-    changeModel: models.change,
+    drafts: () => ({ drafts: drafts.list(), style: drafts.lastStyle(), models: models.list(), move: models.move() }),
+    modelFiles: models.files,
+    async changeModel(action, id) {
+      if (action === 'move') {
+        if (loading || hasJobs()) throw new Error('Wait until no asset is being generated');
+        await unload();
+      }
+      return models.change(action, id);
+    },
     busy: () => Boolean(loading) || hasJobs(),
     list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, loadedModel, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: true }),
     enqueue(input) {
@@ -436,6 +446,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const missing = setup();
       if (missing) throw new Error(missing);
       if (hasJobs()) throw new Error('The model loads with the running job');
+      staysPut();
       loading ??= make({}, ['load']).finally(() => { loading = undefined; resetIdle(); });
       tail = loading.catch(() => {});
       await loading;
