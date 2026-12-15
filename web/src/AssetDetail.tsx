@@ -31,7 +31,7 @@ import {
 import { actionCounts, nameHas, uniqueNames } from "@/clips";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { MeshDelivery } from "@/MeshDelivery";
-import { CustomSoundDelete } from "@/Generate";
+import { CustomSoundDelete } from "@/GenerateSound";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Thumb } from "@/Thumb";

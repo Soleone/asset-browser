@@ -1,393 +1,311 @@
-import { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import { useState } from "react";
 import {
-  type CustomPack,
+  type Asset,
+  type MeshInput,
   type MeshJob,
   type MeshKind,
-  createCustomPack,
-  loadCustomPacks,
-  loadMeshJobs,
-  meshImageUrl,
+  type MeshQuality,
+  setMeshModel,
   startMesh,
-  stopMesh,
   uploadedReference,
 } from "@/api";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { AnchoredDialogContent } from "@/components/variants/dialog";
+import { elapsed } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
+import { type useMeshJobs, activeMesh, usualTime } from "@/mesh-jobs";
+import { MeshJobs, type Reference } from "@/MeshJobs";
+import { ModelControl } from "@/ModelControl";
+import { PackField, usePackTarget } from "@/PackTarget";
+import { IconButton } from "@/Tip";
 
-const NEW_PACK = "new";
 const guide = "https://github.com/Soleone/asset-browser/blob/main/mesh/README.md";
+const qualityNotes: Record<MeshQuality, string> = {
+  draft: "One quick take. Colors and fine detail come out rougher.",
+  standard: "Up to three full-detail takes. The best one is saved.",
+};
 
-/** Text to reference images to a mesh in a custom pack: draw, pick one, build it. */
-export function GenerateMeshDialog({
-  onClose,
-  onBrowse,
+/** Text or a picture to a mesh in a custom pack. Every submit queues a job, so several can wait in line. */
+export function GenerateMesh({
+  kind,
+  onKind,
+  meshes,
+  onOpen,
 }: {
-  onClose: () => void;
-  onBrowse: (pack: string, kind: string) => void;
+  kind: MeshKind;
+  onKind: (kind: MeshKind) => void;
+  meshes: ReturnType<typeof useMeshJobs>;
+  onOpen: (asset: Asset) => void;
 }) {
-  const [packs, setPacks] = useState<CustomPack[] | null>(null);
-  const [pack, setPack] = useState(localStorage.getItem("generatedPack") ?? "");
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<MeshKind>("prop");
+  const { state, refresh } = meshes;
+  const choice = usePackTarget();
   const [prompt, setPrompt] = useState("");
-  const [retain, setRetain] = useState(localStorage.getItem("retainMeshMaster") !== "false");
-  const [height, setHeight] = useState("1");
-  const [jobs, setJobs] = useState<MeshJob[]>([]);
-  const [setup, setSetup] = useState<string | null>(null);
-  const [drawId, setDrawId] = useState<string>();
-  const [buildId, setBuildId] = useState<string>();
-  const [picked, setPicked] = useState<number>();
-  const [upload, setUpload] = useState<string>();
+  const [reference, setReference] = useState<Reference | null>(null);
   const [origin, setOrigin] = useState<"supplied" | "openai" | "local">("supplied");
+  const [height, setHeight] = useState("1");
+  const [quality, setQuality] = useState<MeshQuality>("standard");
+  const [takes, setTakes] = useState("");
+  const [triangles, setTriangles] = useState("");
+  const [retain, setRetain] = useState(localStorage.getItem("retainMeshMaster") !== "false");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const draw = jobs.find(({ id }) => id === drawId);
-  const build = jobs.find(({ id }) => id === buildId);
-  const running = [draw, build].find((job) => job && !job.endedAt);
-  const images = upload
-    ? [upload]
-    : (draw?.results.flatMap((result) => ("image" in result ? [result.image] : [])) ?? []);
-  const buildKind = draw?.kind ?? kind;
-  const saved = build?.results.find((result) => "path" in result);
+  const jobs = (state?.jobs ?? []).filter((job) => !job.action);
+  const busy = jobs.some(activeMesh);
+  const limits = state?.triangleLimits[kind];
+  const usual = usualTime(jobs, { kind, quality });
+  const locked = submitting || !choice.packs || !state;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    loadCustomPacks(controller.signal).then(
-      (set) => setPacks(set.packs),
-      (problem: Error) => controller.signal.aborted || setError(problem.message),
-    );
-    // Reopened while a job runs: follow it again.
-    loadMeshJobs(controller.signal).then(
-      (state) => {
-        setJobs(state.jobs);
-        setSetup(state.setup);
-        const busy = state.jobs.find((job) => !job.action && !job.endedAt);
-        if (busy?.pack) setBuildId(busy.id);
-        else if (busy) setDrawId(busy.id);
-      },
-      (problem: Error) => controller.signal.aborted || setError(problem.message),
-    );
-    return () => controller.abort();
-  }, []);
-
-  // Mesh jobs report no events; a job takes minutes, so polling every two seconds is plenty.
-  const active = Boolean(running);
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => {
-      loadMeshJobs().then(
-        (state) => setJobs(state.jobs),
-        () => {},
-      );
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [active]);
-
-  const target =
-    pack === NEW_PACK || packs?.some((entry) => entry.pack === pack)
-      ? pack
-      : (packs?.[0]?.pack ?? NEW_PACK);
-  const locked = submitting || !!running || !packs || !!setup;
-
-  const start = async (input: Parameters<typeof startMesh>[0], adopt: (id: string) => void) => {
+  const attempt = async (work: () => Promise<unknown>) => {
     setError("");
     setSubmitting(true);
     try {
-      const { job } = await startMesh(input);
-      setJobs((previous) => [job, ...previous]);
-      adopt(job.id);
+      await work();
     } catch (problem) {
       setError((problem as Error).message);
     } finally {
       setSubmitting(false);
+      void refresh();
     }
   };
-
-  const drawImages = () =>
-    start({ kind, prompt, takes: 4 }, (id) => {
-      setUpload(undefined);
-      setDrawId(id);
-      setBuildId(undefined);
-      setPicked(undefined);
+  const build = () =>
+    attempt(async () => {
+      const input: MeshInput = {
+        kind,
+        prompt,
+        quality,
+        retain,
+        pack: await choice.resolve(),
+        ...(kind === "prop" && { height: Number(height) }),
+        ...(takes && { takes: Number(takes) }),
+        ...(triangles && { triangles: Number(triangles) }),
+        ...(reference && "image" in reference && { image: reference.image }),
+        ...(reference &&
+          "imageData" in reference && { imageData: reference.imageData, imageOrigin: origin }),
+      };
+      await startMesh(input);
     });
-
   const chooseFile = (file?: File) => {
-    setUpload(undefined);
-    setPicked(undefined);
-    setBuildId(undefined);
     if (!file) return;
     if (file.size > 16 * 1024 * 1024) return setError("Choose a PNG up to 16 MiB.");
-    setSubmitting(true);
     setError("");
     const reader = new FileReader();
     reader.onloadend = () => {
-      setSubmitting(false);
+      const src = typeof reader.result === "string" ? reader.result : "";
       try {
-        setUpload(uploadedReference(typeof reader.result === "string" ? reader.result : ""));
+        setReference({ src, imageData: uploadedReference(src), label: file.name });
+        setOrigin("supplied");
       } catch (problem) {
-        return setError((problem as Error).message);
+        setError((problem as Error).message);
       }
-      setDrawId(undefined);
-      setOrigin("supplied");
-      setPicked(0);
     };
     reader.readAsDataURL(file);
   };
-
-  const buildMesh = async () => {
-    if (picked === undefined) return;
-    let id = target;
-    if (target === NEW_PACK) {
-      try {
-        const { pack: created } = await createCustomPack(name.trim());
-        id = created.pack;
-        setPacks((previous) => [...(previous ?? []), created]);
-        setName("");
-      } catch (problem) {
-        return setError((problem as Error).message);
-      }
-    }
-    setPack(id);
-    localStorage.setItem("generatedPack", id);
-    await start(
-      {
-        kind: buildKind,
-        retain,
-        prompt: draw?.prompt ?? prompt,
-        pack: id,
-        ...(upload ? { imageData: upload, imageOrigin: origin } : { image: images[picked] }),
-        ...(buildKind === "prop" && { height: Number(height) }),
-      },
-      setBuildId,
-    );
+  const reuse = (job: MeshJob) => {
+    onKind(job.kind);
+    setPrompt(job.prompt);
+    setReference(null);
+    setQuality(job.quality ?? "standard");
+    setTriangles(job.triangles ? String(job.triangles) : "");
+    setTakes(job.pack && job.takes ? String(job.takes) : "");
+    if (job.height) setHeight(String(job.height));
+    if (job.pack) choice.setPack(job.pack);
   };
+  const problem = error || choice.error || meshes.error;
 
+  if (state?.setup) {
+    return (
+      <p className="max-w-prose text-sm">
+        {state.setup}{" "}
+        <a href={guide} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+          Setup guide
+        </a>
+      </p>
+    );
+  }
   return (
-    <Dialog open onOpenChange={(open) => open || onClose()}>
-      <AnchoredDialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Generate a prop or character</DialogTitle>
-          <DialogDescription>
-            Choose a PNG or draw references locally, then build a mesh. Drawing takes about a
-            minute, a prop about 6 minutes and a character about 13. Jobs keep running when you
-            close this.
-          </DialogDescription>
-        </DialogHeader>
-        {setup && (
-          <p className="text-sm">
-            {setup}{" "}
-            <a
-              href={guide}
-              target="_blank"
-              rel="noreferrer"
-              className="underline underline-offset-4"
-            >
-              Setup guide
-            </a>
-          </p>
-        )}
-        {!setup && (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!locked) void drawImages();
-            }}
-          >
-            <fieldset disabled={locked} className="flex min-w-0 flex-col gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span>Kind</span>
-                <FilterSelect
-                  label="Kind"
-                  value={kind}
-                  onChange={(value) => setKind(value as MeshKind)}
-                  items={[
-                    { value: "prop", label: "Prop" },
-                    { value: "character", label: "Character (mannequin rig)" },
-                  ]}
+    <div className="grid items-start gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!locked) void build();
+        }}
+      >
+        <fieldset disabled={locked} className="flex min-w-0 flex-col gap-4">
+          <label className="flex flex-col gap-1.5 text-sm">
+            Description
+            <Textarea
+              required
+              maxLength={2000}
+              value={prompt}
+              placeholder={
+                kind === "prop"
+                  ? "An old wooden treasure chest bound with rusted iron bands"
+                  : "A wiry green-skinned goblin warrior with leather scraps"
+              }
+              onChange={(event) => setPrompt(event.target.value)}
+            />
+          </label>
+          <div className="flex flex-col gap-1.5 text-sm">
+            <span>Reference image</span>
+            {reference ? (
+              <div className="flex items-center gap-3">
+                <img
+                  src={reference.src}
+                  alt=""
+                  className="size-24 rounded-lg border bg-muted object-contain"
                 />
+                <div className="flex min-w-0 flex-col items-start gap-2">
+                  <span className="wrap-anywhere text-muted-foreground">{reference.label}</span>
+                  {"imageData" in reference && (
+                    <FilterSelect
+                      label="Image source"
+                      value={origin}
+                      onChange={(value) => setOrigin(value as typeof origin)}
+                      items={[
+                        { value: "supplied", label: "Other or unknown" },
+                        { value: "openai", label: "OpenAI" },
+                        { value: "local", label: "Local FLUX.2 klein 4B" },
+                      ]}
+                    />
+                  )}
+                </div>
+                <IconButton label="Remove reference" onClick={() => setReference(null)}>
+                  <X />
+                </IconButton>
               </div>
-              <label className="flex flex-col gap-1.5 text-sm">
-                Description
-                <Textarea
-                  required
-                  maxLength={2000}
-                  value={prompt}
-                  placeholder={
-                    kind === "prop"
-                      ? "An old wooden treasure chest bound with rusted iron bands"
-                      : "A wiry green-skinned goblin warrior with leather scraps"
-                  }
-                  onChange={(event) => setPrompt(event.target.value)}
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-sm">
-                Use a reference PNG (up to 16 MiB)
-                <Input
-                  key={drawId}
-                  type="file"
-                  accept="image/png"
-                  onChange={(event) => chooseFile(event.target.files?.[0])}
-                />
-              </label>
-            </fieldset>
-            <DialogFooter>
-              <p role="status" className="mr-auto self-center text-sm text-muted-foreground">
-                {submitting ? "Starting…" : !packs ? "Loading…" : running?.progress}
-              </p>
-              {running ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={running.state === "stopping"}
-                  onClick={() =>
-                    void stopMesh(running.id).catch((problem: Error) => setError(problem.message))
-                  }
-                >
-                  Stop
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  variant={images.length ? "outline" : "default"}
-                  disabled={locked || !prompt.trim()}
-                >
-                  {upload ? "Draw instead" : images.length ? "Draw again" : "Draw references"}
-                </Button>
-              )}
-            </DialogFooter>
-          </form>
-        )}
-        {(error || draw?.error || build?.error) && (
-          <p role="alert" className="wrap-anywhere text-sm text-destructive">
-            {error || build?.error || draw?.error}
-          </p>
-        )}
-        {images.length > 0 && (
-          <section className="flex flex-col gap-3 border-t pt-3" aria-label="Reference images">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {images.map((_, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  disabled={locked}
-                  aria-pressed={picked === index}
-                  aria-label={`Reference ${index + 1}`}
-                  onClick={() => setPicked(index)}
-                  className="overflow-hidden rounded-lg border bg-muted outline-offset-2 aria-pressed:outline-2 aria-pressed:outline-primary disabled:opacity-60"
-                >
-                  <img
-                    src={upload ? `data:image/png;base64,${upload}` : meshImageUrl(draw!.id, index)}
-                    alt=""
-                    className="aspect-square w-full object-contain"
-                  />
-                </button>
-              ))}
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                disabled={locked}
-                checked={retain}
-                onCheckedChange={(value) => {
-                  setRetain(value);
-                  localStorage.setItem("retainMeshMaster", String(value));
-                }}
-              />
-              Keep the winning mesh for later exports (uses extra disk space)
-            </label>
-            <fieldset disabled={locked} className="flex flex-wrap items-end gap-3 text-sm">
-              {upload && (
-                <div className="flex flex-col gap-1.5">
-                  Image source
-                  <FilterSelect
-                    label="Image source"
-                    value={origin}
-                    onChange={(value) => setOrigin(value as typeof origin)}
-                    items={[
-                      { value: "supplied", label: "Other or unknown" },
-                      { value: "openai", label: "OpenAI" },
-                      { value: "local", label: "Local FLUX.2 klein 4B" },
-                    ]}
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={locked || !prompt.trim()}
+                    onClick={() => void attempt(() => startMesh({ kind, prompt, takes: 4 }))}
+                  >
+                    Draw four to choose from
+                  </Button>
+                  <Input
+                    type="file"
+                    accept="image/png"
+                    aria-label="Use a PNG"
+                    onChange={(event) => chooseFile(event.target.files?.[0])}
                   />
                 </div>
-              )}
-              <div className="flex flex-col gap-1.5">
-                Custom pack
-                <FilterSelect
-                  label="Custom pack"
-                  value={target}
-                  onChange={setPack}
-                  items={[
-                    ...(packs ?? []).map(({ pack, title }) => ({ value: pack, label: title })),
-                    { value: NEW_PACK, label: "New pack…" },
-                  ]}
-                />
-              </div>
-              {target === NEW_PACK && (
-                <label className="flex flex-col gap-1.5">
-                  New pack name
-                  <Input
-                    required
-                    maxLength={64}
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </label>
-              )}
-              {buildKind === "prop" && (
-                <label className="flex w-28 flex-col gap-1.5">
-                  Height (m)
-                  <Input
-                    type="number"
-                    min={0.01}
-                    max={100}
-                    step="any"
-                    value={height}
-                    onChange={(event) => setHeight(event.target.value)}
-                  />
-                </label>
-              )}
-              <Button
-                className="ml-auto"
-                disabled={
-                  locked ||
-                  picked === undefined ||
-                  (target === NEW_PACK && !name.trim()) ||
-                  (upload && !prompt.trim()) ||
-                  (buildKind === "prop" && !(Number(height) > 0))
-                }
-                onClick={() => void buildMesh()}
-              >
-                Build mesh
-              </Button>
-            </fieldset>
-          </section>
-        )}
-        {saved && "path" in saved && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
-            <div className="wrap-anywhere">
-              <p>Saved {saved.path}</p>
-              {saved.warnings?.map((warning) => (
-                <p key={warning}>{warning}</p>
-              ))}
-            </div>
-            <Button variant="outline" size="sm" onClick={() => onBrowse(saved.pack, saved.kind)}>
-              Show in Browse
-            </Button>
+                <p className="text-muted-foreground">
+                  Without one, a reference is drawn from the description.
+                </p>
+              </>
+            )}
           </div>
+          <div className="flex flex-col gap-1.5 text-sm">
+            <span>Quality</span>
+            <FilterSelect
+              label="Quality"
+              value={quality}
+              onChange={(value) => setQuality(value as MeshQuality)}
+              items={[
+                { value: "standard", label: "Standard" },
+                { value: "draft", label: "Draft" },
+              ]}
+            />
+            <p className="text-muted-foreground">
+              {qualityNotes[quality]}
+              {usual && ` Usually about ${elapsed(0, usual)}.`}
+            </p>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            {kind === "prop" && (
+              <label className="flex flex-col gap-1.5 text-sm">
+                Height (m)
+                <Input
+                  type="number"
+                  required
+                  min={0.01}
+                  max={100}
+                  step="any"
+                  value={height}
+                  onChange={(event) => setHeight(event.target.value)}
+                />
+              </label>
+            )}
+            <label className="flex flex-col gap-1.5 text-sm">
+              Triangles
+              <Input
+                type="number"
+                min={limits?.[0]}
+                max={limits?.[1]}
+                placeholder={limits?.[0].toLocaleString()}
+                value={triangles}
+                onChange={(event) => setTriangles(event.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              Most takes
+              <Input
+                type="number"
+                min={1}
+                max={6}
+                placeholder={quality === "draft" ? "1" : "3"}
+                value={takes}
+                onChange={(event) => setTakes(event.target.value)}
+              />
+            </label>
+          </div>
+          <PackField choice={choice} />
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={retain}
+              onCheckedChange={(value) => {
+                setRetain(value);
+                localStorage.setItem("retainMeshMaster", String(value));
+              }}
+            />
+            Keep the detailed mesh, to export other triangle counts later (about 25 MB)
+          </label>
+        </fieldset>
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <Button type="submit" disabled={locked || !prompt.trim()}>
+            {busy ? "Add to queue" : kind === "prop" ? "Build prop" : "Build character"}
+          </Button>
+          {submitting && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Starting…
+            </p>
+          )}
+        </div>
+        {problem && (
+          <p role="alert" className="mt-3 wrap-anywhere text-sm text-destructive">
+            {problem}
+          </p>
         )}
-      </AnchoredDialogContent>
-    </Dialog>
+      </form>
+      <section aria-label="Mesh jobs" className="flex min-w-0 flex-col gap-3">
+        <ModelControl
+          name="TRELLIS.2"
+          state={state?.model ?? "off"}
+          note={
+            state?.model === "ready" && !busy
+              ? `Unloads after ${state.idleMinutes} idle minutes`
+              : undefined
+          }
+          disabled={!state || busy || submitting}
+          onChange={(load) => void attempt(() => setMeshModel(load))}
+        />
+        <MeshJobs
+          jobs={jobs}
+          onReference={(job, picked) => {
+            onKind(job.kind);
+            setPrompt(job.prompt);
+            setReference(picked);
+          }}
+          onReuse={reuse}
+          onOpen={onOpen}
+          onError={setError}
+        />
+      </section>
+    </div>
   );
 }

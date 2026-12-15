@@ -18,7 +18,6 @@ import {
   type Asset,
   type Catalog,
   type FetchTarget,
-  type GenerationInput,
   type PackPreference,
   type PackScope,
   packSource,
@@ -50,9 +49,8 @@ import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
 import { activeFetch, FetchActivity, fetchSummary, useFetchActivity } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
-import { GenerateDialog } from "@/Generate";
-import { GenerateMeshDialog } from "@/GenerateMesh";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Generate, type GenerateStart } from "@/Generate";
+import { activeMesh, useMeshJobs } from "@/mesh-jobs";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { ImportDialog } from "@/Import";
 import { StepDot } from "@/Steps";
@@ -84,6 +82,8 @@ const PREVIEW_MODES = [
 ];
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const params = new URLSearchParams(location.search);
+const lastGenerateTab = () =>
+  (localStorage.getItem("generateTab") ?? "prop") as GenerateStart["tab"];
 const showcaseRepo = (showcase as { repo?: string }).repo;
 
 export function App() {
@@ -131,8 +131,11 @@ export function App() {
   const [fetchOpen, setFetchOpen] = useState(false);
   const [dismissedFetch, setDismissedFetch] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
-  const [generate, setGenerate] = useState<Partial<GenerationInput> | null>(null);
-  const [generateMesh, setGenerateMesh] = useState(false);
+  const [generate, setGenerate] = useState<GenerateStart | null>(() =>
+    !SHOWCASE && params.get("view") === "generate" ? { tab: lastGenerateTab() } : null,
+  );
+  const meshes = useMeshJobs(!SHOWCASE);
+  const meshesRunning = meshes.state?.jobs.filter(activeMesh).length ?? 0;
   const [tagging, setTagging] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);
@@ -240,10 +243,11 @@ export function App() {
         ...(!SHOWCASE && { list, only: showPicks ? "1" : "" }),
         asset,
         assetPack: folderAsset ? open.pack : "",
+        view: generate ? "generate" : "",
       }).filter(([, v]) => v),
     );
     history.replaceState(null, "", p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname);
-  }, [query, list, showPicks, open]);
+  }, [query, list, showPicks, open, generate]);
   useEffect(() => {
     const linked = params.get("asset");
     if (!linked) return;
@@ -370,7 +374,6 @@ export function App() {
   };
   const browseGenerated = (pack: string, kind = "sound") => {
     setGenerate(null);
-    setGenerateMesh(false);
     setTyped("");
     setShowPicks(false);
     filter({ q: "", pack, kind, packScope: "", tag: "", skeleton: "" });
@@ -403,6 +406,7 @@ export function App() {
           className="font-heading font-medium"
           onClick={() => {
             setOpen(null);
+            setGenerate(null);
             setTyped("");
             setShowPicks(false);
             filter({
@@ -424,7 +428,7 @@ export function App() {
             Read-only showcase · Original sample assets and hand-written labels
           </p>
         )}
-        <ButtonGroup className="w-full sm:w-88" aria-label="Asset search">
+        <ButtonGroup className={generate ? "hidden" : "w-full sm:w-88"} aria-label="Asset search">
           <Input
             ref={search}
             type="search"
@@ -436,7 +440,11 @@ export function App() {
           />
           <SearchIn value={query.in} onChange={(fields) => filter({ in: fields })} />
         </ButtonGroup>
-        <div role="group" aria-label="Asset filters" className="flex flex-wrap items-center gap-2">
+        <div
+          role="group"
+          aria-label="Asset filters"
+          className={`flex-wrap items-center gap-2 ${generate ? "hidden" : "flex"}`}
+        >
           <Facet
             label="Packs"
             icon={Package}
@@ -481,7 +489,10 @@ export function App() {
         </div>
         {!SHOWCASE && (
           <>
-            <ButtonGroup aria-label="Pick list controls">
+            <ButtonGroup
+              className={generate ? "hidden" : undefined}
+              aria-label="Pick list controls"
+            >
               <FilterSelect
                 label="Pick list"
                 items={listItems}
@@ -502,7 +513,11 @@ export function App() {
             <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
           </>
         )}
-        <div className="flex items-center gap-2 sm:ml-auto" role="group" aria-label="Workspace">
+        <div
+          className="flex flex-wrap items-center gap-2 sm:ml-auto"
+          role="group"
+          aria-label="Workspace"
+        >
           {!SHOWCASE && (
             <>
               <FilterSelect
@@ -511,21 +526,21 @@ export function App() {
                 value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
                 onChange={chooseProject}
               />
-              <Popover>
-                <PopoverTrigger render={<Button variant="outline" />}>Generate</PopoverTrigger>
-                <PopoverContent align="end" className="w-auto">
-                  <Button variant="ghost" className="justify-start" onClick={() => setGenerate({})}>
-                    Sound
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="justify-start"
-                    onClick={() => setGenerateMesh(true)}
-                  >
-                    Prop or character
-                  </Button>
-                </PopoverContent>
-              </Popover>
+              <Button
+                variant={generate ? "secondary" : "outline"}
+                aria-pressed={Boolean(generate)}
+                onClick={() => {
+                  if (generate) refreshGenerated();
+                  setGenerate(generate ? null : { tab: lastGenerateTab() });
+                }}
+              >
+                Generate
+                {meshesRunning > 0 && (
+                  <Badge variant="secondary" aria-label={`${meshesRunning} running or queued`}>
+                    {meshesRunning}
+                  </Badge>
+                )}
+              </Button>
               <Button variant="outline" onClick={() => setImportOpen(true)}>
                 Import
               </Button>
@@ -577,7 +592,18 @@ export function App() {
           )}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-4 px-4 pt-3 text-sm">
+      {generate && (
+        <Generate
+          start={generate}
+          meshes={meshes}
+          onOpen={setOpen}
+          onBrowse={browseGenerated}
+          onChange={refreshGenerated}
+        />
+      )}
+      <div
+        className={`flex-wrap items-center gap-4 px-4 pt-3 text-sm ${generate ? "hidden" : "flex"}`}
+      >
         <p className="text-muted-foreground">{status}</p>
         {selection.count > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -681,9 +707,11 @@ export function App() {
         tabIndex={-1}
         {...pointerHandlers}
         className={`relative flex-1 p-4 outline-none ${
-          view === "grid"
-            ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] content-start gap-3"
-            : "flex flex-col gap-2"
+          generate
+            ? "hidden"
+            : view === "grid"
+              ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] content-start gap-3"
+              : "flex flex-col gap-2"
         }`}
       >
         {box && (
@@ -839,7 +867,10 @@ export function App() {
           const meta = generatedSound(asset);
           if (!meta) return;
           setOpen(null);
-          setGenerate({ pack: asset.pack, prompt: meta.prompt, duration: meta.duration });
+          setGenerate({
+            tab: "sound",
+            sound: { pack: asset.pack, prompt: meta.prompt, duration: meta.duration },
+          });
         }}
         onDeleteSound={() => {
           setOpen(null);
@@ -851,23 +882,6 @@ export function App() {
       />
       {!SHOWCASE && (
         <>
-          {generate && (
-            <GenerateDialog
-              initial={generate}
-              onClose={() => setGenerate(null)}
-              onBrowse={browseGenerated}
-              onChange={refreshGenerated}
-            />
-          )}
-          {generateMesh && (
-            <GenerateMeshDialog
-              onClose={() => {
-                setGenerateMesh(false);
-                refreshGenerated();
-              }}
-              onBrowse={browseGenerated}
-            />
-          )}
           <ProjectsDialog
             open={managing}
             onOpenChange={setManaging}

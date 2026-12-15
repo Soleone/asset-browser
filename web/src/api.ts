@@ -141,7 +141,7 @@ export type GenerationJob = GenerationInput & {
 export type GenerationSnapshot = {
   jobs: GenerationJob[];
   setup: string | null;
-  model: "off" | "loading" | "ready" | "unloading";
+  model: ModelState;
 };
 export const setGenerationModel = (load: boolean, signal?: AbortSignal) =>
   api<Pick<GenerationSnapshot, "model">>("/api/generate/model", { load }, signal);
@@ -162,6 +162,8 @@ export const discardGeneration = (id: string) =>
   });
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
 export type MeshKind = "prop" | "character";
+export type MeshQuality = "draft" | "standard";
+export type ModelState = "off" | "loading" | "ready" | "unloading";
 export type MeshInput = {
   kind: MeshKind;
   prompt: string;
@@ -171,14 +173,25 @@ export type MeshInput = {
   retain?: boolean;
   imageOrigin?: "supplied" | "openai" | "local";
   height?: number;
+  /** Images to draw without a pack, else the most meshes to choose the best from. */
   takes?: number;
+  quality?: MeshQuality;
+  triangles?: number;
 };
 /** An images-only job lists drawn images; a build lists the mesh it saved. */
 type MeshResult =
   | { image: string }
   | { pack: string; path: string; kind: string; warnings?: string[] };
 export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
-  MeshInput & { action?: string; results: MeshResult[] };
+  MeshInput & { action?: string; startedAt?: number; results: MeshResult[] };
+export type MeshSnapshot = {
+  jobs: MeshJob[];
+  setup: string | null;
+  model: ModelState;
+  /** The model unloads by itself after this long without work. */
+  idleMinutes: number;
+  triangleLimits: Record<MeshKind, [number, number]>;
+};
 
 // Generated meshes are folder files with a matching Unreal delivery.
 export const canAddToProject = (asset: Pick<Asset, "kind" | "metadata">) =>
@@ -217,7 +230,9 @@ export const startMaster = (
 export const loadMaster = (id: string, signal: AbortSignal) =>
   api<{ jobs: MasterJob[] }>(`/api/meshes?id=${id}`, undefined, signal);
 export const loadMeshJobs = (signal?: AbortSignal) =>
-  api<{ jobs: MeshJob[]; setup: string | null }>("/api/meshes", undefined, signal);
+  api<MeshSnapshot>("/api/meshes", undefined, signal);
+export const setMeshModel = (load: boolean) =>
+  api<Pick<MeshSnapshot, "model">>("/api/meshes/model", { load });
 export function uploadedReference(dataUrl: string) {
   if (!dataUrl.startsWith("data:image/png;base64,iVBORw0KGgo")) {
     throw new Error("Choose a readable PNG.");
