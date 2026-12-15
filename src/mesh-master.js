@@ -3,6 +3,9 @@ import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { join, resolve } from 'node:path';
 import { nativePath } from './windows.js';
 
+// The triangles a build or an export can have; the first number is also what a build gets by default.
+export const triangleLimits = { prop: [5000, 75000], character: [30000, 120000] };
+
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const json = file => JSON.parse(readFileSync(file, 'utf8'));
 const remove = dir => rmSync(dir, { recursive: true, force: true });
@@ -144,7 +147,7 @@ export async function masterAction(db, packs, job, build) {
   }
   if (hash(archive) !== meta.master.sha256) throw new Error('Master checksum mismatch');
   const { kind } = meta;
-  const [min, max] = kind === 'character' ? [30000, 120000] : [5000, 75000];
+  const [min, max] = triangleLimits[kind];
   const target = job.triangles;
   if (!Number.isInteger(target) || target < min || target > max) throw new Error(`Choose ${min} to ${max} triangles`);
   const destination = join(dir, key({ requestedTriangles: target, route: job.route }));

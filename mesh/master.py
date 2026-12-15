@@ -29,15 +29,14 @@ def retain(path, high, source, cutout, kind, settings, height, reconstruction):
             raise ValueError('Failed to save winning inputs')
 
 
-def restore(path, out, kind, settings):
+def restore(path, out, kind):
     with ZipFile(path) as archive:
         recipe = json.loads(archive.read('recipe.json'))
-        if (recipe['version'], recipe['kind'], recipe['triangles'], recipe['texture'], recipe['grid']) != (
-                1, kind, settings['tris'], settings['texture'], settings['low_resolution']):
+        if (recipe['version'], recipe['kind']) != (1, kind):
             raise ValueError('Incompatible master recipe')
         mesh = out / 'mesh'
         mesh.mkdir(parents=True)
-        files = {'high.ply': mesh / 'winner.ply', 'low.ply': mesh / f"winner_{settings['tris']}.ply",
+        files = {'high.ply': mesh / 'winner.ply', 'low.ply': mesh / f"winner_{recipe['triangles']}.ply",
                  'reference.png': out / 'reference.png', 'cutout.png': out / 'winner.png'}
         if 'high.material.npy' in recipe['sha256']:
             files['high.material.npy'] = mesh / 'winner.material.npy'

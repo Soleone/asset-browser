@@ -14,6 +14,13 @@ import sharp from 'sharp';
 
 process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
 
+// The mesh service outlives its jobs, so each test ends the one it started.
+function startJobs(t, db, previews, packs) {
+  const meshes = meshJobs(db, previews, packs, {});
+  t.after(() => meshes.shutdown());
+  return meshes;
+}
+
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'asset-browser-mesh-'));
   const file = join(directory, 'catalog.sqlite');
@@ -21,7 +28,7 @@ function fixture(t) {
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
   const packs = customPacks(db, file);
   const pack = packs.create('Dungeon Props');
-  return { db, directory, previews: `${file}.previews`, packs, pack, meshes: meshJobs(db, `${file}.previews`, packs, {}) };
+  return { db, directory, previews: `${file}.previews`, packs, pack, meshes: startJobs(t, db, `${file}.previews`, packs) };
 }
 
 const run = async (meshes, input) => {
@@ -33,7 +40,7 @@ const run = async (meshes, input) => {
 test('collection: retry the next take, recover a lost response after restart and skip completed items', async t => {
   const { db, directory, packs, previews } = fixture(t);
   const args = ['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto'];
-  let meshes = meshJobs(db, previews, packs, {});
+  let meshes = startJobs(t, db, previews, packs);
   const api = (_, route, body) => route === 'meshes' ? meshes.list() : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
   let lost = true;
   let plans = 0;
@@ -54,7 +61,7 @@ test('collection: retry the next take, recover a lost response after restart and
   assert.equal(first.items[1].done, true);
   assert.equal(first.items[1].attempts.length, 2);
   assert.notEqual(...first.items[1].attempts.map(a => a.choice.name));
-  meshes = meshJobs(db, previews, packs, {});
+  meshes = startJobs(t, db, previews, packs);
   const second = await invoke();
   assert.ok(second.items.every(item => item.done));
   assert.equal(plans, 1);
@@ -115,7 +122,7 @@ console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mo
   const env = { ASSET_BROWSER_CODEX: process.env.ASSET_BROWSER_CODEX, CODEX_HOME: process.env.CODEX_HOME };
   t.after(() => Object.entries(env).forEach(([name, value]) => value === undefined ? delete process.env[name] : process.env[name] = value));
   Object.assign(process.env, { ASSET_BROWSER_CODEX: codex, CODEX_HOME: home });
-  const meshes = meshJobs(db, previews, packs, {});
+  const meshes = startJobs(t, db, previews, packs);
   const api = (_, route, body) => route === 'meshes' ? meshes.list() : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
   const decide = (_, schema, images) => !images ? { assets: ['Silver', 'Gold'].map(prompt => ({ prompt, height: 0.1 })) }
     : schema.properties.pick ? { pick: 1, reason: 'whole' } : { usable: true, reason: 'fine' };
@@ -139,7 +146,7 @@ test('mesh.master: switch one delivery, restore after failure, reuse after resta
   assert.equal(readFileSync(original.fbx, 'utf8'), 'fbx');
   assert.deepEqual(readFileSync(`${original.file}.json`), receipt);
   db.exec('DROP TRIGGER fail');
-  const fresh = meshJobs(db, previews, packs, {});
+  const fresh = startJobs(t, db, previews, packs);
   const retry = await run(fresh, request);
   assert.equal(retry.state, 'done', retry.error);
   assert.equal(retry.results[0].reused, true);
@@ -177,7 +184,7 @@ test('mesh.master: recover an interrupted swap and refuse to overwrite an extern
   writeFileSync(join(pending, 'receipt'), original);
   writeFileSync(join(pending, 'old'), 'fbx');
   writeFileSync(join(pending, 'ready'), JSON.stringify({ before, after: detailed.results[0].delivery.sha256 }));
-  const restarted = meshJobs(db, previews, packs, {});
+  const restarted = startJobs(t, db, previews, packs);
   assert.equal((await run(restarted, inspect)).results[0].delivery.sha256, before);
   assert.deepEqual(readFileSync(`${asset.file}.json`), original);
   assert.equal(readFileSync(asset.fbx, 'utf8'), 'fbx');
@@ -324,4 +331,36 @@ test('mesh.fetch: generated meshes plan an import into a fresh folder; character
   const again = planFetch(db, [{ pack: prop.pack, path: prop.path }, { pack: character.pack, path: character.path }], project);
   assert.equal(again.generated[1].skeleton, '/Game/Mannequin/SK_Mannequin');
   assert.match(again.blockers.join(), /already imported/);
+});
+
+test('mesh.model: the service stays loaded between jobs, unloads on request and survives a stopped job', async t => {
+  const { meshes, pack } = fixture(t);
+  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
+  assert.equal(meshes.list().model, 'off');
+  await meshes.load();
+  assert.equal(meshes.list().model, 'ready');
+  assert.equal((await run(meshes, input)).state, 'done');
+  assert.equal(meshes.list().model, 'ready');
+  await meshes.unload();
+  assert.equal(meshes.list().model, 'off');
+  const stopped = meshes.enqueue({ ...input, prompt: 'wait' });
+  const next = meshes.enqueue(input);
+  while (stopped.progress !== 'Waiting') await new Promise(done => setTimeout(done, 5));
+  await assert.rejects(() => meshes.unload(), /Stop mesh generation/);
+  meshes.stop(stopped.id);
+  await meshes.wait();
+  assert.equal(stopped.state, 'stopped');
+  assert.equal(next.state, 'done', next.error);
+});
+
+test('mesh.quality: the chosen quality, takes and triangles reach the service and are checked first', async t => {
+  const { meshes, pack } = fixture(t);
+  const input = { kind: 'prop', prompt: 'An urn', pack: pack.title, height: 0.5 };
+  assert.throws(() => meshes.enqueue({ ...input, quality: 'ultra' }), /draft or standard/);
+  assert.throws(() => meshes.enqueue({ ...input, triangles: 100 }), /5000 to 75000/);
+  assert.throws(() => meshes.enqueue({ ...input, takes: 7 }), /1 to 6 mesh takes/);
+  const job = await run(meshes, { ...input, quality: 'draft', takes: 2, triangles: 20000 });
+  assert.equal(job.state, 'done', job.error);
+  const { delivery } = JSON.parse(readFileSync(job.results[0].file + '.json', 'utf8'));
+  assert.deepEqual([delivery.quality, delivery.requestedTriangles, delivery.takes], ['draft', 20000, 2]);
 });

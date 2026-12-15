@@ -50,7 +50,7 @@ Each manifest is a **complete snapshot for one pack key**; re-importing that key
 
 Set `audioModels` to the models folder in `asset-browser config`. The app looks for `generate\windows\.venv\Scripts\python.exe` under that folder on Windows and `generate/.venv/bin/python` on Linux. Set `generatePython` to an absolute Python executable path if you keep the environment elsewhere. Restart Asset Browser after setup or after changing these settings. For the Windows setup in the audio guide, the model cache is `generate\windows\hub`; otherwise it uses the `hf` cache in `audioModels` unless `HF_HUB_CACHE` is set.
 
-In Browse, choose **Generate**, select or name a custom pack, and describe a sound. Choose 0.5 to 30 seconds and one to four takes. The optional seed makes a take repeatable with the same model and environment; with a seed set, later takes increment it by one. **Stop** finishes the current preview and skips the rest. Play the takes, then click **Pick** next to **Play** for each one you want to save as a WAV in the selected pack. Closing Generate or starting a new batch discards anything you haven't picked. **Show in Browse** filters to the pack, or open a saved sound and choose **Generate more like this** to reuse its prompt, duration and pack.
+Choose **Generate**, then **Sound**. Select or name a custom pack, and describe a sound. Choose 0.5 to 30 seconds and one to four takes. The optional seed makes a take repeatable with the same model and environment; with a seed set, later takes increment it by one. **Stop** finishes the current preview and skips the rest. Play the takes, then click **Pick** next to **Play** for each one you want to save as a WAV in the selected pack. Leaving Generate or starting a new batch discards anything you haven't picked. **Show in Browse** filters to the pack, or open a saved sound and choose **Generate more like this** to reuse its prompt, duration and pack.
 
 Takes are saved as lossless WAVs with JSON sidecars under `generated/<pack>` beside the catalog. Set `generatedSounds` to an absolute folder to use a different location. Only custom packs are valid targets. Keep the WAVs and sidecars together to retain prompts and seeds if you rebuild the catalog. In sound details, **Delete sound** is available for any sound in a custom pack. Confirm **Delete from disk** to remove the original file, its generation sidecar (if present), and the catalog entry. This leaves the pack, other assets, and ordinary imported folders untouched. The prompt is searchable immediately under **Pack and details**; the normal import can caption and index the sounds for similarity later. Opening Generate starts loading the model while you write your prompt. The icon beside the dialog title loads or unloads the model on demand and shows a spinner while it works. The server releases GPU memory after five idle minutes, when Import starts, or when Asset Browser exits. Do not run a separate captioning or generation process on the same GPU at the same time.
 
@@ -65,9 +65,22 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 ### Generate props and characters
 
-[Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack: FLUX.2 klein draws reference images, TRELLIS.2 builds three meshes from the one you pick, and Blender cleans them up and bakes their textures. Props keep the take with the fewest open edges. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
+[Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack: FLUX.2 klein draws reference images, TRELLIS.2 builds up to three meshes from the one you pick, and Blender cleans them up and bakes their textures. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
 
-In Browse, choose **Generate → Prop or character**, set the kind and describe the asset. **Draw references** draws four locally with FLUX.2 klein. Pick one, or choose an existing PNG (16 MiB and 16 megapixels maximum) instead. Check the preview, set the source if known, choose a custom pack and enter a prop's height in meters. **Build mesh** uses that image without redrawing it. Choosing OpenAI labels the source only; nothing is sent to a provider.
+Choose **Generate**, then **Prop** or **Character**, and describe the asset. **Draw four to choose from** draws references locally with FLUX.2 klein; click one in the job list to use it, or choose an existing PNG (16 MiB and 16 megapixels maximum). Without either, the build draws one itself. Set a PNG's source if known, choose a custom pack and enter a prop's height in meters. Choosing OpenAI labels the source only; nothing is sent to a provider.
+
+Each build becomes a job. You can queue several and go back to Browse while they run; the number on **Generate** counts them. The list also shows jobs started by the CLI and collections. **Reuse** fills in the form from an earlier job.
+
+| Setting | What it changes |
+| --- | --- |
+| Quality: Standard | Up to three takes at full detail, the best one saved. |
+| Quality: Draft | One take at a lower TRELLIS resolution. Colors and fine detail suffer, but it shows quickly whether a reference works. |
+| Triangles | What the finished mesh has, so what it costs in the game. Give dense or close-up props more than the default 5,000. |
+| Most takes | More takes give difficult shapes more chances. |
+
+The detailed mesh everything is baked from always has up to a million triangles. Making it smaller saves almost no time and loses detail.
+
+**Load** and **Unload** control the TRELLIS model. It also loads with the first build, waits in system memory (about 20 GB) between builds, and unloads after ten idle minutes. Stopping a build unloads it too.
 
 For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
 
@@ -82,9 +95,12 @@ asset-browser packs create "Dungeon Props"
 asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --takes 4
 asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --height 0.6 --image /tmp/asset-browser-mesh-x/images/an-old-wooden-treasure-chest-bound-with-2.png
 asset-browser generate "a wiry green-skinned goblin warrior with leather scraps" --kind character --pack "Dungeon Props"
+asset-browser generate "a heap of old bones" --kind prop --pack "Dungeon Props" --height 0.6 --quality draft --triangles 20000
+asset-browser models                # which models are loaded
+asset-browser models unload mesh    # or: load|unload sound|mesh
 ```
 
-The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. A prop takes about 6 minutes and a character about 8, most of it loading models, so the CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
+The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
 
 Check the saved `.glb.json` for `imageOrigin`, `imageSeed` (if known), selected reconstruction seed, requested and actual triangle counts and warnings in `delivery`. An unknown image model is null. Older packs may lack these fields. Check the mesh in motion and from behind before accepting it; the automatic checks cannot certify anatomy or catch all holes.
 
@@ -92,7 +108,7 @@ Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blend
 
 #### Change the delivery without regenerating
 
-New builds keep the winning inputs by default. Clear **Keep the winning mesh** in Browse (remembered in this browser) or add `--no-master` to `generate` to skip it. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
+New builds keep the winning inputs by default. Clear **Keep the detailed mesh** in Generate (remembered in this browser) or add `--no-master` to `generate` to skip it. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
 
 ```sh
 asset-browser master inspect "Dungeon Props" chest_1.glb
@@ -140,7 +156,7 @@ Use one kind per collection. The brief can also be a specific list. `--count` en
 
 The collection report's `usage` array records completed Codex turns by stage, item and attempt. Cached input tokens are part of input tokens, not extra tokens. These counts exclude Factory, unrelated sessions and local GPU work; they are not subscription percentages.
 
-The CLI must stay running. It writes a local journal and reference copies under `collections` beside its config. Replace `--auto` with `--status` for the saved report. Rerun with the same arguments on the same machine to resume interruptions; do not run multiple coordinators. A disconnected server job can finish in the meantime. An exhausted design stays flagged; use a new brief containing only the failures to try again. `--run another-name` intentionally starts a new collection. Exit status is nonzero if any item is unresolved.
+The CLI must stay running. It writes a local journal and reference copies under `collections` beside its config. Replace `--auto` with `--status` for the saved report. Rerun with the same arguments on the same machine to resume interruptions; do not run multiple coordinators. `--quality`, `--takes` and `--triangles` apply to every mesh in the collection and can change when you resume. A disconnected server job can finish in the meantime. An exhausted design stays flagged; use a new brief containing only the failures to try again. `--run another-name` intentionally starts a new collection. Exit status is nonzero if any item is unresolved.
 
 To generate a batch overnight with [factory](https://github.com/Soleone/factory) on the GPU machine, queue the
 `asset-batch` blueprint (a workwork blueprint of the user's, with Kind, Assets, Pack and Style as parameters). It needs

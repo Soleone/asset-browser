@@ -250,6 +250,17 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
     return createReadStream(file).on('error', () => res.end()).pipe(res);
   }
+  if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/model') {
+    const { load } = await readJson(req);
+    if (typeof load !== 'boolean') throw new Error('Choose whether to load or unload the model');
+    if (load) {
+      if (importing?.busy()) throw new Error('Stop the import before loading the mesh model');
+      if (generation.busy()) throw new Error('Wait for sound generation to finish before loading the mesh model');
+      await generation.unload();
+      await meshes.load();
+    } else await meshes.unload();
+    return sendJson(res, 200, { model: meshes.list().model });
+  }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/stop') {
     meshes.stop((await readJson(req)).id);
     return sendJson(res, 200, { stopping: true });
@@ -290,6 +301,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (generation?.busy()) throw new Error('Wait for the sound model to load or stop generation before starting an import');
     if (meshes?.busy()) throw new Error('Wait for mesh generation to finish before starting an import');
     await generation?.unload();
+    await meshes?.unload();
     if (generation?.busy()) throw new Error('Wait for the sound model to load or stop generation before starting an import');
     sounds?.registerExisting();
     return sendJson(res, 200, { job: importing.start(Boolean(stage)) });

@@ -10,15 +10,17 @@ import { matchMannequin } from './mesh-preview.js';
 import { indexFolderMesh } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
-import { masterAction, previewSource, saveMaster } from './mesh-master.js';
+import { masterAction, previewSource, saveMaster, triangleLimits } from './mesh-master.js';
 
 const kinds = ['prop', 'character'];
+export const qualities = ['draft', 'standard'];
+const idleMinutes = 10;
 const script = fileURLToPath(new URL('../mesh/make.py', import.meta.url));
 const windows = process.platform === 'win32';
 // The mesh models only run in WSL, so on Windows every path the pipeline sees is its /mnt form.
 const linuxPath = path => windows ? path.replace(/^([a-z]):[\\/]/i, (_, drive) => `/mnt/${drive.toLowerCase()}/`).replaceAll('\\', '/') : path;
 
-function request({ kind, prompt, pack, image, imageData, height, takes = 4, retain = true, action, path, triangles, route = 'grid' }) {
+function request({ kind, prompt, pack, image, imageData, height, takes, quality = 'standard', retain = true, action, path, triangles, route = 'grid' }) {
   if (action !== undefined) {
     if (!['inspect', 'purge', 'export', 'preview'].includes(action) || !['grid', 'direct'].includes(route)
       || typeof pack !== 'string' || typeof path !== 'string') throw new Error('Invalid master request');
@@ -31,8 +33,12 @@ function request({ kind, prompt, pack, image, imageData, height, takes = 4, reta
   if ((image !== undefined || imageData !== undefined) && pack === undefined) throw new Error('Building a mesh from an image needs a custom pack');
   if (height !== undefined && (!Number.isFinite(height) || height <= 0 || height > 100)) throw new Error('Height must be from 0 to 100 meters');
   if (kind === 'prop' && pack !== undefined && height === undefined) throw new Error('Props need a height in meters');
-  if (!Number.isInteger(takes) || takes < 1 || takes > 8) throw new Error('Choose 1 to 8 image takes');
-  return { kind, prompt: prompt.trim(), pack, height, takes, retain };
+  const most = pack === undefined ? 8 : 6;
+  if (takes !== undefined && (!Number.isInteger(takes) || takes < 1 || takes > most)) throw new Error(`Choose 1 to ${most} ${pack === undefined ? 'image' : 'mesh'} takes`);
+  if (!qualities.includes(quality)) throw new Error(`Choose a quality: ${qualities.join(' or ')}`);
+  const [least, limit] = triangleLimits[kind];
+  if (triangles !== undefined && (!Number.isInteger(triangles) || triangles < least || triangles > limit)) throw new Error(`Choose ${least} to ${limit} triangles`);
+  return { kind, prompt: prompt.trim(), pack, height, takes, quality, triangles, retain };
 }
 
 // Publish the GLB last so a scanner never sees it without its metadata and preview.
@@ -62,8 +68,8 @@ async function publish(directory, built, metadata, index) {
 }
 
 // Prop and character generation: reference images from a prompt, then a mesh from a picked image, cleaned up, rigged
-// for characters and saved into a custom pack. Each job runs mesh/make.py once; it loads its models itself, so nothing
-// stays on the GPU between jobs. settings.meshModels is the folder mesh/setup.sh filled.
+// for characters and saved into a custom pack. mesh/make.py stays running between jobs with the mesh model loaded, in
+// system memory unless it is generating. settings.meshModels is the folder mesh/setup.sh filled.
 export function meshJobs(db, previews, packs, { meshModels, audioModels }, sounds) {
   const fake = process.env.ASSET_BROWSER_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
@@ -72,50 +78,73 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let tail = Promise.resolve();
   let current;
   let saving;
-  let child;
-  function stopWorker() {
-    if (!child?.pid) return;
-    if (windows) child.kill();
-    else {
-      // make.py waits on Blender or TRELLIS. Stop the whole group before the next queued GPU job.
-      try { process.kill(-child.pid, 'SIGTERM'); }
-      catch (error) { if (error.code !== 'ESRCH') throw error; }
-    }
-  }
+  let worker;
+  let idle;
+  let loading;
+  let draining;
+  let model = 'off';
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
-  function command(args) {
-    if (fake) return [process.execPath, [fake, ...args]];
+  function command() {
+    if (fake) return [process.execPath, [fake]];
     const env = [`MESH_MODELS=${linuxPath(meshModels)}`, `HF_HOME=${linuxPath(hf ?? meshModels)}`];
-    return windows ? ['wsl.exe', ['-e', 'env', ...env, 'python3', linuxPath(script), ...args]]
-      : ['env', [...env, 'python3', script, ...args]];
+    return windows ? ['wsl.exe', ['-e', 'env', ...env, 'python3', linuxPath(script), 'serve']]
+      : ['env', [...env, 'python3', script, 'serve']];
   }
 
-  // Runs make.py, showing its steps as the job's progress; resolves the JSON lines it printed.
-  function make(job, args) {
-    const [cmd, argv] = command(args.map(arg => linuxPath(String(arg))));
-    child = spawn(cmd, argv, { stdio: ['ignore', 'pipe', 'pipe'], detached: !windows, windowsHide: true });
-    let stderr = '';
-    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
-    const results = [];
+  function startWorker() {
+    const [cmd, argv] = command();
+    const child = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const started = { child, stderr: '', closed: new Promise(done => child.on('close', done)) };
+    child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
+    child.stdin.on('error', () => {});
     createInterface({ input: child.stdout }).on('line', line => {
-      if (line.startsWith('step: ')) job.progress = line.slice(6);
-      else if (line.startsWith('{')) {
-        try { results.push(JSON.parse(line)); }
-        catch { job.error = 'Invalid mesh worker response'; }
-      }
+      if (line.startsWith('step: ')) started.request?.onStep(line.slice(6));
+      else if (line.startsWith('model: ')) model = line.slice(7);
+      else if (line.startsWith('{')) started.request?.onAnswer(line);
     });
-    return new Promise((resolve, reject) => {
-      child.on('error', reject);
-      child.on('close', code => {
-        child = undefined;
-        if (job.state === 'stopping') reject(new Error('Stopped'));
-        else if (job.error) reject(new Error(job.error));
-        else if (code) reject(new Error(stderr.trim().split('\n').slice(-20).join('\n') || `make.py exited with ${code}`));
-        else resolve(results);
-      });
+    child.on('error', error => started.request?.reject(error));
+    child.on('close', () => {
+      if (worker === started) { worker = undefined; model = 'off'; }
+      started.request?.reject(new Error(started.stderr.trim().split('\n').slice(-20).join('\n') || 'The mesh service stopped'));
     });
+    return started;
   }
+
+  // Runs one make.py command in the service, showing its steps as the job's progress; resolves the JSON lines it printed.
+  async function make(job, args) {
+    clearTimeout(idle);
+    await draining;
+    const service = worker ??= startWorker();
+    service.stderr = '';
+    const results = [];
+    return new Promise((resolve, reject) => {
+      service.request = { reject, onStep: text => { job.progress = text; }, onAnswer: line => {
+        let answer;
+        try { answer = JSON.parse(line); } catch { return reject(new Error('Invalid mesh worker response')); }
+        if (!('end' in answer)) results.push(answer);
+        else if (answer.end) reject(new Error([...service.stderr.trim().split('\n').slice(-20), answer.end].join('\n').trim()));
+        else resolve(results);
+      } };
+      service.child.stdin.write(JSON.stringify(args.map(arg => linuxPath(String(arg)))) + '\n');
+    }).finally(() => { service.request = undefined; });
+  }
+
+  // Closing stdin ends the service with everything it started, also in the middle of a job.
+  async function unload() {
+    clearTimeout(idle);
+    if (!worker) return draining;
+    const { child, closed } = worker;
+    worker = undefined;
+    model = 'unloading';
+    child.stdin.end();
+    draining = closed.then(() => { draining = undefined; model = 'off'; });
+    await draining;
+  }
+  const resetIdle = () => {
+    clearTimeout(idle);
+    if (worker && !hasJobs()) idle = setTimeout(unload, idleMinutes * 60_000).unref();
+  };
 
   function published(pack, glb, metadata) {
     const path = basename(glb);
@@ -126,6 +155,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   async function run(job, bytes) {
     current = job;
+    job.startedAt = Date.now();
     if (job.state !== 'stopping') job.state = 'running';
     let work;
     try {
@@ -187,7 +217,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       await sounds?.unload();
       if (job.state === 'stopping') throw new Error('Stopped');
       if (!image) {
-        const [{ images }] = await make(job, ['images', job.kind, join(work, 'images'), job.prompt, '--takes', job.pack ? 1 : job.takes]);
+        const [{ images }] = await make(job, ['images', job.kind, join(work, 'images'), job.prompt, '--takes', job.pack ? 1 : job.takes ?? 4]);
         if (!job.pack) {
           // Images only: keep them where the caller can look at them and pick one.
           job.results = images.map(file => ({ image: nativePath(file), imageOrigin: job.imageOrigin,
@@ -197,7 +227,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         image = nativePath(images[0]);
         job.imageSeed = referenceFile(image).imageSeed;
       }
-      const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, ...(job.height ? ['--height', job.height] : []), ...(job.retain ? ['--retain'] : [])]);
+      const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, '--quality', job.quality, ...(job.height ? ['--height', job.height] : []),
+        ...(job.takes ? ['--takes', job.takes] : []), ...(job.triangles ? ['--triangles', job.triangles] : []), ...(job.retain ? ['--retain'] : [])]);
       const files = Object.fromEntries(Object.entries(built).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value]));
       const clip = job.kind === 'character' && !fake && mannequinClip(db, previews);
       let rigged;
@@ -233,12 +264,13 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       job.endedAt = Date.now();
       saving = undefined;
       current = undefined;
+      resetIdle();
     }
   }
 
   return {
-    busy: hasJobs,
-    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), acceptsImageData: true, masters: true, collections: true }),
+    busy: () => Boolean(loading) || hasJobs(),
+    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: true }),
     enqueue(input) {
       const missing = setup();
       if (missing && !input.action) throw new Error(missing);
@@ -260,18 +292,29 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     wait: () => tail,
     // A reference image an images-only job drew, for the page to show.
     image: (id, take) => recent.get(id)?.results[take]?.image,
+    async load() {
+      const missing = setup();
+      if (missing) throw new Error(missing);
+      if (hasJobs()) throw new Error('The model loads with the running job');
+      loading ??= make({}, ['load']).finally(() => { loading = undefined; resetIdle(); });
+      tail = loading.catch(() => {});
+      await loading;
+    },
+    async unload() {
+      if (hasJobs()) throw new Error('Stop mesh generation before unloading its model');
+      await unload();
+    },
     stop(id) {
       const job = recent.get(id);
       if (!job || job.endedAt) throw new Error('That mesh job is no longer running');
       if (job === saving) throw new Error('Already saving to pack');
       job.state = 'stopping';
       job.progress = 'Stopping';
-      // shortcut: on Windows this ends wsl.exe; the WSL side may finish its current stage first.
-      if (job === current) stopWorker();
+      if (job === current) void unload();
     },
     async shutdown() {
       for (const job of recent.values()) if (!job.endedAt && job !== saving) job.state = 'stopping';
-      stopWorker();
+      await unload();
       await tail;
     },
   };

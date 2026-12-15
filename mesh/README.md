@@ -5,18 +5,19 @@
 1. [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0) draws reference images.
    Characters are drawn over the UE5 mannequin's A-pose, so they fit its skeleton.
 2. [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) (MIT) cuts the object out.
-3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds three meshes from different seeds.
+3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds up to three meshes from different seeds.
 4. Blender unwraps the low-poly mesh with xatlas and bakes base color, normal, roughness and metallic maps.
    It adds a convex collision hull and writes FBX for Unreal, GLB for Browse and a preview render.
-5. Props keep the take with the fewest open edges. For characters, `rig.py` transfers mannequin skin weights,
+5. Props keep the take with the fewest open edges, and stop at the first one without any. For characters, `rig.py` transfers mannequin skin weights,
    smooths them along connected edges, limits them to eight influences and tests both legs in bent poses.
    `selection.py` compares all rigged takes. It avoids large increases in open edges, stretch spikes over 10 cm
    and forearm offsets over 2 cm, then prefers successful reference alignment. It counts edges growing by over
    2 cm in either pose and breaks near ties (within 10%) by open edges. These are heuristics, not a cloth or
    animation simulation. Check `candidates` in the published `.glb.json` for per-take measurements.
 
-`make.py` chains these steps; each one runs in its own Python environment in WSL. Settings per kind are in its
-`KINDS` table:
+`make.py` chains these steps; each one runs in its own Python environment in WSL. The app keeps `make.py serve`
+running, so TRELLIS loads once and waits in system memory between jobs. If TRELLIS crashes, usually out of GPU memory,
+that take is skipped and the model starts again for the next one. Settings per kind are in the `KINDS` table:
 
 | Kind | Triangles | Rebuild grid | Texture |
 | --- | ---: | ---: | ---: |
@@ -32,6 +33,10 @@ and new intersections between triangles without shared vertices. If the checks d
 original mesh. This improves fit without adding triangles; it doesn't repair existing holes or restore missing
 anatomy. Check `lod<budget>_refit` in the cleanup JSON. For manual bakes pass the same `--low-resolution` as
 in `mesh_trellis.py`; omit it to keep the original positions. `make.py` passes it automatically.
+`QUALITIES` sets what TRELLIS itself spends: `standard` runs `1024_cascade` with up to three takes, `draft` runs `512`
+with one. The high-poly mesh always keeps up to 1M faces. In a benchmark of props from 100k to 1M faces, the size
+changed the GPU work by about a second and the bake by about 5 s per take, while 100k lost visible detail.
+
 For a replayable build pass `--retain` to `make.py build`. Only the winning take goes into `<image>.master`: colored high PLY, aligned scalar data if present, matching simplified PLY, source, cutout and a checksummed recipe. No model tensors. `python3 mesh/make.py export prop /tmp/new-job <image>.master 75000 direct` runs the CuMesh environment and Blender, without loading AI models. Use an empty output folder. `grid` at the original target reads the saved simplified PLY. The application also caches the original FBX for exact restoration. Run `python3 test/mesh_master_test.py` for archive integrity and a model-free replay check.
 
 Test the geometry guards with `$MESH_MODELS/blender -b --python-exit-code 1 --python test/mesh_surface_test.py`.
@@ -56,14 +61,15 @@ alone does not prove that Unreal merged the bone tree.
 
 ## Timing
 
-Measured on an RTX 4090 with the Unreal editor open:
+Measured on an RTX 4090 with the Unreal editor closed, with the weights on WSL's own disk (setup step 6):
 
-- Images: about 2 s each, plus 3 minutes to load the model from `/mnt/d`.
-- Meshes: about 70 s per seed, plus about 3 minutes to load TRELLIS.
-- Cleanup: about 55 s for a 30k mesh at 4K with material maps, plus about 12 s for character detail (measured
-  separately on a 4090).
+- FLUX.2 klein images: about 2 s each, plus 3 minutes to load the model from `/mnt/d`.
+- First draft of a prop, loading TRELLIS included: 86 s. Loading from `/mnt/d` adds about 2 minutes.
+- Standard prop with TRELLIS still loaded: 77 s per take, so about 4 minutes when all three takes are needed.
+- Generation alone, across six test assets: 15 to 20 s for a draft, 25 to 68 s at standard quality.
 
-Dense props (a chest) can need 20 GB of GPU memory to rebuild; close the editor for those.
+The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of memory on a dense prop. Dense props
+(a chest) can need 20 GB of GPU memory to rebuild; close the editor for those.
 
 ## Setup (WSL, NVIDIA GPU)
 
@@ -81,7 +87,10 @@ Dense props (a chest) can need 20 GB of GPU memory to rebuild; close the editor 
 4. Run `mesh/setup.sh`. It builds the image and TRELLIS environments (the TRELLIS extensions compile for a few
    minutes), installs xatlas into Blender and renders the mannequin pose.
 5. Accept the FLUX.2 klein terms on Hugging Face and log in with `hf auth login`.
-6. Set `meshModels` to the models folder, as a WSL path, in `asset-browser config`. That applies to the Windows app
+6. Optional: copy the TRELLIS weights to WSL's own disk, in `$MESH_MODELS/trellis2/hf`, laid out like `HF_HOME`
+   (`hub/models--microsoft--TRELLIS.2-4B`, `--TRELLIS-image-large`, `--facebook--dinov3-vitl16-pretrain-lvd1689m` and
+   `--ZhengPeng7--BiRefNet`, 17 GB). `make.py` uses them from there when the folder exists.
+7. Set `meshModels` to the models folder, as a WSL path, in `asset-browser config`. That applies to the Windows app
    too, which runs the pipeline through `wsl.exe`. Set `audioModels` (for the `hf` cache) or `HF_HOME`.
 
 ## Licenses

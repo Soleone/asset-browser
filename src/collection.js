@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import sharp from 'sharp';
 import { nativePath } from './windows.js';
 import { UsageLimit, asker, codexPainter, parseVision } from './labelers.js';
+import { qualities } from './mesh-generate.js';
 import { referenceFile } from './mesh-reference.js';
 
 const text = { type: 'string' };
@@ -42,7 +43,7 @@ function firstAvailable(lanes) {
 
 export async function collection(args, root, defaultPort, api, mesh, { decide, pose } = {}) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
-    ...Object.fromEntries(['pack', 'kind', 'server', 'count', 'run'].map(key => [key, { type: 'string' }])),
+    ...Object.fromEntries(['pack', 'kind', 'server', 'count', 'run', 'quality', 'takes', 'triangles'].map(key => [key, { type: 'string' }])),
     auto: { type: 'boolean' }, status: { type: 'boolean' }, vision: { type: 'string', multiple: true }, images: { type: 'string', multiple: true },
   } });
   const [brief] = positionals;
@@ -52,9 +53,12 @@ export async function collection(args, root, defaultPort, api, mesh, { decide, p
   if (positionals.length !== 1 || !brief.trim() || brief.length > 16000 || !pack?.trim() || !['prop', 'character'].includes(kind)
     || !Number.isInteger(port) || port < 1 || port > 65535 || (!values.auto && !values.status)
     || (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 50))
+    || (values.quality && !qualities.includes(values.quality))
     || values.images?.some(lane => !['openai', 'local'].includes(lane))) {
-    throw new Error('Use generate collection <brief> --kind prop|character --pack <name> [--count 1..50] [--images openai|local ...] --auto or --status');
+    throw new Error('Use generate collection <brief> --kind prop|character --pack <name> [--count 1..50] [--images openai|local ...] [--quality draft|standard] [--takes n] [--triangles n] --auto or --status');
   }
+  // Not part of the run's identity, so an interrupted run can go on with other settings.
+  const settings = { quality: values.quality, ...Object.fromEntries(['takes', 'triangles'].filter(key => values[key]).map(key => [key, Number(values[key])])) };
   const spec = { brief, kind, pack, count, port, run };
   const id = createHash('sha256').update(JSON.stringify(spec)).digest('hex').slice(0, 24);
   const dir = join(root, id);
@@ -147,7 +151,7 @@ export async function collection(args, root, defaultPort, api, mesh, { decide, p
               attempt.choice = { ...choice, ...item.references.splice(choice.pick - 1, 1)[0] };
               save();
             }
-            const built = await mesh(port, { ...input, pack: state.target, collectionItem: attempt.id, retain: true,
+            const built = await mesh(port, { ...input, ...settings, pack: state.target, collectionItem: attempt.id, retain: true,
               imageData: bytes(attempt.choice).toString('base64'), imageOrigin: attempt.choice.imageOrigin ?? 'local', imageSeed: attempt.choice.imageSeed });
             if (built.stopped) { item.error = 'Stopped'; save(); return state; }
             if (built.error) { attempt.failure = built.error; save(); continue; }
