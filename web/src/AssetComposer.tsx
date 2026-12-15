@@ -2,6 +2,7 @@ import { ImageUp, X } from "lucide-react";
 import { useState } from "react";
 import {
   type Draft,
+  type GenerationModel,
   type MeshKind,
   type MeshSnapshot,
   createDraft,
@@ -21,6 +22,10 @@ const examples: Record<MeshKind, string> = {
   character: "A wiry green-skinned goblin warrior with leather scraps",
 };
 
+/** The remembered model, or the first one offered once that was turned off. */
+const chosenModel = (models: GenerationModel[], id: string) =>
+  models.find((model) => model.on && model.id === id) ?? models.find(({ on }) => on) ?? models[0];
+
 /** Describes a new asset. It starts drawing at once and then waits in the list beside it. */
 export function AssetComposer({
   kind,
@@ -35,13 +40,15 @@ export function AssetComposer({
   const [prompt, setPrompt] = useState("");
   const [picture, setPicture] = useState<{ src: string; data: string; name: string } | null>(null);
   const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
+  const [meshModel, setMeshModel] = useState(localStorage.getItem("meshModel") ?? "trellis2");
   const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
   const [height, setHeight] = useState("1");
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const painter = state.models.image.find(({ id }) => id === imageModel) ?? state.models.image[0];
+  const painter = chosenModel(state.models.image, imageModel);
+  const builder = chosenModel(state.models.mesh, meshModel);
 
   const create = async () => {
     setError("");
@@ -51,6 +58,7 @@ export function AssetComposer({
         kind,
         prompt,
         ...quality,
+        meshModel: builder.id,
         auto,
         ...(kind === "prop" && { height: Number(height) }),
         ...(picture
@@ -152,12 +160,22 @@ export function AssetComposer({
           </div>
         )}
 
+        <ModelField
+          label="Build it with"
+          models={state.models.mesh}
+          value={builder.id}
+          onChange={(next) => {
+            setMeshModel(next);
+            localStorage.setItem("meshModel", next);
+          }}
+        />
+
         <QualityPicker
           kind={kind}
           limits={limits}
           value={quality}
           usual={(level) =>
-            usualSeconds(state.drafts, "mesh", { model: "trellis2", quality: level })
+            usualSeconds(state.drafts, "mesh", { model: builder.id, quality: level })
           }
           onChange={setQuality}
         />

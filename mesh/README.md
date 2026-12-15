@@ -97,7 +97,8 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
 ### Other models
 
 Each is optional: a folder in `$MESH_MODELS` with its Python environment in `env` and its files in `model`, or links to them.
-The app offers the ones it finds when it starts. `setup.sh` doesn't install them.
+**Models** on the Generate page or `asset-browser models install <model>` installs one with `install.py`, which needs `uv` and `git` in WSL.
+While it is incomplete the folder holds `.installing`. To remove one, delete its folder and restart the app.
 
 | Folder | Also needs | Contents |
 | --- | --- | --- |

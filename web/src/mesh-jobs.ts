@@ -28,6 +28,7 @@ export function useMeshJobs(enabled: boolean) {
   );
   const busy =
     state?.jobs.some((job) => !job.endedAt) ||
+    Object.values(state?.models ?? {}).some((models) => models.some(({ progress }) => progress)) ||
     state?.model === "loading" ||
     state?.model === "unloading";
   useEffect(() => {

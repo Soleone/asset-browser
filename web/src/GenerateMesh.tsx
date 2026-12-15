@@ -5,6 +5,7 @@ import { AssetGrid } from "@/AssetGrid";
 import { AssetPage } from "@/AssetPage";
 import { type useMeshJobs, activeMesh } from "@/mesh-jobs";
 import { ModelControl } from "@/ModelControl";
+import { ModelsDialog } from "@/ModelsDialog";
 
 const guide = "https://github.com/Soleone/asset-browser/blob/main/mesh/README.md";
 
@@ -59,19 +60,22 @@ export function GenerateMesh({
           </p>
         )}
         <AssetGrid key={kind} kind={kind} state={state} onOpen={onAsset} onError={setError}>
-          <ModelControl
-            name={model}
-            state={state.model}
-            note={
-              state.model === "ready" && !busy
-                ? `Unloads after ${state.idleMinutes} idle minutes`
-                : undefined
-            }
-            disabled={busy}
-            onChange={(load) =>
-              void setMeshModel(load).then(refresh, (failure: Error) => setError(failure.message))
-            }
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <ModelControl
+              name={model}
+              state={state.model}
+              note={
+                state.model === "ready" && !busy
+                  ? `Unloads after ${state.idleMinutes} idle minutes`
+                  : undefined
+              }
+              disabled={busy}
+              onChange={(load) =>
+                void setMeshModel(load).then(refresh, (failure: Error) => setError(failure.message))
+              }
+            />
+            <ModelsDialog models={state.models} refresh={refresh} />
+          </div>
         </AssetGrid>
       </section>
     </div>

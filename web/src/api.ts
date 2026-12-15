@@ -232,7 +232,21 @@ export type GenerationModel = {
   note: string;
   takes?: number;
   most?: number;
+  /** Offered in the choices. Only an installed one can be. */
+  on: boolean;
+  installed: boolean;
+  /** Size on disk of one the app can install itself. */
+  gigabytes?: number;
+  license?: string;
+  url?: string;
+  /** Its license has to be accepted on Hugging Face before it downloads. */
+  gated?: boolean;
+  /** What an installation in progress is doing, and why the last one failed. */
+  progress?: string;
+  error?: string;
 };
+export const changeModel = (action: "on" | "off" | "install" | "cancel", id: string) =>
+  api<Pick<MeshSnapshot, "models">>("/api/models", { action, id });
 type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "style" | "height">>;
 type NewDraft = DraftChanges & { kind: MeshKind; imageData?: string; auto?: boolean };
 const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);

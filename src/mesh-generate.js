@@ -12,13 +12,13 @@ import { reference, referenceFile, validateReference } from './mesh-reference.js
 import { nativePath } from './windows.js';
 import { brief, drawWithOpenAI } from './openai-images.js';
 import { draftStore, steps } from './drafts.js';
-import { installedModels, imageModels } from './generation-models.js';
+import { imageModels, modelLibrary } from './generation-models.js';
 import { masterAction, previewSource, saveMaster, triangleLimits } from './mesh-master.js';
 
 const kinds = ['prop', 'character'];
 export const qualities = ['draft', 'standard'];
 const idleMinutes = 10;
-const script = fileURLToPath(new URL('../mesh/make.py', import.meta.url));
+const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
 const windows = process.platform === 'win32';
 // The mesh models only run in WSL, so on Windows every path the pipeline sees is its /mnt form.
 const linuxPath = path => windows ? path.replace(/^([a-z]):[\\/]/i, (_, drive) => `/mnt/${drive.toLowerCase()}/`).replaceAll('\\', '/') : path;
@@ -88,19 +88,18 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let drawing;
   let model = 'off';
   let loadedModel = 'trellis2';
-  let models;
+  const models = modelLibrary(db, meshModels, args => python('install.py', args));
   const drafts = draftStore(packs.draftRoot);
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
-  function command() {
-    if (fake) return [process.execPath, [fake]];
+  function python(name, args) {
     const env = [`MESH_MODELS=${linuxPath(meshModels)}`, `HF_HOME=${linuxPath(hf ?? meshModels)}`];
-    return windows ? ['wsl.exe', ['-e', 'env', ...env, 'python3', linuxPath(script), 'serve']]
-      : ['env', [...env, 'python3', script, 'serve']];
+    return windows ? ['wsl.exe', ['-e', 'env', ...env, 'python3', linuxPath(script(name)), ...args]]
+      : ['env', [...env, 'python3', script(name), ...args]];
   }
 
   function startWorker() {
-    const [cmd, argv] = command();
+    const [cmd, argv] = fake ? [process.execPath, [fake]] : python('make.py', ['serve']);
     const child = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const started = { child, stderr: '', closed: new Promise(done => child.on('close', done)) };
     child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
@@ -386,7 +385,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     if (action === 'new') {
       const { bytes } = input.image === undefined && input.imageData === undefined ? {} : reference(input);
       if (bytes) await validateReference(bytes);
-      const created = drafts.create(input, bytes);
+      const created = drafts.create({ ...input, imageModel: input.imageModel ?? models.first('image'), meshModel: input.meshModel ?? models.first('mesh') }, bytes);
       startDraft(created.id, { auto, pack });
       return created;
     }
@@ -412,7 +411,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   return {
     draft,
     draftFile: drafts.file,
-    drafts: () => ({ drafts: drafts.list(), style: drafts.lastStyle(), models: models ??= installedModels(meshModels) }),
+    drafts: () => ({ drafts: drafts.list(), style: drafts.lastStyle(), models: models.list() }),
+    changeModel: models.change,
     busy: () => Boolean(loading) || hasJobs(),
     list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, loadedModel, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: true }),
     enqueue(input) {
@@ -456,6 +456,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     },
     async shutdown() {
       for (const job of recent.values()) if (!job.endedAt && job !== saving) job.state = 'stopping';
+      await models.shutdown();
       await unload();
       await tail;
     },

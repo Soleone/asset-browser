@@ -87,7 +87,9 @@ It stops for you after Picture and Mesh. **Go on without stopping**, or **Build 
 | TRELLIS.2 | Meshes | The default. |
 | Pixal3D | Meshes | Follows the picture more closely. |
 
-Only installed models are offered; see [the setup](../mesh/README.md#other-models). One mesh model is loaded at a time. It loads with the first mesh, waits in system memory (about 20 GB) and unloads after ten idle minutes, when you stop a step or with **Unload**. Trying the other one swaps them, which takes a minute or two each way.
+**Models**, above the list, shows all of them with size and license. Turn off the ones you don't want to see in the form, or download another one: FLUX 3 Klein (26 GB), HiDream-O1 (41 GB) or Pixal3D (27 GB, and up to half an hour of compiling). A download goes on while you use the app, and continues where it stopped after a cancel or restart. For FLUX 3 Klein, accept its license on Hugging Face and run `hf auth login` in WSL first. Removing a model means deleting its [folder](../mesh/README.md#other-models).
+
+Choose both models in the form; each can be changed on its step later. One mesh model is loaded at a time. It loads with the first mesh, waits in system memory (about 20 GB) and unloads after ten idle minutes, when you stop a step or with **Unload**. Trying the other one swaps them, which takes a minute or two each way.
 
 From the CLI, with the app running:
 
@@ -118,6 +120,9 @@ asset-browser generate "a wiry green-skinned goblin warrior with leather scraps"
 asset-browser generate "a heap of old bones" --kind prop --pack "Dungeon Props" --height 0.6 --quality draft --triangles 20000
 asset-browser models                # which models are loaded
 asset-browser models unload mesh    # or: load|unload sound|mesh
+asset-browser models list           # every model Generate knows, installed or not
+asset-browser models install pixal3d
+asset-browser models off hidream    # or: on
 ```
 
 The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. `--images local` draws with FLUX.2 klein instead of OpenAI. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.

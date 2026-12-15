@@ -1,24 +1,108 @@
-import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 
 // What can draw a reference image and build a mesh. folder is where mesh/make.py looks for it under meshModels; takes is
-// how many pictures one run draws unless asked otherwise.
+// how many pictures one run draws unless asked otherwise. gigabytes is its size on disk with its Python environment.
+// mesh/install.py installs the ones that have it, mesh/setup.sh the others.
 export const imageModels = {
   openai: { label: 'OpenAI', takes: 2, most: 4, note: 'Follows the description best. Sent to OpenAI, on your ChatGPT plan.' },
-  flux3: { label: 'FLUX 3 Klein', folder: 'flux3', takes: 2, most: 4, note: 'Clean and detailed. On this machine, with about 20 GB of free video memory.' },
-  hidream: { label: 'HiDream-O1', folder: 'hidream', takes: 1, most: 2, note: 'Dramatic, but follows instructions loosely, and takes minutes. On this machine, with about 20 GB of free video memory.' },
-  flux2: { label: 'FLUX.2 klein', folder: 'image', takes: 4, most: 8, note: 'Simple results in seconds. On this machine.' },
+  flux3: { label: 'FLUX 3 Klein', folder: 'flux3', takes: 2, most: 4, gigabytes: 26, license: 'FLUX Kommunity License', url: 'https://huggingface.co/black-forest-labs/flux-3-image-klein', gated: true,
+    note: 'Clean and detailed. On this machine, with about 20 GB of free video memory.' },
+  hidream: { label: 'HiDream-O1', folder: 'hidream', takes: 1, most: 2, gigabytes: 41, license: 'MIT', url: 'https://huggingface.co/HiDream-ai/HiDream-O1-Image',
+    note: 'Dramatic, but follows instructions loosely, and takes minutes. On this machine, with about 20 GB of free video memory.' },
+  flux2: { label: 'FLUX.2 klein', folder: 'image', takes: 4, most: 8, license: 'Apache 2.0', url: 'https://huggingface.co/black-forest-labs/FLUX.2-klein-4B',
+    note: 'Simple results in seconds. On this machine.' },
 };
 export const meshModels = {
-  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', note: 'The best all-rounder.' },
-  pixal3d: { label: 'Pixal3D', folder: 'pixal3d', note: 'Follows the picture more closely. Better on flat and intricate shapes, worse on open frames.' },
+  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', license: 'MIT', url: 'https://huggingface.co/microsoft/TRELLIS.2-4B', note: 'The best all-rounder.' },
+  pixal3d: { label: 'Pixal3D', folder: 'pixal3d', gigabytes: 27, license: 'MIT', url: 'https://huggingface.co/TencentARC/Pixal3D',
+    note: 'Follows the picture more closely. Better on flat and intricate shapes, worse on open frames.' },
 };
+const groups = { image: imageModels, mesh: meshModels };
 
-// The installed models. Only WSL can read the models folder, so Windows asks it.
-export function installedModels(root) {
-  const names = !root ? [] : process.platform === 'win32'
-    ? execFileSync('wsl.exe', ['-e', 'ls', root], { encoding: 'utf8', windowsHide: true }).split('\n') : readdirSync(root);
-  const installed = models => Object.entries(models).filter(([, { folder }]) => !folder || names.includes(folder))
-    .map(([id, { folder: _, ...model }]) => ({ id, ...model }));
-  return { image: installed(imageModels), mesh: installed(meshModels) };
+// Only WSL can read the models folder, so Windows asks it.
+function installedFolders(root) {
+  if (!root) return [];
+  if (process.platform !== 'win32') return readdirSync(root).filter(name => !existsSync(join(root, name, '.installing')));
+  const names = execFileSync('wsl.exe', ['-e', 'sh', '-c', 'cd "$1" && ls -d * */.installing 2>/dev/null; true', 'sh', root], { encoding: 'utf8', windowsHide: true }).split('\n');
+  return names.filter(name => !names.includes(`${name}/.installing`));
+}
+
+// Which models there are, which of them are offered, and installing more. command(args) is how to run mesh/install.py.
+export function modelLibrary(db, root, command) {
+  db.exec('CREATE TABLE IF NOT EXISTS hidden_models (id TEXT PRIMARY KEY)');
+  let folders;
+  let current;
+  const failures = {};
+
+  function list() {
+    folders ??= installedFolders(root);
+    const hidden = db.prepare('SELECT id FROM hidden_models').all().map(({ id }) => id);
+    return Object.fromEntries(Object.entries(groups).map(([type, models]) => [type, Object.entries(models).map(([id, { folder, ...model }]) => {
+      const installed = !folder || folders.includes(folder);
+      return { id, ...model, installed, on: installed && !hidden.includes(id), progress: current?.id === id ? current.progress : undefined, error: failures[id] };
+    })]));
+  }
+  function find(id) {
+    for (const models of Object.values(list())) {
+      const model = models.find(model => model.id === id);
+      if (model) return { model, models };
+    }
+    throw new Error(`Choose a model: ${Object.values(groups).flatMap(Object.keys).join(', ')}`);
+  }
+
+  const actions = {
+    on(id) {
+      if (!find(id).model.installed) throw new Error('Install it first');
+      db.prepare('DELETE FROM hidden_models WHERE id = ?').run(id);
+    },
+    off(id) {
+      if (!find(id).models.some(model => model.on && model.id !== id)) throw new Error('Leave at least one on');
+      db.prepare('INSERT OR IGNORE INTO hidden_models VALUES (?)').run(id);
+    },
+    install(id) {
+      const { model } = find(id);
+      if (model.installed) throw new Error('It is already installed');
+      if (!model.gigabytes) throw new Error('mesh/setup.sh installs this one');
+      if (!root) throw new Error('Set meshModels in the Asset Browser config first');
+      if (current) throw new Error('Wait for the other model to finish installing');
+      delete failures[id];
+      const [cmd, args] = command([id, String(model.gigabytes)]);
+      const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const started = current = { id, child, progress: 'Starting', stderr: '' };
+      child.stdin.on('error', () => {});
+      child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
+      createInterface({ input: child.stdout }).on('line', line => { if (line.startsWith('step: ')) started.progress = line.slice(6); });
+      child.on('error', error => { started.stderr = error.message; });
+      started.closed = new Promise(done => child.on('close', code => {
+        if (code !== 0 && !started.cancelled) failures[id] = started.stderr.split(/[\r\n]+/).filter(line => line.trim()).slice(-4).join('\n') || 'The installation stopped';
+        current = undefined;
+        folders = undefined;
+        done();
+      }));
+    },
+    // What was downloaded stays, so installing again goes on from there.
+    async cancel(id) {
+      if (current?.id !== id) throw new Error('That model is not being installed');
+      const { child, closed } = current;
+      current.cancelled = true;
+      current.progress = 'Stopping';
+      child.stdin.end();
+      await closed;
+    },
+  };
+
+  return {
+    list,
+    /** The one a new asset starts with. */
+    first: type => list()[type].find(({ on }) => on)?.id,
+    async change(action, id) {
+      if (!Object.hasOwn(actions, action)) throw new Error(`Choose what to do: ${Object.keys(actions).join(', ')}`);
+      await actions[action](id);
+      return list();
+    },
+    shutdown: () => current && actions.cancel(current.id),
+  };
 }
