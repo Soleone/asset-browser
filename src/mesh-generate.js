@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { closeSync, constants, copyFileSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, constants, copyFileSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,6 +10,7 @@ import { matchMannequin } from './mesh-preview.js';
 import { indexFolderMesh } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
+import { drawWithOpenAI } from './openai-images.js';
 import { masterAction, previewSource, saveMaster, triangleLimits } from './mesh-master.js';
 
 const kinds = ['prop', 'character'];
@@ -82,6 +83,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let idle;
   let loading;
   let draining;
+  let drawing;
   let model = 'off';
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
@@ -145,6 +147,37 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     clearTimeout(idle);
     if (worker && !hasJobs()) idle = setTimeout(unload, idleMinutes * 60_000).unref();
   };
+
+  // Codex runs beside the server, so drawing with OpenAI needs neither the GPU nor the mesh service.
+  async function drawReferences(job, directory, takes) {
+    if (job.imageOrigin === 'local') {
+      await sounds?.unload();
+      if (job.state === 'stopping') throw new Error('Stopped');
+      const [{ images }] = await make(job, ['images', job.kind, directory, job.prompt, '--takes', takes]);
+      return images.map(nativePath);
+    }
+    job.progress = 'Drawing with OpenAI';
+    drawing = new AbortController();
+    try {
+      const drawn = await drawWithOpenAI({ kind: job.kind, prompt: job.prompt, takes, signal: drawing.signal,
+        pose: job.kind === 'character' ? mannequinPose() : undefined });
+      mkdirSync(directory);
+      return drawn.map((bytes, i) => {
+        const path = join(directory, `openai-${i + 1}.png`);
+        writeFileSync(path, bytes);
+        writeFileSync(join(directory, `openai-${i + 1}.json`), JSON.stringify({ model: 'openai', sha256: createHash('sha256').update(bytes).digest('hex') }));
+        return path;
+      });
+    } catch (error) {
+      throw new Error(`OpenAI drew no image: ${error.message}. FLUX.2 klein can draw it on this machine instead.`, { cause: error });
+    } finally { drawing = undefined; }
+  }
+
+  // Only WSL can read the mesh models folder, so Windows asks it for the picture.
+  function mannequinPose() {
+    const path = `${meshModels}/mannequin/pose.png`;
+    return windows ? execFileSync('wsl.exe', ['-e', 'cat', path], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }) : readFileSync(path);
+  }
 
   function published(pack, glb, metadata) {
     const path = basename(glb);
@@ -214,19 +247,20 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         writeFileSync(image, bytes);
       }
       if (job.state === 'stopping') throw new Error('Stopped');
-      await sounds?.unload();
-      if (job.state === 'stopping') throw new Error('Stopped');
       if (!image) {
-        const [{ images }] = await make(job, ['images', job.kind, join(work, 'images'), job.prompt, '--takes', job.pack ? 1 : job.takes ?? 4]);
+        const images = await drawReferences(job, join(work, 'images'), job.pack ? 1 : job.takes ?? (job.imageOrigin === 'openai' ? 2 : 4));
         if (!job.pack) {
           // Images only: keep them where the caller can look at them and pick one.
-          job.results = images.map(file => ({ image: nativePath(file), imageOrigin: job.imageOrigin,
+          job.results = images.map(file => ({ image: file, imageOrigin: job.imageOrigin,
             imageModel: job.imageModel, imageSeed: referenceFile(file).imageSeed }));
           return;
         }
-        image = nativePath(images[0]);
+        [image] = images;
         job.imageSeed = referenceFile(image).imageSeed;
       }
+      if (job.state === 'stopping') throw new Error('Stopped');
+      await sounds?.unload();
+      if (job.state === 'stopping') throw new Error('Stopped');
       const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, '--quality', job.quality, ...(job.height ? ['--height', job.height] : []),
         ...(job.takes ? ['--takes', job.takes] : []), ...(job.triangles ? ['--triangles', job.triangles] : []), ...(job.retain ? ['--retain'] : [])]);
       const files = Object.fromEntries(Object.entries(built).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value]));
@@ -279,6 +313,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const spec = request(input);
       if (spec.pack) spec.pack = packs.target(spec.pack).pack;
       const { bytes, ...origin } = spec.action ? {} : reference(input);
+      if (!bytes && origin.imageOrigin === 'openai' && !spec.pack && spec.takes > 4) throw new Error('OpenAI draws up to 4 images at a time');
       if (input.collectionItem !== undefined) {
         if (!bytes || !spec.retain || typeof input.collectionItem !== 'string' || !/^[a-f0-9-]{36}$/.test(input.collectionItem)) throw new Error('Invalid collection item');
         spec.collectionItem = input.collectionItem;
@@ -310,7 +345,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       if (job === saving) throw new Error('Already saving to pack');
       job.state = 'stopping';
       job.progress = 'Stopping';
-      if (job === current) void unload();
+      if (job !== current) return;
+      if (drawing) drawing.abort();
+      else void unload();
     },
     async shutdown() {
       for (const job of recent.values()) if (!job.endedAt && job !== saving) job.state = 'stopping';

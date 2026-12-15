@@ -65,9 +65,9 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 ### Generate props and characters
 
-[Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack: FLUX.2 klein draws reference images, TRELLIS.2 builds up to three meshes from the one you pick, and Blender cleans them up and bakes their textures. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
+[Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack: OpenAI or FLUX.2 klein draws reference images, TRELLIS.2 builds up to three meshes from the one you pick, and Blender cleans them up and bakes their textures. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
 
-Choose **Generate**, then **Prop** or **Character**, and describe the asset. **Draw four to choose from** draws references locally with FLUX.2 klein; click one in the job list to use it, or choose an existing PNG (16 MiB and 16 megapixels maximum). Without either, the build draws one itself. Set a PNG's source if known, choose a custom pack and enter a prop's height in meters. Choosing OpenAI labels the source only; nothing is sent to a provider.
+Choose **Generate**, then **Prop** or **Character**, and describe the asset. Under **Reference image**, choose an existing PNG (16 MiB and 16 megapixels maximum) or draw a few and click one in the job list to use it. Without either, the build draws one itself. **OpenAI** sends the description, and for characters the mannequin pose, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Asset Browser, and uses that plan's limits. **FLUX.2 klein** draws on your GPU and sends nothing. Set a PNG's source if known, choose a custom pack and enter a prop's height in meters.
 
 Each build becomes a job. You can queue several and go back to Browse while they run; the number on **Generate** counts them. The list also shows jobs started by the CLI and collections. **Reuse** fills in the form from an earlier job.
 
@@ -86,7 +86,7 @@ For an artist-directed character, copy the pose guide from the [mesh setup](../m
 
 > Match this front-facing A-pose and joint positions. One full-body [character], [distinctive silhouette and materials]. Show both feet and hands, with clear space between limbs and torso. Neutral diffuse light, plain contrasting backdrop, no floor shadow, no text or props. Leave a narrow margin all around.
 
-For props, omit the guide and ask for a single three-quarter view. Reject cropped feet, fused limbs, hidden handles, strong highlights and shapes that disappear at thumbnail size. Save the best take as PNG. In the CLI, use `--image ./take.png --image-origin openai` for a known OpenAI take, `--image-origin local --image-seed 0` for a known FLUX.2 klein 4B take with seed zero, or omit origin for unknown sources. Local draws with an intact matching JSON receipt carry their seed automatically. A filename never identifies the provider.
+For props, omit the guide and ask for a single three-quarter view. Reject cropped feet, fused limbs, hidden handles, strong highlights and shapes that disappear at thumbnail size. Save the best take as PNG. In the CLI, use `--image ./take.png --image-origin openai` for a known OpenAI take, `--image-origin local --image-seed 0` for a known FLUX.2 klein 4B take with seed zero, or omit origin for unknown sources. Images drawn by Asset Browser with an intact matching JSON receipt carry their origin and seed automatically. A filename never identifies the provider.
 
 From the CLI, pick the reference yourself, or let the build draw one:
 
@@ -100,7 +100,7 @@ asset-browser models                # which models are loaded
 asset-browser models unload mesh    # or: load|unload sound|mesh
 ```
 
-The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
+The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. `--images local` draws with FLUX.2 klein instead of OpenAI. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
 
 Check the saved `.glb.json` for `imageOrigin`, `imageSeed` (if known), selected reconstruction seed, requested and actual triangle counts and warnings in `delivery`. An unknown image model is null. Older packs may lack these fields. Check the mesh in motion and from behind before accepting it; the automatic checks cannot certify anatomy or catch all holes.
 
@@ -146,13 +146,13 @@ In **Packs**, choose **Generated**, **Folders** or **Fab** to narrow the menu wi
 
 New character builds use the rigged FBX for their catalog preview when a usable local mannequin clip exists. For an older retained character, select **Prepare animation preview** or run `asset-browser master preview <pack> <file.glb> --server 4318`. This requires the WSL Blender setup, a verified FBX and a cataloged UE5 animation. It refreshes the catalog model only; the original GLB, FBX and Unreal assets stay unchanged.
 
-For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine with Codex signed in to ChatGPT. This sends the brief, generated reference images and rendered previews to Codex for planning and visual checks; FLUX, TRELLIS and Blender stay local. Do not run a second catalog writer.
+For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine with Codex signed in to ChatGPT. This sends the brief, generated reference images and rendered previews to Codex for planning, drawing and visual checks; TRELLIS and Blender stay local. References come from OpenAI, or from local FLUX.2 klein once Codex reaches its limit. `--images local` never draws with OpenAI. Do not run a second catalog writer.
 
 ```sh
 asset-browser generate collection 'Ten distinct medieval dungeon keys, one per faction, 15 cm tall' --kind prop --pack 'Dungeon Keys' --count 10 --server 4318 --auto
 ```
 
-Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50), not a cap on saved files. The server creates the pack if needed and publishes each successful build with a retained master immediately. Each design gets four references and up to two attempts. Preview checks happen **after** publication: rejected builds remain in Browse, identified in the report. Inspect them before importing. No automatic Unreal import.
+Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50), not a cap on saved files. The server creates the pack if needed and publishes each successful build with a retained master immediately. Each design gets two references from OpenAI or four from FLUX, and up to two attempts. Preview checks happen **after** publication: rejected builds remain in Browse, identified in the report. Inspect them before importing. No automatic Unreal import.
 
 The collection report's `usage` array records completed Codex turns by stage, item and attempt. Cached input tokens are part of input tokens, not extra tokens. These counts exclude Factory, unrelated sessions and local GPU work; they are not subscription percentages.
 

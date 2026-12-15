@@ -6,21 +6,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import sharp from 'sharp';
 import { nativePath } from './windows.js';
-import { UsageLimit, asker, codexPainter, parseVision } from './labelers.js';
+import { UsageLimit, asker, parseVision } from './labelers.js';
 import { qualities } from './mesh-generate.js';
 import { referenceFile } from './mesh-reference.js';
+import { drawWithOpenAI } from './openai-images.js';
 
 const text = { type: 'string' };
 const record = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const planSchema = record({ assets: { type: 'array', items: record({ prompt: text, height: { type: 'number' } }) } });
 const choiceSchema = record({ pick: { type: 'integer' }, reason: text });
 const reviewSchema = record({ usable: { type: 'boolean' }, reason: text });
-
-// Same wording as mesh/image.py, so either painter draws what the mesh stage expects.
-const briefs = {
-  prop: subject => `${subject}. A single object, the whole object in frame and centered, isolated on a plain light grey background, three-quarter view from slightly above, soft even neutral studio lighting, no cast shadows, no text. Dark fantasy dungeon game prop, weathered, realistic PBR materials.`,
-  character: subject => `Image 1 is a grey mannequin. Turn the grey mannequin into ${subject}. Keep exactly the same pose with arms down and out, the same body proportions, size and position in the frame, the same front view and the plain grey background. Full body, hands open, soft even neutral lighting, no cast shadows. Dark fantasy game character, realistic PBR materials.`,
-};
 
 // Tries each lane in order and moves to the next at its usage limit. When every lane is at its limit, waits for the
 // earliest reset, so an overnight run resumes on its own instead of failing.
@@ -73,17 +68,16 @@ export async function collection(args, root, defaultPort, api, mesh, { decide, p
     const status = await api(port, 'meshes');
     if (status.setup || !status.collections) throw new Error(status.setup || 'Start a collection-aware Asset Browser server');
     decide ??= firstAvailable((values.vision ?? ['claude:claude-sonnet-5-5:medium']).map(spec => asker(parseVision(spec))));
-    const paint = codexPainter();
     const painters = {
       local: async input => {
-        const drawn = await mesh(port, { ...input, takes: 4 });
+        const drawn = await mesh(port, { ...input, takes: 4, imageOrigin: 'local' });
         if (drawn.stopped || drawn.error) return drawn;
         return { takes: drawn.results.map(({ image, imageSeed }) => ({ bytes: referenceFile(image).bytes, imageSeed, imageOrigin: 'local' })) };
       },
       openai: async input => {
         try {
-          return { takes: (await paint(`Use your built-in image_gen tool twice to draw two different square takes of this brief, then stop: ${briefs[kind](input.prompt)}`,
-            kind === 'character' ? [readFileSync(pose)] : [])).map(bytes => ({ bytes, imageOrigin: 'openai' })) };
+          const drawn = await drawWithOpenAI({ kind, prompt: input.prompt, takes: 2, pose: kind === 'character' ? readFileSync(pose) : undefined });
+          return { takes: drawn.map(bytes => ({ bytes, imageOrigin: 'openai' })) };
         } catch (error) {
           // An image quota message we don't recognize must not fail every remaining item: treat it as a limit.
           if (error instanceof UsageLimit) throw error;
@@ -92,7 +86,7 @@ export async function collection(args, root, defaultPort, api, mesh, { decide, p
         }
       },
     };
-    const draw = firstAvailable((values.images ?? ['local']).map(lane => painters[lane]));
+    const draw = firstAvailable((values.images ?? ['openai', 'local']).map(lane => painters[lane]));
     const state = existsSync(file) ? load() : { ...spec, id, items: [] };
     function save() {
       writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2) + '\n');

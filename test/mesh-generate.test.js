@@ -12,6 +12,8 @@ import { meshJobs } from '../src/mesh-generate.js';
 import { collection } from '../src/collection.js';
 import sharp from 'sharp';
 
+// A test that forgets to choose the local painter must fail, not draw on someone's ChatGPT plan.
+process.env.ASSET_BROWSER_CODEX = '/no-codex-in-tests';
 process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
 
 // The mesh service outlives its jobs, so each test ends the one it started.
@@ -32,10 +34,28 @@ function fixture(t) {
 }
 
 const run = async (meshes, input) => {
-  const job = meshes.enqueue(input);
+  const job = meshes.enqueue({ ...(!input.action && !input.image && !input.imageData && { imageOrigin: 'local' }), ...input });
   await meshes.wait();
   return job;
 };
+
+// Draws one picture, then is at its usage limit.
+async function fakeCodex(t, directory) {
+  const home = join(directory, 'codex-home');
+  const png = join(directory, 'drawn.png');
+  writeFileSync(png, await sharp({ create: { width: 64, height: 64, channels: 3, background: '#888' } }).png().toBuffer());
+  const codex = join(directory, 'codex');
+  writeFileSync(codex, `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
+if (fs.existsSync(${JSON.stringify(join(home, 'generated_images', 't1'))})) { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
+fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}, { recursive: true });
+fs.copyFileSync(${JSON.stringify(png)}, ${JSON.stringify(join(home, 'generated_images', 't1', 'a.png'))});
+console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mode: 0o755 });
+  const env = { ASSET_BROWSER_CODEX: process.env.ASSET_BROWSER_CODEX, CODEX_HOME: process.env.CODEX_HOME };
+  t.after(() => Object.entries(env).forEach(([name, value]) => value === undefined ? delete process.env[name] : process.env[name] = value));
+  Object.assign(process.env, { ASSET_BROWSER_CODEX: codex, CODEX_HOME: home });
+}
 
 test('collection: retry the next take, recover a lost response after restart and skip completed items', async t => {
   const { db, directory, packs, previews } = fixture(t);
@@ -108,25 +128,12 @@ else console.log(JSON.stringify({ is_error: false, usage: { input_tokens: 7 }, s
 
 test('collection: draw references with OpenAI, then local takes once Codex is at its usage limit', async t => {
   const { db, directory, packs, previews } = fixture(t);
-  const home = join(directory, 'codex-home');
-  const png = join(directory, 'drawn.png');
-  writeFileSync(png, await sharp({ create: { width: 64, height: 64, channels: 3, background: '#888' } }).png().toBuffer());
-  const codex = join(directory, 'codex');
-  writeFileSync(codex, `#!/usr/bin/env node
-const fs = require('node:fs');
-if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
-if (fs.existsSync(${JSON.stringify(join(home, 'generated_images', 't1'))})) { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
-fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}, { recursive: true });
-fs.copyFileSync(${JSON.stringify(png)}, ${JSON.stringify(join(home, 'generated_images', 't1', 'a.png'))});
-console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mode: 0o755 });
-  const env = { ASSET_BROWSER_CODEX: process.env.ASSET_BROWSER_CODEX, CODEX_HOME: process.env.CODEX_HOME };
-  t.after(() => Object.entries(env).forEach(([name, value]) => value === undefined ? delete process.env[name] : process.env[name] = value));
-  Object.assign(process.env, { ASSET_BROWSER_CODEX: codex, CODEX_HOME: home });
+  await fakeCodex(t, directory);
   const meshes = startJobs(t, db, previews, packs);
   const api = (_, route, body) => route === 'meshes' ? meshes.list() : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
   const decide = (_, schema, images) => !images ? { assets: ['Silver', 'Gold'].map(prompt => ({ prompt, height: 0.1 })) }
     : schema.properties.pick ? { pick: 1, reason: 'whole' } : { usable: true, reason: 'fine' };
-  const state = await collection(['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto', '--images', 'openai', '--images', 'local'],
+  const state = await collection(['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto'],
     directory, 4318, api, (_, input) => run(meshes, input), { decide });
   assert.ok(state.items.every(item => item.done));
   assert.deepEqual(state.items.map(item => item.attempts[0].choice.imageOrigin), ['openai', 'local']);
@@ -230,6 +237,19 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   assert.equal(JSON.parse(rows[0].source).generated.prompt, 'An iron-bound chest');
 });
 
+test('generate.painter: OpenAI draws takes that keep their origin when picked, and its failure names the local painter', async t => {
+  const { meshes, pack, directory } = fixture(t);
+  await fakeCodex(t, directory);
+  const input = { kind: 'prop', prompt: 'Old chest', imageOrigin: 'openai' };
+  const [take] = (await run(meshes, input)).results;
+  assert.equal(take.imageOrigin, 'openai');
+  assert.equal(meshes.list().model, 'off');
+  const [{ file }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', pack: pack.title, height: 1, image: take.image })).results;
+  assert.equal(JSON.parse(readFileSync(file + '.json')).imageOrigin, 'openai');
+  assert.match((await run(meshes, input)).error, /usage limit.*FLUX\.2 klein/);
+  assert.throws(() => meshes.enqueue({ ...input, takes: 5 }), /up to 4/);
+});
+
 test('generate.reference: queued images keep their bytes, not a path or an inferred provider', async t => {
   const { meshes, pack, directory } = fixture(t);
   const input = { kind: 'prop', prompt: 'Old chest', pack: pack.title, height: 1 };
@@ -257,10 +277,11 @@ test('generate.reference: queued images keep their bytes, not a path or an infer
 test('mesh.failure: invalid or stopped uploads leave the pack alone and the queue usable', async t => {
   const { meshes, pack, packs } = fixture(t);
   const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
+  const drawn = { ...input, imageOrigin: 'local' };
   assert.throws(() => meshes.enqueue({ ...input, imageData: 'a'.repeat(23_000_000) }), /16 MiB/);
-  assert.throws(() => meshes.enqueue({ ...input, imageOrigin: 'openai' }), /need an image/);
+  assert.throws(() => meshes.enqueue({ ...input, imageOrigin: 'supplied' }), /Choose an image/);
   const broken = meshes.enqueue({ ...input, imageData: 'iVBORw0KGgo=' });
-  const stopped = meshes.enqueue(input);
+  const stopped = meshes.enqueue(drawn);
   meshes.stop(stopped.id);
   await meshes.wait();
   assert.match(broken.error, /readable PNG/);
@@ -335,7 +356,7 @@ test('mesh.fetch: generated meshes plan an import into a fresh folder; character
 
 test('mesh.model: the service stays loaded between jobs, unloads on request and survives a stopped job', async t => {
   const { meshes, pack } = fixture(t);
-  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
+  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title, imageOrigin: 'local' };
   assert.equal(meshes.list().model, 'off');
   await meshes.load();
   assert.equal(meshes.list().model, 'ready');

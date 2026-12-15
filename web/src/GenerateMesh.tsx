@@ -28,6 +28,16 @@ const qualityNotes: Record<MeshQuality, string> = {
   standard: "Up to three full-detail takes. The best one is saved.",
 };
 
+type Painter = "openai" | "local";
+const painters: Record<Painter, { label: string; takes: number; note: string }> = {
+  openai: {
+    label: "OpenAI",
+    takes: 2,
+    note: "Sends the description to OpenAI and uses your ChatGPT plan through Codex.",
+  },
+  local: { label: "FLUX.2 klein", takes: 4, note: "Draws on this machine, with simpler results." },
+};
+
 /** Text or a picture to a mesh in a custom pack. Every submit queues a job, so several can wait in line. */
 export function GenerateMesh({
   kind,
@@ -45,6 +55,9 @@ export function GenerateMesh({
   const [prompt, setPrompt] = useState("");
   const [reference, setReference] = useState<Reference | null>(null);
   const [origin, setOrigin] = useState<"supplied" | "openai" | "local">("supplied");
+  const [painter, setPainter] = useState<Painter>(
+    localStorage.getItem("referencePainter") === "local" ? "local" : "openai",
+  );
   const [height, setHeight] = useState("1");
   const [quality, setQuality] = useState<MeshQuality>("standard");
   const [takes, setTakes] = useState("");
@@ -82,6 +95,7 @@ export function GenerateMesh({
         ...(kind === "prop" && { height: Number(height) }),
         ...(takes && { takes: Number(takes) }),
         ...(triangles && { triangles: Number(triangles) }),
+        ...(!reference && { imageOrigin: painter }),
         ...(reference && "image" in reference && { image: reference.image }),
         ...(reference &&
           "imageData" in reference && { imageData: reference.imageData, imageOrigin: origin }),
@@ -179,23 +193,42 @@ export function GenerateMesh({
               </div>
             ) : (
               <>
+                <Input
+                  type="file"
+                  accept="image/png"
+                  aria-label="Use a PNG"
+                  onChange={(event) => chooseFile(event.target.files?.[0])}
+                />
+                <span className="mt-1.5">Or draw with</span>
                 <div className="flex flex-wrap items-center gap-2">
+                  <FilterSelect
+                    label="Draw with"
+                    value={painter}
+                    onChange={(value) => {
+                      setPainter(value as Painter);
+                      localStorage.setItem("referencePainter", value);
+                    }}
+                    items={Object.entries(painters).map(([value, { label }]) => ({ value, label }))}
+                  />
                   <Button
                     variant="outline"
                     disabled={locked || !prompt.trim()}
-                    onClick={() => void attempt(() => startMesh({ kind, prompt, takes: 4 }))}
+                    onClick={() =>
+                      void attempt(() =>
+                        startMesh({
+                          kind,
+                          prompt,
+                          takes: painters[painter].takes,
+                          imageOrigin: painter,
+                        }),
+                      )
+                    }
                   >
-                    Draw four to choose from
+                    Draw {painters[painter].takes} to choose from
                   </Button>
-                  <Input
-                    type="file"
-                    accept="image/png"
-                    aria-label="Use a PNG"
-                    onChange={(event) => chooseFile(event.target.files?.[0])}
-                  />
                 </div>
                 <p className="text-muted-foreground">
-                  Without one, a reference is drawn from the description.
+                  {painters[painter].note} Without a picked image, the build draws one itself.
                 </p>
               </>
             )}

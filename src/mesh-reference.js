@@ -7,7 +7,7 @@ const maxBytes = 16 * 1024 * 1024;
 const flux = 'black-forest-labs/FLUX.2-klein-4B';
 const invalid = 'Choose a readable PNG up to 16 MiB and 16 megapixels';
 
-// A separate CLI invocation can pick a local take. Its receipt only applies to the exact bytes drawn.
+// A separate CLI invocation can pick a drawn take. Its receipt only applies to the exact bytes drawn.
 export function referenceFile(path) {
   if (typeof path !== 'string' || !existsSync(nativePath(path))) throw new Error(`No image at ${path}`);
   const file = nativePath(path);
@@ -20,8 +20,9 @@ export function referenceFile(path) {
     if (info.isFile() && info.size < 65536) {
       try {
         const { model, seed, sha256 } = JSON.parse(readFileSync(receipt, 'utf8')) ?? {};
-        if (model === flux && Number.isSafeInteger(seed) && sha256 === createHash('sha256').update(bytes).digest('hex')) {
-          return { bytes, imageOrigin: 'local', imageSeed: seed, imageModel: flux };
+        if (sha256 === createHash('sha256').update(bytes).digest('hex')) {
+          if (model === 'openai') return { bytes, imageOrigin: 'openai', imageModel: null };
+          if (model === flux && Number.isSafeInteger(seed)) return { bytes, imageOrigin: 'local', imageSeed: seed, imageModel: flux };
         }
       } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
     }
@@ -34,8 +35,9 @@ export function reference({ image, imageData, imageOrigin, imageSeed }) {
   if (imageOrigin !== undefined && !['supplied', 'openai', 'local'].includes(imageOrigin)) throw new Error('Unknown image origin');
   if (imageSeed !== undefined && (!Number.isSafeInteger(imageSeed) || imageSeed < 0)) throw new Error('Invalid image seed');
   if (image === undefined && imageData === undefined) {
-    if (imageOrigin !== undefined || imageSeed !== undefined) throw new Error('Image origin and seed need an image');
-    return { imageOrigin: 'local', imageModel: flux };
+    // Without an image, the origin says who draws one.
+    if (imageOrigin === 'supplied' || imageSeed !== undefined) throw new Error('Choose an image to go with its origin and seed');
+    return { imageOrigin: imageOrigin ?? 'openai', imageModel: imageOrigin === 'local' ? flux : null };
   }
   let bytes;
   if (image !== undefined) {
