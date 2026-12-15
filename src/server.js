@@ -243,6 +243,22 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (importing?.busy()) throw new Error('Stop the import before generating meshes');
     return sendJson(res, 200, { job: meshes.enqueue(await readJson(req, 22 * 1024 * 1024)) });
   }
+  if (meshes && url.pathname === '/api/drafts') {
+    if (req.method === 'GET') return sendJson(res, 200, { ...meshes.list(), ...meshes.drafts() });
+    if (req.method === 'POST') {
+      const input = await readJson(req, 22 * 1024 * 1024);
+      if (importing?.busy()) throw new Error('Stop the import before generating assets');
+      return sendJson(res, 200, { draft: await meshes.draft(input) });
+    }
+  }
+  const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene)$/);
+  if (meshes && req.method === 'GET' && draftFile) {
+    const file = meshes.draftFile(...draftFile.slice(1));
+    if (!file) return sendJson(res, 404, { error: 'That take no longer exists' });
+    // A take never changes once made.
+    res.writeHead(200, { 'Content-Type': draftFile[3] === 'scene' ? 'model/gltf-binary' : 'image/png', 'Cache-Control': 'max-age=31536000, immutable' });
+    return createReadStream(file).on('error', () => res.end()).pipe(res);
+  }
   const meshImage = url.pathname.match(/^\/api\/meshes\/image\/([\w-]+)\/(\d+)$/);
   if (meshes && req.method === 'GET' && meshImage) {
     const file = meshes.image(meshImage[1], Number(meshImage[2]));

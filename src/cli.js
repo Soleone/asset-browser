@@ -14,6 +14,7 @@ import { customPacks } from './custom-packs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
 import { collection } from './collection.js';
+import { draftCommand } from './draft-cli.js';
 import { reference } from './mesh-reference.js';
 import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
@@ -38,6 +39,10 @@ const help = `Usage:
   asset-browser generate <prompt> --kind prop|character [--images openai|local] [--takes n]       reference images to pick from
   asset-browser generate <prompt> --kind prop|character --pack <name> [--images openai|local | --image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters]
                          [--quality draft|standard] [--takes n] [--triangles n] [--no-master] [--db path | --server port]
+  asset-browser draft new <description> --kind prop|character --pack <name> [--height meters] [--style text] [--images model | --image file.png]
+                         [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--auto] [--server port]
+  asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto] | pick <id> <step> <take> | save <id> | delete <id>
+  asset-browser draft set <id> [the options of new] [--prompt text]       one asset step by step, as on the Generate page
   asset-browser models [load|unload sound|mesh] [--server port]
   asset-browser master inspect|purge|preview <pack> <file.glb> [--db path | --server port]
   asset-browser master export <pack> <file.glb> --triangles n [--route grid|direct] [--db path | --server port]
@@ -266,6 +271,10 @@ async function main([command, ...args]) {
       { pose: join(readConfig(file).meshModels ?? '', 'mannequin', 'pose.png') });
     console.log(JSON.stringify(state, null, 2));
     if (!args.includes('--status') && state.items.some(item => !item.done)) process.exitCode = 1;
+    return;
+  }
+  if (command === 'draft') {
+    console.log(JSON.stringify(await draftCommand(args, readConfig(configFile()).port ?? 4317, serverJson), null, 2));
     return;
   }
   const commandOptions = new Map([

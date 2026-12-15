@@ -1,0 +1,52 @@
+import { resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { reference } from './mesh-reference.js';
+
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const number = value => value === undefined ? undefined : Number(value);
+
+// asset-browser draft ...: the same steps as the Generate page, on the running server.
+export async function draftCommand(args, defaultPort, api) {
+  const { values, positionals: [action = 'list', ...rest] } = parseArgs({ args, allowPositionals: true, options: {
+    ...Object.fromEntries(['server', 'kind', 'pack', 'height', 'style', 'image', 'images', 'takes', 'mesh-model', 'quality', 'triangles', 'step', 'prompt']
+      .map(name => [name, { type: 'string' }])), auto: { type: 'boolean' } } });
+  const port = number(values.server) ?? defaultPort;
+  const settings = { kind: values.kind, pack: values.pack, height: number(values.height), style: values.style, imageModel: values.images,
+    takes: number(values.takes), meshModel: values['mesh-model'], quality: values.quality, triangles: number(values.triangles) };
+  const post = async body => (await api(port, 'drafts', body)).draft;
+
+  // Follows the steps until the asset waits for a pick, is finished or failed.
+  async function follow(draft) {
+    for (let last; ;) {
+      const { jobs, drafts } = await api(port, 'drafts');
+      const job = jobs.find(job => job.draft === draft.id);
+      if (!job || job.endedAt) {
+        if (job?.error) process.exitCode = 1;
+        return drafts.find(({ id }) => id === draft.id);
+      }
+      if (job.progress !== last) console.error(last = job.progress);
+      await sleep(1000);
+    }
+  }
+
+  const [id, step, take] = rest;
+  if (action === 'list' && !rest.length) {
+    return (await api(port, 'drafts')).drafts.map(({ id, kind, prompt, pack, pick, saved, error }) => ({ id, kind, prompt, pack, pick, saved: saved.length, error }));
+  }
+  if (action === 'models' && !rest.length) return (await api(port, 'drafts')).models;
+  if (action === 'new' && rest.length === 1) {
+    const image = values.image && { imageData: reference({ image: resolve(values.image) }).bytes.toString('base64') };
+    return follow(await post({ action, prompt: rest[0], auto: values.auto, ...settings, ...image }));
+  }
+  if (action === 'show' && rest.length === 1) {
+    const found = (await api(port, 'drafts')).drafts.find(draft => draft.id === id);
+    if (!found) throw new Error('That asset no longer exists');
+    return found;
+  }
+  if (action === 'pick' && rest.length === 3) return post({ action, id, step, take });
+  if (action === 'set' && rest.length === 1) return post({ action, id, prompt: values.prompt, ...settings });
+  if (action === 'run' && rest.length === 1) return follow(await post({ action, id, step: values.step, through: values.auto }));
+  if (action === 'save' && rest.length === 1) return follow(await post({ action, id }));
+  if (action === 'delete' && rest.length === 1) return post({ action, id });
+  throw new Error('Invalid arguments for draft. See --help.');
+}

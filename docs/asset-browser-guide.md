@@ -65,22 +65,42 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 ### Generate props and characters
 
-[Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack: OpenAI or FLUX.2 klein draws reference images, TRELLIS.2 builds up to three meshes from the one you pick, and Blender cleans them up and bakes their textures. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
+[Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack, one step at a time.
 
-Choose **Generate**, then **Prop** or **Character**, and describe the asset. Under **Reference image**, choose an existing PNG (16 MiB and 16 megapixels maximum) or draw a few and click one in the job list to use it. Without either, the build draws one itself. **OpenAI** sends the description, and for characters the mannequin pose, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Asset Browser, and uses that plan's limits. **FLUX.2 klein** draws on your GPU and sends nothing. Set a PNG's source if known, choose a custom pack and enter a prop's height in meters.
+Choose **Generate**, then **Prop** or **Character**, describe the asset and press **Create**. It appears beside the form and starts drawing. You can add more meanwhile; they wait in line. Open an asset to see its steps:
 
-Each build becomes a job. You can queue several and go back to Browse while they run; the number on **Generate** counts them. The list also shows jobs started by the CLI and collections. **Reuse** fills in the form from an earlier job.
-
-| Setting | What it changes |
+| Step | What you do there |
 | --- | --- |
-| Quality: Standard | Up to three takes at full detail, the best one saved. |
-| Quality: Draft | One take at a lower TRELLIS resolution. Colors and fine detail suffer, but it shows quickly whether a reference works. |
-| Triangles | What the finished mesh has, so what it costs in the game. Give dense or close-up props more than the default 5,000. |
-| Most takes | More takes give difficult shapes more chances. |
+| Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. |
+| Cutout | Check that nothing is missing. Only this part becomes a mesh. |
+| Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
+| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles without building the mesh again. Then **Save to pack**. |
 
-The detailed mesh everything is baked from always has up to a million triangles. Making it smaller saves almost no time and loses detail.
+It stops for you after Picture and Mesh. **Do the rest and save it**, or **Don't stop for me** in the form, goes straight through with one mesh take. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
-**Load** and **Unload** control the TRELLIS model. It also loads with the first build, waits in system memory (about 20 GB) between builds, and unloads after ten idle minutes. Stopping a build unloads it too.
+**Quality** sets the detail of the mesh model and the triangles of the result together. **Draft** is quick and rough. **Standard** and **High** use full detail, High with more triangles. The detailed mesh everything is baked from always has up to a million triangles.
+
+| Model | Draws or builds | Good to know |
+| --- | --- | --- |
+| OpenAI | Pictures | The default. Sends the description, and for characters the mannequin pose, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Asset Browser, and uses that plan's limits. |
+| FLUX 3 Klein, HiDream-O1, FLUX.2 klein | Pictures | Run on your GPU and send nothing. The first two need about 20 GB of free GPU memory. |
+| TRELLIS.2 | Meshes | The default. |
+| Pixal3D | Meshes | Follows the picture more closely. |
+
+Only installed models are offered; see [the setup](../mesh/README.md#other-models). One mesh model is loaded at a time. It loads with the first mesh, waits in system memory (about 20 GB) and unloads after ten idle minutes, when you stop a step or with **Unload**. Trying the other one swaps them, which takes a minute or two each way.
+
+From the CLI, with the app running:
+
+```sh
+asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --height 0.6
+asset-browser draft pick <id> image <take>      # ids are in the JSON each command prints
+asset-browser draft run <id>                    # cutout and mesh; again for the game mesh
+asset-browser draft set <id> --triangles 20000 && asset-browser draft run <id> --step finish
+asset-browser draft save <id>
+asset-browser draft models                      # what --images and --mesh-model accept
+```
+
+`asset-browser generate --kind` is the older one-shot way, which collections also use: it builds up to three meshes with TRELLIS.2 and saves the best. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
 
 For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
 
@@ -88,7 +108,7 @@ For an artist-directed character, copy the pose guide from the [mesh setup](../m
 
 For props, omit the guide and ask for a single three-quarter view. Reject cropped feet, fused limbs, hidden handles, strong highlights and shapes that disappear at thumbnail size. Save the best take as PNG. In the CLI, use `--image ./take.png --image-origin openai` for a known OpenAI take, `--image-origin local --image-seed 0` for a known FLUX.2 klein 4B take with seed zero, or omit origin for unknown sources. Images drawn by Asset Browser with an intact matching JSON receipt carry their origin and seed automatically. A filename never identifies the provider.
 
-From the CLI, pick the reference yourself, or let the build draw one:
+With `generate`, pick the reference yourself, or let the build draw one:
 
 ```sh
 asset-browser packs create "Dungeon Props"
@@ -108,7 +128,7 @@ Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blend
 
 #### Change the delivery without regenerating
 
-New builds keep the winning inputs by default. Clear **Keep the detailed mesh** in Generate (remembered in this browser) or add `--no-master` to `generate` to skip it. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
+New builds keep the winning inputs. Add `--no-master` to `generate` to skip that. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
 
 ```sh
 asset-browser master inspect "Dungeon Props" chest_1.glb

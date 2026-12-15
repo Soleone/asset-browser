@@ -1,6 +1,9 @@
 """Text to game-ready FBX in WSL: reference images, then mesh, cleanup and (characters) a rig on the UE mannequin.
 
-usage: python3 make.py images <kind> <out> <description> [--takes 4] [--seed 0]
+usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0]
+       python3 make.py cutout <image> <out.png>
+       python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
+       python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> --height m [--triangles n]
        python3 make.py build <kind> <out> <image> [--height m] [--quality standard] [--takes n] [--triangles n]
        python3 make.py serve
 kind is prop or character. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
@@ -8,10 +11,11 @@ Python env, so this file needs only the standard library. Progress goes to stdou
 as one JSON line. build writes <out>/{cutout,mesh,clean/<take>,rig} and <out>/<image>.json, which lists every take's
 open edges and the pick. Characters also report pose and reference checks for each take.
 serve keeps the mesh model loaded between jobs: it takes the arguments of one command per stdin line, as a JSON array,
-and ends each with a JSON line holding "end" (null, or the error). ["load"] only loads the model. "model: loading",
-"model: ready" and "model: off" lines follow its state. Closing stdin stops everything, even mid-job.
+and ends each with a JSON line holding "end" (null, or the error). ["load"] only loads the model. "model: loading
+<name>", "model: ready <name>" and "model: off" lines follow its state. Closing stdin stops everything, even mid-job.
+cutout, mesh and finish are build's steps one at a time, for a pipeline that stops between them.
 """
-import argparse, json, os, queue, re, signal, subprocess, sys, threading
+import argparse, json, os, queue, re, shutil, signal, subprocess, sys, threading
 from pathlib import Path
 
 from selection import pick_character
@@ -21,8 +25,11 @@ HERE = Path(__file__).parent
 if "HF_HOME" not in os.environ or "MESH_MODELS" not in os.environ:
     sys.exit("Set MESH_MODELS and HF_HOME (see mesh/README.md); without HF_HOME every model downloads again")
 MODELS = Path(os.environ["MESH_MODELS"])
-IMAGE_PY = MODELS / "image/.venv/bin/python"
+# Models beside the first two are folders with env, model and code; see README.md.
+IMAGE_PY = {"flux2": MODELS / "image/.venv/bin/python", "flux3": MODELS / "flux3/env/bin/python",
+            "hidream": MODELS / "hidream/env/bin/python"}
 TRELLIS = MODELS / "trellis2"
+PIXAL = MODELS / "pixal3d"
 BLENDER = MODELS / "blender"
 # setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
 POSE = MODELS / "mannequin/pose.png"
@@ -46,23 +53,45 @@ class TrellisStopped(Exception):
     pass
 
 
-class Trellis:
-    """mesh_trellis.py, started on first use and kept for later jobs. After a crash the next request starts a new one."""
+def trellis_env():
+    # WSL reads its own disk several times faster than a Windows drive, where HF_HOME usually is.
+    weights = TRELLIS / "hf" if (TRELLIS / "hf").exists() else os.environ["HF_HOME"]
+    return {**os.environ, "PYTHONPATH": str(TRELLIS / "TRELLIS.2"), "HF_HOME": str(weights)}
+
+
+def pixal_env():
+    return {**os.environ, "PYTHONPATH": str(PIXAL / "code"), "HF_HOME": str(PIXAL / "hf"),
+            "TORCH_HOME": str(PIXAL / "torch"), "ATTN_BACKEND": "flash_attn", "HF_HUB_OFFLINE": "1"}
+
+
+class MeshModel:
+    """mesh_trellis.py, started on first use and kept for later jobs. After a crash the next request starts a new one.
+    Only one mesh model is in memory: asking for the other one ends the first."""
 
     def __init__(self):
         self.worker = None
+        self.name = None
 
-    def load(self):
-        if self.worker:
+    def load(self, name="trellis2"):
+        if self.worker and self.name == name:
             return
-        print("model: loading", flush=True)
-        # WSL reads its own disk several times faster than a Windows drive, where HF_HOME usually is.
-        weights = TRELLIS / "hf" if (TRELLIS / "hf").exists() else os.environ["HF_HOME"]
-        self.worker = subprocess.Popen([TRELLIS / "env/bin/python", HERE / "mesh_trellis.py"], stdin=subprocess.PIPE,
-                                       stdout=subprocess.PIPE, text=True,
-                                       env={**os.environ, "PYTHONPATH": str(TRELLIS / "TRELLIS.2"), "HF_HOME": str(weights)})
+        self.close()
+        step("Loading the mesh model")
+        print(f"model: loading {name}", flush=True)
+        python, env = (PIXAL, pixal_env()) if name == "pixal3d" else (TRELLIS, trellis_env())
+        self.name = name
+        self.worker = subprocess.Popen([python / "env/bin/python", HERE / "mesh_trellis.py", *(["pixal3d"] if name == "pixal3d" else [])],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.answer()
-        print("model: ready", flush=True)
+        print(f"model: ready {name}", flush=True)
+
+    def close(self):
+        if not self.worker:
+            return
+        self.worker.stdin.close()
+        self.worker.wait()
+        self.worker = None
+        print("model: off", flush=True)
 
     def answer(self):
         if not self.worker.stdout.readline():
@@ -71,13 +100,13 @@ class Trellis:
             print("model: off", flush=True)
             raise TrellisStopped("The mesh model stopped, usually because the GPU ran out of memory")
 
-    def ask(self, **request):
-        self.load()
+    def ask(self, model="trellis2", **request):
+        self.load(model)
         print(json.dumps(request, default=str), file=self.worker.stdin, flush=True)
         self.answer()
 
 
-trellis = Trellis()
+mesh_model = MeshModel()
 
 
 def step(text):
@@ -93,15 +122,18 @@ def blender(script, *args):
     run(BLENDER, "-b", "--python-exit-code", 1, "--python", HERE / script, "--", *args)
 
 
-def images(kind, out, description, takes, seed):
-    name = re.sub(r"[^a-z0-9]+", "-", description.lower())[:40].strip("-") or "asset"
+def images(kind, out, prompt, model, takes, seed):
+    name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
     prompts = out / f".{name}.json"
     out.mkdir(parents=True, exist_ok=True)
-    prompts.write_text(json.dumps({name: description}))
-    step(f"Drawing {takes} reference images")
+    prompts.write_text(json.dumps({name: prompt}))
+    if model != "flux2":
+        mesh_model.close()  # the larger painters need its system memory too
+    step(f"Drawing {takes} reference image{'s' if takes > 1 else ''}")
     pose = ["--pose", POSE] if kind == "character" else []
     try:
-        run(IMAGE_PY, HERE / "image.py", out, prompts, "--seeds", *range(seed, seed + takes), *pose)
+        run(IMAGE_PY[model], HERE / "image.py", model, MODELS / model / "model", out, prompts,
+            "--seeds", *range(seed, seed + takes), *pose)
     finally:
         prompts.unlink()
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in range(seed, seed + takes)]}), flush=True)
@@ -113,12 +145,10 @@ def build(kind, out, image, height, quality, takes, triangles, keep):
     height = height or settings.get("height")
     if not height:
         raise ValueError("Props need --height in meters")
-    if not trellis.worker:
-        step("Loading the mesh model")
-        trellis.load()
+    mesh_model.load()
     step("Cutting out the reference")
     cutout = out / "cutout" / f"{image.stem}.png"
-    trellis.ask(cutout=image, out=cutout)
+    mesh_model.ask(cutout=image, out=cutout)
     seeds = SEEDS[:takes or QUALITIES[quality]["takes"]]
     candidates, lost = {}, 0
     for i, seed in enumerate(seeds):
@@ -126,7 +156,7 @@ def build(kind, out, image, height, quality, takes, triangles, keep):
         of = f"take {i + 1} of {len(seeds)}"
         step(f"Building {of}")
         try:
-            trellis.ask(image=cutout, out=out / "mesh" / take, seed=seed, type=QUALITIES[quality]["type"],
+            mesh_model.ask(image=cutout, out=out / "mesh" / take, seed=seed, type=QUALITIES[quality]["type"],
                         lows=[settings["tris"]], low_resolution=settings["low_resolution"])
         except TrellisStopped as error:
             print(f"Skipping {take}: {error}", file=sys.stderr)
@@ -149,6 +179,46 @@ def build(kind, out, image, height, quality, takes, triangles, keep):
                json.loads((out / "mesh" / f"{pick}.json").read_text()))
         result["master"] = str(archive)
     finish(out, image.stem, result)
+
+
+def cut_out(image, out):
+    step("Cutting out the reference")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([TRELLIS / "env/bin/python", HERE / "cutout.py", image, out], check=True, stdin=subprocess.DEVNULL,
+                   stdout=sys.stderr, env=trellis_env())
+
+
+def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
+    triangles = triangles or KINDS[kind]["tris"]
+    check_triangles(kind, triangles)
+    mesh_model.load(model)
+    step("Building the mesh")
+    mesh_model.ask(model, image=cutout, out=stem, seed=seed, type=QUALITIES[quality]["type"], lows=[triangles],
+                   low_resolution=KINDS[kind]["low_resolution"])
+
+
+def finish_mesh(kind, out, stem, image, cutout, height, triangles):
+    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"])
+    check_triangles(kind, settings["tris"])
+    if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
+        step("Simplifying the mesh")
+        run(TRELLIS / "env/bin/python", HERE / "simplify.py", stem.with_name(f"{stem.name}.ply"), settings["tris"],
+            settings["low_resolution"])
+    # clean and deliver expect the mesh inside their output folder.
+    inputs = out / "mesh"
+    inputs.mkdir(parents=True)
+    for file in stem.parent.glob(f"{stem.name}[._]*"):
+        if file.suffix != ".glb":
+            shutil.copyfile(file, inputs / file.name)
+    take = clean(kind, out, stem.name, cutout, height or settings["height"], settings, "the mesh")
+    if take.get("rig_failed"):
+        raise ValueError("The rig didn't fit this mesh, often because an arm or leg is missing. Try another mesh take.")
+    result = deliver(kind, out, {stem.name: take}, cutout, settings, "grid")
+    result["master"] = str(out / "winner.master")
+    retain(out / "winner.master", inputs / f"{stem.name}.ply", image, cutout, kind, settings,
+           height or settings["height"], json.loads((inputs / f"{stem.name}.json").read_text()))
+    shutil.rmtree(inputs)
+    finish(out, "result", result)
 
 
 def check_triangles(kind, triangles):
@@ -247,7 +317,13 @@ def finish(out, name, result):
 def execute(argv):
     args = parser.parse_args(argv)
     if args.step == "images":
-        images(args.kind, args.out, args.description, args.takes, args.seed)
+        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed)
+    elif args.step == "cutout":
+        cut_out(args.image, args.out)
+    elif args.step == "mesh":
+        build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles)
+    elif args.step == "finish":
+        finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.height, args.triangles)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -256,7 +332,7 @@ def execute(argv):
     elif args.step == "build":
         build(args.kind, args.out, args.image, args.height, args.quality, args.takes, args.triangles, args.retain)
     elif args.step == "load":
-        trellis.load()
+        mesh_model.load()
 
 
 def serve():
@@ -285,9 +361,29 @@ sub = parser.add_subparsers(dest="step", required=True)
 p = sub.add_parser("images")
 p.add_argument("kind", choices=KINDS)
 p.add_argument("out", type=Path)
-p.add_argument("description")
+p.add_argument("prompt")
+p.add_argument("--model", choices=IMAGE_PY, default="flux2")
 p.add_argument("--takes", type=int, default=4)
 p.add_argument("--seed", type=int, default=0)
+p = sub.add_parser("cutout")
+p.add_argument("image", type=Path)
+p.add_argument("out", type=Path)
+p = sub.add_parser("mesh")
+p.add_argument("kind", choices=KINDS)
+p.add_argument("cutout", type=Path)
+p.add_argument("stem", type=Path)
+p.add_argument("--model", choices=["trellis2", "pixal3d"], default="trellis2")
+p.add_argument("--quality", choices=QUALITIES, default="standard")
+p.add_argument("--seed", type=int, required=True)
+p.add_argument("--triangles", type=int)
+p = sub.add_parser("finish")
+p.add_argument("kind", choices=KINDS)
+p.add_argument("out", type=Path)
+p.add_argument("stem", type=Path)
+p.add_argument("image", type=Path)
+p.add_argument("cutout", type=Path)
+p.add_argument("--height", type=float)
+p.add_argument("--triangles", type=int)
 sub.add_parser("load")
 sub.add_parser("serve")
 p = sub.add_parser("build")

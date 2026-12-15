@@ -54,6 +54,7 @@ export function customPacks(db, catalog, configured) {
       return targets().sort((a, b) => a.title.localeCompare(b.title)).map(pack => ({ ...pack, sounds: count.get(pack.pack).sounds }));
     },
     masterRoot: `${root}.masters`,
+    draftRoot: `${root}.drafts`,
     registeredRoot: listed,
     registerExisting: () => { if (existsSync(root)) register(); },
     create(name) {

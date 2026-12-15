@@ -10,7 +10,9 @@ import { matchMannequin } from './mesh-preview.js';
 import { indexFolderMesh } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
-import { drawWithOpenAI } from './openai-images.js';
+import { brief, drawWithOpenAI } from './openai-images.js';
+import { draftStore, steps } from './drafts.js';
+import { installedModels, imageModels } from './generation-models.js';
 import { masterAction, previewSource, saveMaster, triangleLimits } from './mesh-master.js';
 
 const kinds = ['prop', 'character'];
@@ -85,6 +87,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let draining;
   let drawing;
   let model = 'off';
+  let loadedModel = 'trellis2';
+  let models;
+  const drafts = draftStore(packs.draftRoot);
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
   function command() {
@@ -102,7 +107,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     child.stdin.on('error', () => {});
     createInterface({ input: child.stdout }).on('line', line => {
       if (line.startsWith('step: ')) started.request?.onStep(line.slice(6));
-      else if (line.startsWith('model: ')) model = line.slice(7);
+      else if (line.startsWith('model: ')) [, model, loadedModel = loadedModel] = line.split(' ');
       else if (line.startsWith('{')) started.request?.onAnswer(line);
     });
     child.on('error', error => started.request?.reject(error));
@@ -153,8 +158,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     if (job.imageOrigin === 'local') {
       await sounds?.unload();
       if (job.state === 'stopping') throw new Error('Stopped');
-      const [{ images }] = await make(job, ['images', job.kind, directory, job.prompt, '--takes', takes]);
-      return images.map(nativePath);
+      return drawLocally(job, directory, { ...job, model: 'flux2', takes });
     }
     job.progress = 'Drawing with OpenAI';
     drawing = new AbortController();
@@ -173,6 +177,55 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     } finally { drawing = undefined; }
   }
 
+  async function drawLocally(job, directory, { kind, prompt, style, model: painter, takes, seed = 0 }) {
+    const [{ images }] = await make(job, ['images', kind, directory, brief[kind](prompt, style), '--model', painter, '--takes', takes, '--seed', seed]);
+    return images.map(nativePath);
+  }
+
+  // Runs a draft's steps in the queue, up to its next stop, or to the end and into its pack.
+  async function runDraft(job, work) {
+    const halt = () => { if (job.state === 'stopping') throw new Error('Stopped'); };
+    const run = async args => {
+      halt();
+      await sounds?.unload();
+      halt();
+      const results = await make(job, args);
+      return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value])));
+    };
+    const draw = async ({ kind, prompt, style, model: painter, takes, seed }) => {
+      if (painter !== 'openai') {
+        await sounds?.unload();
+        halt();
+        const files = await drawLocally(job, join(work, 'images'), { kind, prompt, style, model: painter, takes, seed });
+        return files.map((file, i) => ({ bytes: readFileSync(file), seed: seed + i }));
+      }
+      job.progress = 'Drawing with OpenAI';
+      drawing = new AbortController();
+      try {
+        return (await drawWithOpenAI({ kind, prompt, style, takes, signal: drawing.signal, pose: kind === 'character' ? mannequinPose() : undefined }))
+          .map(bytes => ({ bytes }));
+      } catch (error) {
+        throw new Error(`OpenAI drew no image: ${error.message}`, { cause: error });
+      } finally { drawing = undefined; }
+    };
+    if (job.step !== 'save') {
+      await drafts.run(job.draft, job.step, job.through, { run, draw, onStep: step => { job.step = step; } });
+      halt();
+      if (!job.through) return;
+      job.step = 'save';
+    }
+    const draft = drafts.get(job.draft);
+    const dir = drafts.folder(draft.id);
+    const [image, mesh, finish] = ['image', 'mesh', 'finish'].map(step => drafts.picked(draft, step));
+    if (!finish) throw new Error('Finish the asset before saving it');
+    const files = Object.fromEntries(Object.entries(finish.files).map(([key, file]) => [key, join(dir, file)]));
+    const local = image.model !== 'openai' && image.model !== 'supplied';
+    job.results = await saveToPack(job, work, { ...finish.built, delivery: { ...finish.built.delivery, quality: mesh.quality, warnings: [...finish.warnings] } },
+      files, join(dir, image.picture), { kind: draft.kind, prompt: draft.prompt, style: draft.style, height: finish.height, pack: draft.pack, retain: true,
+        imageOrigin: local ? 'local' : image.model, imageModel: local ? imageModels[image.model].label : null, imageSeed: image.seed });
+    drafts.note(draft.id, { saved: [...draft.saved, { pack: job.results[0].pack, path: job.results[0].path, take: finish.id }] });
+  }
+
   // Only WSL can read the mesh models folder, so Windows asks it for the picture.
   function mannequinPose() {
     const path = `${meshModels}/mannequin/pose.png`;
@@ -186,6 +239,42 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     return [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: asset.kind, master: metadata.master, warnings: metadata.delivery?.warnings }];
   }
 
+  async function riggedPreview(job, work, fbx, clip) {
+    const copy = join(work, 'preview.fbx');
+    copyFileSync(fbx, copy);
+    await make(job, ['preview', copy]);
+    const preview = join(work, 'preview.glb');
+    await matchMannequin(preview, clip);
+    return preview;
+  }
+
+  // asset says what was built and where it goes; built and files are what the mesh worker made of it.
+  async function saveToPack(job, work, built, files, image, asset) {
+    const clip = asset.kind === 'character' && !fake && mannequinClip(db, previews);
+    let rigged;
+    if (clip) {
+      try { rigged = await riggedPreview(job, work, files.fbx, clip); }
+      catch (error) {
+        if (job.state === 'stopping') throw error;
+        built.delivery.warnings.push(`Static preview only: ${error.message}`);
+      }
+    }
+    if (job.state === 'stopping') throw new Error('Stopped');
+    const { directory, pack } = packs.target(asset.pack);
+    const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
+    const metadata = { prompt: asset.prompt, style: asset.style, kind: asset.kind, height: asset.height ?? null, collectionItem: asset.collectionItem,
+      imageOrigin: asset.imageOrigin, imageModel: asset.imageModel, imageSeed: asset.imageSeed, delivery: built.delivery,
+      model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
+      referenceDetail: built.reference_detail, candidates: built.candidates,
+      ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };
+    saving = job;
+    job.progress = 'Saving to pack';
+    const discard = asset.retain && saveMaster(packs.masterRoot, files, metadata);
+    const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file, rigged))
+      .catch(error => { if (discard) discard(); throw error; });
+    return published(pack, glb, metadata);
+  }
+
   async function run(job, bytes) {
     current = job;
     job.startedAt = Date.now();
@@ -195,19 +284,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       work = mkdtempSync(join(tmpdir(), 'asset-browser-mesh-'));
       // One GPU job at a time: the sound model leaves the card before a mesh job starts.
       if (job.state === 'stopping') throw new Error('Stopped');
-      async function riggedPreview(fbx, clip) {
-        const copy = join(work, 'preview.fbx');
-        copyFileSync(fbx, copy);
-        await make(job, ['preview', copy]);
-        const preview = join(work, 'preview.glb');
-        await matchMannequin(preview, clip);
-        return preview;
-      }
+      if (job.action === 'draft') return await runDraft(job, work);
       if (job.action === 'preview') {
         const clip = mannequinClip(db, previews);
         if (!meshModels || !clip) throw new Error('Set up Blender and index a UE5 Manny animation pack first');
         const source = previewSource(db, packs, job);
-        const rigged = await riggedPreview(source.fbx, clip);
+        const rigged = await riggedPreview(job, work, source.fbx, clip);
         if (job.state === 'stopping') throw new Error('Stopped');
         if (source.sha256 !== previewSource(db, packs, job).sha256) throw new Error('Character changed while preparing preview');
         saving = job;
@@ -264,37 +346,16 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, '--quality', job.quality, ...(job.height ? ['--height', job.height] : []),
         ...(job.takes ? ['--takes', job.takes] : []), ...(job.triangles ? ['--triangles', job.triangles] : []), ...(job.retain ? ['--retain'] : [])]);
       const files = Object.fromEntries(Object.entries(built).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value]));
-      const clip = job.kind === 'character' && !fake && mannequinClip(db, previews);
-      let rigged;
-      if (clip) {
-        try { rigged = await riggedPreview(files.fbx, clip); }
-        catch (error) {
-          if (job.state === 'stopping') throw error;
-          built.delivery.warnings.push(`Static preview only: ${error.message}`);
-        }
-      }
-      if (job.state === 'stopping') throw new Error('Stopped');
-      const { directory, pack } = packs.target(job.pack);
-      const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
-      const metadata = { prompt: job.prompt, kind: job.kind, height: job.height ?? null, collectionItem: job.collectionItem,
-        imageOrigin: job.imageOrigin, imageModel: job.imageModel, imageSeed: job.imageSeed, delivery: built.delivery,
-        model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
-        referenceDetail: built.reference_detail, candidates: built.candidates,
-        ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };
-      saving = job;
-      job.progress = 'Saving to pack';
-      const discard = job.retain && saveMaster(packs.masterRoot, files, metadata);
-      const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file, rigged))
-        .catch(error => { if (discard) discard(); throw error; });
-      job.results = published(pack, glb, metadata);
+      job.results = await saveToPack(job, work, built, files, image, job);
     } catch (error) {
       if (job.state !== 'stopping') job.error = error.message;
+      if (job.draft && job.error) drafts.note(job.draft, { error: { step: job.step, message: job.error } });
     } finally {
       // Image takes stay for the caller to pick from; everything else was copied out.
       if (job.results.some(result => result.image)) rmSync(join(work, 'build'), { recursive: true, force: true });
       else if (work) rmSync(work, { recursive: true, force: true });
       job.state = job.state === 'stopping' ? 'stopped' : job.error ? 'failed' : 'done';
-      job.progress = { done: job.pack ? 'Saved to pack' : 'Pick an image and build it', stopped: 'Stopped', failed: 'Generation failed' }[job.state];
+      job.progress = { done: job.pack || job.step === 'save' ? 'Saved to pack' : job.draft ? 'Done' : 'Pick an image and build it', stopped: 'Stopped', failed: 'Generation failed' }[job.state];
       job.endedAt = Date.now();
       saving = undefined;
       current = undefined;
@@ -302,14 +363,56 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     }
   }
 
+  function enqueue(job, bytes) {
+    if ([...recent.values()].filter(({ endedAt }) => !endedAt).length >= 32) throw new Error('The mesh queue is full');
+    recent.set(job.id, job);
+    if (recent.size > 50) recent.delete([...recent.values()].find(old => old.endedAt)?.id);
+    tail = tail.then(() => run(job, bytes));
+    return job;
+  }
+
+  function startDraft(id, step, through) {
+    const missing = setup();
+    if (missing) throw new Error(missing);
+    if (sounds?.busy()) throw new Error('Wait for sound generation to finish before generating meshes');
+    const { prompt, kind } = drafts.get(id);
+    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, through, prompt, kind, state: 'queued', progress: 'Queued', results: [] });
+  }
+
+  // Everything the page and the CLI can do with an asset in progress.
+  async function draft({ action, id, step, take, ...input }) {
+    if (action === 'new') {
+      const { bytes } = input.image === undefined && input.imageData === undefined ? {} : reference(input);
+      if (bytes) await validateReference(bytes);
+      const created = drafts.create({ ...input, pack: packs.target(input.pack).pack }, bytes);
+      startDraft(created.id, undefined, created.auto);
+      return created;
+    }
+    if ([...recent.values()].some(job => job.draft === id && !job.endedAt)) throw new Error('Wait until this asset has finished its step, or stop it');
+    if (step !== undefined && !steps.includes(step)) throw new Error(`Choose a step: ${steps.join(', ')}`);
+    if (action === 'pick') return drafts.pick(id, step, take);
+    if (action === 'set') return drafts.update(id, { ...input, ...(input.pack && { pack: packs.target(input.pack).pack }) });
+    if (action === 'delete') { drafts.remove(id); return { deleted: true }; }
+    if (action === 'run') {
+      const before = steps.slice(0, step ? steps.indexOf(step) : 0).find(earlier => !drafts.get(id).pick[earlier]);
+      if (before) throw new Error(`The ${before} step comes first`);
+      startDraft(id, step, input.through === true);
+      return drafts.get(id);
+    }
+    if (action === 'save') { startDraft(id, 'save'); return drafts.get(id); }
+    throw new Error('Choose what to do: new, run, pick, set, save or delete');
+  }
+
   return {
+    draft,
+    draftFile: drafts.file,
+    drafts: () => ({ drafts: drafts.list(), models: models ??= installedModels(meshModels) }),
     busy: () => Boolean(loading) || hasJobs(),
-    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: true }),
+    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, loadedModel, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: true }),
     enqueue(input) {
       const missing = setup();
       if (missing && !input.action) throw new Error(missing);
       if (sounds?.busy()) throw new Error('Wait for sound generation to finish before generating meshes');
-      if ([...recent.values()].filter(job => !job.endedAt).length >= 32) throw new Error('The mesh queue is full');
       const spec = request(input);
       if (spec.pack) spec.pack = packs.target(spec.pack).pack;
       const { bytes, ...origin } = spec.action ? {} : reference(input);
@@ -318,11 +421,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         if (!bytes || !spec.retain || typeof input.collectionItem !== 'string' || !/^[a-f0-9-]{36}$/.test(input.collectionItem)) throw new Error('Invalid collection item');
         spec.collectionItem = input.collectionItem;
       }
-      const job = { ...spec, ...origin, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] };
-      recent.set(job.id, job);
-      if (recent.size > 50) recent.delete([...recent.values()].find(old => old.endedAt)?.id);
-      tail = tail.then(() => run(job, bytes));
-      return job;
+      return enqueue({ ...spec, ...origin, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] }, bytes);
     },
     wait: () => tail,
     // A reference image an images-only job drew, for the page to show.

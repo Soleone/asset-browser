@@ -15,7 +15,8 @@
    2 cm in either pose and breaks near ties (within 10%) by open edges. These are heuristics, not a cloth or
    animation simulation. Check `candidates` in the published `.glb.json` for per-take measurements.
 
-`make.py` chains these steps; each one runs in its own Python environment in WSL. The app keeps `make.py serve`
+The Generate page and `asset-browser draft` run these one at a time with `make.py images`, `cutout`, `mesh` and `finish`, so someone
+can look in between. `make.py build` chains them; each one runs in its own Python environment in WSL. The app keeps `make.py serve`
 running, so TRELLIS loads once and waits in system memory between jobs. If TRELLIS crashes, usually out of GPU memory,
 that take is skipped and the model starts again for the next one. Settings per kind are in the `KINDS` table:
 
@@ -93,8 +94,22 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
 7. Set `meshModels` to the models folder, as a WSL path, in `asset-browser config`. That applies to the Windows app
    too, which runs the pipeline through `wsl.exe`. Set `audioModels` (for the `hf` cache) or `HF_HOME`.
 
+### Other models
+
+Each is optional: a folder in `$MESH_MODELS` with its Python environment in `env` and its files in `model`, or links to them.
+The app offers the ones it finds when it starts. `setup.sh` doesn't install them.
+
+| Folder | Also needs | Contents |
+| --- | --- | --- |
+| `flux3` | | [FLUX 3 Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein), diffusers parts only (19 GB) |
+| `hidream` | `code`: its repository | HiDream-O1-Image (33 GB) |
+| `pixal3d` | `code`: its repository, `hf` and `torch`: caches with MoGe-1 and DINOv3 | [Pixal3D](https://huggingface.co/TencentARC/Pixal3D) (23 GB) |
+
 ## Licenses
 
+- FLUX 3 Klein: FLUX Kommunity License, accepted on Hugging Face. Read it before publishing what it draws.
+- HiDream-O1-Image: MIT.
+- Pixal3D: MIT. `pixal.py` uses MoGe-1 (MIT) for the camera instead of MoGe-2, which is non-commercial.
 - FLUX.2 [klein] 4B: Apache 2.0.
 - TRELLIS.2: MIT. Its DINOv3 weights allow commercial use. TRELLIS's own exporter uses nvdiffrast (NVIDIA,
   non-commercial), so `mesh_trellis.py` writes vertex colors and Blender bakes instead.

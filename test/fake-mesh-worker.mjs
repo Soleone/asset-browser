@@ -1,7 +1,7 @@
 // Stands in for mesh/make.py serve: same commands, steps and JSON lines, tiny files instead of models.
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Document, NodeIO } from '@gltf-transform/core';
 import sharp from 'sharp';
@@ -15,14 +15,35 @@ function load() {
   console.log('model: ready');
 }
 
+async function scene() {
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const position = doc.createAccessor().setType('VEC3').setBuffer(buffer).setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  const prim = doc.createPrimitive().setAttribute('POSITION', position).setMaterial(doc.createMaterial('M_fake'));
+  doc.createScene().addChild(doc.createNode('fake').setMesh(doc.createMesh().addPrimitive(prim)));
+  return new NodeIO().writeBinary(doc);
+}
+
 async function execute([step, kind, out, ...rest]) {
   if (step === 'load') return load();
+  if (step === 'cutout') {
+    console.log('step: Cutting out the reference');
+    mkdirSync(dirname(out), { recursive: true });
+    return writeFileSync(out, await png('#805040'));
+  }
+  if (step === 'mesh') {
+    load();
+    console.log('step: Building the mesh');
+    const [stem] = rest;
+    mkdirSync(dirname(stem), { recursive: true });
+    return writeFileSync(`${stem}.glb`, await scene());
+  }
   if (step === 'build') load();
   mkdirSync(out, { recursive: true });
   if (step === 'images') {
     const [description] = rest;
-    if (description === 'wait') { console.log('step: Waiting'); await new Promise(() => {}); }
-    if (description === 'fail') throw new Error('Fake model failure');
+    if (/(^|into )wait\./.test(description)) { console.log('step: Waiting'); await new Promise(() => {}); }
+    if (/(^|into )fail\./.test(description)) throw new Error('Fake model failure');
     const takes = Number(rest[rest.indexOf('--takes') + 1]);
     console.log('step: Drawing images');
     const images = [];
@@ -37,13 +58,8 @@ async function execute([step, kind, out, ...rest]) {
   } else {
     const [image] = rest;
     console.log('step: Building meshes');
-    const doc = new Document();
-    const buffer = doc.createBuffer();
-    const position = doc.createAccessor().setType('VEC3').setBuffer(buffer).setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
-    const prim = doc.createPrimitive().setAttribute('POSITION', position).setMaterial(doc.createMaterial('M_fake'));
-    doc.createScene().addChild(doc.createNode('fake').setMesh(doc.createMesh().addPrimitive(prim)));
     const low = join(out, 'fake_5000');
-    writeFileSync(`${low}.glb`, process.env.FAKE_INVALID_GLB ? 'invalid' : await new NodeIO().writeBinary(doc));
+    writeFileSync(`${low}.glb`, process.env.FAKE_INVALID_GLB ? 'invalid' : await scene());
     writeFileSync(`${low}.fbx`, 'fbx');
     writeFileSync(`${low}-preview.png`, await png('#404040'));
     const result = { kind, delivery: { triangles: 1, seed: 42, warnings: ['Test warning'] }, image: join(out, basename(image)), open_edges: { 'fake-s42': 3 }, pick: 'fake-s42',
@@ -53,7 +69,7 @@ async function execute([step, kind, out, ...rest]) {
     result.delivery.quality = option('--quality');
     if (option('--takes')) result.delivery.takes = Number(option('--takes'));
     result.delivery.route = 'grid';
-    if (rest.includes('--retain')) {
+    if (rest.includes('--retain') || step === 'finish') {
       result.master = join(out, 'winner.master');
       writeFileSync(result.master, 'winning master');
     }

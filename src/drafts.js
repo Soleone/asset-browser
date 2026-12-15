@@ -1,0 +1,171 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { imageModels, meshModels } from './generation-models.js';
+import { triangleLimits } from './mesh-master.js';
+import { defaultStyle } from './openai-images.js';
+
+// An asset on its way to a pack is a folder: draft.json and every take of every step. Each take names the take it was
+// made from, so picking an earlier one brings back what was already made from it, and only the rest runs again.
+export const steps = ['image', 'cutout', 'mesh', 'finish'];
+// These two need someone's eye. The others follow from them.
+const stops = ['image', 'mesh'];
+const seeds = [42, 1, 2, 3, 4, 5];
+const uuid = /^[a-f0-9-]{36}$/;
+
+const oneOf = (name, value, allowed) => {
+  if (!allowed.includes(value)) throw new Error(`Choose ${name}: ${allowed.join(' or ')}`);
+  return value;
+};
+
+function checked(draft) {
+  const { kind, prompt, height, settings } = draft;
+  oneOf('a kind', kind, ['prop', 'character']);
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a description of 1 to 2000 characters');
+  if (typeof draft.style !== 'string' || !draft.style.trim() || draft.style.length > 500) throw new Error('Enter a style of 1 to 500 characters');
+  if (kind === 'prop' && !(Number.isFinite(height) && height > 0 && height <= 100)) throw new Error('Props need a height from 0 to 100 meters');
+  oneOf('an image model', settings.imageModel, Object.keys(imageModels));
+  const { most } = imageModels[settings.imageModel];
+  if (!Number.isInteger(settings.takes) || settings.takes < 1 || settings.takes > most) throw new Error(`Choose 1 to ${most} pictures`);
+  oneOf('a mesh model', settings.meshModel, Object.keys(meshModels));
+  oneOf('a quality', settings.quality, ['draft', 'standard']);
+  const [least, limit] = triangleLimits[kind];
+  if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
+  return draft;
+}
+
+function withChanges(draft, { prompt, style, pack, height, imageModel, takes, meshModel, quality, triangles }) {
+  const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
+  // Another painter starts at its own number of pictures.
+  if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
+  return checked({ ...draft, ...given({ prompt, style, pack, height }),
+    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles }) } });
+}
+
+export function draftStore(root) {
+  const folder = id => {
+    if (typeof id !== 'string' || !uuid.test(id) || !existsSync(join(root, id, 'draft.json'))) throw new Error('That asset no longer exists');
+    return join(root, id);
+  };
+  const get = id => JSON.parse(readFileSync(join(folder(id), 'draft.json'), 'utf8'));
+  function save(draft) {
+    const file = join(root, draft.id, 'draft.json');
+    writeFileSync(`${file}.new`, JSON.stringify({ ...draft, updatedAt: Date.now() }, null, 2));
+    renameSync(`${file}.new`, file);
+    return get(draft.id);
+  }
+  const list = () => (existsSync(root) ? readdirSync(root) : []).filter(id => existsSync(join(root, id, 'draft.json')))
+    .map(get).sort((a, b) => b.createdAt - a.createdAt);
+  const styleOf = pack => list().find(draft => draft.pack === pack)?.style ?? defaultStyle;
+  const picked = (draft, step) => draft.takes[step].find(take => take.id === draft.pick[step]);
+
+  // Later steps follow a pick: what was already made from it comes back, the rest waits to run.
+  function choose(draft, step, take) {
+    if (!draft.takes[step]?.some(({ id }) => id === take)) throw new Error('That take no longer exists');
+    draft.pick[step] = take;
+    for (let i = steps.indexOf(step) + 1; i < steps.length; i++) {
+      draft.pick[steps[i]] = draft.takes[steps[i]].findLast(({ from }) => from && from === draft.pick[steps[i - 1]])?.id ?? null;
+    }
+  }
+
+  function add(id, step, takes) {
+    const draft = get(id);
+    draft.takes[step].push(...takes);
+    choose(draft, step, takes[0].id);
+    return save(draft);
+  }
+
+  // Each step makes its takes in the draft's folder with the tools the mesh queue lends it.
+  const make = {
+    async image(draft, dir, { draw }) {
+      const { imageModel, takes } = draft.settings;
+      const started = Date.now();
+      const drawn = await draw({ ...draft, model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
+      const seconds = (Date.now() - started) / 1000 / drawn.length;
+      mkdirSync(join(dir, 'image'), { recursive: true });
+      return drawn.map(({ bytes, seed }) => {
+        const id = randomUUID();
+        writeFileSync(join(dir, 'image', `${id}.png`), bytes);
+        return { id, model: imageModel, seed, seconds, picture: `image/${id}.png` };
+      });
+    },
+    async cutout(draft, dir, { run }) {
+      const image = picked(draft, 'image');
+      const id = randomUUID();
+      await run(['cutout', join(dir, image.picture), join(dir, 'cutout', `${id}.png`)]);
+      return [{ id, from: image.id, picture: `cutout/${id}.png` }];
+    },
+    async mesh(draft, dir, { run }) {
+      const cutout = picked(draft, 'cutout');
+      const { meshModel, quality, triangles } = draft.settings;
+      const same = draft.takes.mesh.filter(take => take.from === cutout.id && take.model === meshModel && take.quality === quality);
+      const seed = seeds[same.length] ?? same.length;
+      const id = randomUUID();
+      const started = Date.now();
+      await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--model', meshModel,
+        '--quality', quality, '--seed', seed, '--triangles', triangles]);
+      return [{ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb` }];
+    },
+    async finish(draft, dir, { run }) {
+      const mesh = picked(draft, 'mesh');
+      const { triangles } = draft.settings;
+      const height = draft.height ?? null;
+      const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.height === height);
+      if (done) return [done];
+      const id = randomUUID();
+      const started = Date.now();
+      const [built] = await run(['finish', draft.kind, join(dir, 'finish', id), join(dir, 'mesh', mesh.id),
+        join(dir, picked(draft, 'image').picture), join(dir, picked(draft, 'cutout').picture),
+        ...(height ? ['--height', height] : []), '--triangles', triangles]);
+      const inside = file => relative(dir, file).replaceAll('\\', '/');
+      const files = Object.fromEntries(['glb', 'fbx', 'preview', 'stats', 'rig', 'master'].flatMap(key => built[key] ? [[key, inside(built[key])]] : []));
+      return [{ id, from: mesh.id, triangles, height, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
+        files, warnings: built.delivery.warnings, built: { ...built, ...files, image: undefined } }];
+    },
+  };
+
+  return {
+    list, get, styleOf, folder,
+    next: draft => steps.find(step => !draft.pick[step]),
+    create(input, reference) {
+      const { kind, pack, auto = false } = input;
+      const draft = withChanges({ id: randomUUID(), kind, auto: Boolean(auto), createdAt: Date.now(), style: styleOf(pack),
+        settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] },
+        takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
+      const dir = join(root, draft.id);
+      mkdirSync(join(dir, 'image'), { recursive: true });
+      if (reference) {
+        const id = randomUUID();
+        writeFileSync(join(dir, 'image', `${id}.png`), reference);
+        draft.takes.image.push({ id, model: 'supplied', picture: `image/${id}.png` });
+        draft.pick.image = id;
+      }
+      return save(draft);
+    },
+    update: (id, changes) => save(withChanges(get(id), changes)),
+    pick(id, step, take) {
+      const draft = get(id);
+      choose(draft, step, take);
+      return save({ ...draft, error: undefined });
+    },
+    note: (id, changes) => save({ ...get(id), ...changes }),
+    // Runs one step again, or the next one that has nothing yet, and goes on to the next stop.
+    async run(id, step, through, tools) {
+      save({ ...get(id), error: undefined });
+      for (step ??= this.next(get(id)); step; step = this.next(get(id))) {
+        tools.onStep(step);
+        const draft = get(id);
+        const takes = await make[step](draft, folder(id), tools);
+        if (draft.takes[step].some(take => take.id === takes[0].id)) this.pick(id, step, takes[0].id);
+        else add(id, step, takes);
+        if (!through && stops.includes(step)) return;
+      }
+    },
+    file(id, take, type) {
+      const found = Object.values(get(id).takes).flat().find(entry => entry.id === take)?.[oneOf('a file', type, ['picture', 'scene'])];
+      return found && join(folder(id), found);
+    },
+    picked,
+    remove: id => rmSync(folder(id), { recursive: true, force: true }),
+  };
+}

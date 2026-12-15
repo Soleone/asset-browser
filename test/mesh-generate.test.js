@@ -237,7 +237,7 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   assert.equal(JSON.parse(rows[0].source).generated.prompt, 'An iron-bound chest');
 });
 
-test('generate.painter: OpenAI draws takes that keep their origin when picked, and its failure names the local painter', async t => {
+test('generate.models: OpenAI draws takes that keep their origin when picked, and its failure names the local painter', async t => {
   const { meshes, pack, directory } = fixture(t);
   await fakeCodex(t, directory);
   const input = { kind: 'prop', prompt: 'Old chest', imageOrigin: 'openai' };
@@ -384,4 +384,61 @@ test('mesh.quality: the chosen quality, takes and triangles reach the service an
   assert.equal(job.state, 'done', job.error);
   const { delivery } = JSON.parse(readFileSync(job.results[0].file + '.json', 'utf8'));
   assert.deepEqual([delivery.quality, delivery.requestedTriangles, delivery.takes], ['draft', 20000, 2]);
+});
+
+test('generate.steps: stop after the pictures and the mesh, keep every take, and redo only what follows a change', async t => {
+  const { db, meshes, pack, packs } = fixture(t);
+  const draft = async input => { const made = await meshes.draft(input); await meshes.wait(); return made.id && meshes.drafts().drafts.find(({ id }) => id === made.id); };
+  let asset = await draft({ action: 'new', kind: 'prop', prompt: 'an old chest', pack: pack.pack, height: 0.6, style: 'Bright cartoon', imageModel: 'flux2', takes: 3 });
+  assert.deepEqual(Object.values(asset.takes).map(takes => takes.length), [3, 0, 0, 0]);
+  assert.equal(readFileSync(meshes.draftFile(asset.id, asset.pick.image, 'picture')).subarray(1, 4).toString(), 'PNG');
+
+  const { id } = asset;
+  asset = await draft({ action: 'run', id });
+  assert.deepEqual(Object.values(asset.takes).map(takes => takes.length), [3, 1, 1, 0]);
+  asset = await draft({ action: 'run', id });
+  const [first, second] = asset.takes.image;
+  const finished = asset.pick;
+  assert.ok(finished.finish);
+
+  // Another picture leaves everything after it open; going back brings it all back without running anything.
+  asset = await draft({ action: 'pick', id, step: 'image', take: second.id });
+  assert.deepEqual(asset.pick, { image: second.id, cutout: null, mesh: null, finish: null });
+  asset = await draft({ action: 'pick', id, step: 'image', take: first.id });
+  assert.deepEqual(asset.pick, finished);
+
+  // Other triangles only redo the last step, and the same ones again make nothing new.
+  await draft({ action: 'set', id, triangles: 20000 });
+  for (let i = 0; i < 2; i++) asset = await draft({ action: 'run', id, step: 'finish' });
+  assert.deepEqual(Object.values(asset.takes).map(takes => takes.length), [3, 1, 1, 2]);
+  asset = await draft({ action: 'save', id });
+  assert.equal(asset.error, undefined);
+  const saved = JSON.parse(readFileSync(join(packs.target(pack.pack).directory, `${asset.saved[0].path}.json`), 'utf8'));
+  assert.equal(saved.delivery.requestedTriangles, 20000);
+  assert.deepEqual([saved.style, saved.imageModel, saved.height], ['Bright cartoon', 'FLUX.2 klein', 0.6]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 1);
+
+  // The pack's style carries over, and an automatic asset goes straight into the pack.
+  const next = await draft({ action: 'new', kind: 'prop', prompt: 'a stool', pack: pack.pack, height: 0.5, imageModel: 'flux2', auto: true });
+  assert.equal(next.style, 'Bright cartoon');
+  assert.equal(next.saved.length, 1);
+  await draft({ action: 'delete', id });
+  assert.deepEqual(meshes.drafts().drafts.map(({ id }) => id), [next.id]);
+});
+
+test('generate.steps: a failed step says where, and running again goes on from there', async t => {
+  const { meshes, pack } = fixture(t);
+  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'fail', pack: pack.pack, height: 1, imageModel: 'openai' });
+  await meshes.wait();
+  const [failed] = meshes.drafts().drafts;
+  assert.equal(failed.error.step, 'image');
+  await assert.rejects(meshes.draft({ action: 'run', id, step: 'mesh' }), /image step comes first/);
+  await meshes.draft({ action: 'set', id, imageModel: 'flux2', prompt: 'a chest' });
+  await meshes.draft({ action: 'run', id });
+  await assert.rejects(meshes.draft({ action: 'delete', id }), /finished its step/);
+  await meshes.wait();
+  const [asset] = meshes.drafts().drafts;
+  assert.equal(asset.error, undefined);
+  assert.equal(asset.takes.image.length, 4);
+  await assert.rejects(meshes.draft({ action: 'delete', id: '../x' }), /no longer exists/);
 });

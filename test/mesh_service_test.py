@@ -44,7 +44,7 @@ class ServiceTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for path, text in [('trellis2/env/bin/python', TRELLIS), ('blender', BLENDER)]:
+        for path, text in [('trellis2/env/bin/python', TRELLIS), ('pixal3d/env/bin/python', TRELLIS), ('blender', BLENDER)]:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text)
             (self.root / path).chmod(0o700)
@@ -95,6 +95,21 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(list(result['open_edges']), ['crash-s42', 'crash-s2'])
         self.assertIn('1 of 3 takes failed', result['delivery']['warnings'][0])
         self.assertEqual(self.loads(), 2)
+
+    def test_steps_run_one_at_a_time_and_only_one_model_stays_loaded(self):
+        image = self.root / 'urn.png'
+        image.write_text('x')
+        stem = self.root / 'mesh/take'
+        for model in ['trellis2', 'trellis2', 'pixal3d']:
+            self.assertEqual(self.ask('mesh', 'prop', image, stem, '--seed', 42, '--triangles', 20000, '--model', model), [{'end': None}])
+        self.assertEqual(self.loads(), 2)
+        out = self.root / 'finish'
+        result, end = self.ask('finish', 'prop', out, stem, image, image, '--height', 1, '--triangles', 20000)
+        self.assertIsNone(end['end'])
+        self.assertEqual((result['pick'], result['delivery']['triangles']), ('take', 20000))
+        self.assertTrue(Path(result['master']).exists())
+        self.assertTrue(stem.with_suffix('.ply').exists())
+        self.assertFalse((out / 'mesh').exists())
 
     def test_errors_leave_the_service_running(self):
         self.assertIn('5000 to 75000', self.build('urn', '--triangles', 10)[-1]['end'])

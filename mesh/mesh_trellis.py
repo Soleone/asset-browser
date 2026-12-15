@@ -1,5 +1,6 @@
-"""Stage 2: reference image -> cutout -> high-poly mesh with TRELLIS.2-4B (MIT). Loads once, then takes one JSON
-request per line on stdin and answers each with one JSON line; make.py keeps it running between jobs.
+"""Stage 2: reference image -> cutout -> high-poly mesh with TRELLIS.2-4B (MIT), or with Pixal3D (MIT) when started
+with "pixal3d", in that model's env. Loads once, then takes one JSON request per line on stdin and answers each with
+one JSON line; make.py keeps it running between jobs.
 
 {"cutout": <image>, "out": <png>} cuts the object out with BiRefNet, so the model doesn't build the floor or shadows in.
 {"image": <cutout>, "out": <stem>, "seed", "type", "lows", "low_resolution"} builds one take.
@@ -7,7 +8,7 @@ request per line on stdin and answers each with one JSON line; make.py keeps it 
 Writes <stem>.ply (vertex base color), <stem>.material.npy
 (roughness and metallic in PLY vertex order), <stem>_<tris>.ply per "lows"
 budget (rebuilt on a coarse voxel grid, then simplified on the GPU, since Blender's decimate stalls on these meshes;
-cleanup.py picks them up) and a .json with model, seed, seconds and sizes.
+cleanup.py picks them up), <stem>.glb to look at before any baking, and a .json with model, seed, seconds and sizes.
 The raw surface is rebuilt and tidied the way TRELLIS's own exporter does it (o_voxel.postprocess.to_glb, remesh=True):
 raw, it is full of duplicate and inward faces, so a 20k budget kept as few as 2.7k real triangles.
 Exports without o_voxel.to_glb: that bakes through nvdiffrast, whose license is non-commercial. Blender bakes instead.
@@ -18,7 +19,7 @@ os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 # TRELLIS prints notices to stdout. Keep the real one for answers.
 answers = os.fdopen(os.dup(1), "w")
 os.dup2(2, 1)
-import json, time
+import json, struct, time
 from hashlib import sha256
 from pathlib import Path
 
@@ -28,31 +29,70 @@ import numpy as np
 import torch
 import trimesh
 from PIL import Image
-from trellis2.pipelines import Trellis2ImageTo3DPipeline, rembg
 
-MODEL = "microsoft/TRELLIS.2-4B"
+PIXAL = sys.argv[1:] == ["pixal3d"]
+MODEL = "TencentARC/Pixal3D" if PIXAL else "microsoft/TRELLIS.2-4B"
 # Reducing to 1M takes as long as reducing to 100k, and keeps detail for the bakes and later exports.
 MASTER_FACES = 1_000_000
 MAX_REBUILT_FACES = 20_000_000
-# The checkpoint names briaai/RMBG-2.0 (non-commercial) for background removal; BiRefNet's own weights are MIT.
-_BiRefNet = rembg.BiRefNet
-rembg.BiRefNet = lambda model_name: _BiRefNet("ZhengPeng7/BiRefNet")
+PREVIEW_FACES = 150_000
+if PIXAL:
+    from pixal import load, reconstruct, unload, TURN
+else:
+    from trellis2.pipelines import Trellis2ImageTo3DPipeline, rembg
+    TURN = None
+    # The checkpoint names briaai/RMBG-2.0 (non-commercial) for background removal; BiRefNet's own weights are MIT.
+    _BiRefNet = rembg.BiRefNet
+    rembg.BiRefNet = lambda model_name: _BiRefNet("ZhengPeng7/BiRefNet")
+
+    def load():
+        # TRELLIS fills 7 billion weights with random numbers before overwriting them all with the checkpoint's.
+        fills = {name: fill for name, fill in vars(torch.nn.init).items() if name.endswith("_") and callable(fill)}
+        for name in fills:
+            setattr(torch.nn.init, name, lambda tensor, *args, **kwargs: tensor)
+        try:
+            return Trellis2ImageTo3DPipeline.from_pretrained(MODEL)
+        finally:
+            for name, fill in fills.items():
+                setattr(torch.nn.init, name, fill)
+
+    def reconstruct(pipeline, image, seed, type):
+        pipeline.cuda()
+        return pipeline.run(Image.open(image), seed=seed, pipeline_type=type)[0]
+
+    def unload(pipeline):
+        pipeline.cpu()
 
 
 def answer(value):
     print(json.dumps(value), file=answers, flush=True)
 
 
-def load():
-    # TRELLIS fills 7 billion weights with random numbers before overwriting them all with the checkpoint's.
-    fills = {name: fill for name, fill in vars(torch.nn.init).items() if name.endswith("_") and callable(fill)}
-    for name in fills:
-        setattr(torch.nn.init, name, lambda tensor, *args, **kwargs: tensor)
-    try:
-        return Trellis2ImageTo3DPipeline.from_pretrained(MODEL)
-    finally:
-        for name, fill in fills.items():
-            setattr(torch.nn.init, name, fill)
+def save_preview(path, vertices, faces, color):
+    """A colored GLB of the detailed surface, light enough for a browser. glTF wants linear colors and Y up."""
+    linear = torch.where(color <= 0.04045, color / 12.92, ((color + 0.055) / 1.055) ** 2.4)
+    rgba = (torch.cat([linear, torch.ones_like(linear[:, :1])], 1) * 65535).round().cpu().numpy().astype(np.uint16)
+    points = (vertices @ torch.tensor([[1., 0, 0], [0, 0, -1], [0, 1, 0]], device=vertices.device)).cpu().numpy()
+    triangles = faces.cpu().numpy().astype(np.uint32)
+    views, accessors, data = [], [], b""
+    for array, kind, target in ((points.astype(np.float32), "VEC3", 34962), (rgba, "VEC4", 34962),
+                                (triangles.reshape(-1), "SCALAR", 34963)):
+        raw = array.tobytes()
+        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(raw), "target": target})
+        accessors.append({"bufferView": len(views) - 1, "count": len(array), "type": kind,
+                          "componentType": {"float32": 5126, "uint16": 5123, "uint32": 5125}[str(array.dtype)]})
+        data += raw
+    accessors[0] |= {"min": points.min(0).tolist(), "max": points.max(0).tolist()}
+    accessors[1]["normalized"] = True
+    scene = json.dumps({
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "materials": [{"pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.8}, "doubleSided": True}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "COLOR_0": 1}, "indices": 2, "material": 0}]}],
+        "buffers": [{"byteLength": len(data)}], "bufferViews": views, "accessors": accessors}).encode()
+    scene += b" " * (-len(scene) % 4)
+    with open(path, "wb") as out:
+        out.write(struct.pack("<4sII", b"glTF", 2, 28 + len(scene) + len(data)))
+        out.write(struct.pack("<I4s", len(scene), b"JSON") + scene + struct.pack("<I4s", len(data), b"BIN\0") + data)
 
 
 def cut_out(image, out):
@@ -72,12 +112,11 @@ def make_take(image, out, seed, type, lows, low_resolution):
     """Everything one take allocates on the GPU lives in here, so it is freed before the next take starts."""
     torch.cuda.reset_peak_memory_stats()
     started = time.perf_counter()
-    pipeline.cuda()
-    mesh = pipeline.run(Image.open(image), seed=seed, pipeline_type=type)[0]
+    mesh = reconstruct(pipeline, image, seed, type)
     generate_seconds = time.perf_counter() - started
     # Rebuilding the 14M-face raw surface needs most of a 24 GB card (keeping more than 1M faces pages for minutes),
     # and cumesh allocates outside torch's pool: park the model in RAM and hand back what generation reserved.
-    pipeline.cpu()
+    unload(pipeline)
     torch.cuda.empty_cache()
     raw_faces = int(mesh.faces.shape[0])
     raw = cumesh.CuMesh()
@@ -99,6 +138,8 @@ def make_take(image, out, seed, type, lows, low_resolution):
     attrs = mesh.query_attrs(on_surface(vertices, raw_vertices, raw_faces_t)).clamp(0, 1)
     color = attrs[:, pipeline.pbr_attr_layout["base_color"]]
     rgba = (torch.cat([color, torch.ones_like(color[:, :1])], 1) * 255).round().byte().cpu().numpy()
+    if TURN is not None:
+        vertices = vertices @ torch.tensor(TURN, device="cuda").T
     out.parent.mkdir(parents=True, exist_ok=True)
     ply = out.with_name(f"{out.name}.ply")
     trimesh.Trimesh(vertices.cpu().numpy(), faces.cpu().numpy(), vertex_colors=rgba, process=False).export(ply)
@@ -118,6 +159,12 @@ def make_take(image, out, seed, type, lows, low_resolution):
         "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
     }
     ply.with_suffix(".json").write_text(json.dumps(stats, indent=2))
+    preview = cumesh.CuMesh()
+    preview.init(vertices, faces)
+    points, triangles = simplify(preview, PREVIEW_FACES)
+    _, face_id, uvw = cumesh.cuBVH(vertices, faces).unsigned_distance(points, return_uvw=True)
+    save_preview(ply.with_suffix(".glb"), points, triangles,
+                 (color[faces[face_id.long()].long()] * uvw.unsqueeze(-1)).sum(1).clamp(0, 1))
     # Simplifying the detailed surface tears thin walls (plank fronts, robe hems) into holes. A coarse rebuild first
     # merges them into solid shapes; cleanup.py bakes the lost detail back as a normal map.
     low, high = vertices.min(0).values, vertices.max(0).values
