@@ -1,6 +1,13 @@
 import { Box, LoaderCircle, PersonStanding } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { type Draft, type MeshJob, type MeshSnapshot, stopMesh, takeUrl } from "@/api";
+import {
+  type Draft,
+  type MeshJob,
+  type MeshKind,
+  type MeshSnapshot,
+  stopMesh,
+  takeUrl,
+} from "@/api";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type DraftState, activeMesh, draftState, nextStep, pickedTake } from "@/mesh-jobs";
@@ -46,11 +53,13 @@ function AssetPicture({ draft }: { draft: Draft }) {
 
 /** Every asset made here, newest first, with the ones that need the user one click away. */
 export function AssetGrid({
+  kind,
   state,
   onOpen,
   onError,
   children,
 }: {
+  kind: MeshKind;
   /** Sits beside the filters. */
   children: ReactNode;
   state: MeshSnapshot;
@@ -59,7 +68,9 @@ export function AssetGrid({
 }) {
   const [filter, setFilter] = useState<(typeof filters)[number]["value"]>("all");
   const [shown, setShown] = useState(PAGE);
-  const assets = state.drafts.map((draft) => ({ draft, at: draftState(draft, state.jobs) }));
+  const assets = state.drafts
+    .filter((draft) => draft.kind === kind)
+    .map((draft) => ({ draft, at: draftState(draft, state.jobs) }));
   const matching = assets.filter(({ at }) => filter === "all" || at === filter);
   const others = state.jobs.filter((job) => activeMesh(job) && !job.draft);
   return (
@@ -115,7 +126,7 @@ export function AssetGrid({
         <p className="max-w-prose py-12 text-sm text-muted-foreground">
           {assets.length
             ? "Nothing here right now."
-            : "Describe your first asset. You get pictures to pick from, then a mesh to look at, and it goes into the pack once you like it."}
+            : `Describe your first ${kind}. You get pictures to pick from, then a mesh to look at, and you save it to a pack once you like it.`}
         </p>
       ) : (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-5">

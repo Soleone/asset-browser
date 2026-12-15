@@ -389,7 +389,7 @@ test('mesh.quality: the chosen quality, takes and triangles reach the service an
 test('generate.steps: stop after the pictures and the mesh, keep every take, and redo only what follows a change', async t => {
   const { db, meshes, pack, packs } = fixture(t);
   const draft = async input => { const made = await meshes.draft(input); await meshes.wait(); return made.id && meshes.drafts().drafts.find(({ id }) => id === made.id); };
-  let asset = await draft({ action: 'new', kind: 'prop', prompt: 'an old chest', pack: pack.pack, height: 0.6, style: 'Bright cartoon', imageModel: 'flux2', takes: 3 });
+  let asset = await draft({ action: 'new', kind: 'prop', prompt: 'an old chest', height: 0.6, style: 'Bright cartoon', imageModel: 'flux2', takes: 3 });
   assert.deepEqual(Object.values(asset.takes).map(takes => takes.length), [3, 0, 0, 0]);
   assert.equal(readFileSync(meshes.draftFile(asset.id, asset.pick.image, 'picture')).subarray(1, 4).toString(), 'PNG');
 
@@ -411,14 +411,19 @@ test('generate.steps: stop after the pictures and the mesh, keep every take, and
   await draft({ action: 'set', id, triangles: 20000 });
   for (let i = 0; i < 2; i++) asset = await draft({ action: 'run', id, step: 'finish' });
   assert.deepEqual(Object.values(asset.takes).map(takes => takes.length), [3, 1, 1, 2]);
-  asset = await draft({ action: 'save', id });
+  await assert.rejects(meshes.draft({ action: 'save', id }), /Choose a pack/);
+  asset = await draft({ action: 'save', id, pack: pack.pack });
   assert.equal(asset.error, undefined);
   const saved = JSON.parse(readFileSync(join(packs.target(pack.pack).directory, `${asset.saved[0].path}.json`), 'utf8'));
   assert.equal(saved.delivery.requestedTriangles, 20000);
   assert.deepEqual([saved.style, saved.imageModel, saved.height], ['Bright cartoon', 'FLUX.2 klein', 0.6]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 1);
 
-  // The pack's style carries over, and an automatic asset goes straight into the pack.
+  // The last style carries over. An automatic asset waits to be saved, unless a pack was given.
+  const waiting = await draft({ action: 'new', kind: 'prop', prompt: 'a bench', height: 0.5, imageModel: 'flux2', auto: true });
+  assert.ok(waiting.pick.finish);
+  assert.equal(waiting.saved.length, 0);
+  await draft({ action: 'delete', id: waiting.id });
   const next = await draft({ action: 'new', kind: 'prop', prompt: 'a stool', pack: pack.pack, height: 0.5, imageModel: 'flux2', auto: true });
   assert.equal(next.style, 'Bright cartoon');
   assert.equal(next.saved.length, 1);
@@ -427,8 +432,8 @@ test('generate.steps: stop after the pictures and the mesh, keep every take, and
 });
 
 test('generate.steps: a failed step says where, and running again goes on from there', async t => {
-  const { meshes, pack } = fixture(t);
-  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'fail', pack: pack.pack, height: 1, imageModel: 'openai' });
+  const { meshes } = fixture(t);
+  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'fail', height: 1, imageModel: 'openai' });
   await meshes.wait();
   const [failed] = meshes.drafts().drafts;
   assert.equal(failed.error.step, 'image');

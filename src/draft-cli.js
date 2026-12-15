@@ -11,7 +11,7 @@ export async function draftCommand(args, defaultPort, api) {
     ...Object.fromEntries(['server', 'kind', 'pack', 'height', 'style', 'image', 'images', 'takes', 'mesh-model', 'quality', 'triangles', 'step', 'prompt']
       .map(name => [name, { type: 'string' }])), auto: { type: 'boolean' } } });
   const port = number(values.server) ?? defaultPort;
-  const settings = { kind: values.kind, pack: values.pack, height: number(values.height), style: values.style, imageModel: values.images,
+  const settings = { kind: values.kind, height: number(values.height), style: values.style, imageModel: values.images,
     takes: number(values.takes), meshModel: values['mesh-model'], quality: values.quality, triangles: number(values.triangles) };
   const post = async body => (await api(port, 'drafts', body)).draft;
 
@@ -31,12 +31,12 @@ export async function draftCommand(args, defaultPort, api) {
 
   const [id, step, take] = rest;
   if (action === 'list' && !rest.length) {
-    return (await api(port, 'drafts')).drafts.map(({ id, kind, prompt, pack, pick, saved, error }) => ({ id, kind, prompt, pack, pick, saved: saved.length, error }));
+    return (await api(port, 'drafts')).drafts.map(({ id, kind, prompt, pick, saved, error }) => ({ id, kind, prompt, pick, saved: saved.length, error }));
   }
   if (action === 'models' && !rest.length) return (await api(port, 'drafts')).models;
   if (action === 'new' && rest.length === 1) {
     const image = values.image && { imageData: reference({ image: resolve(values.image) }).bytes.toString('base64') };
-    return follow(await post({ action, prompt: rest[0], auto: values.auto, ...settings, ...image }));
+    return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, ...settings, ...image }));
   }
   if (action === 'show' && rest.length === 1) {
     const found = (await api(port, 'drafts')).drafts.find(draft => draft.id === id);
@@ -45,8 +45,8 @@ export async function draftCommand(args, defaultPort, api) {
   }
   if (action === 'pick' && rest.length === 3) return post({ action, id, step, take });
   if (action === 'set' && rest.length === 1) return post({ action, id, prompt: values.prompt, ...settings });
-  if (action === 'run' && rest.length === 1) return follow(await post({ action, id, step: values.step, through: values.auto }));
-  if (action === 'save' && rest.length === 1) return follow(await post({ action, id }));
+  if (action === 'run' && rest.length === 1) return follow(await post({ action, id, step: values.step, auto: values.auto, pack: values.pack }));
+  if (action === 'save' && rest.length === 1) return follow(await post({ action, id, pack: values.pack }));
   if (action === 'delete' && rest.length === 1) return post({ action, id });
   throw new Error('Invalid arguments for draft. See --help.');
 }

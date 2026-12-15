@@ -10,7 +10,7 @@ export const imageModels = {
   flux2: { label: 'FLUX.2 klein', folder: 'image', takes: 4, most: 8, note: 'Simple results in seconds. On this machine.' },
 };
 export const meshModels = {
-  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', note: 'The best all-rounder, and the one kept loaded.' },
+  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', note: 'The best all-rounder.' },
   pixal3d: { label: 'Pixal3D', folder: 'pixal3d', note: 'Follows the picture more closely. Better on flat and intricate shapes, worse on open frames.' },
 };
 

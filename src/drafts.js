@@ -34,11 +34,11 @@ function checked(draft) {
   return draft;
 }
 
-function withChanges(draft, { prompt, style, pack, height, imageModel, takes, meshModel, quality, triangles }) {
+function withChanges(draft, { prompt, style, height, imageModel, takes, meshModel, quality, triangles }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
-  return checked({ ...draft, ...given({ prompt, style, pack, height }),
+  return checked({ ...draft, ...given({ prompt, style, height }),
     settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles }) } });
 }
 
@@ -56,7 +56,8 @@ export function draftStore(root) {
   }
   const list = () => (existsSync(root) ? readdirSync(root) : []).filter(id => existsSync(join(root, id, 'draft.json')))
     .map(get).sort((a, b) => b.createdAt - a.createdAt);
-  const styleOf = pack => list().find(draft => draft.pack === pack)?.style ?? defaultStyle;
+  // Assets mostly belong to the same game, so the next one starts with the style of the last.
+  const lastStyle = () => list()[0]?.style ?? defaultStyle;
   const picked = (draft, step) => draft.takes[step].find(take => take.id === draft.pick[step]);
 
   // Later steps follow a pick: what was already made from it comes back, the rest waits to run.
@@ -125,11 +126,11 @@ export function draftStore(root) {
   };
 
   return {
-    list, get, styleOf, folder,
+    list, get, lastStyle, folder,
     next: draft => steps.find(step => !draft.pick[step]),
     create(input, reference) {
-      const { kind, pack, auto = false } = input;
-      const draft = withChanges({ id: randomUUID(), kind, auto: Boolean(auto), createdAt: Date.now(), style: styleOf(pack),
+      const { kind } = input;
+      const draft = withChanges({ id: randomUUID(), kind, createdAt: Date.now(), style: lastStyle(),
         settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] },
         takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
       const dir = join(root, draft.id);

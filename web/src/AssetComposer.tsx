@@ -13,8 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
-import { PackField, usePackTarget } from "@/PackTarget";
-import { type Quality, QualityPicker } from "@/QualityPicker";
+import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
 import { IconButton } from "@/Tip";
 
 const examples: Record<MeshKind, string> = {
@@ -32,18 +31,16 @@ export function AssetComposer({
   state: MeshSnapshot;
   onCreated: (draft: Draft) => void;
 }) {
-  const choice = usePackTarget();
-  const limits = state.triangleLimits[kind];
+  const [least] = state.triangleLimits[kind];
   const [prompt, setPrompt] = useState("");
   const [picture, setPicture] = useState<{ src: string; data: string; name: string } | null>(null);
   const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
-  const [quality, setQuality] = useState<Quality>({ quality: "standard", triangles: limits[0] });
+  const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, least));
   const [height, setHeight] = useState("1");
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const packStyle = state.drafts.find((draft) => draft.pack === choice.target)?.style;
   const painter = state.models.image.find(({ id }) => id === imageModel) ?? state.models.image[0];
 
   const create = async () => {
@@ -55,10 +52,10 @@ export function AssetComposer({
         prompt,
         ...quality,
         auto,
-        pack: await choice.resolve(),
         ...(kind === "prop" && { height: Number(height) }),
-        ...(style?.trim() && { style }),
-        ...(picture ? { imageData: picture.data } : { imageModel: painter.id }),
+        ...(picture
+          ? { imageData: picture.data }
+          : { imageModel: painter.id, style: style ?? state.style }),
       });
       setPrompt("");
       setPicture(null);
@@ -90,12 +87,14 @@ export function AssetComposer({
       className="rounded-xl border bg-card p-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!submitting && choice.packs) void create();
+        if (!submitting) void create();
       }}
     >
       <fieldset disabled={submitting} className="flex min-w-0 flex-col gap-6">
-        <label className="flex flex-col gap-2 text-sm font-medium">
-          {kind === "prop" ? "What should it be?" : "Who should it be?"}
+        <label className="flex flex-col gap-2 text-sm">
+          <span className="font-medium">
+            {kind === "prop" ? "What should it be?" : "Who should it be?"}
+          </span>
           <Textarea
             required
             rows={4}
@@ -105,6 +104,18 @@ export function AssetComposer({
             onChange={(event) => setPrompt(event.target.value)}
           />
         </label>
+
+        {!picture && (
+          <label className="flex flex-col gap-2 text-sm">
+            <span className="font-medium">Style</span>
+            <Input
+              required
+              maxLength={500}
+              value={style ?? state.style}
+              onChange={(event) => setStyle(event.target.value)}
+            />
+          </label>
+        )}
 
         {picture ? (
           <div className="flex items-center gap-3">
@@ -143,59 +154,42 @@ export function AssetComposer({
 
         <QualityPicker
           kind={kind}
-          limits={limits}
-          value={quality}
+          least={least}
           usual={(level) =>
             usualSeconds(state.drafts, "mesh", { model: "trellis2", quality: level })
           }
           onChange={setQuality}
         />
 
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap gap-4">
-            <PackField choice={choice} />
-            {kind === "prop" && (
-              <label className="flex flex-col gap-1.5 text-sm">
-                Height in meters
-                <Input
-                  type="number"
-                  required
-                  min={0.01}
-                  max={100}
-                  step="any"
-                  className="w-28"
-                  value={height}
-                  onChange={(event) => setHeight(event.target.value)}
-                />
-              </label>
-            )}
-          </div>
-          {!picture && (
-            <label className="flex flex-col gap-1.5 text-sm">
-              Style of this pack
-              <Input
-                maxLength={500}
-                value={style ?? packStyle ?? ""}
-                placeholder="Dark fantasy dungeon, weathered"
-                onChange={(event) => setStyle(event.target.value)}
-              />
-            </label>
-          )}
-        </div>
+        {kind === "prop" && (
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span className="font-medium">Height in meters</span>
+            <Input
+              type="number"
+              required
+              min={0.01}
+              max={100}
+              step="any"
+              className="w-28"
+              value={height}
+              onChange={(event) => setHeight(event.target.value)}
+            />
+          </label>
+        )}
 
         <div className="flex flex-col gap-3">
-          <Button type="submit" size="lg" disabled={!prompt.trim() || !choice.packs}>
-            {submitting ? "Starting…" : kind === "prop" ? "Create prop" : "Create character"}
-          </Button>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={auto} onCheckedChange={setAuto} />
-            Don't stop for me, save the result to the pack
+            Build it in one go, without stopping for me
           </label>
+          <Button type="submit" size="lg" disabled={!prompt.trim()}>
+            {submitting ? "Starting…" : kind === "prop" ? "Create prop" : "Create character"}
+          </Button>
         </div>
       </fieldset>
-      {(error || choice.error) && (
+      {error && (
         <p role="alert" className="mt-3 wrap-anywhere text-sm text-destructive">
-          {error || choice.error}
+          {error}
         </p>
       )}
     </form>

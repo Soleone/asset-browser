@@ -39,9 +39,9 @@ const help = `Usage:
   asset-browser generate <prompt> --kind prop|character [--images openai|local] [--takes n]       reference images to pick from
   asset-browser generate <prompt> --kind prop|character --pack <name> [--images openai|local | --image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters]
                          [--quality draft|standard] [--takes n] [--triangles n] [--no-master] [--db path | --server port]
-  asset-browser draft new <description> --kind prop|character --pack <name> [--height meters] [--style text] [--images model | --image file.png]
-                         [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--auto] [--server port]
-  asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto] | pick <id> <step> <take> | save <id> | delete <id>
+  asset-browser draft new <description> --kind prop|character [--height meters] [--style text] [--images model | --image file.png]
+                         [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--auto [--pack name]] [--server port]
+  asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
   asset-browser draft set <id> [the options of new] [--prompt text]       one asset step by step, as on the Generate page
   asset-browser models [load|unload sound|mesh] [--server port]
   asset-browser master inspect|purge|preview <pack> <file.glb> [--db path | --server port]

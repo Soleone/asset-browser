@@ -1,10 +1,11 @@
-import { ArrowLeft, Check, ChevronRight, LoaderCircle } from "lucide-react";
+import { ArrowLeft, Box, Check, ChevronRight, LoaderCircle, TriangleAlert } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 import {
   type Asset,
   type Draft,
   type DraftStep,
   type DraftTake,
+  type MeshQuality,
   type MeshSnapshot,
   changeDraft,
   deleteDraft,
@@ -21,9 +22,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
-import { draftState, nextStep, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
+import { draftState, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
-import { presetName, QualityPicker, TrianglesField } from "@/QualityPicker";
+import { PackField, usePackTarget } from "@/PackTarget";
+import { Segments } from "@/Segments";
 
 const TakeView = lazy(() => import("@/viewers/TakeView"));
 const names: Record<DraftStep, string> = {
@@ -32,13 +34,12 @@ const names: Record<DraftStep, string> = {
   mesh: "Mesh",
   finish: "Game mesh",
 };
-// What goes on from a step that is done.
-const onwards: Record<DraftStep, string> = {
+const onwards = {
   image: "Use this picture",
   cutout: "Build the mesh",
-  mesh: "Finish this mesh",
-  finish: "Save to pack",
+  mesh: "Make the game mesh",
 };
+const details: Record<MeshQuality, string> = { draft: "Rough", standard: "Full" };
 
 /** One asset with its steps in a row: look at what a step made, pick or redo it, and go on. */
 export function AssetPage({
@@ -82,17 +83,26 @@ export function AssetPage({
       setSending(false);
     }
   };
-  const run = (from?: DraftStep, through?: boolean) => {
+  const run = (from?: DraftStep, auto?: boolean) => {
     setChosen(null);
-    void act(() => runDraft(draft.id, from, through));
+    void act(() => runDraft(draft.id, from, auto));
   };
-  const open = nextStep(draft);
   const takes = draft.takes[step];
   const current = pickedTake(draft, step);
   // Takes made from an earlier pick aren't choices now; picking that one again brings them back.
   const before = draftSteps[draftSteps.indexOf(step) - 1];
   const choices = before ? takes.filter((take) => take.from === draft.pick[before]) : takes;
-  const least = limits[0];
+  const after = draftSteps[draftSteps.indexOf(step) + 1];
+  const goesOn = current && after && !draft.pick[after];
+  const labels = takeLabels(choices, step, state);
+  // The game mesh on screen no longer matches the fields beside it.
+  const outdated =
+    step === "finish" &&
+    (form.triangles !== current?.triangles || (form.height ?? null) !== (current.height ?? null));
+  const seconds =
+    step === "mesh"
+      ? usualSeconds(state.drafts, "mesh", { model: form.meshModel, quality: form.quality })
+      : undefined;
 
   return (
     <div className="flex flex-col gap-5">
@@ -146,9 +156,9 @@ export function AssetPage({
                 disabled={!take && working !== name}
                 aria-current={step === name ? "step" : undefined}
                 onClick={() => setChosen(name)}
-                className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-2 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 disabled:hover:bg-transparent aria-[current=step]:bg-accent"
+                className="group flex min-w-0 flex-1 items-center gap-3 rounded-xl p-2 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 disabled:hover:bg-transparent aria-[current=step]:bg-accent"
               >
-                <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted">
+                <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted group-aria-[current=step]:bg-background">
                   {working === name ? (
                     <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
                   ) : take?.picture ? (
@@ -158,7 +168,7 @@ export function AssetPage({
                       className="size-full object-contain"
                     />
                   ) : (
-                    take && <Check className="size-4" aria-hidden />
+                    take && <Box className="size-5" strokeWidth={1.5} aria-hidden />
                   )}
                 </span>
                 <span className="flex min-w-0 flex-col">
@@ -177,13 +187,17 @@ export function AssetPage({
         <section aria-label={names[step]} className="flex min-w-0 flex-col gap-3">
           {job && current && <Progress text={job.progress} since={job.startedAt} />}
           {step === "image" && choices.length > 1 ? (
-            <ul className="grid gap-3 sm:grid-cols-2">
-              {choices.map((take) => (
+            // Up to four fit the window together, so they can be compared.
+            <ul
+              className={`grid gap-3 sm:grid-cols-2 ${choices.length > 2 ? "max-w-[calc(100vh-14rem)]" : ""}`}
+            >
+              {choices.map((take, index) => (
                 <li key={take.id}>
                   <TakeButton
                     draft={draft}
                     take={take}
-                    label={madeWith(take, state)}
+                    name={`Picture ${index + 1}`}
+                    label={labels[index]}
                     disabled={locked}
                     onPick={() => void act(() => pickTake(draft.id, step, take.id))}
                     picked={take.id === current?.id}
@@ -193,7 +207,7 @@ export function AssetPage({
             </ul>
           ) : (
             <>
-              <div className="grid aspect-square max-h-[70vh] w-full place-items-center overflow-hidden rounded-xl bg-muted">
+              <div className="relative grid aspect-square max-h-[70vh] w-full place-items-center overflow-hidden rounded-xl bg-muted">
                 {current?.scene ? (
                   <Suspense fallback={<LoaderCircle className="motion-safe:animate-spin" />}>
                     <TakeView url={takeUrl(draft.id, current.id, "scene")} />
@@ -202,7 +216,7 @@ export function AssetPage({
                   <img
                     src={takeUrl(draft.id, current.id, "picture")}
                     alt={names[step]}
-                    className="size-full object-contain"
+                    className="absolute inset-0 size-full object-contain"
                   />
                 ) : job ? (
                   <Progress text={job.progress} since={job.startedAt} />
@@ -220,8 +234,7 @@ export function AssetPage({
                         disabled={locked}
                         onClick={() => void act(() => pickTake(draft.id, step, take.id))}
                       >
-                        {step === "mesh" && `Take ${index + 1}, `}
-                        {madeWith(take, state)}
+                        {labels[index]}
                       </Button>
                     </li>
                   ))}
@@ -231,69 +244,62 @@ export function AssetPage({
           )}
         </section>
 
-        <aside className="flex flex-col gap-6 rounded-xl border bg-card p-4">
-          {!job && draft.error && (
-            <p role="alert" className="line-clamp-6 wrap-anywhere text-sm text-destructive">
-              {draft.error.message}
-            </p>
-          )}
-          {current && (
-            <div className="flex flex-col gap-2">
-              {step === "finish" ? (
-                saved ? (
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    onClick={() =>
-                      void loadAsset(saved.pack, saved.path).then(onOpen, (problem: Error) =>
-                        setError(problem.message),
-                      )
-                    }
-                  >
-                    Open in Browse
-                  </Button>
-                ) : (
-                  <Button
-                    size="lg"
-                    disabled={locked}
-                    onClick={() => void act(() => saveDraft(draft.id))}
-                  >
-                    {onwards.finish}
-                  </Button>
-                )
-              ) : (
-                <>
-                  <Button
-                    size="lg"
-                    disabled={locked}
-                    onClick={() =>
-                      open ? run() : setChosen(draftSteps[draftSteps.indexOf(step) + 1])
-                    }
-                  >
-                    {open
-                      ? onwards[step]
-                      : `Go to ${names[draftSteps[draftSteps.indexOf(step) + 1]].toLowerCase()}`}
-                  </Button>
-                  {open && (
-                    <Button variant="ghost" disabled={locked} onClick={() => run(undefined, true)}>
-                      Do the rest and save it
-                    </Button>
-                  )}
-                </>
+        <aside className="flex min-w-0 flex-col gap-4">
+          {((!job && draft.error) || current?.warnings?.length || step === "finish" || goesOn) && (
+            <div className="flex flex-col gap-4 rounded-xl border bg-card p-4">
+              {!job && draft.error && (
+                <p role="alert" className="line-clamp-6 wrap-anywhere text-sm text-destructive">
+                  {draft.error.message}
+                </p>
               )}
-              {current.warnings?.map((warning) => (
-                <p key={warning} className="text-sm text-muted-foreground">
+              {current?.warnings?.map((warning) => (
+                <p key={warning} className="flex gap-2 text-sm">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
                   {warning}
                 </p>
               ))}
+              {step === "finish" && current && !saved && (
+                <SaveToPack
+                  disabled={locked || outdated}
+                  onSave={(target) => void act(async () => saveDraft(draft.id, await target()))}
+                />
+              )}
+              {step === "finish" && saved && (
+                <Button
+                  size="lg"
+                  variant="outline"
+                  onClick={() =>
+                    void loadAsset(saved.pack, saved.path).then(onOpen, (problem: Error) =>
+                      setError(problem.message),
+                    )
+                  }
+                >
+                  Open in Browse
+                </Button>
+              )}
+              {step !== "finish" && goesOn && (
+                <div className="flex flex-col gap-2">
+                  <Button size="lg" disabled={locked} onClick={() => run(after)}>
+                    {onwards[step]}
+                  </Button>
+                  {step !== "mesh" && (
+                    <Button variant="ghost" disabled={locked} onClick={() => run(after, true)}>
+                      Go on without stopping
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
-          <fieldset disabled={locked} className="flex min-w-0 flex-col gap-5">
+          <fieldset
+            disabled={locked}
+            className="flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-4"
+          >
             {step === "image" && (
               <>
-                <label className="flex flex-col gap-1.5 text-sm font-medium">
-                  Description
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-medium">Description</span>
                   <Textarea
                     rows={4}
                     maxLength={2000}
@@ -301,8 +307,8 @@ export function AssetPage({
                     onChange={(event) => change({ prompt: event.target.value })}
                   />
                 </label>
-                <label className="flex flex-col gap-1.5 text-sm font-medium">
-                  Style
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-medium">Style</span>
                   <Input
                     maxLength={500}
                     value={form.style}
@@ -360,30 +366,46 @@ export function AssetPage({
                   }
                   onChange={(meshModel) => change({ meshModel })}
                 />
-                <QualityPicker
-                  kind={draft.kind}
-                  limits={limits}
-                  value={form}
-                  usual={(quality) =>
-                    usualSeconds(state.drafts, "mesh", { model: form.meshModel, quality })
-                  }
-                  onChange={({ quality, triangles }) => change({ quality, triangles })}
+                <Segments
+                  label="Detail"
+                  items={[
+                    { value: "draft", label: details.draft },
+                    { value: "standard", label: details.standard },
+                  ]}
+                  value={form.quality}
+                  onChange={(quality) => change({ quality })}
                 />
                 <Button variant="outline" onClick={() => run("mesh")}>
                   Build another take
+                  {seconds !== undefined && (
+                    <span className="font-normal text-muted-foreground">
+                      about {elapsed(0, seconds * 1000)}
+                    </span>
+                  )}
                 </Button>
               </>
             )}
             {step === "finish" && (
               <>
-                <TrianglesField
-                  limits={limits}
-                  value={form.triangles}
-                  onChange={(triangles) => change({ triangles })}
-                />
+                <label className="flex items-center justify-between gap-3 text-sm">
+                  <span className="flex flex-col">
+                    <span className="font-medium">Triangles</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {limits[0].toLocaleString()} to {limits[1].toLocaleString()}
+                    </span>
+                  </span>
+                  <Input
+                    type="number"
+                    min={limits[0]}
+                    max={limits[1]}
+                    className="w-28"
+                    value={form.triangles || ""}
+                    onChange={(event) => change({ triangles: Number(event.target.value) })}
+                  />
+                </label>
                 {draft.kind === "prop" && (
-                  <label className="flex items-center gap-3 text-sm">
-                    Height in meters
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    <span className="font-medium">Height in meters</span>
                     <Input
                       type="number"
                       min={0.01}
@@ -395,17 +417,18 @@ export function AssetPage({
                     />
                   </label>
                 )}
-                <p className="text-xs text-muted-foreground">
-                  Made from the same mesh, so this needs no AI model.{" "}
-                  {presetName(draft.kind, least, form)} quality.
-                </p>
-                <Button
-                  variant="outline"
-                  disabled={current?.triangles === form.triangles && !("height" in edits)}
-                  onClick={() => run("finish")}
-                >
-                  Remake the game mesh
-                </Button>
+                <div className="flex flex-col gap-2">
+                  <Button
+                    variant={outdated ? "default" : "outline"}
+                    disabled={!outdated}
+                    onClick={() => run("finish")}
+                  >
+                    Remake the game mesh
+                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    Uses the mesh you already have, without building it again.
+                  </p>
+                </div>
               </>
             )}
           </fieldset>
@@ -425,12 +448,56 @@ export function AssetPage({
   );
 }
 
+function SaveToPack({
+  disabled,
+  onSave,
+}: {
+  disabled: boolean;
+  onSave: (target: () => Promise<string>) => void;
+}) {
+  const choice = usePackTarget();
+  return (
+    <form
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave(choice.resolve);
+      }}
+    >
+      <PackField choice={choice} />
+      <Button type="submit" size="lg" disabled={disabled || !choice.packs}>
+        Save
+      </Button>
+      {choice.error && (
+        <p role="alert" className="wrap-anywhere text-sm text-destructive">
+          {choice.error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** Names takes by what tells them apart, so nothing is repeated under each one. */
+function takeLabels(takes: DraftTake[], step: DraftStep, state: MeshSnapshot) {
+  if (step === "finish") return takes.map((take) => madeWith(take, state));
+  const varies = (key: "model" | "quality") => new Set(takes.map((take) => take[key])).size > 1;
+  return takes.map((take, index) =>
+    [
+      step === "mesh" && `Take ${index + 1}`,
+      varies("model") && madeWith({ ...take, quality: undefined }, state),
+      varies("quality") && take.quality && `${details[take.quality].toLowerCase()} detail`,
+    ]
+      .filter(Boolean)
+      .join(", "),
+  );
+}
+
 function madeWith(take: DraftTake, { models }: MeshSnapshot) {
   if (take.triangles) return `${take.triangles.toLocaleString()} triangles`;
   if (take.model === "supplied") return "Your picture";
   const model = [...models.image, ...models.mesh].find(({ id }) => id === take.model)?.label;
   if (!model) return take.model ?? "Background removed";
-  return take.quality === "draft" ? `${model}, draft` : model;
+  return take.quality === "draft" ? `${model}, rough` : model;
 }
 
 function Progress({ text, since }: { text: string; since?: number }) {
@@ -455,6 +522,7 @@ function Progress({ text, since }: { text: string; since?: number }) {
 function TakeButton({
   draft,
   take,
+  name,
   label,
   picked,
   disabled,
@@ -462,6 +530,7 @@ function TakeButton({
 }: {
   draft: Draft;
   take: DraftTake;
+  name: string;
   label: string;
   picked: boolean;
   disabled: boolean;
@@ -470,6 +539,7 @@ function TakeButton({
   return (
     <button
       type="button"
+      aria-label={name}
       aria-pressed={picked}
       disabled={disabled}
       onClick={onPick}
@@ -487,7 +557,7 @@ function TakeButton({
           </span>
         )}
       </span>
-      <span className="text-xs text-muted-foreground">{label}</span>
+      {label && <span className="text-xs text-muted-foreground">{label}</span>}
     </button>
   );
 }

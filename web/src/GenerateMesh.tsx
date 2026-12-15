@@ -58,7 +58,7 @@ export function GenerateMesh({
             {problem}
           </p>
         )}
-        <AssetGrid state={state} onOpen={onAsset} onError={setError}>
+        <AssetGrid key={kind} kind={kind} state={state} onOpen={onAsset} onError={setError}>
           <ModelControl
             name={model}
             state={state.model}

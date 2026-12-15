@@ -74,11 +74,11 @@ Choose **Generate**, then **Prop** or **Character**, describe the asset and pres
 | Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. |
 | Cutout | Check that nothing is missing. Only this part becomes a mesh. |
 | Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
-| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles without building the mesh again. Then **Save to pack**. |
+| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles or height without building the mesh again. Then choose a pack and **Save**. |
 
-It stops for you after Picture and Mesh. **Do the rest and save it**, or **Don't stop for me** in the form, goes straight through with one mesh take. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
+It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh with one mesh take, and waits there for you to save it. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
-**Quality** sets the detail of the mesh model and the triangles of the result together. **Draft** is quick and rough. **Standard** and **High** use full detail, High with more triangles. The detailed mesh everything is baked from always has up to a million triangles.
+**Quality** in the form sets the detail of the mesh model and the triangles of the result together; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail, High with more triangles. The detailed mesh everything is baked from always has up to a million triangles.
 
 | Model | Draws or builds | Good to know |
 | --- | --- | --- |
@@ -92,11 +92,11 @@ Only installed models are offered; see [the setup](../mesh/README.md#other-model
 From the CLI, with the app running:
 
 ```sh
-asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --height 0.6
+asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop --height 0.6
 asset-browser draft pick <id> image <take>      # ids are in the JSON each command prints
 asset-browser draft run <id>                    # cutout and mesh; again for the game mesh
 asset-browser draft set <id> --triangles 20000 && asset-browser draft run <id> --step finish
-asset-browser draft save <id>
+asset-browser draft save <id> --pack "Dungeon Props"
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
 

@@ -7,7 +7,6 @@ const draft = (change: Partial<Draft> = {}): Draft => ({
   kind: "prop",
   prompt: "An urn",
   style: "Dark fantasy",
-  pack: "Props",
   createdAt: 0,
   settings: {
     imageModel: "openai",

@@ -199,6 +199,7 @@ export type DraftTake = {
   model?: string;
   quality?: MeshQuality;
   triangles?: number;
+  height?: number | null;
   seconds?: number;
   picture?: string;
   scene?: string;
@@ -217,7 +218,6 @@ export type Draft = {
   kind: MeshKind;
   prompt: string;
   style: string;
-  pack: string;
   height?: number;
   createdAt: number;
   settings: DraftSettings;
@@ -233,19 +233,18 @@ export type GenerationModel = {
   takes?: number;
   most?: number;
 };
-type DraftChanges = Partial<DraftSettings> &
-  Partial<Pick<Draft, "prompt" | "style" | "pack" | "height">>;
+type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "style" | "height">>;
 type NewDraft = DraftChanges & { kind: MeshKind; imageData?: string; auto?: boolean };
 const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);
 export const createDraft = (input: NewDraft) => draftAction({ action: "new", ...input });
 export const changeDraft = (id: string, changes: DraftChanges) =>
   draftAction({ action: "set", id, ...changes });
-/** Runs a step again, or the next open one, up to the next stop. through goes on into the pack. */
-export const runDraft = (id: string, step?: DraftStep, through?: boolean) =>
-  draftAction({ action: "run", id, step, through });
+/** Runs a step again, or the next open one, up to the next stop, or without stopping. */
+export const runDraft = (id: string, step?: DraftStep, auto?: boolean) =>
+  draftAction({ action: "run", id, step, auto });
 export const pickTake = (id: string, step: DraftStep, take: string) =>
   draftAction({ action: "pick", id, step, take });
-export const saveDraft = (id: string) => draftAction({ action: "save", id });
+export const saveDraft = (id: string, pack: string) => draftAction({ action: "save", id, pack });
 export const deleteDraft = (id: string) => draftAction({ action: "delete", id });
 export const takeUrl = (draft: string, take: string, file: "picture" | "scene") =>
   `/api/drafts/${draft}/${take}/${file}`;
@@ -253,6 +252,8 @@ export const takeUrl = (draft: string, take: string, file: "picture" | "scene") 
 export type MeshSnapshot = {
   jobs: MeshJob[];
   drafts: Draft[];
+  /** What a new asset's style starts as. */
+  style: string;
   models: { image: GenerationModel[]; mesh: GenerationModel[] };
   setup: string | null;
   model: ModelState;

@@ -182,7 +182,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     return images.map(nativePath);
   }
 
-  // Runs a draft's steps in the queue, up to its next stop, or to the end and into its pack.
+  // Runs a draft's steps in the queue, up to its next stop, or to the end and into a pack if one was given.
   async function runDraft(job, work) {
     const halt = () => { if (job.state === 'stopping') throw new Error('Stopped'); };
     const run = async args => {
@@ -209,9 +209,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       } finally { drawing = undefined; }
     };
     if (job.step !== 'save') {
-      await drafts.run(job.draft, job.step, job.through, { run, draw, onStep: step => { job.step = step; } });
+      await drafts.run(job.draft, job.step, job.auto, { run, draw, onStep: step => { job.step = step; } });
       halt();
-      if (!job.through) return;
+      if (!job.pack) return;
       job.step = 'save';
     }
     const draft = drafts.get(job.draft);
@@ -221,7 +221,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const files = Object.fromEntries(Object.entries(finish.files).map(([key, file]) => [key, join(dir, file)]));
     const local = image.model !== 'openai' && image.model !== 'supplied';
     job.results = await saveToPack(job, work, { ...finish.built, delivery: { ...finish.built.delivery, quality: mesh.quality, warnings: [...finish.warnings] } },
-      files, join(dir, image.picture), { kind: draft.kind, prompt: draft.prompt, style: draft.style, height: finish.height, pack: draft.pack, retain: true,
+      files, join(dir, image.picture), { kind: draft.kind, prompt: draft.prompt, style: draft.style, height: finish.height, pack: job.pack, retain: true,
         imageOrigin: local ? 'local' : image.model, imageModel: local ? imageModels[image.model].label : null, imageSeed: image.seed });
     drafts.note(draft.id, { saved: [...draft.saved, { pack: job.results[0].pack, path: job.results[0].path, take: finish.id }] });
   }
@@ -355,7 +355,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       if (job.results.some(result => result.image)) rmSync(join(work, 'build'), { recursive: true, force: true });
       else if (work) rmSync(work, { recursive: true, force: true });
       job.state = job.state === 'stopping' ? 'stopped' : job.error ? 'failed' : 'done';
-      job.progress = { done: job.pack || job.step === 'save' ? 'Saved to pack' : job.draft ? 'Done' : 'Pick an image and build it', stopped: 'Stopped', failed: 'Generation failed' }[job.state];
+      job.progress = { done: job.pack ? 'Saved to pack' : job.draft ? 'Done' : 'Pick an image and build it', stopped: 'Stopped', failed: 'Generation failed' }[job.state];
       job.endedAt = Date.now();
       saving = undefined;
       current = undefined;
@@ -371,42 +371,48 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     return job;
   }
 
-  function startDraft(id, step, through) {
+  function startDraft(id, { step, auto, pack }) {
     const missing = setup();
     if (missing) throw new Error(missing);
     if (sounds?.busy()) throw new Error('Wait for sound generation to finish before generating meshes');
     const { prompt, kind } = drafts.get(id);
-    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, through, prompt, kind, state: 'queued', progress: 'Queued', results: [] });
+    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, auto, pack, prompt, kind, state: 'queued', progress: 'Queued', results: [] });
   }
 
   // Everything the page and the CLI can do with an asset in progress.
-  async function draft({ action, id, step, take, ...input }) {
+  async function draft({ action, id, step, take, auto, ...input }) {
+    const pack = input.pack === undefined ? undefined : packs.target(input.pack).pack;
+    if (pack && !auto && action !== 'save') throw new Error('Choose the pack when saving, or when nothing stops before it');
     if (action === 'new') {
       const { bytes } = input.image === undefined && input.imageData === undefined ? {} : reference(input);
       if (bytes) await validateReference(bytes);
-      const created = drafts.create({ ...input, pack: packs.target(input.pack).pack }, bytes);
-      startDraft(created.id, undefined, created.auto);
+      const created = drafts.create(input, bytes);
+      startDraft(created.id, { auto, pack });
       return created;
     }
     if ([...recent.values()].some(job => job.draft === id && !job.endedAt)) throw new Error('Wait until this asset has finished its step, or stop it');
     if (step !== undefined && !steps.includes(step)) throw new Error(`Choose a step: ${steps.join(', ')}`);
     if (action === 'pick') return drafts.pick(id, step, take);
-    if (action === 'set') return drafts.update(id, { ...input, ...(input.pack && { pack: packs.target(input.pack).pack }) });
+    if (action === 'set') return drafts.update(id, input);
     if (action === 'delete') { drafts.remove(id); return { deleted: true }; }
     if (action === 'run') {
       const before = steps.slice(0, step ? steps.indexOf(step) : 0).find(earlier => !drafts.get(id).pick[earlier]);
       if (before) throw new Error(`The ${before} step comes first`);
-      startDraft(id, step, input.through === true);
+      startDraft(id, { step, auto, pack });
       return drafts.get(id);
     }
-    if (action === 'save') { startDraft(id, 'save'); return drafts.get(id); }
+    if (action === 'save') {
+      if (!pack) throw new Error('Choose a pack to save to');
+      startDraft(id, { step: 'save', pack });
+      return drafts.get(id);
+    }
     throw new Error('Choose what to do: new, run, pick, set, save or delete');
   }
 
   return {
     draft,
     draftFile: drafts.file,
-    drafts: () => ({ drafts: drafts.list(), models: models ??= installedModels(meshModels) }),
+    drafts: () => ({ drafts: drafts.list(), style: drafts.lastStyle(), models: models ??= installedModels(meshModels) }),
     busy: () => Boolean(loading) || hasJobs(),
     list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, loadedModel, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: true }),
     enqueue(input) {
