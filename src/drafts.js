@@ -131,7 +131,7 @@ export function draftStore(root) {
     create(input, reference) {
       const { kind } = input;
       const draft = withChanges({ id: randomUUID(), kind, createdAt: Date.now(), style: lastStyle(),
-        settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] },
+        settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2) },
         takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
       const dir = join(root, draft.id);
       mkdirSync(join(dir, 'image'), { recursive: true });

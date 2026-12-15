@@ -91,7 +91,7 @@ export function AssetComposer({
       }}
     >
       <fieldset disabled={submitting} className="flex min-w-0 flex-col gap-6">
-        <label className="flex flex-col gap-2 text-sm">
+        <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-medium">
             {kind === "prop" ? "What should it be?" : "Who should it be?"}
           </span>
@@ -106,7 +106,7 @@ export function AssetComposer({
         </label>
 
         {!picture && (
-          <label className="flex flex-col gap-2 text-sm">
+          <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">Style</span>
             <Input
               required
@@ -163,7 +163,7 @@ export function AssetComposer({
         />
 
         {kind === "prop" && (
-          <label className="flex items-center justify-between gap-3 text-sm">
+          <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">Height in meters</span>
             <Input
               type="number"
@@ -171,7 +171,6 @@ export function AssetComposer({
               min={0.01}
               max={100}
               step="any"
-              className="w-28"
               value={height}
               onChange={(event) => setHeight(event.target.value)}
             />

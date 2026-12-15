@@ -387,31 +387,27 @@ export function AssetPage({
             )}
             {step === "finish" && (
               <>
-                <label className="flex items-center justify-between gap-3 text-sm">
-                  <span className="flex flex-col">
-                    <span className="font-medium">Triangles</span>
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {limits[0].toLocaleString()} to {limits[1].toLocaleString()}
-                    </span>
-                  </span>
+                <label className="flex flex-col gap-1.5 text-sm">
+                  <span className="font-medium">Triangle budget</span>
                   <Input
                     type="number"
                     min={limits[0]}
                     max={limits[1]}
-                    className="w-28"
                     value={form.triangles || ""}
                     onChange={(event) => change({ triangles: Number(event.target.value) })}
                   />
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {limits[0].toLocaleString()} to {limits[1].toLocaleString()}
+                  </span>
                 </label>
                 {draft.kind === "prop" && (
-                  <label className="flex items-center justify-between gap-3 text-sm">
+                  <label className="flex flex-col gap-1.5 text-sm">
                     <span className="font-medium">Height in meters</span>
                     <Input
                       type="number"
                       min={0.01}
                       max={100}
                       step="any"
-                      className="w-28"
                       value={form.height || ""}
                       onChange={(event) => change({ height: Number(event.target.value) })}
                     />
