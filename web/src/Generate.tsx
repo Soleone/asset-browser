@@ -28,6 +28,7 @@ export function Generate({
   const [kind, setKind] = useState<MeshKind>(start.tab === "sound" ? "prop" : start.tab);
   // Opening the sound tab loads its model, so it starts on the first visit. Both stay mounted to keep their forms.
   const [soundOpened, setSoundOpened] = useState(start.tab === "sound");
+  const [asset, setAsset] = useState<string | null>(null);
   const choose = (next: GenerateStart["tab"]) => {
     localStorage.setItem("generateTab", next);
     setTab(next);
@@ -35,15 +36,21 @@ export function Generate({
     else setKind(next);
   };
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 p-4">
+    <main className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
       <Tabs value={tab} onValueChange={(next) => choose(next as GenerateStart["tab"])}>
-        <TabsList aria-label="What to generate" className="mb-4">
+        <TabsList aria-label="What to generate" className={asset ? "hidden" : "mb-4"}>
           <TabsTrigger value="prop">Prop</TabsTrigger>
           <TabsTrigger value="character">Character</TabsTrigger>
           <TabsTrigger value="sound">Sound</TabsTrigger>
         </TabsList>
         <TabsContent value={kind} keepMounted>
-          <GenerateMesh kind={kind} onKind={choose} meshes={meshes} onOpen={onOpen} />
+          <GenerateMesh
+            kind={kind}
+            asset={asset}
+            onAsset={setAsset}
+            meshes={meshes}
+            onOpen={onOpen}
+          />
         </TabsContent>
         <TabsContent value="sound" keepMounted>
           {soundOpened && (

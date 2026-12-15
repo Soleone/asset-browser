@@ -1,31 +1,54 @@
 import { expect, test } from "vite-plus/test";
-import type { MeshJob } from "@/api";
-import { usualTime } from "@/mesh-jobs";
+import type { Draft, DraftTake, MeshJob } from "@/api";
+import { draftState, nextStep, reachedStep, usualSeconds } from "@/mesh-jobs";
 
-const job = (minutes: number, change: Partial<MeshJob> = {}): MeshJob => ({
-  id: String(minutes),
+const draft = (change: Partial<Draft> = {}): Draft => ({
+  id: "a",
   kind: "prop",
-  quality: "standard",
   prompt: "An urn",
+  style: "Dark fantasy",
   pack: "Props",
-  state: "done",
-  progress: "",
-  results: [],
-  startedAt: 1000,
-  endedAt: 1000 + minutes * 60_000,
+  createdAt: 0,
+  settings: {
+    imageModel: "openai",
+    takes: 2,
+    meshModel: "trellis2",
+    quality: "standard",
+    triangles: 5000,
+  },
+  takes: { image: [], cutout: [], mesh: [], finish: [] },
+  pick: { image: "1", cutout: null, mesh: null, finish: null },
+  saved: [],
   ...change,
 });
 
-test("generate.time: the estimate is the middle time of finished builds of the same kind and quality", () => {
-  const jobs = [
-    job(9),
-    job(2),
-    job(3),
-    job(60, { state: "failed" }),
-    job(60, { kind: "character" }),
-    job(60, { quality: "draft" }),
-    job(60, { pack: undefined }),
+test("generate.assets: an asset waits for the user unless a step runs or this version is in the pack", () => {
+  const done = { image: "1", cutout: "2", mesh: "3", finish: "4" };
+  const job = { draft: "a", state: "running" } as MeshJob;
+  expect(draftState(draft(), [])).toBe("waiting");
+  expect(draftState(draft(), [job])).toBe("working");
+  const saved = [{ pack: "Props", path: "urn_1.glb", take: "4" }];
+  expect(draftState(draft({ pick: done, saved }), [])).toBe("saved");
+  expect(draftState(draft({ pick: { ...done, finish: "5" }, saved }), [])).toBe("waiting");
+  expect([reachedStep(draft()), nextStep(draft())]).toEqual(["image", "cutout"]);
+});
+
+test("generate.time: the estimate is the middle time of takes by the same model and quality", () => {
+  const take = (seconds: number, change: Partial<DraftTake> = {}): DraftTake => ({
+    id: String(seconds),
+    model: "trellis2",
+    quality: "standard",
+    seconds,
+    ...change,
+  });
+  const mesh = [
+    take(90),
+    take(20),
+    take(70),
+    take(600, { model: "pixal3d" }),
+    take(5, { quality: "draft" }),
   ];
-  expect(usualTime(jobs, { kind: "prop", quality: "standard" })).toBe(3 * 60_000);
-  expect(usualTime([], { kind: "prop", quality: "standard" })).toBeUndefined();
+  const drafts = [draft({ takes: { image: [], cutout: [], mesh, finish: [] } })];
+  expect(usualSeconds(drafts, "mesh", { model: "trellis2", quality: "standard" })).toBe(70);
+  expect(usualSeconds([], "mesh", { model: "trellis2", quality: "standard" })).toBeUndefined();
 });

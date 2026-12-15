@@ -281,7 +281,7 @@ function LoadMannequin({ onLoaded }: { onLoaded: (url: string) => void }) {
 
 // Frames what was drawn once it has been posed. Precise bounds apply the skeleton, which compressed skinned meshes need:
 // their vertices keep their real size only in the bind matrix. A bare skeleton has no vertices, so its bones count.
-function Fit({ refit, children }: { refit: unknown; children: ReactNode }) {
+export function Fit({ refit, children }: { refit: unknown; children: ReactNode }) {
   const group = useRef<Group>(null);
   const frames = useRef(0);
   const [floor, setFloor] = useState<{ y: number; size: number } | null>(null);

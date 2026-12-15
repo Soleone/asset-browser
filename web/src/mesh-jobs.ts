@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { type MeshJob, type MeshSnapshot, loadMeshJobs } from "@/api";
+import {
+  type Draft,
+  type DraftStep,
+  type DraftTake,
+  type MeshJob,
+  type MeshSnapshot,
+  draftSteps,
+  loadMeshJobs,
+} from "@/api";
 
-export const activeMesh = (job: MeshJob) => !job.action && !job.endedAt;
+export const activeMesh = (job: MeshJob) => (!job.action || job.action === "draft") && !job.endedAt;
 
-/** Mesh jobs from this page, the CLI and collections. Jobs take minutes, so the page asks instead of listening. */
+/** Assets in progress and mesh jobs, also those of the CLI. Steps take a while, so the page asks instead of listening. */
 export function useMeshJobs(enabled: boolean) {
   const [state, setState] = useState<MeshSnapshot | null>(null);
   const [error, setError] = useState("");
@@ -31,12 +39,28 @@ export function useMeshJobs(enabled: boolean) {
   return { state, error, refresh };
 }
 
-/** The middle build time of earlier jobs with the same kind and quality, in milliseconds. */
-export function usualTime(jobs: MeshJob[], { kind, quality }: Pick<MeshJob, "kind" | "quality">) {
-  const times = jobs
-    .filter((job) => job.pack && !job.action && job.state === "done")
-    .filter((job) => job.kind === kind && job.quality === quality)
-    .flatMap((job) => (job.startedAt && job.endedAt ? [job.endedAt - job.startedAt] : []))
+export const pickedTake = (draft: Draft, step: DraftStep) =>
+  draft.takes[step].find((take) => take.id === draft.pick[step]);
+
+/** The last step that has something to look at, and the first that has nothing yet. */
+export const reachedStep = (draft: Draft) =>
+  draftSteps.findLast((step) => draft.pick[step]) ?? "image";
+export const nextStep = (draft: Draft) => draftSteps.find((step) => !draft.pick[step]);
+
+export type DraftState = "working" | "waiting" | "saved";
+
+/** Whose turn it is. An asset saved once and changed since waits again. */
+export function draftState(draft: Draft, jobs: MeshJob[]): DraftState {
+  if (jobs.some((job) => job.draft === draft.id && !job.endedAt)) return "working";
+  return draft.saved.some(({ take }) => take === draft.pick.finish) ? "saved" : "waiting";
+}
+
+/** The middle time of earlier takes like this one, in seconds. */
+export function usualSeconds(drafts: Draft[], step: DraftStep, like: Partial<DraftTake>) {
+  const times = drafts
+    .flatMap((draft) => draft.takes[step])
+    .filter((take) => take.model === like.model && take.quality === like.quality)
+    .flatMap((take) => take.seconds ?? [])
     .sort((a, b) => a - b);
   return times[Math.floor(times.length / 2)];
 }

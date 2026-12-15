@@ -164,7 +164,7 @@ export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/gene
 export type MeshKind = "prop" | "character";
 export type MeshQuality = "draft" | "standard";
 export type ModelState = "off" | "loading" | "ready" | "unloading";
-export type MeshInput = {
+type MeshInput = {
   kind: MeshKind;
   prompt: string;
   pack?: string;
@@ -183,11 +183,81 @@ type MeshResult =
   | { image: string }
   | { pack: string; path: string; kind: string; warnings?: string[] };
 export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
-  MeshInput & { action?: string; startedAt?: number; results: MeshResult[] };
+  MeshInput & {
+    action?: string;
+    draft?: string;
+    step?: DraftStep | "save";
+    startedAt?: number;
+    results: MeshResult[];
+  };
+export const draftSteps = ["image", "cutout", "mesh", "finish"] as const;
+export type DraftStep = (typeof draftSteps)[number];
+export type DraftTake = {
+  id: string;
+  /** The take of the step before that this one was made from. */
+  from?: string;
+  model?: string;
+  quality?: MeshQuality;
+  triangles?: number;
+  seconds?: number;
+  picture?: string;
+  scene?: string;
+  warnings?: string[];
+};
+type DraftSettings = {
+  imageModel: string;
+  takes: number;
+  meshModel: string;
+  quality: MeshQuality;
+  triangles: number;
+};
+/** An asset on its way to a pack, with every take of every step. */
+export type Draft = {
+  id: string;
+  kind: MeshKind;
+  prompt: string;
+  style: string;
+  pack: string;
+  height?: number;
+  createdAt: number;
+  settings: DraftSettings;
+  takes: Record<DraftStep, DraftTake[]>;
+  pick: Record<DraftStep, string | null>;
+  saved: { pack: string; path: string; take: string }[];
+  error?: { step: DraftStep | "save"; message: string };
+};
+export type GenerationModel = {
+  id: string;
+  label: string;
+  note: string;
+  takes?: number;
+  most?: number;
+};
+type DraftChanges = Partial<DraftSettings> &
+  Partial<Pick<Draft, "prompt" | "style" | "pack" | "height">>;
+type NewDraft = DraftChanges & { kind: MeshKind; imageData?: string; auto?: boolean };
+const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);
+export const createDraft = (input: NewDraft) => draftAction({ action: "new", ...input });
+export const changeDraft = (id: string, changes: DraftChanges) =>
+  draftAction({ action: "set", id, ...changes });
+/** Runs a step again, or the next open one, up to the next stop. through goes on into the pack. */
+export const runDraft = (id: string, step?: DraftStep, through?: boolean) =>
+  draftAction({ action: "run", id, step, through });
+export const pickTake = (id: string, step: DraftStep, take: string) =>
+  draftAction({ action: "pick", id, step, take });
+export const saveDraft = (id: string) => draftAction({ action: "save", id });
+export const deleteDraft = (id: string) => draftAction({ action: "delete", id });
+export const takeUrl = (draft: string, take: string, file: "picture" | "scene") =>
+  `/api/drafts/${draft}/${take}/${file}`;
+
 export type MeshSnapshot = {
   jobs: MeshJob[];
+  drafts: Draft[];
+  models: { image: GenerationModel[]; mesh: GenerationModel[] };
   setup: string | null;
   model: ModelState;
+  /** Which mesh model that state is about. */
+  loadedModel: string;
   /** The model unloads by itself after this long without work. */
   idleMinutes: number;
   triangleLimits: Record<MeshKind, [number, number]>;
@@ -230,7 +300,7 @@ export const startMaster = (
 export const loadMaster = (id: string, signal: AbortSignal) =>
   api<{ jobs: MasterJob[] }>(`/api/meshes?id=${id}`, undefined, signal);
 export const loadMeshJobs = (signal?: AbortSignal) =>
-  api<MeshSnapshot>("/api/meshes", undefined, signal);
+  api<MeshSnapshot>("/api/drafts", undefined, signal);
 export const setMeshModel = (load: boolean) =>
   api<Pick<MeshSnapshot, "model">>("/api/meshes/model", { load });
 export function uploadedReference(dataUrl: string) {
@@ -239,9 +309,7 @@ export function uploadedReference(dataUrl: string) {
   }
   return dataUrl.slice("data:image/png;base64,".length);
 }
-export const startMesh = (input: MeshInput) => api<{ job: MeshJob }>("/api/meshes", input);
 export const stopMesh = (id: string) => api<{ stopping: true }>("/api/meshes/stop", { id });
-export const meshImageUrl = (job: string, take: number) => `/api/meshes/image/${job}/${take}`;
 export const deleteCustomSound = ({ pack, path }: Pick<Asset, "pack" | "path">) =>
   api<{ deleted: true }>("/api/custom-packs/delete-sound", { pack, path });
 
