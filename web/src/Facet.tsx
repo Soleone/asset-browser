@@ -43,7 +43,13 @@ export function Facet({
 }) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
-  const [source, setSource] = useState("All");
+  const [source, setSource] = useState(
+    (packActions && localStorage.getItem("packSource")) || "All",
+  );
+  const showSource = (next: string) => {
+    setSource(next);
+    localStorage.setItem("packSource", next);
+  };
   const search = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const scope = label === "Search in";
@@ -126,9 +132,10 @@ export function Facet({
             size="sm"
             disabled={!value && !packActions?.scopeLabel && source === "All"}
             onClick={() => {
-              setSource("All");
-              if (packActions) packActions.clear();
-              else onChange("");
+              if (packActions) {
+                showSource("All");
+                packActions.clear();
+              } else onChange("");
             }}
           >
             {scope ? "Reset to all text" : "Show all"}
@@ -142,7 +149,7 @@ export function Facet({
                 size="sm"
                 aria-pressed={group === source}
                 variant={group === source ? "secondary" : "ghost"}
-                onClick={() => setSource(group)}
+                onClick={() => showSource(group)}
               >
                 {group}
               </Button>
