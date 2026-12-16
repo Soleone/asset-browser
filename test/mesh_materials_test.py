@@ -16,20 +16,29 @@ class MeshMaterialsTest(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             sphere = trimesh.creation.icosphere(subdivisions=4)
-            sphere.visual.vertex_colors = [160, 90, 40, 255]
+            # A small bright cap on a brown ball: only the cap glows.
+            cap = sphere.vertices[:, 2] > .8
+            sphere.visual.vertex_colors = np.where(cap[:, None], [250, 230, 60, 255], [160, 90, 40, 255]).astype(np.uint8)
             sphere.export(root / "sphere.ply")
             # A coarse shell offset by one rebuild cell must fit the source before baking.
             shell = trimesh.creation.icosphere(subdivisions=2, radius=1.02)
             shell.export(root / "sphere_1000.ply")
             np.save(root / "sphere.material.npy", np.tile(np.uint8([73, 181]), (len(sphere.vertices), 1)))
             subprocess.run([blender, "-b", "--python-exit-code", "1", "--python", cleanup, "--", root / "sphere.ply",
-                            root, "--height", "1", "--texture", "256", "--tris", "1000", "--low-resolution", "100"],
+                            root, "--height", "1", "--texture", "256", "--tris", "1000", "--low-resolution", "100",
+                            "--occlusion", "--glow", "4"],
                            check=True)
             mesh = trimesh.load(root / "sphere_1000.glb", force="mesh", process=False)
             self.assertEqual(len(mesh.faces), len(shell.faces))
             np.testing.assert_allclose(mesh.extents, [1, 1, 1], atol=.001)
             packed = np.asarray(mesh.visual.material.metallicRoughnessTexture)
             np.testing.assert_allclose(np.median(packed[:, :, 1:3], axis=(0, 1)), [73, 181], atol=1)
+            material = mesh.visual.material
+            glow = np.asarray(material.emissiveTexture.convert("RGB")).max(2)
+            color = np.asarray(material.baseColorTexture.convert("RGB"))
+            self.assertGreater(glow[color[:, :, 0] > 245].min(), 200)
+            self.assertEqual(np.median(glow[(color[:, :, 0] > 155) & (color[:, :, 0] < 165)]), 0)
+            self.assertIsNotNone(material.occlusionTexture)
             # FBX must work after publishing without loose PNGs beside it.
             for path in root.glob("*.png"):
                 path.unlink()
@@ -41,6 +50,9 @@ bsdf = bpy.data.materials[0].node_tree.nodes["Principled BSDF"]
 for name in ("Roughness", "Metallic"):
     image = bsdf.inputs[name].links[0].from_node.image
     assert image.size[0] == 256 and image.colorspace_settings.name == "Non-Color", name
+assert bsdf.inputs["Emission Strength"].default_value == 4
+assert "Emissive" in bsdf.inputs["Emission Color"].links[0].from_node.image.name
+assert any("AmbientOcclusion" in image.name for image in bpy.data.images)
 ''', "--", root / "sphere_1000.fbx"], check=True)
 
 

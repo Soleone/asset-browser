@@ -6,8 +6,9 @@ def stage_delivery(item, previous):
     folder = item['to']
     lib = unreal.EditorAssetLibrary
     mesh = unreal.load_asset(folder + '/' + previous['mesh'])
-    if not mesh or len(lib.list_assets(folder, recursive=True)) != 6:
-        raise RuntimeError('Expected one mesh, one material and four maps')
+    # The generated parent material is copied in afterwards.
+    if not mesh or len(lib.list_assets(folder, recursive=True)) != len(previous['packages']) - 1:
+        raise RuntimeError('Expected the same mesh, material and maps as before')
     for path in lib.list_assets(folder, recursive=True):
         obj = unreal.load_asset(path)
         if isinstance(obj, unreal.MaterialInstanceConstant):
@@ -59,9 +60,12 @@ def check_delivery(item, previous):
             or not material.get_editor_property('parent')
             or material.get_editor_property('parent') != unreal.load_asset(folder + 'M_GeneratedPBR')):
         raise RuntimeError('Material assignment changed')
-    for channel in ('BaseColor', 'Normal', 'Roughness', 'Metallic'):
-        texture = unreal.load_asset(folder + 'T_' + previous['slot'][2:] + '_' + channel)
-        if (not texture or texture.get_editor_property('srgb') != (channel == 'BaseColor')
+    for channel in CHANNELS + OPTIONAL_CHANNELS:
+        name = 'T_' + previous['slot'][2:] + '_' + channel
+        if channel in OPTIONAL_CHANNELS and name + '.uasset' not in previous['packages']:
+            continue
+        texture = unreal.load_asset(folder + name)
+        if (not texture or texture.get_editor_property('srgb') != (channel in ('BaseColor', 'Emissive'))
                 or channel == 'Normal' and not texture.get_editor_property('flip_green_channel')):
             raise RuntimeError('Invalid staged texture: ' + channel)
     return []

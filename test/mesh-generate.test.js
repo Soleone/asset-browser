@@ -117,6 +117,25 @@ test('collection: pictures that miss the design are redrawn in other words, then
   assert.deepEqual(savedMeshes(packs, 'Keys'), ['chest-lid_1.glb']);
 });
 
+test('collection: what glows is chosen from the colors of each mesh, and the game mesh is made again with it', async t => {
+  const { directory, packs, meshes } = fixture(t);
+  const [api, picture] = collectionServer(() => meshes, packs);
+  const others = judge({ prompts: ['Torch: lit', 'Orb: dull'] });
+  const decide = (prompt, schema, images) => {
+    if (schema.properties.glows) return { glows: 'the flame', colors: prompt.includes('Torch') ? [1] : [] };
+    const answer = others(prompt, schema, images);
+    answer.assets?.forEach(asset => { asset.glows = true; });
+    return answer;
+  };
+  const state = await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
+  assert.ok(state.items.every(item => item.done));
+  const [orb, torch] = meshes.drafts().drafts;
+  assert.deepEqual(torch.takes.finish.map(take => take.glow.colors), [['#40e0d0'], ['#202020']]);
+  assert.deepEqual(orb.takes.finish.map(take => take.glow?.colors), [['#40e0d0'], undefined]);
+  assert.deepEqual([torch, orb].map(draft => draft.saved[0].take), [torch, orb].map(draft => draft.takes.finish[1].id));
+  assert.deepEqual([torch, orb].map(draft => draft.takes.mesh.length), [1, 1]);
+});
+
 test('collection: meshes that never pass are given up after four, from two pictures', async t => {
   const { directory, packs, meshes } = fixture(t);
   const [api, picture] = collectionServer(() => meshes, packs);

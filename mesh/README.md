@@ -53,9 +53,15 @@ order. Keep the pair together if re-baking. Without this file, older meshes stil
 embeds separate grayscale images; GLB packs roughness in green and metallic in blue. Test both exports with
 `$MESH_MODELS/trellis2/env/bin/python test/mesh_materials_test.py` from the repository root.
 
+`cleanup.py --occlusion` also bakes ambient occlusion, which `make.py` always asks for. GLB packs it in red beside
+roughness and metallic. FBX has no slot for it, so it travels in the specular slot and the importer finds it by its name.
+`--glow 3` bakes an emissive texture from the base color of the parts in `--glow-colors`, or the brightest ones;
+`palette` in the cleanup JSON lists the mesh's main colors to choose from (`glow.py`). A master remembers both, so a
+new export has the same textures as the one before.
+
 Use Browse or `fetch` to import into Unreal. Dragging the FBX directly into Interchange treats roughness as
 shininess and leaves metallic disconnected. `unreal/import_generated.py` instead gives the imported instance a
-two-sided `M_GeneratedPBR` parent with four explicit texture inputs. After changing the exporter or importer,
+two-sided `M_GeneratedPBR` parent with explicit texture inputs, and a `GlowStrength` parameter when it glows. After changing the exporter or importer,
 check the saved parent graph and linear scalar maps in a fresh project. On characters, check that the imported
 bone tree starts at `root`, not `pelvis`, and includes `ik_foot_root` and `ik_hand_root`. An assigned skeleton
 alone does not prove that Unreal merged the bone tree.

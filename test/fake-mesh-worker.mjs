@@ -69,6 +69,8 @@ async function execute([step, kind, out, ...rest]) {
     result.delivery.quality = option('--quality');
     if (option('--takes')) result.delivery.takes = Number(option('--takes'));
     result.delivery.route = 'grid';
+    result.palette = ['#202020', '#40e0d0'];
+    if (option('--glow')) result.delivery.glow = { strength: Number(option('--glow')), colors: rest.includes('--glow-colors') ? rest.slice(rest.indexOf('--glow-colors') + 1) : ['#40e0d0'] };
     if (rest.includes('--retain') || step === 'finish') {
       result.master = join(out, 'winner.master');
       writeFileSync(result.master, 'winning master');

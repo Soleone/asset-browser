@@ -51,7 +51,7 @@ function planGenerated(db, picks, project, content, nanite) {
     const to = `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
     if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
     if (existsSync(join(content, relative(to)))) conflicts.push({ package: to, file: join(content, relative(to)) });
-    return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256, masterId: generated.master?.id,
+    return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength,
       triangles: generated.delivery?.triangles, route: generated.delivery?.route,
       ...(kind === 'static-mesh' && { nanite }), ...(kind === 'skeletal-mesh' && { skeleton: characterSkeleton, postProcess: characterPostProcess }) };
   });
@@ -254,8 +254,8 @@ async function importGenerated(plan, onPhase) {
   onPhase?.('importing', { files: plan.generated.length });
   const editor = await projectEditor(plan.project);
   if (!editor?.python) throw new Error(`Open ${basename(plan.project)} in Unreal Editor to import generated meshes${editor?.warning ? `: ${editor.warning}` : ''}`);
-  const items = plan.generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId }) => ({
-    fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256, masterId }));
+  const items = plan.generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow }) => ({
+    fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow }));
   const script = readFileSync(importScript, 'utf8') + `\nrun(${JSON.stringify(items)})\n`;
   return (await editor.python(script, 30 * 60_000)).imported;
 }

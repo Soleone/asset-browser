@@ -10,8 +10,12 @@ from tempfile import TemporaryDirectory
 
 import unreal
 
+CHANNELS = ("BaseColor", "Normal", "Roughness", "Metallic")
+# Not every mesh glows, and older ones have no occlusion.
+OPTIONAL_CHANNELS = ("AmbientOcclusion", "Emissive")
 
-def pbr_material(folder, textures, mesh):
+
+def pbr_material(folder, textures, mesh, glow):
     # Interchange's Phong parent interprets roughness as shininess and drops metallic entirely.
     material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
         "M_GeneratedPBR", folder, unreal.Material, unreal.MaterialFactoryNew())
@@ -28,11 +32,26 @@ def pbr_material(folder, textures, mesh):
               ("Normal", prop.MP_NORMAL, sampler.SAMPLERTYPE_NORMAL, "RGB"),
               ("Roughness", prop.MP_ROUGHNESS, sampler.SAMPLERTYPE_LINEAR_COLOR, "R"),
               ("Metallic", prop.MP_METALLIC, sampler.SAMPLERTYPE_LINEAR_COLOR, "R")]
+    if "AmbientOcclusion" in textures:
+        inputs.append(("AmbientOcclusion", prop.MP_AMBIENT_OCCLUSION, sampler.SAMPLERTYPE_LINEAR_COLOR, "R"))
+    if "Emissive" in textures:
+        inputs.append(("Emissive", None, sampler.SAMPLERTYPE_COLOR, "RGB"))
     for row, (name, target, sample, output) in enumerate(inputs):
         node = edit.create_material_expression(material, unreal.MaterialExpressionTextureSample, -400, row * 300)
         node.set_editor_property("texture", textures[name])
         node.set_editor_property("sampler_type", sample)
-        if not edit.connect_material_property(node, output, target):
+        if name == "Emissive":
+            # A parameter, so each instance can be made brighter or dimmer.
+            strength = edit.create_material_expression(material, unreal.MaterialExpressionScalarParameter, -400, row * 300 + 250)
+            strength.set_editor_property("parameter_name", "GlowStrength")
+            strength.set_editor_property("default_value", glow)
+            product = edit.create_material_expression(material, unreal.MaterialExpressionMultiply, -150, row * 300)
+            connected = (edit.connect_material_expressions(node, output, product, "A")
+                         and edit.connect_material_expressions(strength, "", product, "B")
+                         and edit.connect_material_property(product, "", prop.MP_EMISSIVE_COLOR))
+        else:
+            connected = edit.connect_material_property(node, output, target)
+        if not connected:
             raise RuntimeError(f"Could not connect {name} in {folder}")
     errors = edit.recompile_material(material)
     if errors:
@@ -40,20 +59,20 @@ def pbr_material(folder, textures, mesh):
     return material
 
 
-def fix_materials(folder, mesh, reuse_parent=False):
+def fix_materials(folder, mesh, reuse_parent=False, glow=1):
     # Each generated mesh imports into its own fresh folder with one material and one set of textures.
     assets = [unreal.EditorAssetLibrary.load_asset(p) for p in unreal.EditorAssetLibrary.list_assets(folder, recursive=True)]
     textures = {a.get_name().rsplit("_", 1)[-1]: a for a in assets if isinstance(a, unreal.Texture2D)}
     if "Normal" in textures:
         # Blender bakes OpenGL normal maps; Unreal reads DirectX ones.
         textures["Normal"].set_editor_property("flip_green_channel", True)
-    if {"BaseColor", "Normal", "Roughness", "Metallic"} <= textures.keys():
-        for name in ("Roughness", "Metallic"):
+    if set(CHANNELS) <= textures.keys():
+        for name in {"Roughness", "Metallic", "AmbientOcclusion"} & textures.keys():
             textures[name].set_editor_property("srgb", False)
         if reuse_parent:
             # Offline staging keeps the original compiled parent and instance packages.
             return True
-        material = pbr_material(folder, textures, mesh)
+        material = pbr_material(folder, textures, mesh, glow)
     else:
         material = None  # Older exports have just base color and normals. Keep their Phong parent.
     for asset in assets:
@@ -88,9 +107,12 @@ def record_import(saved, folder, item, mesh_name, slot, nanite):
     if not slot.startswith('M_') or not slot[2:]:
         raise ValueError('Unexpected generated material slot')
     names = {mesh_name, 'M_GeneratedPBR', slot}
-    names.update(f'T_{slot[2:]}_{channel}' for channel in ('BaseColor', 'Normal', 'Metallic', 'Roughness'))
+    if len(names) != 3:
+        raise ValueError('Generated packages need names of their own')
+    names.update(f'T_{slot[2:]}_{channel}' for channel in CHANNELS)
     packages = list(folder.iterdir())
-    if (len(names) != 7 or {p.name for p in packages} != {name + '.uasset' for name in names}
+    names.update({f'T_{slot[2:]}_{channel}' for channel in OPTIONAL_CHANNELS} & {p.stem for p in packages})
+    if ({p.name for p in packages} != {name + '.uasset' for name in names}
             or any(p.is_symlink() or not p.is_file() for p in packages)):
         raise ValueError('Unexpected generated package set')
     receipt = {key: item[key] for key in ('masterId', 'sha256', 'to', 'kind')}
@@ -159,7 +181,7 @@ def import_one(item, *, reuse_parent=False):
         editor.set_nanite_settings(mesh, settings, True)
         if editor.get_nanite_settings(mesh).get_editor_property('enabled') != (override == 'on'):
             raise RuntimeError('Unreal did not apply the requested Nanite setting')
-    pbr = fix_materials(item["to"], mesh, reuse_parent)
+    pbr = fix_materials(item["to"], mesh, reuse_parent, item.get("glow") or 1)
     if not pbr:
         warnings.append("Missing PBR textures; kept the imported material parent.")
     if item.get("postProcess"):

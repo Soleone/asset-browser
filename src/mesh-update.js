@@ -23,13 +23,14 @@ function directory(root, path) {
 function packages(folder) {
   if (!lstatSync(folder).isDirectory()) throw new Error('Invalid generated folder');
   const files = readdirSync(folder, { withFileTypes: true });
-  if (files.length !== 7 || files.some(f => !f.isFile() || !/^[\w-]+\.uasset$/.test(f.name))) throw new Error('Unexpected generated package set');
+  // A mesh, two materials and four to six textures.
+  if (files.length < 7 || files.length > 9 || files.some(f => !f.isFile() || !/^[\w-]+\.uasset$/.test(f.name))) throw new Error('Unexpected generated package set');
   return Object.fromEntries(files.map(f => [f.name, hash(join(folder, f.name))]));
 }
 
 function verify(folder, receipt) {
   const found = packages(folder);
-  if (Object.keys(receipt.packages).length !== 7 || Object.keys(found).some(name => found[name] !== receipt.packages[name])) {
+  if (Object.keys(receipt.packages).length !== Object.keys(found).length || Object.keys(found).some(name => found[name] !== receipt.packages[name])) {
     throw new Error('Imported packages changed. Keeping the project untouched.');
   }
 }
@@ -168,7 +169,7 @@ async function stage(project, item, old, scratch, windowsPath, signal) {
   }
   await run('check');
   const files = packages(staged);
-  if (Object.keys(files).some(name => !old.packages[name])) throw new Error('Staged package paths changed');
+  if (Object.keys(files).length !== Object.keys(old.packages).length || Object.keys(files).some(name => !old.packages[name])) throw new Error('Staged package paths changed');
   for (const name of ['M_GeneratedPBR.uasset', old.slot + '.uasset']) {
     if (files[name] !== old.packages[name]) throw new Error('Staging changed a material');
   }

@@ -13,6 +13,7 @@ def retain(path, high, source, cutout, kind, settings, height, reconstruction):
         files['high.material.npy'] = material
     recipe = dict(version=1, kind=kind, height=height, axes='Z up, base centered',
                   triangles=tris, texture=settings['texture'], grid=settings['low_resolution'],
+                  occlusion=settings.get('occlusion', False), glow=settings.get('glow'),
                   reconstruction={k: v for k, v in reconstruction.items() if k != 'image'}, sha256={})
     with ZipFile(path, 'x') as archive:
         for name, file in files.items():

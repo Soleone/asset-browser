@@ -4,6 +4,7 @@ usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] 
        python3 make.py cutout <image> <out.png>
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> --height m [--triangles n]
+                                     [--glow strength [--glow-colors #40e0d0 ...]]
        python3 make.py build <kind> <out> <image> [--height m] [--quality standard] [--takes n] [--triangles n]
        python3 make.py serve
 kind is prop or character. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
@@ -140,7 +141,7 @@ def images(kind, out, prompt, model, takes, seed):
 
 
 def build(kind, out, image, height, quality, takes, triangles, keep):
-    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"])
+    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True)
     check_triangles(kind, settings["tris"])
     height = height or settings.get("height")
     if not height:
@@ -197,8 +198,8 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
                    low_resolution=KINDS[kind]["low_resolution"])
 
 
-def finish_mesh(kind, out, stem, image, cutout, height, triangles):
-    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"])
+def finish_mesh(kind, out, stem, image, cutout, height, triangles, glow):
+    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow)
     check_triangles(kind, settings["tris"])
     if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
         step("Simplifying the mesh")
@@ -215,6 +216,7 @@ def finish_mesh(kind, out, stem, image, cutout, height, triangles):
         raise ValueError("The rig didn't fit this mesh, often because an arm or leg is missing. Try another mesh take.")
     result = deliver(kind, out, {stem.name: take}, cutout, settings, "grid")
     result["master"] = str(out / "winner.master")
+    settings["glow"] = result["delivery"]["glow"]
     retain(out / "winner.master", inputs / f"{stem.name}.ply", image, cutout, kind, settings,
            height or settings["height"], json.loads((inputs / f"{stem.name}.json").read_text()))
     shutil.rmtree(inputs)
@@ -235,7 +237,8 @@ def replay(kind, out, archive, target, route):
     if target != recipe["triangles"] or not grid:
         step("Simplifying the winning surface")
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid)
-    settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"]}
+    settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
+                "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow")}
     cutout = out / "winner.png"
     take = clean(kind, out, "winner", cutout, recipe["height"], settings, "the winning take")
     result = deliver(kind, out, {"winner": take}, cutout, settings, route)
@@ -251,9 +254,15 @@ def clean(kind, out, take, cutout, height, settings, of):
     step(f"Baking {of}")
     tris = settings["tris"]
     folder = out / "clean" / take
-    reference = ["--reference", cutout] if kind == "character" else []
+    options = ["--reference", cutout] if kind == "character" else []
+    if settings.get("occlusion"):
+        options.append("--occlusion")
+    if glow := settings.get("glow"):
+        options += ["--glow", glow["strength"]]
+        if glow.get("colors"):
+            options += ["--glow-colors", *glow["colors"]]
     blender("cleanup.py", out / "mesh" / f"{take}.ply", folder, "--height", height, "--tris", tris,
-            "--texture", settings["texture"], "--low-resolution", settings["low_resolution"], *reference)
+            "--texture", settings["texture"], "--low-resolution", settings["low_resolution"], *options)
     stats = json.loads((folder / f"{take}.json").read_text())
     edges = stats[f"lod{tris}_open_edges"]
     if kind == "prop":
@@ -281,19 +290,21 @@ def deliver(kind, out, candidates, cutout, settings, route):
     stats = json.loads(stats_file.read_text())
     reconstruction = json.loads((out / "mesh" / f"{pick}.json").read_text())
     warnings = []
+    if settings.get("glow") and "glow" not in stats:
+        warnings.append("This mesh has no colors of its own to choose a glow from.")
     if route == "grid" and not stats[f"{lod}_refit"]:
         warnings.append("Surface refit skipped; kept original simplified geometry.")
     if not (out / "mesh" / f"{pick}.material.npy").exists():
         warnings.append("Missing scalar maps; used matte fallback.")
     result = {"kind": kind, "image": str(cutout), "open_edges": edges, "pick": pick, "glb": f"{low}.glb",
-              "preview": f"{low}-preview.png", "fbx": f"{low}.fbx", "stats": str(stats_file),
+              "preview": f"{low}-preview.png", "fbx": f"{low}.fbx", "stats": str(stats_file), "palette": stats.get("palette"),
               "delivery": {"seed": reconstruction["seed"], "pipeline": reconstruction["pipeline_type"],
                            "model": reconstruction["model"], "cutoutModel": "ZhengPeng7/BiRefNet",
                            "bakeSeconds": stats[f"{lod}_s"], "requestedTriangles": tris,
                            "triangles": stats[f"{lod}_tris"], "sourceTriangles": stats["input_tris"],
                            "textureSize": settings["texture"], "grid": settings["low_resolution"],
                            "route": route, "recipe": 1, "refit": stats.get(f"{lod}_refit", False),
-                           "warnings": warnings}}
+                           "glow": stats.get("glow"), "warnings": warnings}}
     if kind == "character":
         picked = candidates[pick]
         if not picked["reference_detail"]:
@@ -323,7 +334,8 @@ def execute(argv):
     elif args.step == "mesh":
         build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles)
     elif args.step == "finish":
-        finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.height, args.triangles)
+        finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.height, args.triangles,
+                    {"strength": args.glow, "colors": args.glow_colors} if args.glow else None)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -384,6 +396,8 @@ p.add_argument("image", type=Path)
 p.add_argument("cutout", type=Path)
 p.add_argument("--height", type=float)
 p.add_argument("--triangles", type=int)
+p.add_argument("--glow", type=float)
+p.add_argument("--glow-colors", nargs="+")
 sub.add_parser("load")
 sub.add_parser("serve")
 p = sub.add_parser("build")

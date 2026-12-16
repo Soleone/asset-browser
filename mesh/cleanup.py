@@ -1,6 +1,6 @@
 """Stage 3: raw generated mesh -> UE-ready FBX, headless in Blender.
 
-usage: blender -b --python cleanup.py -- in.glb out_dir --height 0.6 [--tris 5000 20000] [--texture 2048]
+usage: blender -b --python cleanup.py -- in.glb out_dir --height 0.6 [--tris 5000 20000] [--texture 2048] [--occlusion] [--glow 5 [--glow-colors #40e0d0]]
 For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and a UCX_ convex hull,
 the same mesh as .glb (without the hull, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
 """
@@ -15,6 +15,7 @@ import xatlas  # not bundled with Blender: setup installs it into Blender's Pyth
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import glow
 from surface_fit import refit
 
 parser = argparse.ArgumentParser()
@@ -25,6 +26,9 @@ parser.add_argument("--tris", type=int, nargs="+", default=[5000, 20000])
 parser.add_argument("--texture", type=int, default=2048)
 parser.add_argument("--low-resolution", type=int, default=0, help="CuMesh rebuild grid, for one-cell surface refitting")
 parser.add_argument("--reference", type=Path, help="front-view character cutout for detail recovery")
+parser.add_argument("--occlusion", action="store_true", help="bake ambient occlusion too")
+parser.add_argument("--glow", type=float, default=0, help="strength of the glow, 0 for none")
+parser.add_argument("--glow-colors", nargs="+", help="colors of the parts that glow, else the brightest ones")
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 args.out.mkdir(parents=True, exist_ok=True)
 name = args.input.stem
@@ -116,6 +120,13 @@ if not has_image and high.data.color_attributes:
     mat.node_tree.links.new(attr.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
     high.data.materials.clear()
     high.data.materials.append(mat)
+if high.data.color_attributes:
+    attribute = high.data.color_attributes[0]
+    colors = np.empty(len(attribute.data) * 4, np.float32)
+    attribute.data.foreach_get("color_srgb", colors)
+    stats["palette"] = glow.palette(np.clip(colors.reshape(-1, 4)[:, :3], 0, 1))
+    if args.glow:
+        stats["glow"] = {"strength": args.glow, "colors": args.glow_colors or glow.brightest(stats["palette"])}
 done()
 stats["device"] = use_cycles(16)
 
@@ -224,14 +235,26 @@ def bake_textures(low, size):
         tex.image = image
         nodes.active = tex
         bpy.ops.object.bake(type=bake_type, pass_filter={"COLOR"} if bake_type == "DIFFUSE" else set())
-        image.filepath_raw = str(args.out / f"{image.name}.png")
-        image.file_format = "PNG"
-        image.save()
+        store(image)
         if kind == "BaseColor" and args.reference:
             recover_detail(low, image)
         return tex.outputs["Color"]
 
+    def store(image):
+        image.filepath_raw = str(args.out / f"{image.name}.png")
+        image.file_format = "PNG"
+        image.save()
+
     links.new(bake_map("BaseColor", "DIFFUSE"), bsdf.inputs["Base Color"])
+    if "glow" in stats:
+        pixels = np.array(nodes.active.image.pixels[:], np.float32).reshape(-1, 4)
+        pixels[:, :3] *= glow.mask(pixels[:, :3], stats["palette"], stats["glow"]["colors"])[:, None]
+        tex = nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.new(f"T_{low.name}_Emissive", size, size)
+        tex.image.pixels.foreach_set(pixels.ravel())
+        store(tex.image)
+        links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
+        bsdf.inputs["Emission Strength"].default_value = args.glow
     normal_map = nodes.new("ShaderNodeNormalMap")
     links.new(bake_map("Normal", "NORMAL"), normal_map.inputs["Color"])
     links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
@@ -250,6 +273,20 @@ def bake_textures(low, size):
         tree.links.new(original, surface)
         tree.nodes.remove(emission)
         tree.nodes.remove(attr)
+    if args.occlusion:
+        scene = bpy.context.scene
+        scene.world = scene.world or bpy.data.worlds.new("occlusion")
+        # Only nearby parts shade each other: crevices go dark, the open inside of a crate doesn't go black.
+        scene.world.light_settings.distance = 0.15 * max(high.dimensions)
+        samples, scene.cycles.samples = scene.cycles.samples, 64
+        occlusion = bake_map("AmbientOcclusion", "AO")
+        scene.cycles.samples = samples
+        # Where Blender's glTF export looks for it.
+        group = nodes.new("ShaderNodeGroup")
+        group.node_tree = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
+        group.node_tree.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+        links.new(occlusion, group.inputs["Occlusion"])
+        return occlusion
 
 
 def add_collision(low):
@@ -326,9 +363,15 @@ def render_preview(low, path):
 for tris in args.tris:
     done = timed(f"lod{tris}_s")
     low = make_low(tris)
-    bake_textures(low, args.texture)
+    occlusion = bake_textures(low, args.texture)
     hull = add_collision(low)
+    if occlusion:
+        # FBX has no slot for it, and only textures in a slot are embedded. The importer finds it by its name.
+        links = low.active_material.node_tree.links
+        specular = links.new(occlusion, low.active_material.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"])
     export_fbx([low, hull], args.out / f"{low.name}.fbx")
+    if occlusion:
+        links.remove(specular)
     export_glb(low, args.out / f"{low.name}.glb")
     render_preview(low, args.out / f"{low.name}-preview.png")
     stats[f"lod{tris}_tris"] = tri_count(low)
