@@ -74,13 +74,15 @@ Choose **Generate**, then **Prop** or **Character**, describe the asset and pres
 | Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. |
 | Cutout | Check that nothing is missing. Only this part becomes a mesh. |
 | Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
-| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, height, underside or glow without building the mesh again. Then choose a pack and **Save**. |
+| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, size, underside or glow without building the mesh again. Then choose a pack and **Save**. |
 
 It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh with one mesh take, and waits there for you to save it. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
 **Glow** on the Game mesh step gives parts of the mesh a light of their own, like flames, crystals or lit eyes. The mesh models don't know what glows, so it goes by color: the brightest parts glow first, then you pick which of the mesh's main colors do, and how strongly. A color that is also on another part makes that glow too. In Unreal the glow is the `GlowStrength` parameter of the mesh's material, where you can still change it.
 
 **Underside** on the Game mesh step paints what a prop looks like from below. The mesh models only see the picture, usually from above, so a flat lid or sign gets a dull guess there. Describe the surface, like "plain weathered planks", and FLUX.2 klein paints it on your GPU, in the colors of the mesh. It adds under half a minute. Leave it empty for things that already look right from below, such as a stool: parts hidden behind legs keep their old color.
+
+**Longest side** is how long a prop really is, however it lies: the length of a key or plank, not its thickness. Leave it empty and ChatGPT estimates it through Codex from the description and the picture, with everyday sizes to compare to, after the mesh is built. Both are sent to OpenAI for that, also when a local model drew the picture. The details of every mesh show its width, depth and height.
 
 **Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail. A prop starts with 5,000, 10,000 or 20,000 triangles, a character with 30,000, 60,000 or 90,000. The detailed mesh everything is baked from always has up to a million triangles.
 
@@ -100,13 +102,14 @@ Choose both models in the form; each can be changed on its step later. One mesh 
 From the CLI, with the app running:
 
 ```sh
-asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop --height 0.6
+asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop
 asset-browser draft pick <id> image <take>      # ids are in the JSON each command prints
 asset-browser draft run <id>                    # cutout and mesh; again for the game mesh
 asset-browser draft set <id> --triangles 20000 && asset-browser draft run <id> --step finish
 asset-browser draft set <id> --glow 3 && asset-browser draft run <id> --step finish   # the brightest parts; 0 turns it off
 asset-browser draft set <id> --glow 3 --glow-colors '#41b4a8,#43cab9'                 # colors from the take's "palette"
 asset-browser draft set <id> --underside "plain weathered planks"                    # paints it; "" keeps the mesh model's guess
+asset-browser draft set <id> --size 0.8      # meters of the longest side; "auto" estimates it again
 asset-browser draft save <id> --pack "Dungeon Props"
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
@@ -124,9 +127,9 @@ With `generate`, pick the reference yourself, or let the build draw one:
 ```sh
 asset-browser packs create "Dungeon Props"
 asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --takes 4
-asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --height 0.6 --image /tmp/asset-browser-mesh-x/images/an-old-wooden-treasure-chest-bound-with-2.png
+asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --image /tmp/asset-browser-mesh-x/images/an-old-wooden-treasure-chest-bound-with-2.png
 asset-browser generate "a wiry green-skinned goblin warrior with leather scraps" --kind character --pack "Dungeon Props"
-asset-browser generate "a heap of old bones" --kind prop --pack "Dungeon Props" --height 0.6 --quality draft --triangles 20000
+asset-browser generate "a heap of old bones" --kind prop --pack "Dungeon Props" --size 0.9 --quality draft --triangles 20000
 asset-browser models                # which models are loaded
 asset-browser models unload mesh    # or: load|unload sound|mesh
 asset-browser models list           # every model Generate knows, installed or not
@@ -136,7 +139,7 @@ asset-browser models folder         # where the downloads are, and their sizes
 asset-browser models move /mnt/d/models
 ```
 
-The first `generate` prints the paths of its reference images. The second builds the one you picked: props need their real height in meters, characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. `--images local` draws with FLUX.2 klein instead of OpenAI. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
+The first `generate` prints the paths of its reference images. The second builds the one you picked: a prop's `--size` is the length of its longest side in meters, also when it lies flat, and is estimated when you leave it out, which is better than a guess. Characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. `--images local` draws with FLUX.2 klein instead of OpenAI. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
 
 Check the saved `.glb.json` for `imageOrigin`, `imageSeed` (if known), selected reconstruction seed, requested and actual triangle counts and warnings in `delivery`. An unknown image model is null. Older packs may lack these fields. Check the mesh in motion and from behind before accepting it; the automatic checks cannot certify anatomy or catch all holes.
 

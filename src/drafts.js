@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { imageModels, meshModels } from './generation-models.js';
+import { validSize } from './checks.js';
+import { meshSizeCm } from './mesh-size.js';
 import { triangleLimits } from './mesh-master.js';
 import { defaultStyle } from './openai-images.js';
 
@@ -21,11 +23,11 @@ const oneOf = (name, value, allowed) => {
 };
 
 function checked(draft) {
-  const { kind, prompt, height, settings } = draft;
+  const { kind, prompt, size, settings } = draft;
   oneOf('a kind', kind, ['prop', 'character']);
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a description of 1 to 2000 characters');
   if (typeof draft.style !== 'string' || !draft.style.trim() || draft.style.length > 500) throw new Error('Enter a style of 1 to 500 characters');
-  if (kind === 'prop' && !(Number.isFinite(height) && height > 0 && height <= 100)) throw new Error('Props need a height from 0 to 100 meters');
+  if (size != null && !validSize(size)) throw new Error('Choose a longest side of up to 100 meters, or none to have it estimated');
   oneOf('an image model', settings.imageModel, Object.keys(imageModels));
   const { most } = imageModels[settings.imageModel];
   if (!Number.isInteger(settings.takes) || settings.takes < 1 || settings.takes > most) throw new Error(`Choose 1 to ${most} pictures`);
@@ -43,11 +45,11 @@ function checked(draft) {
 const sameGlow = (asked, made) => !asked === !made && (!asked || (asked.strength === made.strength
   && (!asked.colors || [...asked.colors].sort().join() === [...made.colors].sort().join())));
 
-function withChanges(draft, { prompt, style, height, imageModel, takes, meshModel, quality, triangles, glow, underside }) {
+function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
-  return checked({ ...draft, ...given({ prompt, style, height }),
+  return checked({ ...draft, ...given({ prompt, style, size }),
     settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }
@@ -69,6 +71,17 @@ export function draftStore(root) {
   // Assets mostly belong to the same game, so the next one starts with the style of the last.
   const lastStyle = () => list()[0]?.style ?? defaultStyle;
   const picked = (draft, step) => draft.takes[step].find(take => take.id === draft.pick[step]);
+
+  // Props used to have a height, which made anything lying flat far too large. Their game mesh knows its longest side.
+  for (const draft of list()) {
+    if (draft.kind !== 'prop' || !draft.height) continue;
+    const { height, ...rest } = draft;
+    for (const take of rest.takes.finish) {
+      take.sizeCm = meshSizeCm(join(root, draft.id, take.scene));
+      take.size = Math.round(Math.max(...take.sizeCm) * 10) / 1000;
+    }
+    save({ ...rest, size: picked(rest, 'finish')?.size });
+  }
 
   // Later steps follow a pick: what was already made from it comes back, the rest waits to run.
   function choose(draft, step, take) {
@@ -127,21 +140,25 @@ export function draftStore(root) {
         '--quality', quality, '--seed', seed, '--triangles', triangles]);
       return [{ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb` }];
     },
-    async finish(draft, dir, { run }) {
+    async finish(draft, dir, { run, estimateSize }) {
       const mesh = picked(draft, 'mesh');
       const { triangles, glow, underside } = draft.settings;
-      const height = draft.height ?? null;
-      const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.height === height && sameGlow(glow, take.glow) && (take.underside || '') === (underside || ''));
+      let size = draft.kind === 'prop' ? draft.size : undefined;
+      if (draft.kind === 'prop' && !size) {
+        size = await estimateSize(draft, join(dir, picked(draft, 'image').picture));
+        save({ ...get(draft.id), size });
+      }
+      const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.size === size && sameGlow(glow, take.glow) && (take.underside || '') === (underside || ''));
       if (done) return [done];
       const id = randomUUID();
       const started = Date.now();
       const [built] = await run(['finish', draft.kind, join(dir, 'finish', id), join(dir, 'mesh', mesh.id),
         join(dir, picked(draft, 'image').picture), join(dir, picked(draft, 'cutout').picture),
-        ...(height ? ['--height', height] : []), '--triangles', triangles, ...(underside ? [`--underside=${underside}`] : []),
+        ...(size ? ['--size', size] : []), '--triangles', triangles, ...(underside ? [`--underside=${underside}`] : []),
         ...(glow ? ['--glow', glow.strength, ...(glow.colors ? ['--glow-colors', ...glow.colors] : [])] : [])]);
       const inside = file => relative(dir, file).replaceAll('\\', '/');
       const files = Object.fromEntries(['glb', 'fbx', 'preview', 'stats', 'rig', 'master'].flatMap(key => built[key] ? [[key, inside(built[key])]] : []));
-      return [{ id, from: mesh.id, triangles, height, underside: underside || undefined, glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
+      return [{ id, from: mesh.id, triangles, size, sizeCm: built.delivery.sizeCm, underside: underside || undefined, glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
         files, warnings: built.delivery.warnings, built: { ...built, ...files, image: undefined } }];
     },
   };

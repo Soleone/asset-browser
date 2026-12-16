@@ -35,7 +35,7 @@ tris = args[args.index('--tris') + 1]
 out.mkdir(parents=True)
 edges = 0 if mesh.stem.endswith('s2') or 'closed' in mesh.stem else 3
 (out / f'{mesh.stem}.json').write_text(json.dumps({'input_tris': 9, f'lod{tris}_open_edges': edges, f'lod{tris}_tris': int(tris),
-    f'lod{tris}_refit': True, f'lod{tris}_s': 1}))
+    f'lod{tris}_refit': True, f'lod{tris}_s': 1, 'height_m': .5, 'size_m': [1, .2, .5]}))
 '''
 
 
@@ -72,7 +72,7 @@ class ServiceTest(unittest.TestCase):
     def build(self, name, *options):
         image = self.root / f'{name}.png'
         image.write_text('x')
-        return self.ask('build', 'prop', self.root / f'out-{name}', image, '--height', 1, *options)
+        return self.ask('build', 'prop', self.root / f'out-{name}', image, '--size', 1, *options)
 
     def loads(self):
         return len((self.root / 'loads').read_text())
@@ -104,9 +104,10 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(self.ask('mesh', 'prop', image, stem, '--seed', 42, '--triangles', 20000, '--model', model), [{'end': None}])
         self.assertEqual(self.loads(), 2)
         out = self.root / 'finish'
-        result, end = self.ask('finish', 'prop', out, stem, image, image, '--height', 1, '--triangles', 20000)
+        result, end = self.ask('finish', 'prop', out, stem, image, image, '--size', 1, '--triangles', 20000)
         self.assertIsNone(end['end'])
         self.assertEqual((result['pick'], result['delivery']['triangles']), ('take', 20000))
+        self.assertEqual(result['delivery']['sizeCm'], [100, 20, 50])
         self.assertTrue(Path(result['master']).exists())
         self.assertTrue(stem.with_suffix('.ply').exists())
         self.assertFalse((out / 'mesh').exists())

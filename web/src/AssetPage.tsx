@@ -29,6 +29,7 @@ import { draftState, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
+import { SizeField } from "@/SizeField";
 
 const TakeView = lazy(() => import("@/viewers/TakeView"));
 const names: Record<DraftStep, string> = {
@@ -107,7 +108,7 @@ export function AssetPage({
   const outdated =
     step === "finish" &&
     (form.triangles !== current?.triangles ||
-      (form.height ?? null) !== (current.height ?? null) ||
+      (form.size ?? null) !== (current.size ?? null) ||
       (form.underside ?? "") !== (current.underside ?? "") ||
       !sameGlow(form.glow, current.glow));
   const seconds =
@@ -429,17 +430,11 @@ export function AssetPage({
                   </span>
                 </label>
                 {draft.kind === "prop" && (
-                  <label className="flex flex-col gap-1.5 text-sm">
-                    <span className="font-medium">Height in meters</span>
-                    <Input
-                      type="number"
-                      min={0.01}
-                      max={100}
-                      step="any"
-                      value={form.height || ""}
-                      onChange={(event) => change({ height: Number(event.target.value) })}
-                    />
-                  </label>
+                  <SizeField
+                    value={form.size}
+                    made={current?.sizeCm}
+                    onChange={(size) => change({ size })}
+                  />
                 )}
                 {draft.kind === "prop" && (
                   <label className="flex flex-col gap-1.5 text-sm">

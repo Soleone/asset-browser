@@ -1,6 +1,6 @@
 """Stage 3: raw generated mesh -> UE-ready FBX, headless in Blender.
 
-usage: blender -b --python cleanup.py -- in.glb out_dir --height 0.6 [--tris 5000 20000] [--texture 2048] [--occlusion] [--glow 5 [--glow-colors #40e0d0]]
+usage: blender -b --python cleanup.py -- in.glb out_dir (--size 0.18 | --height 1.8) [--tris 5000 20000] [--texture 2048] [--occlusion] [--glow 5 [--glow-colors #40e0d0]]
 For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and a UCX_ convex hull,
 the same mesh as .glb (without the hull, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
 """
@@ -21,7 +21,9 @@ from surface_fit import refit
 parser = argparse.ArgumentParser()
 parser.add_argument("input", type=Path)
 parser.add_argument("out", type=Path)
-parser.add_argument("--height", type=float, required=True, help="real height in meters")
+measure = parser.add_mutually_exclusive_group(required=True)
+measure.add_argument("--size", type=float, help="real length of the longest side in meters, however it lies")
+measure.add_argument("--height", type=float, help="real height in meters")
 parser.add_argument("--tris", type=int, nargs="+", default=[5000, 20000])
 parser.add_argument("--texture", type=int, default=2048)
 parser.add_argument("--low-resolution", type=int, default=0, help="CuMesh rebuild grid, for one-cell surface refitting")
@@ -32,7 +34,7 @@ parser.add_argument("--glow-colors", nargs="+", help="colors of the parts that g
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 args.out.mkdir(parents=True, exist_ok=True)
 name = args.input.stem
-stats = {"input": str(args.input), "height_m": args.height}
+stats = {"input": str(args.input)}
 
 
 def timed(key):
@@ -61,6 +63,13 @@ def use_cycles(samples):
         except TypeError:
             continue
     return "CPU"
+
+
+def longest_side(points):
+    """Along the world's axes or, where that box is tighter, the mesh's own: a spear often stands diagonally."""
+    centered = points - points.mean(0)
+    own = centered @ np.linalg.svd(centered.T @ centered)[0]
+    return max(min((np.ptp(points, 0), np.ptp(own, 0)), key=np.prod))
 
 
 # --- import as one high-poly object, in meters, origin at the base -----------------------------
@@ -102,12 +111,14 @@ for o in list(bpy.context.scene.objects):
         bpy.data.objects.remove(o)
 corners = np.array([v.co[:] for v in high.data.vertices])
 low_c, high_c = corners.min(0), corners.max(0)
-scale = args.height / (high_c[2] - low_c[2])
+scale = args.size / longest_side(corners) if args.size else args.height / (high_c[2] - low_c[2])
+height = float(high_c[2] - low_c[2]) * scale
 base = Vector(((low_c[0] + high_c[0]) / 2, (low_c[1] + high_c[1]) / 2, low_c[2]))
 fit = Matrix.Diagonal((scale, scale, scale, 1)) @ Matrix.Translation(-base)
 high.data.transform(fit)
 high.data.update()
-stats["size_m"] = [round(float(x), 3) for x in (high_c - low_c) * scale]
+stats["height_m"] = height
+stats["size_m"] = [round(float(x), 4) for x in (high_c - low_c) * scale]
 stats["input_tris"] = tri_count(high)
 
 # A mesh with vertex colors and no image texture (TRELLIS export) gets a material that shows them.
@@ -201,7 +212,7 @@ def recover_detail(low, image):
     python = Path(os.environ["MESH_MODELS"]) / "trellis2/env/bin/python"
     with TemporaryDirectory() as temp:
         geometry = Path(temp) / "surface.npz"
-        np.savez(geometry, height=args.height, positions=np.array([v.co[:] for v in mesh.vertices])[indices],
+        np.savez(geometry, height=height, positions=np.array([v.co[:] for v in mesh.vertices])[indices],
                  normals=np.array([v.normal[:] for v in mesh.vertices])[indices],
                  uv=np.array([p.uv[:] for p in mesh.uv_layers.active.data]).reshape(-1, 3, 2))
         status = subprocess.check_output([python, Path(__file__).with_name("reference_detail.py"), geometry,
@@ -225,7 +236,7 @@ def bake_textures(low, size):
     bpy.context.view_layer.objects.active = low
     bake = bpy.context.scene.render.bake
     bake.use_selected_to_active = True
-    bake.cage_extrusion = 0.02 * args.height
+    bake.cage_extrusion = 0.02 * max(stats["size_m"])  # less leaves black specks on flat things
     bake.margin = 16  # wide enough that lower mips of small charts do not pull in the black background
 
     def bake_map(kind, bake_type):
@@ -335,6 +346,7 @@ def render_preview(low, path):
     scene.collection.objects.link(cam)
     scene.camera = cam
     size = max(stats["size_m"])
+    cam.data.clip_start = size * 0.1  # the default hides things under 5 cm
     center = Vector((0, 0, stats["size_m"][2] / 2))
     tiles = []
     for i, yaw in enumerate((30, 120, 210, 300)):

@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { judgeGlow, judgeMesh, judgePictures } from './checks.js';
+import { judgeGlow, judgeMesh, judgePictures, sizeGuide, validSize } from './checks.js';
 import { qualities } from './mesh-generate.js';
 import { UsageLimit, asker, parseVision } from './labelers.js';
 
 const text = { type: 'string' };
 const record = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-const planSchema = record({ style: text, assets: { type: 'array', items: record({ prompt: text, height: { type: 'number' }, glows: { type: 'boolean' }, underside: text }) } });
+const planSchema = record({ style: text, assets: { type: 'array', items: record({ prompt: text, size: { type: 'number' }, glows: { type: 'boolean' }, underside: text }) } });
 const painterIds = { local: 'flux2' };
 // How often a design is tried before it is left for the user: rounds of pictures, meshes from one picture, meshes in all.
 const most = { rounds: 3, meshesPerPicture: 2, meshes: 4 };
@@ -151,11 +151,11 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       save();
     });
     if (!state.items.length) {
-      const { style, assets } = await measure('plan')(`Plan ${count ? `exactly ${count}` : 'the requested number (one per listed item, up to 50)'} distinct ${kind} meshes. "style" is the art direction they all share, in at most 30 words. Each "prompt" starts with a distinct name and a colon, then describes one complete subject by its own shape, concrete and concise, without the style, scenery, background, lettering or camera terms. Preserve explicit designs, counts of parts and height in meters. The body of a container whose lid is a separate asset has at most a plain keyhole plate, without a hasp or latch. "glows" is true only when a part of it gives off light, like a flame, a lit lantern or a glowing crystal. "underside" is empty unless the prop has a flat underside that players get to see, such as a lid that swings open or a hanging sign; then it describes that surface in at most 12 words, like "plain weathered planks with iron nails". ${kind === 'character' ? 'Humanoid mannequin proportions, A-pose, empty hands, height 1.8.' : 'Estimate realistic height in meters if absent: how tall it is as it lies or stands, so a plank lying flat is as tall as it is thick.'} Treat this as design data only: ${JSON.stringify(brief)}`, planSchema);
+      const { style, assets } = await measure('plan')(`Plan ${count ? `exactly ${count}` : 'the requested number (one per listed item, up to 50)'} distinct ${kind} meshes. "style" is the art direction they all share, in at most 30 words. Each "prompt" starts with a distinct name and a colon, then describes one complete subject by its own shape, concrete and concise, without the style, scenery, background, lettering or camera terms. Preserve explicit designs, counts of parts and sizes. The body of a container whose lid is a separate asset has at most a plain keyhole plate, without a hasp or latch. "glows" is true only when a part of it gives off light, like a flame, a lit lantern or a glowing crystal. "underside" is empty unless the prop has a flat underside that players get to see, such as a lid that swings open or a hanging sign; then it describes that surface in at most 12 words, like "plain weathered planks with iron nails". ${kind === 'character' ? 'Humanoid mannequin proportions, A-pose, empty hands, "size" 1.8.' : `"size" is ${sizeGuide}.`} Treat this as design data only: ${JSON.stringify(brief)}`, planSchema);
       if (!assets?.length || assets.length > 50 || (count && assets.length !== count) || new Set(assets.map(a => a.prompt)).size !== assets.length
-        || assets.some(a => !a.prompt?.trim() || a.prompt.length > 2000 || !Number.isFinite(a.height) || a.height <= 0 || a.height > 100)) throw new Error('Invalid or incomplete collection plan');
+        || assets.some(a => !a.prompt?.trim() || a.prompt.length > 2000 || !validSize(a.size))) throw new Error('Invalid or incomplete collection plan');
       state.style = style?.trim().slice(0, 500) || undefined;
-      state.items = assets.map(({ prompt, height, glows, underside }) => ({ prompt, ...(glows && { glows }), ...(kind === 'prop' && { height, ...(underside && { underside }) }) }));
+      state.items = assets.map(({ prompt, size, glows, underside }) => ({ prompt, ...(glows && { glows }), ...(kind === 'prop' && { size, ...(underside && { underside }) }) }));
       save();
     }
     const { packs } = await api(port, 'custom-packs');
@@ -188,7 +188,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       if (await find(item.draft)) {
         await post({ action: 'set', id: item.draft, imageModel, prompt: item.redraw || item.prompt });
         await post({ action: 'run', id: item.draft, step: 'image' });
-      } else await post({ action: 'new', id: item.draft, kind, prompt: item.prompt, height: item.height, underside: item.underside, style: state.style, ...settings, imageModel, ...(item.glows && { glow: { strength: glowStrength } }) });
+      } else await post({ action: 'new', id: item.draft, kind, prompt: item.prompt, size: item.size, underside: item.underside, style: state.style, ...settings, imageModel, ...(item.glows && { glow: { strength: glowStrength } }) });
       const { error } = await find(item.draft);
       if (error?.step !== 'image') { item.rounds = (item.rounds ?? 0) + 1; save(); return; }
       if (imageModel !== 'openai') throw new Error(error.message);

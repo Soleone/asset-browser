@@ -172,7 +172,8 @@ type MeshInput = {
   imageData?: string;
   retain?: boolean;
   imageOrigin?: "supplied" | "openai" | "local";
-  height?: number;
+  /** Meters of its longest side. Estimated without. */
+  size?: number;
   /** Images to draw without a pack, else the most meshes to choose the best from. */
   takes?: number;
   quality?: MeshQuality;
@@ -201,7 +202,9 @@ export type DraftTake = {
   model?: string;
   quality?: MeshQuality;
   triangles?: number;
-  height?: number | null;
+  size?: number;
+  /** Width, depth and height. */
+  sizeCm?: number[];
   glow?: Required<Glow> | null;
   underside?: string;
   /** The main colors of a game mesh, most common first. */
@@ -232,7 +235,8 @@ export type Draft = {
   kind: MeshKind;
   prompt: string;
   style: string;
-  height?: number;
+  /** Meters of a prop's longest side, null until it is estimated. */
+  size?: number | null;
   createdAt: number;
   settings: DraftSettings;
   takes: Record<DraftStep, DraftTake[]>;
@@ -270,7 +274,7 @@ export const loadModelFiles = () => api<ModelFiles>("/api/models");
 export type ModelAction = "on" | "off" | "install" | "cancel" | "move";
 export const changeModel = (action: ModelAction, id: string) =>
   api<Pick<MeshSnapshot, "models">>("/api/models", { action, id });
-type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "style" | "height">>;
+type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "style" | "size">>;
 type NewDraft = DraftChanges & { kind: MeshKind; imageData?: string; auto?: boolean };
 const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);
 export const createDraft = (input: NewDraft) => draftAction({ action: "new", ...input });

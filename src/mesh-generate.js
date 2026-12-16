@@ -7,12 +7,14 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { assetAt, mannequinClip } from './catalog.js';
 import { matchMannequin } from './mesh-preview.js';
-import { indexFolderMesh } from './folders.js';
+import { addMissingSizes, indexFolderMesh } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
 import { brief, drawWithOpenAI } from './openai-images.js';
+import { judgeSize, validSize } from './checks.js';
 import { draftStore, steps } from './drafts.js';
 import { imageModels, modelLibrary } from './generation-models.js';
+import { asker, parseVision } from './labelers.js';
 import { masterAction, previewSource, saveMaster, triangleLimits } from './mesh-master.js';
 
 const kinds = ['prop', 'character'];
@@ -23,7 +25,7 @@ const windows = process.platform === 'win32';
 // The mesh models only run in WSL, so on Windows every path the pipeline sees is its /mnt form.
 const linuxPath = path => windows ? path.replace(/^([a-z]):[\\/]/i, (_, drive) => `/mnt/${drive.toLowerCase()}/`).replaceAll('\\', '/') : path;
 
-function request({ kind, prompt, pack, image, imageData, height, takes, quality = 'standard', retain = true, action, path, triangles, route = 'grid' }) {
+function request({ kind, prompt, pack, image, imageData, size, takes, quality = 'standard', retain = true, action, path, triangles, route = 'grid' }) {
   if (action !== undefined) {
     if (!['inspect', 'purge', 'export', 'preview'].includes(action) || !['grid', 'direct'].includes(route)
       || typeof pack !== 'string' || typeof path !== 'string') throw new Error('Invalid master request');
@@ -34,14 +36,13 @@ function request({ kind, prompt, pack, image, imageData, height, takes, quality 
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a prompt of 1 to 2000 characters');
   if (pack !== undefined && (typeof pack !== 'string' || !pack)) throw new Error('Choose a custom pack');
   if ((image !== undefined || imageData !== undefined) && pack === undefined) throw new Error('Building a mesh from an image needs a custom pack');
-  if (height !== undefined && (!Number.isFinite(height) || height <= 0 || height > 100)) throw new Error('Height must be from 0 to 100 meters');
-  if (kind === 'prop' && pack !== undefined && height === undefined) throw new Error('Props need a height in meters');
+  if (size !== undefined && !validSize(size)) throw new Error('Choose a longest side of up to 100 meters, or none to have it estimated');
   const most = pack === undefined ? 8 : 6;
   if (takes !== undefined && (!Number.isInteger(takes) || takes < 1 || takes > most)) throw new Error(`Choose 1 to ${most} ${pack === undefined ? 'image' : 'mesh'} takes`);
   if (!qualities.includes(quality)) throw new Error(`Choose a quality: ${qualities.join(' or ')}`);
   const [least, limit] = triangleLimits[kind];
   if (triangles !== undefined && (!Number.isInteger(triangles) || triangles < least || triangles > limit)) throw new Error(`Choose ${least} to ${limit} triangles`);
-  return { kind, prompt: prompt.trim(), pack, height, takes, quality, triangles, retain };
+  return { kind, prompt: prompt.trim(), pack, size, takes, quality, triangles, retain };
 }
 
 // Publish the GLB last so a scanner never sees it without its metadata and preview.
@@ -90,6 +91,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let loadedModel = 'trellis2';
   const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
+  addMissingSizes(db);
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
   function python(name, args) {
@@ -176,6 +178,14 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     } finally { drawing = undefined; }
   }
 
+  async function estimateSize(job, asset, picture) {
+    job.progress = 'Estimating the size';
+    drawing = new AbortController();
+    try { return await judgeSize(asker(parseVision('codex:gpt-6-luna:medium'), drawing.signal), asset, picture); }
+    catch (error) { throw new Error(`Couldn't estimate the size: ${error.message}. Enter its longest side instead.`, { cause: error }); }
+    finally { drawing = undefined; }
+  }
+
   async function drawLocally(job, directory, { kind, prompt, style, model: painter, takes, seed = 0 }) {
     const [{ images }] = await make(job, ['images', kind, directory, brief[kind](prompt, style), '--model', painter, '--takes', takes, '--seed', seed]);
     return images.map(nativePath);
@@ -208,7 +218,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       } finally { drawing = undefined; }
     };
     if (job.step !== 'save') {
-      await drafts.run(job.draft, job.step, job.auto, { run, draw, onStep: step => { job.step = step; } });
+      await drafts.run(job.draft, job.step, job.auto, { run, draw, estimateSize: (draft, picture) => { halt(); return estimateSize(job, draft, picture); }, onStep: step => { job.step = step; } });
       halt();
       if (!job.pack) return;
       job.step = 'save';
@@ -220,7 +230,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const files = Object.fromEntries(Object.entries(finish.files).map(([key, file]) => [key, join(dir, file)]));
     const local = image.model !== 'openai' && image.model !== 'supplied';
     job.results = await saveToPack(job, work, { ...finish.built, delivery: { ...finish.built.delivery, quality: mesh.quality, warnings: [...finish.warnings] } },
-      files, join(dir, image.picture), { kind: draft.kind, prompt: draft.prompt, style: draft.style, height: finish.height, pack: job.pack, retain: true,
+      files, join(dir, image.picture), { kind: draft.kind, prompt: draft.prompt, style: draft.style, size: finish.size, pack: job.pack, retain: true,
         imageOrigin: local ? 'local' : image.model, imageModel: local ? imageModels[image.model].label : null, imageSeed: image.seed });
     drafts.note(draft.id, { saved: [...draft.saved, { pack: job.results[0].pack, path: job.results[0].path, take: finish.id }] });
   }
@@ -254,7 +264,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     if (job.state === 'stopping') throw new Error('Stopped');
     const { directory, pack } = packs.target(asset.pack);
     const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
-    const metadata = { prompt: asset.prompt, style: asset.style, kind: asset.kind, height: asset.height ?? null,
+    const metadata = { prompt: asset.prompt, style: asset.style, kind: asset.kind, size: asset.size ?? null,
       imageOrigin: asset.imageOrigin, imageModel: asset.imageModel, imageSeed: asset.imageSeed, delivery: built.delivery,
       model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
       referenceDetail: built.reference_detail, candidates: built.candidates,
@@ -320,9 +330,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         job.imageSeed = referenceFile(image).imageSeed;
       }
       if (job.state === 'stopping') throw new Error('Stopped');
+      if (job.kind === 'prop') job.size ??= await estimateSize(job, job, image);
       await sounds?.unload();
       if (job.state === 'stopping') throw new Error('Stopped');
-      const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, '--quality', job.quality, ...(job.height ? ['--height', job.height] : []),
+      const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, '--quality', job.quality, ...(job.kind === 'prop' ? ['--size', job.size] : []),
         ...(job.takes ? ['--takes', job.takes] : []), ...(job.triangles ? ['--triangles', job.triangles] : []), ...(job.retain ? ['--retain'] : [])]);
       const files = Object.fromEntries(Object.entries(built).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value]));
       job.results = await saveToPack(job, work, built, files, image, job);

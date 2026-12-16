@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
+import { SizeField } from "@/SizeField";
 import { IconButton } from "@/Tip";
 
 const examples: Record<MeshKind, string> = {
@@ -42,7 +43,7 @@ export function AssetComposer({
   const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
   const [meshModel, setMeshModel] = useState(localStorage.getItem("meshModel") ?? "trellis2");
   const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
-  const [height, setHeight] = useState("1");
+  const [size, setSize] = useState<number | null>(null);
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
   const [error, setError] = useState("");
@@ -60,12 +61,13 @@ export function AssetComposer({
         ...quality,
         meshModel: builder.id,
         auto,
-        ...(kind === "prop" && { height: Number(height) }),
+        ...(kind === "prop" && { size }),
         ...(picture
           ? { imageData: picture.data }
           : { imageModel: painter.id, style: style ?? state.style }),
       });
       setPrompt("");
+      setSize(null);
       setPicture(null);
       onCreated(draft);
     } catch (problem) {
@@ -181,18 +183,7 @@ export function AssetComposer({
         />
 
         {kind === "prop" && (
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">Height in meters</span>
-            <Input
-              type="number"
-              required
-              min={0.01}
-              max={100}
-              step="any"
-              value={height}
-              onChange={(event) => setHeight(event.target.value)}
-            />
-          </label>
+          <SizeField value={size} onChange={setSize} />
         )}
 
         <div className="flex flex-col gap-3">

@@ -37,9 +37,9 @@ const help = `Usage:
   asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] --auto | --status
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
   asset-browser generate <prompt> --kind prop|character [--images openai|local] [--takes n]       reference images to pick from
-  asset-browser generate <prompt> --kind prop|character --pack <name> [--images openai|local | --image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters]
+  asset-browser generate <prompt> --kind prop|character --pack <name> [--images openai|local | --image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--size meters]
                          [--quality draft|standard] [--takes n] [--triangles n] [--no-master] [--db path | --server port]
-  asset-browser draft new <description> --kind prop|character [--height meters] [--style text] [--images model | --image file.png]
+  asset-browser draft new <description> --kind prop|character [--size meters] [--style text] [--images model | --image file.png]
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--auto [--pack name]] [--server port]
   asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
   asset-browser draft set <id> [the options of new] [--prompt text] [--glow strength [--glow-colors '#40e0d0,...']] [--underside text]
@@ -290,7 +290,7 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
-    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'images', 'height', 'quality', 'triangles', 'no-master']], ['generated', ['server']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'images', 'size', 'quality', 'triangles', 'no-master']], ['generated', ['server']],
     ['master', ['triangles', 'route', 'server']], ['models', ['server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
@@ -309,7 +309,7 @@ async function main([command, ...args]) {
     : command === 'generate' ? (values.status || values.stop !== undefined
       ? positionals.length > 0 || (values.status && values.stop !== undefined) || Object.keys(values).some(key => !['status', 'stop', 'server'].includes(key))
       : positionals.length !== 1 || (!values.pack && !values.kind) || (values.kind && (values.duration || values.seed))
-        || (!values.kind && (values.image || values.images || values.height || values.quality || values.triangles))
+        || (!values.kind && (values.image || values.images || values.size || values.quality || values.triangles))
         || (values.image ? values.images !== undefined : values['image-origin'] !== undefined || values['image-seed'] !== undefined)
         || (values.images && !['openai', 'local'].includes(values.images)))
     : command === 'master' ? positionals.length !== 3 || !['inspect', 'purge', 'export', 'preview'].includes(positionals[0])
@@ -332,7 +332,7 @@ async function main([command, ...args]) {
     triangles: integer(values.triangles, undefined, 'triangles', 5000, 120000) }
     : command === 'generate' && !generationStatus && values.kind && { kind: values.kind, prompt: positionals[0], pack, retain: !values['no-master'],
     image: values.image && resolve(values.image), imageOrigin: values['image-origin'] ?? values.images,
-    imageSeed: integer(values['image-seed'], undefined, 'image-seed', 0, Number.MAX_SAFE_INTEGER), height: values.height === undefined ? undefined : Number(values.height),
+    imageSeed: integer(values['image-seed'], undefined, 'image-seed', 0, Number.MAX_SAFE_INTEGER), size: values.size === undefined ? undefined : Number(values.size),
     quality: values.quality, triangles: integer(values.triangles, undefined, 'triangles', 1, 120000), takes: integer(values.takes, undefined, 'takes', 1, 8) };
   const generationInput = command === 'generate' && !generationStatus && !meshInput && { pack, prompt: positionals[0],
     duration: values.duration === undefined ? 3 : Number(values.duration),

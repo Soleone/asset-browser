@@ -82,7 +82,7 @@ type Props = {
 };
 
 // Facts the header, the badge and the footer already show.
-const placed = new Set(["Kind", "Pack", "Length", "Fab page", "Fab NoAI"]);
+const placed = new Set(["Kind", "Pack", "Length", "Size", "Fab page", "Fab NoAI"]);
 
 export function AssetDetail({
   asset,
@@ -133,7 +133,7 @@ export function AssetDetail({
   const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
   const made = !SHOWCASE && asset ? generatedMesh(asset) : null;
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
-  const length = fact("Length");
+  const measure = fact("Length") ?? fact("Size");
   const fab = fact("Fab page");
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -165,7 +165,7 @@ export function AssetDetail({
                 <DialogDescription>
                   <span className="block truncate">
                     {packTitle(asset.pack)}
-                    {length && ` · ${length}`}
+                    {measure && ` · ${measure}`}
                   </span>
                 </DialogDescription>
               </div>

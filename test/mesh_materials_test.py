@@ -55,6 +55,24 @@ assert "Emissive" in bsdf.inputs["Emission Color"].links[0].from_node.image.name
 assert any("AmbientOcclusion" in image.name for image in bpy.data.images)
 ''', "--", root / "sphere_1000.fbx"], check=True)
 
+    def test_size_is_the_longest_side_however_it_lies(self):
+        blender = Path(os.environ["MESH_MODELS"]) / "blender"
+        cleanup = Path(__file__).resolve().parents[1] / "mesh" / "cleanup.py"
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name, turn, expected in [("flat", 0, [.18, .009, .036]), ("diagonal", np.pi / 4, None)]:
+                key = trimesh.creation.box([1, .2, .05]).subdivide().subdivide()
+                key.visual.vertex_colors = np.full((len(key.vertices), 4), 128, np.uint8)
+                key.apply_transform(trimesh.transformations.rotation_matrix(turn, [0, 0, 1]))
+                key.export(root / f"{name}.ply")
+                subprocess.run([blender, "-b", "--python-exit-code", "1", "--python", cleanup, "--", root / f"{name}.ply",
+                                root, "--size", ".18", "--texture", "64", "--tris", "1000"], check=True)
+                mesh = trimesh.load(root / f"{name}_1000.glb", force="mesh", process=False)
+                if expected:
+                    np.testing.assert_allclose(mesh.extents, expected, atol=.001)
+                else:
+                    self.assertAlmostEqual(max(mesh.bounding_box_oriented.primitive.extents), .18, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,7 +57,7 @@ mesh, out = map(Path, sys.argv[sys.argv.index('--') + 1:][:2])
 assert mesh.with_name('winner_5000.ply').read_bytes() == b'take_5000.ply'
 out.mkdir(parents=True)
 (out / 'winner.json').write_text(json.dumps(dict(input_tris=10000, lod5000_open_edges=0,
-    lod5000_tris=4900, lod5000_refit=True, lod5000_s=2)))
+    lod5000_tris=4900, lod5000_refit=True, lod5000_s=2, height_m=.7, size_m=[1, 1, .7])))
 ''')
         blender.chmod(0o700)
         output = subprocess.check_output([sys.executable, MESH / 'make.py', 'export', 'prop', self.root / 'out',

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'n
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { saveAssets, store } from './catalog.js';
+import { meshSizeCm } from './mesh-size.js';
 import { nativePath } from './windows.js';
 
 const exec = promisify(execFile);
@@ -89,7 +90,7 @@ async function convertMesh(previewDir, file, stamp, rigged) {
   const previews = existsSync(picture) ? [store(previewDir, (await convertMedia('texture', picture)).bytes, '.webp')] : [];
   const generated = generatedMesh(file);
   return { kind: generated?.kind === 'character' ? 'skeletal-mesh' : 'static-mesh',
-    source: JSON.stringify({ file, stamp, embeddedMaterials: true, generated, previewRig: rigged ? 'manny' : undefined }), previews: JSON.stringify(previews),
+    source: JSON.stringify({ sizeCm: meshSizeCm(file), file, stamp, embeddedMaterials: true, generated, previewRig: rigged ? 'manny' : undefined }), previews: JSON.stringify(previews),
     previewKey: previews.join(':'), media: [{ role: 'model', file: store(previewDir, bytes, extension), bytes: bytes.length }] };
 }
 
@@ -112,6 +113,18 @@ async function convert(previewDir, kind, file, stamp) {
   }
   return { kind, source: JSON.stringify({ file, stamp, ...await probe(kind, file), generated }), previews: JSON.stringify(previews),
     previewKey: previews.join(':'), media: [{ role, file: stored, bytes: bytes.length }] };
+}
+
+// Meshes cataloged before their size was noted.
+export function addMissingSizes(db) {
+  const save = db.prepare('UPDATE assets SET source = ? WHERE id = ?');
+  for (const { id, source } of db.prepare(`SELECT id, source FROM assets WHERE json_extract(source, '$.embeddedMaterials') AND json_extract(source, '$.sizeCm') IS NULL`).all()) {
+    const { file, ...rest } = JSON.parse(source);
+    if (!existsSync(nativePath(file))) continue;
+    // The file may have changed since, and one broken file must not keep the app from starting.
+    try { save.run(JSON.stringify({ sizeCm: meshSizeCm(nativePath(file)), file, ...rest }), id); }
+    catch (error) { console.error(`asset-browser: no size for ${file}: ${error.message}`); }
+  }
 }
 
 export async function indexFolderMesh(db, previewDir, pack, file, rigged) {

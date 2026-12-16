@@ -373,7 +373,7 @@ const factLabels = { unrealClass: 'Type', sizeCm: 'Size', durationSeconds: 'Leng
 // stamp only tells a folder scan whether a file changed.
 const unlisted = new Set(['fabListingId', 'fabTitle', 'skeleton', 'height', 'stamp']);
 const factValue = (key, value, metadata) => {
-  if (key === 'sizeCm') return `${value.map(n => Math.round(n)).join(' × ')} cm`;
+  if (key === 'sizeCm') return `${value.map(n => n < 10 ? Math.round(n * 10) / 10 : Math.round(n)).join(' × ')} cm`;
   if (key === 'durationSeconds' || key === 'SequenceLength') return Number(value) >= LOOPS_FOREVER ? 'loops' : `${Number(value).toFixed(1)} s`;
   if (key === 'sampleRate') return `${value} Hz`;
   if (key === 'width') return `${value} × ${metadata.height}`;
