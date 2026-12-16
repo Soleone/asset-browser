@@ -69,6 +69,16 @@ export function draftStore(root) {
     }
   }
 
+  // What a check said about a take. A rejected one stays, so it can be fixed or used anyway.
+  function review(id, take, { ok, reason }) {
+    if (typeof ok !== 'boolean' || typeof reason !== 'string' || reason.length > 2000) throw new Error('A review needs a verdict and a reason of up to 2000 characters');
+    const draft = get(id);
+    const found = Object.values(draft.takes).flat().find(entry => entry.id === take);
+    if (!found) throw new Error('That take no longer exists');
+    found.review = { ok, reason };
+    return save({ ...draft, error: undefined });
+  }
+
   function add(id, step, takes) {
     const draft = get(id);
     draft.takes[step].push(...takes);
@@ -87,7 +97,7 @@ export function draftStore(root) {
       return drawn.map(({ bytes, seed }) => {
         const id = randomUUID();
         writeFileSync(join(dir, 'image', `${id}.png`), bytes);
-        return { id, model: imageModel, seed, seconds, picture: `image/${id}.png` };
+        return { id, model: imageModel, prompt: draft.prompt, seed, seconds, picture: `image/${id}.png` };
       });
     },
     async cutout(draft, dir, { run }) {
@@ -126,11 +136,14 @@ export function draftStore(root) {
   };
 
   return {
-    list, get, lastStyle, folder,
+    list, get, lastStyle, folder, review,
+    savedAs: (pack, path) => list().find(draft => draft.saved.some(saved => saved.pack === pack && saved.path === path)),
     next: draft => steps.find(step => !draft.pick[step]),
-    create(input, reference) {
+    // A caller that may lose the answer names the asset itself, so it can find it again.
+    create({ id = randomUUID(), ...input }, reference) {
       const { kind } = input;
-      const draft = withChanges({ id: randomUUID(), kind, createdAt: Date.now(), style: lastStyle(),
+      if (!uuid.test(id) || existsSync(join(root, id))) throw new Error('Choose a new id');
+      const draft = withChanges({ id, kind, createdAt: Date.now(), style: lastStyle(),
         settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2) },
         takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
       const dir = join(root, draft.id);

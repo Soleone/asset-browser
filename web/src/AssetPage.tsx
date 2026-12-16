@@ -17,6 +17,7 @@ import {
   stopMesh,
   takeUrl,
 } from "@/api";
+import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -197,7 +198,9 @@ export function AssetPage({
                     draft={draft}
                     take={take}
                     name={`Picture ${index + 1}`}
-                    label={labels[index]}
+                    label={
+                      take.review?.ok === false ? `Rejected: ${take.review.reason}` : labels[index]
+                    }
                     disabled={locked}
                     onPick={() => void act(() => pickTake(draft.id, step, take.id))}
                     picked={take.id === current?.id}
@@ -245,13 +248,18 @@ export function AssetPage({
         </section>
 
         <aside className="flex min-w-0 flex-col gap-4">
-          {((!job && draft.error) || current?.warnings?.length || step === "finish" || goesOn) && (
+          {((!job && draft.error) ||
+            current?.review ||
+            current?.warnings?.length ||
+            step === "finish" ||
+            goesOn) && (
             <div className="flex flex-col gap-4 rounded-xl border bg-card p-4">
               {!job && draft.error && (
                 <p role="alert" className="line-clamp-6 wrap-anywhere text-sm text-destructive">
                   {draft.error.message}
                 </p>
               )}
+              {current?.review && <CheckResult review={current.review} />}
               {current?.warnings?.map((warning) => (
                 <p key={warning} className="flex gap-2 text-sm">
                   <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
@@ -553,7 +561,7 @@ function TakeButton({
           </span>
         )}
       </span>
-      {label && <span className="text-xs text-muted-foreground">{label}</span>}
+      {label && <span className="line-clamp-2 text-xs text-muted-foreground">{label}</span>}
     </button>
   );
 }

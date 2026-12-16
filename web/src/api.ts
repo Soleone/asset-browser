@@ -201,6 +201,11 @@ export type DraftTake = {
   triangles?: number;
   height?: number | null;
   seconds?: number;
+  seed?: number;
+  /** What a picture was drawn from, when its asset's description was put in other words. */
+  prompt?: string;
+  /** What a collection's check said about it. */
+  review?: { ok: boolean; reason: string };
   picture?: string;
   scene?: string;
   warnings?: string[];

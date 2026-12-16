@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, copyFileSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -46,7 +46,7 @@ function request({ kind, prompt, pack, image, imageData, height, takes, quality 
 
 // Publish the GLB last so a scanner never sees it without its metadata and preview.
 async function publish(directory, built, metadata, index) {
-  const slug = metadata.prompt.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 5).join('-').slice(0, 60) || metadata.kind;
+  const slug = metadata.prompt.split(':')[0].toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 5).join('-').slice(0, 60) || metadata.kind;
   for (let copy = 1; ; copy++) {
     const base = join(directory, `${slug}_${copy}`);
     const sidecar = `${base}.glb.json`;
@@ -231,13 +231,6 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     return windows ? execFileSync('wsl.exe', ['-e', 'cat', path], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }) : readFileSync(path);
   }
 
-  function published(pack, glb, metadata) {
-    const path = basename(glb);
-    const asset = assetAt(db, pack, path, previews);
-    if (!asset) throw new Error(`Check the previous collection publication: ${path} is not indexed`);
-    return [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: asset.kind, master: metadata.master, warnings: metadata.delivery?.warnings }];
-  }
-
   async function riggedPreview(job, work, fbx, clip) {
     const copy = join(work, 'preview.fbx');
     copyFileSync(fbx, copy);
@@ -261,7 +254,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     if (job.state === 'stopping') throw new Error('Stopped');
     const { directory, pack } = packs.target(asset.pack);
     const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
-    const metadata = { prompt: asset.prompt, style: asset.style, kind: asset.kind, height: asset.height ?? null, collectionItem: asset.collectionItem,
+    const metadata = { prompt: asset.prompt, style: asset.style, kind: asset.kind, height: asset.height ?? null,
       imageOrigin: asset.imageOrigin, imageModel: asset.imageModel, imageSeed: asset.imageSeed, delivery: built.delivery,
       model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
       referenceDetail: built.reference_detail, candidates: built.candidates,
@@ -271,7 +264,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const discard = asset.retain && saveMaster(packs.masterRoot, files, metadata);
     const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file, rigged))
       .catch(error => { if (discard) discard(); throw error; });
-    return published(pack, glb, metadata);
+    const path = basename(glb);
+    return [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: assetAt(db, pack, path, previews).kind, master: metadata.master, warnings: metadata.delivery?.warnings }];
   }
 
   async function run(job, bytes) {
@@ -308,20 +302,6 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         return;
       }
       let image;
-      // The CLI may have disconnected after publication, even across a server restart.
-      if (job.collectionItem) {
-        const { directory, pack } = packs.target(job.pack);
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
-          if (!entry.isFile() || !entry.name.endsWith('.glb.json')) continue;
-          const raw = readFileSync(join(directory, entry.name), 'utf8');
-          if (!raw.includes(job.collectionItem)) continue;
-          const metadata = JSON.parse(raw);
-          if (metadata.collectionItem !== job.collectionItem) continue;
-          if (metadata.prompt !== job.prompt || metadata.kind !== job.kind) throw new Error('Check the previous collection publication before retrying');
-          job.results = published(pack, join(directory, entry.name.slice(0, -5)), metadata);
-          return;
-        }
-      }
       if (bytes) {
         await validateReference(bytes);
         image = join(work, 'reference.png');
@@ -382,19 +362,20 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   }
 
   // Everything the page and the CLI can do with an asset in progress.
-  async function draft({ action, id, step, take, auto, ...input }) {
+  async function draft({ action, id, step, take, auto, ok, reason, ...input }) {
     const pack = input.pack === undefined ? undefined : packs.target(input.pack).pack;
     if (pack && !auto && action !== 'save') throw new Error('Choose the pack when saving, or when nothing stops before it');
     if (action === 'new') {
       const { bytes } = input.image === undefined && input.imageData === undefined ? {} : reference(input);
       if (bytes) await validateReference(bytes);
-      const created = drafts.create({ ...input, imageModel: input.imageModel ?? models.first('image'), meshModel: input.meshModel ?? models.first('mesh') }, bytes);
+      const created = drafts.create({ ...input, id, imageModel: input.imageModel ?? models.first('image'), meshModel: input.meshModel ?? models.first('mesh') }, bytes);
       startDraft(created.id, { auto, pack });
       return created;
     }
     if ([...recent.values()].some(job => job.draft === id && !job.endedAt)) throw new Error('Wait until this asset has finished its step, or stop it');
     if (step !== undefined && !steps.includes(step)) throw new Error(`Choose a step: ${steps.join(', ')}`);
     if (action === 'pick') return drafts.pick(id, step, take);
+    if (action === 'review') return drafts.review(id, take, { ok, reason });
     if (action === 'set') return drafts.update(id, input);
     if (action === 'delete') { drafts.remove(id); return { deleted: true }; }
     if (action === 'run') {
@@ -408,12 +389,13 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       startDraft(id, { step: 'save', pack });
       return drafts.get(id);
     }
-    throw new Error('Choose what to do: new, run, pick, set, save or delete');
+    throw new Error('Choose what to do: new, run, pick, review, set, save or delete');
   }
 
   return {
     draft,
     draftFile: drafts.file,
+    draftOf: drafts.savedAs,
     drafts: () => ({ drafts: drafts.list(), style: drafts.lastStyle(), models: models.list(), move: models.move() }),
     modelFiles: models.files,
     async changeModel(action, id) {
@@ -424,7 +406,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       return models.change(action, id);
     },
     busy: () => Boolean(loading) || hasJobs(),
-    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, loadedModel, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: true }),
+    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, loadedModel, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: 'drafts' }),
     enqueue(input) {
       const missing = setup();
       if (missing && !input.action) throw new Error(missing);
@@ -433,10 +415,6 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       if (spec.pack) spec.pack = packs.target(spec.pack).pack;
       const { bytes, ...origin } = spec.action ? {} : reference(input);
       if (!bytes && origin.imageOrigin === 'openai' && !spec.pack && spec.takes > 4) throw new Error('OpenAI draws up to 4 images at a time');
-      if (input.collectionItem !== undefined) {
-        if (!bytes || !spec.retain || typeof input.collectionItem !== 'string' || !/^[a-f0-9-]{36}$/.test(input.collectionItem)) throw new Error('Invalid collection item');
-        spec.collectionItem = input.collectionItem;
-      }
       return enqueue({ ...spec, ...origin, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] }, bytes);
     },
     wait: () => tail,

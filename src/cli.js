@@ -34,7 +34,7 @@ const help = `Usage:
                        [--with-coverage] [--cache path] [--db path | --server port]
   asset-browser packs custom [--db path | --server port]
   asset-browser packs create <name> [--db path | --server port]
-  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images openai|local ...] [--quality draft|standard] [--takes n] [--triangles n] --auto | --status
+  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] --auto | --status
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
   asset-browser generate <prompt> --kind prop|character [--images openai|local] [--takes n]       reference images to pick from
   asset-browser generate <prompt> --kind prop|character --pack <name> [--images openai|local | --image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--height meters]
@@ -185,6 +185,12 @@ async function serverJson(port, route, body) {
   return result;
 }
 
+async function serverPicture(port, draft, take) {
+  const response = await fetch(`http://127.0.0.1:${port}/api/drafts/${draft}/${take}/picture`, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) throw new Error(`Server returned ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
 async function fetchServerAvailable(port) {
   const response = await fetch(`http://127.0.0.1:${port}/api/fetch`, { redirect: 'error', signal: AbortSignal.timeout(5_000) })
     .catch(error => {
@@ -269,8 +275,7 @@ async function main([command, ...args]) {
   }
   if (command === 'generate' && args[0] === 'collection' && args[1] && !args[1].startsWith('--')) {
     const file = configFile();
-    const state = await collection(args.slice(1), join(file, '..', 'collections'), readConfig(file).port ?? 4317, serverJson, meshOnServer,
-      { pose: join(readConfig(file).meshModels ?? '', 'mannequin', 'pose.png') });
+    const state = await collection(args.slice(1), join(file, '..', 'collections'), readConfig(file).port ?? 4317, serverJson, serverPicture);
     console.log(JSON.stringify(state, null, 2));
     if (!args.includes('--status') && state.items.some(item => !item.done)) process.exitCode = 1;
     return;

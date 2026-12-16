@@ -24,6 +24,8 @@ const filters = [
 function status(draft: Draft, state: DraftState, job?: MeshJob) {
   if (state === "working") return job?.progress ?? "Queued";
   if (draft.error) return "Failed";
+  if (pickedTake(draft, "finish")?.review?.ok === false)
+    return state === "saved" ? "In the pack, failed the check" : "Failed the check";
   if (state === "saved") return "In the pack";
   const next = nextStep(draft);
   return (

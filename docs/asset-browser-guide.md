@@ -104,7 +104,7 @@ asset-browser draft save <id> --pack "Dungeon Props"
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
 
-`asset-browser generate --kind` is the older one-shot way, which collections also use: it builds up to three meshes with TRELLIS.2 and saves the best. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
+`asset-browser generate --kind` is the older one-shot way: it builds up to three meshes with TRELLIS.2 and saves the best. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
 
 For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
 
@@ -175,22 +175,26 @@ In **Packs**, choose **Generated**, **Folders** or **Fab** to narrow the menu wi
 
 New character builds use the rigged FBX for their catalog preview when a usable local mannequin clip exists. For an older retained character, select **Prepare animation preview** or run `asset-browser master preview <pack> <file.glb> --server 4318`. This requires the WSL Blender setup, a verified FBX and a cataloged UE5 animation. It refreshes the catalog model only; the original GLB, FBX and Unreal assets stay unchanged.
 
-For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine with Codex signed in to ChatGPT. This sends the brief, generated reference images and rendered previews to Codex for planning, drawing and visual checks; TRELLIS and Blender stay local. References come from OpenAI, or from local FLUX.2 klein once Codex reaches its limit. `--images local` never draws with OpenAI. Do not run a second catalog writer.
+For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine. Claude Code plans the designs and checks the results, so the brief, the pictures and the renders go to Claude (`--vision` picks another lane). Pictures come from OpenAI, or from local FLUX.2 klein once Codex reaches its limit. Repeat `--images` to name your own order of models, like `--images flux3 --images flux2`, and pick the mesh model with `--mesh-model`; `asset-browser models list` has the ids. `--images local` is FLUX.2 klein and never draws with OpenAI. Do not run a second catalog writer.
 
 ```sh
 asset-browser generate collection 'Ten distinct medieval dungeon keys, one per faction, 15 cm tall' --kind prop --pack 'Dungeon Keys' --count 10 --server 4318 --auto
 ```
 
-Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50), not a cap on saved files. The server creates the pack if needed and publishes each successful build with a retained master immediately. Each design gets two references from OpenAI or four from FLUX, and up to two attempts. Preview checks happen **after** publication: rejected builds remain in Browse, identified in the report. Inspect them before importing. No automatic Unreal import.
+Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50). The server creates the pack if needed. Every design is an asset on the Generate page, with all its steps, and only reaches the pack once it passes two checks: each picture must show exactly what was asked for (the right part, the right number of legs or hooks, open or closed), and the game mesh must match its picture, without holes or loose pieces. If no picture passes, it is drawn again in other words, up to three rounds. If a mesh fails, another is built from the same picture, then from the next good one, up to four. A design that never passes is left on the Generate page with the reason at each take, where you can change it, go on from any step or save it anyway. No automatic Unreal import.
 
-The collection report's `usage` array records completed Codex turns by stage, item and attempt. Cached input tokens are part of input tokens, not extra tokens. These counts exclude Factory, unrelated sessions and local GPU work; they are not subscription percentages.
+The collection report's `usage` array records completed vision turns by stage (`plan`, `picture` or `mesh`) and item. Cached input tokens are part of input tokens, not extra tokens. These counts exclude drawing with OpenAI, Factory, unrelated sessions and local GPU work; they are not subscription percentages.
 
-The CLI must stay running. It writes a local journal and reference copies under `collections` beside its config. Replace `--auto` with `--status` for the saved report. Rerun with the same arguments on the same machine to resume interruptions; do not run multiple coordinators. `--quality`, `--takes` and `--triangles` apply to every mesh in the collection and can change when you resume. A disconnected server job can finish in the meantime. An exhausted design stays flagged; use a new brief containing only the failures to try again. `--run another-name` intentionally starts a new collection. Exit status is nonzero if any item is unresolved.
+The CLI must stay running. It writes its report under `collections` beside its config; each item names its `draft`, for `asset-browser draft show <id>`. Replace `--auto` with `--status` for the saved report. Rerun with the same arguments on the same machine to resume interruptions; do not run multiple coordinators. The model, `--quality` and `--triangles` options apply to designs not started yet and can change when you resume. A disconnected server job can finish in the meantime. `--run another-name` intentionally starts a new collection. Exit status is nonzero if any item is unresolved.
 
 To generate a batch overnight with [factory](https://github.com/Soleone/factory) on the GPU machine, queue the
 `asset-batch` blueprint (a workwork blueprint of the user's, with Kind, Assets, Pack and Style as parameters). It needs
 no repo: on the factory page use Add work → Blueprints → **Run on…** → **No project**, or
 `factory add --blueprint asset-batch --machine --parameters '{"Assets": ["..."]}'`.
+
+### See how a mesh was made
+
+The details of a generated mesh show its description, models, seeds and triangle counts. If it was made step by step or by a collection, they also show every picture that was drawn and what the check said, and **Open its steps** goes to the Generate page, where any step can be redone. Deleting an asset there removes its steps, not the saved mesh.
 
 ### Audit 3D material coverage
 

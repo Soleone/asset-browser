@@ -57,49 +57,83 @@ console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mo
   Object.assign(process.env, { ASSET_BROWSER_CODEX: codex, CODEX_HOME: home });
 }
 
-test('collection: retry the next take, recover a lost response after restart and skip completed items', async t => {
+// A server for collections, without HTTP in between.
+function collectionServer(meshes, packs) {
+  const api = async (_, route, body) => route === 'drafts' ? body ? { draft: await meshes().draft(body) } : structuredClone({ ...meshes().list(), ...meshes().drafts(), models: offered.models })
+    : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
+  return [api, (_, draft, take) => readFileSync(meshes().draftFile(draft, take, 'picture'))];
+}
+// Passes everything unless told otherwise.
+const judge = ({ picture = () => true, mesh = () => true, prompts = ['Silver: a key', 'Gold: a key'] } = {}) => (_, schema, images) => {
+  if (!images) return { style: 'Worn metal', assets: prompts.map(prompt => ({ prompt, height: 0.1 })) };
+  if (!schema.properties.pick) { const usable = mesh(); return { usable, reason: usable ? 'fine' : 'a hole' }; }
+  const usable = picture();
+  return { pictures: images.map((_, i) => ({ image: i + 1, usable, reason: usable ? 'whole' : 'wrong part' })), pick: usable ? 1 : 0, redraw: usable ? '' : 'a flat slab' };
+};
+const offered = { collections: 'drafts', models: { image: [{ id: 'openai', on: true }, { id: 'flux2', on: true }], mesh: [] } };
+const keys = ['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--images', 'local', '--auto'];
+const savedMeshes = (packs, title) => readdirSync(packs.target(packs.list().find(pack => pack.title === title).pack).directory).filter(name => name.endsWith('.glb')).sort();
+
+test('collection: a rejected mesh stays out of the pack, another is tried, and an interrupted run goes on', async t => {
   const { db, directory, packs, previews } = fixture(t);
-  const args = ['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto'];
   let meshes = startJobs(t, db, previews, packs);
-  const api = (_, route, body) => route === 'meshes' ? meshes.list() : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
+  const [api, picture] = collectionServer(() => meshes, packs);
   let lost = true;
-  let plans = 0;
-  let reviews = 0;
-  const decide = (_, schema, images, recordUsage) => {
-    recordUsage({ input_tokens: 15, cached_input_tokens: 10, output_tokens: 3 });
-    if (!images) { plans++; return { assets: ['Silver', 'Gold'].map(prompt => ({ prompt, height: 0.1 })) }; }
-    if (schema.properties.pick) return { pick: 1, reason: 'whole' };
-    return { usable: ++reviews > 1, reason: 'visual check' };
+  const flaky = (port, route, body) => {
+    if (body?.action === 'run' && lost) { lost = false; void api(port, route, body); throw new Error('Disconnected'); }
+    return api(port, route, body);
   };
-  const invoke = () => collection(args, directory, 4318, api, async (_, input) => {
-    const job = await run(meshes, input);
-    if (input.pack && lost) { lost = false; throw new Error('Disconnected'); }
-    return job;
-  }, { decide });
+  let seen = 0;
+  const decide = judge({ mesh: () => ++seen !== 1 });
+  const invoke = () => collection(keys, directory, 4318, flaky, picture, { decide, poll: 5 });
   const first = await invoke();
-  assert.equal(first.items[0].error, 'Disconnected');
-  assert.equal(first.items[1].done, true);
-  assert.equal(first.items[1].attempts.length, 2);
-  assert.notEqual(...first.items[1].attempts.map(a => a.choice.name));
+  assert.deepEqual(first.items.map(item => item.error), ['Disconnected', undefined]);
+  await meshes.wait();
   meshes = startJobs(t, db, previews, packs);
   const second = await invoke();
   assert.ok(second.items.every(item => item.done));
-  assert.equal(plans, 1);
-  assert.equal(reviews, 3);
-  assert.deepEqual(second.usage.map(u => u.stage), ['plan', 'reference', 'reference', 'preview', 'reference', 'preview', 'preview']);
-  assert.equal(second.usage.at(-1).item, 1);
-  assert.equal(second.usage.at(-1).cached_input_tokens, 10);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 3);
+  assert.deepEqual(savedMeshes(packs, 'Keys'), ['gold_1.glb', 'silver_1.glb']);
+  const [gold, silver] = meshes.drafts().drafts;
+  assert.deepEqual([silver, gold].map(draft => draft.takes.mesh.length), [1, 2], 'the lost run went on, and the rejected mesh was redone');
+  assert.deepEqual(gold.takes.finish.map(take => take.review), [{ ok: false, reason: 'a hole' }, { ok: true, reason: 'fine' }]);
+  assert.equal(gold.style, 'Worn metal');
+  assert.equal(meshes.draftOf(second.items[1].result.pack, 'gold_1.glb').id, gold.id);
   assert.deepEqual(await invoke(), second);
-  assert.equal(meshes.list().jobs.length, 1);
 });
 
-test('collection: reject an old backend or invalid plan before generating', async t => {
+test('collection: pictures that miss the design are redrawn in other words, then the design is left for the user', async t => {
+  const { directory, packs, meshes } = fixture(t);
+  const [api, picture] = collectionServer(() => meshes, packs);
+  let rounds = 0;
+  const decide = judge({ picture: () => ++rounds === 2 || rounds > 5, prompts: ['Chest Lid: only a lid', 'Stool: three legs'] });
+  const state = await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
+  assert.equal(state.items[0].done, true);
+  assert.match(state.items[1].error, /No picture passed.*wrong part/);
+  const [stool, lid] = meshes.drafts().drafts;
+  assert.equal(lid.prompt, 'Chest Lid: only a lid');
+  assert.deepEqual([...new Set(lid.takes.image.map(take => take.prompt))], ['Chest Lid: only a lid', 'a flat slab']);
+  assert.equal(stool.takes.image.length, 12);
+  assert.equal(stool.takes.mesh.length, 0);
+  assert.deepEqual(savedMeshes(packs, 'Keys'), ['chest-lid_1.glb']);
+});
+
+test('collection: meshes that never pass are given up after four, from two pictures', async t => {
+  const { directory, packs, meshes } = fixture(t);
+  const [api, picture] = collectionServer(() => meshes, packs);
+  const state = await collection(keys, directory, 4318, api, picture, { decide: judge({ mesh: () => false }), poll: 5 });
+  assert.match(state.items[0].error, /No mesh passed.*a hole/);
+  const [draft] = meshes.drafts().drafts;
+  assert.equal(draft.takes.mesh.length, 4);
+  assert.equal(draft.takes.cutout.length, 2);
+  assert.deepEqual(savedMeshes(packs, 'Keys'), []);
+});
+
+test('collection: reject an old server, unknown models or an invalid plan before generating', async t => {
   const { directory } = fixture(t);
-  const args = ['keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto'];
-  const invoke = collections => collection(args, directory, 4318, () => ({ collections }), null, { decide: () => ({ assets: [] }) });
-  await assert.rejects(invoke(false), /collection-aware/);
-  await assert.rejects(invoke(true), /incomplete collection/);
+  const invoke = (server, args = keys) => collection(args, directory, 4318, () => server, null, { decide: () => ({ assets: [] }) });
+  await assert.rejects(invoke({ collections: true }), /too old/);
+  await assert.rejects(invoke(offered, [...keys, '--images', 'hidream']), /installed and on/);
+  await assert.rejects(invoke(offered), /incomplete collection/);
 });
 
 test('collection: a judge at its usage limit hands the question to the next vision lane', async t => {
@@ -116,27 +150,25 @@ test('collection: a judge at its usage limit hands the question to the next visi
   process.env.ASSET_BROWSER_CODEX = fake('codex', `if (process.argv[2] === 'login') console.log('Logged in using ChatGPT');
 else { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }`);
   process.env.ASSET_BROWSER_CLAUDE = fake('claude', `if (process.argv[2] === 'auth') console.log(JSON.stringify({ authMethod: 'claude.ai' }));
-else console.log(JSON.stringify({ is_error: false, usage: { input_tokens: 7 }, structured_output: { assets: [{ prompt: 'Barrel', height: 1 }] } }));`);
+else console.log(JSON.stringify({ is_error: false, usage: { input_tokens: 7 }, structured_output: { style: 'Worn', assets: [{ prompt: 'Barrel', height: 1 }] } }));`);
   const args = ['a barrel', '--kind', 'prop', '--pack', 'Barrels', '--count', '1', '--auto',
     '--vision', 'codex:gpt-6-luna:medium', '--vision', 'claude:claude-sonnet-5-5:medium'];
-  const api = (_, route) => { if (route === 'meshes') return { collections: true }; throw new Error('Planned'); };
+  const api = (_, route) => { if (route === 'drafts') return offered; throw new Error('Planned'); };
   await assert.rejects(collection(args, directory, 4318, api, null), /Planned/);
   const state = await collection([...args.slice(0, -5), '--status'], directory, 4318);
-  assert.deepEqual(state.items, [{ prompt: 'Barrel', height: 1, attempts: [] }]);
+  assert.deepEqual(state.items, [{ prompt: 'Barrel', height: 1 }]);
   assert.equal(state.usage[0].input_tokens, 7);
 });
 
-test('collection: draw references with OpenAI, then local takes once Codex is at its usage limit', async t => {
-  const { db, directory, packs, previews } = fixture(t);
+test('collection: draw with OpenAI, then locally once it is at its usage limit', async t => {
+  const { directory, packs, meshes } = fixture(t);
   await fakeCodex(t, directory);
-  const meshes = startJobs(t, db, previews, packs);
-  const api = (_, route, body) => route === 'meshes' ? meshes.list() : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
-  const decide = (_, schema, images) => !images ? { assets: ['Silver', 'Gold'].map(prompt => ({ prompt, height: 0.1 })) }
-    : schema.properties.pick ? { pick: 1, reason: 'whole' } : { usable: true, reason: 'fine' };
-  const state = await collection(['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--auto'],
-    directory, 4318, api, (_, input) => run(meshes, input), { decide });
+  const [api, picture] = collectionServer(() => meshes, packs);
+  const state = await collection([...keys, '--images', 'openai', '--images', 'local'].filter((arg, i) => i !== 7 && i !== 8),
+    directory, 4318, api, picture, { decide: judge(), poll: 5 });
   assert.ok(state.items.every(item => item.done));
-  assert.deepEqual(state.items.map(item => item.attempts[0].choice.imageOrigin), ['openai', 'local']);
+  const [gold, silver] = meshes.drafts().drafts;
+  assert.deepEqual([silver, gold].map(draft => draft.takes.image[0].model), ['openai', 'flux2']);
 });
 
 test('mesh.master: switch one delivery, restore after failure, reuse after restart and purge privately', async t => {
