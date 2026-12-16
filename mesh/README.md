@@ -59,6 +59,10 @@ roughness and metallic. FBX has no slot for it, so it travels in the specular sl
 `palette` in the cleanup JSON lists the mesh's main colors to choose from (`glow.py`). A master remembers both, so a
 new export has the same textures as the one before.
 
+`make.py finish --underside "plain planks"` paints the side the mesh model never saw: `underside.py` renders the shape
+from straight below, FLUX.2 klein paints over it, and the result goes back onto the high-poly's vertex colors before
+baking. The master keeps the painted surface.
+
 Use Browse or `fetch` to import into Unreal. Dragging the FBX directly into Interchange treats roughness as
 shininess and leaves metallic disconnected. `unreal/import_generated.py` instead gives the imported instance a
 two-sided `M_GeneratedPBR` parent with explicit texture inputs, and a `GlowStrength` parameter when it glows. After changing the exporter or importer,

@@ -203,6 +203,7 @@ export type DraftTake = {
   triangles?: number;
   height?: number | null;
   glow?: Required<Glow> | null;
+  underside?: string;
   /** The main colors of a game mesh, most common first. */
   palette?: string[];
   seconds?: number;
@@ -222,6 +223,8 @@ type DraftSettings = {
   quality: MeshQuality;
   triangles: number;
   glow?: Glow | null;
+  /** What a prop looks like from below, to paint it; without it, it keeps the mesh model's guess. */
+  underside?: string;
 };
 /** An asset on its way to a pack, with every take of every step. */
 export type Draft = {

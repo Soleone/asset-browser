@@ -136,6 +136,28 @@ test('collection: what glows is chosen from the colors of each mesh, and the gam
   assert.deepEqual([torch, orb].map(draft => draft.takes.mesh.length), [1, 1]);
 });
 
+test('collection: the underside in the plan is painted, and the game mesh is only made again for another one', async t => {
+  const { directory, packs, meshes } = fixture(t);
+  const [api, picture] = collectionServer(() => meshes, packs);
+  const others = judge({ prompts: ['Lid: oak', 'Stool: oak'] });
+  const decide = (...question) => {
+    const answer = others(...question);
+    if (answer.assets) [answer.assets[0].underside, answer.assets[1].underside] = ['plain planks', ''];
+    return answer;
+  };
+  await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
+  const [stool, lid] = meshes.drafts().drafts;
+  assert.deepEqual([lid, stool].map(draft => draft.takes.finish[0].built.delivery.underside), ['plain planks', undefined]);
+  const finish = async underside => {
+    await meshes.draft({ action: 'set', id: lid.id, underside });
+    await meshes.draft({ action: 'run', id: lid.id, step: 'finish' });
+    await meshes.wait();
+    return meshes.drafts().drafts.find(({ id }) => id === lid.id).takes.finish.map(take => take.underside);
+  };
+  assert.deepEqual(await finish('plain planks'), ['plain planks']);
+  assert.deepEqual(await finish(''), ['plain planks', undefined]);
+});
+
 test('collection: meshes that never pass are given up after four, from two pictures', async t => {
   const { directory, packs, meshes } = fixture(t);
   const [api, picture] = collectionServer(() => meshes, packs);

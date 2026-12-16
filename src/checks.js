@@ -45,10 +45,11 @@ export async function judgeMesh(decide, { kind, prompt }, drawing, preview) {
   // The lower right view of the contact sheet is a character's front from the side.
   if (kind === 'character') views.push(await sharp(preview).extract({ left: 512, top: 512, width: 512, height: 512 }).resize(1024).png().toBuffer());
   return decide(`Image 1 is the drawing of one game ${kind}: ${JSON.stringify(prompt)}. Image 2 shows four views of the 3D mesh made from it${kind === 'character' ? ', and image 3 one of those views enlarged' : ''}. Decide if the mesh can go into a game as it is.
-First count what can be counted (legs, hooks, bars, wheels, limbs) and note which part of the object it is: "design" for what the request says, "drawing" for image 1, "mesh" for image 2, looking at all four views, since a part can hide behind another in one of them.
+First count what can be counted (legs, hooks, bars, wheels, limbs) and note which part of the object it is: "design" for what the request says, "drawing" for image 1, "mesh" for image 2, looking at all four views, since a part can hide behind another in one of them. For a container or lid, also note in "mesh" for each of the four views if a hasp, latch or lock plate sticks out of the middle of a side, however dark: the two views above each other show opposite sides, so one in both of them means two.
 It is not usable when:
 - it is another object or the wrong part, such as a whole chest where only its lid was asked for.
 - a count differs from what the request says, or a main part of the drawing is missing, doubled or merged.
+- a container or its lid has a hasp, latch or lock on two opposite sides. A door may have its lock and handle on both faces.
 - it is an open container without its lid, but its lock is closed as if the lid were on: a hasp or tongue hooked into the plate, or a plate split into an upper and a lower half. A plain plate with a keyhole is fine.
 - it has a hole or a torn surface where the drawing has none, or loose pieces float or lie beside it.
 - its overall proportions contradict the request, like a tall box for a long low one.

@@ -4,7 +4,7 @@ usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] 
        python3 make.py cutout <image> <out.png>
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> --height m [--triangles n]
-                                     [--glow strength [--glow-colors #40e0d0 ...]]
+                                     [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"]
        python3 make.py build <kind> <out> <image> [--height m] [--quality standard] [--takes n] [--triangles n]
        python3 make.py serve
 kind is prop or character. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
@@ -198,7 +198,22 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
                    low_resolution=KINDS[kind]["low_resolution"])
 
 
-def finish_mesh(kind, out, stem, image, cutout, height, triangles, glow):
+def paint_underside(mesh, look):
+    step("Painting the underside")
+    folder = mesh.parent / "underside"
+    folder.mkdir()
+    prompts = folder / "prompts.json"
+    prompts.write_text(json.dumps({"painted": (
+        f"Repaint this object as {look}, sharp and detailed. Keep its exact outline, position and size, seen from straight "
+        "above. Flat even lighting, plain light grey background.")}))
+    tool = [TRELLIS / "env/bin/python", HERE / "underside.py"]
+    run(*tool, "view", mesh, folder / "view.png")
+    run(IMAGE_PY["flux2"], HERE / "image.py", "flux2", MODELS / "flux2/model", folder, prompts, "--seeds", 0,
+        "--pose", folder / "view.png")
+    run(*tool, "paint", mesh, folder / "painted-0.png")
+
+
+def finish_mesh(kind, out, stem, image, cutout, height, triangles, glow, underside):
     settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow)
     check_triangles(kind, settings["tris"])
     if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
@@ -211,11 +226,14 @@ def finish_mesh(kind, out, stem, image, cutout, height, triangles, glow):
     for file in stem.parent.glob(f"{stem.name}[._]*"):
         if file.suffix != ".glb":
             shutil.copyfile(file, inputs / file.name)
+    if underside:
+        paint_underside(inputs / f"{stem.name}.ply", underside)
     take = clean(kind, out, stem.name, cutout, height or settings["height"], settings, "the mesh")
     if take.get("rig_failed"):
         raise ValueError("The rig didn't fit this mesh, often because an arm or leg is missing. Try another mesh take.")
     result = deliver(kind, out, {stem.name: take}, cutout, settings, "grid")
     result["master"] = str(out / "winner.master")
+    result["delivery"]["underside"] = underside
     settings["glow"] = result["delivery"]["glow"]
     retain(out / "winner.master", inputs / f"{stem.name}.ply", image, cutout, kind, settings,
            height or settings["height"], json.loads((inputs / f"{stem.name}.json").read_text()))
@@ -335,7 +353,7 @@ def execute(argv):
         build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles)
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.height, args.triangles,
-                    {"strength": args.glow, "colors": args.glow_colors} if args.glow else None)
+                    {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -398,6 +416,7 @@ p.add_argument("--height", type=float)
 p.add_argument("--triangles", type=int)
 p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
+p.add_argument("--underside", help="what it looks like from below, to paint it")
 sub.add_parser("load")
 sub.add_parser("serve")
 p = sub.add_parser("build")

@@ -108,6 +108,7 @@ export function AssetPage({
     step === "finish" &&
     (form.triangles !== current?.triangles ||
       (form.height ?? null) !== (current.height ?? null) ||
+      (form.underside ?? "") !== (current.underside ?? "") ||
       !sameGlow(form.glow, current.glow));
   const seconds =
     step === "mesh"
@@ -440,6 +441,21 @@ export function AssetPage({
                     />
                   </label>
                 )}
+                {draft.kind === "prop" && (
+                  <label className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-medium">Underside</span>
+                    <Input
+                      maxLength={300}
+                      placeholder="Plain weathered planks"
+                      value={form.underside ?? ""}
+                      onChange={(event) => change({ underside: event.target.value })}
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      The picture doesn't show it. Describe it to have it painted, or leave it
+                      empty.
+                    </span>
+                  </label>
+                )}
                 <GlowField value={form.glow} made={current} onChange={(glow) => change({ glow })} />
                 <div className="flex flex-col gap-2">
                   <Button
@@ -526,7 +542,7 @@ function takeLabels(takes: DraftTake[], step: DraftStep, state: MeshSnapshot) {
 
 function madeWith(take: DraftTake, { models }: MeshSnapshot) {
   if (take.triangles)
-    return `${take.triangles.toLocaleString()} triangles${take.glow ? ", glows" : ""}`;
+    return `${take.triangles.toLocaleString()} triangles${take.glow ? ", glows" : ""}${take.underside ? ", painted underside" : ""}`;
   if (take.model === "supplied") return "Your picture";
   const model = [...models.image, ...models.mesh].find(({ id }) => id === take.model)?.label;
   if (!model) return take.model ?? "Background removed";

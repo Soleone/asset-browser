@@ -74,11 +74,13 @@ Choose **Generate**, then **Prop** or **Character**, describe the asset and pres
 | Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. |
 | Cutout | Check that nothing is missing. Only this part becomes a mesh. |
 | Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
-| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, height or glow without building the mesh again. Then choose a pack and **Save**. |
+| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, height, underside or glow without building the mesh again. Then choose a pack and **Save**. |
 
 It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh with one mesh take, and waits there for you to save it. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
 **Glow** on the Game mesh step gives parts of the mesh a light of their own, like flames, crystals or lit eyes. The mesh models don't know what glows, so it goes by color: the brightest parts glow first, then you pick which of the mesh's main colors do, and how strongly. A color that is also on another part makes that glow too. In Unreal the glow is the `GlowStrength` parameter of the mesh's material, where you can still change it.
+
+**Underside** on the Game mesh step paints what a prop looks like from below. The mesh models only see the picture, usually from above, so a flat lid or sign gets a dull guess there. Describe the surface, like "plain weathered planks", and FLUX.2 klein paints it on your GPU, in the colors of the mesh. It adds under half a minute. Leave it empty for things that already look right from below, such as a stool: parts hidden behind legs keep their old color.
 
 **Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail. A prop starts with 5,000, 10,000 or 20,000 triangles, a character with 30,000, 60,000 or 90,000. The detailed mesh everything is baked from always has up to a million triangles.
 
@@ -104,6 +106,7 @@ asset-browser draft run <id>                    # cutout and mesh; again for the
 asset-browser draft set <id> --triangles 20000 && asset-browser draft run <id> --step finish
 asset-browser draft set <id> --glow 3 && asset-browser draft run <id> --step finish   # the brightest parts; 0 turns it off
 asset-browser draft set <id> --glow 3 --glow-colors '#41b4a8,#43cab9'                 # colors from the take's "palette"
+asset-browser draft set <id> --underside "plain weathered planks"                    # paints it; "" keeps the mesh model's guess
 asset-browser draft save <id> --pack "Dungeon Props"
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
@@ -185,7 +188,7 @@ For an unattended collection, keep the updated Browse server open on the GPU mac
 asset-browser generate collection 'Ten distinct medieval dungeon keys, one per faction, 15 cm tall' --kind prop --pack 'Dungeon Keys' --count 10 --server 4318 --auto
 ```
 
-Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50). The server creates the pack if needed. Every design is an asset on the Generate page, with all its steps, and only reaches the pack once it passes two checks: each picture must show exactly what was asked for (the right part, the right number of legs or hooks, open or closed), and the game mesh must match its picture, without holes or loose pieces. A design that gives off light also gets a glow: Claude picks which of the mesh's colors are on the glowing parts. If no picture passes, it is drawn again in other words, up to three rounds. If a mesh fails, another is built from the same picture, then from the next good one, up to four. A design that never passes is left on the Generate page with the reason at each take, where you can change it, go on from any step or save it anyway. No automatic Unreal import.
+Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50). The server creates the pack if needed. Every design is an asset on the Generate page, with all its steps, and only reaches the pack once it passes two checks: each picture must show exactly what was asked for (the right part, the right number of legs or hooks, open or closed), and the game mesh must match its picture, without holes or loose pieces. A design that gives off light also gets a glow: Claude picks which of the mesh's colors are on the glowing parts. A lid or another prop whose flat underside shows in the game gets it painted. If no picture passes, it is drawn again in other words, up to three rounds. If a mesh fails, another is built from the same picture, then from the next good one, up to four. A design that never passes is left on the Generate page with the reason at each take, where you can change it, go on from any step or save it anyway. No automatic Unreal import.
 
 The collection report's `usage` array records completed vision turns by stage (`plan`, `picture`, `glow` or `mesh`) and item. Cached input tokens are part of input tokens, not extra tokens. These counts exclude drawing with OpenAI, Factory, unrelated sessions and local GPU work; they are not subscription percentages.
 

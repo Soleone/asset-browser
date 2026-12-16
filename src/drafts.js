@@ -33,7 +33,8 @@ function checked(draft) {
   oneOf('a quality', settings.quality, ['draft', 'standard']);
   const [least, limit] = triangleLimits[kind];
   if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
-  const { glow } = settings;
+  const { glow, underside } = settings;
+  if (underside && (kind !== 'prop' || typeof underside !== 'string' || underside.length > 300)) throw new Error('Describe the underside of a prop in up to 300 characters');
   if (glow && (!Number.isFinite(glow.strength) || glow.strength < glowStrength[0] || glow.strength > glowStrength[1])) throw new Error(`Choose a glow strength from ${glowStrength.join(' to ')}`);
   if (glow?.colors && !(Array.isArray(glow.colors) && glow.colors.length && glow.colors.length <= 10 && glow.colors.every(color => /^#[a-f0-9]{6}$/.test(color)))) throw new Error('Choose 1 to 10 glowing colors, like #40e0d0');
   return draft;
@@ -42,12 +43,12 @@ function checked(draft) {
 const sameGlow = (asked, made) => !asked === !made && (!asked || (asked.strength === made.strength
   && (!asked.colors || [...asked.colors].sort().join() === [...made.colors].sort().join())));
 
-function withChanges(draft, { prompt, style, height, imageModel, takes, meshModel, quality, triangles, glow }) {
+function withChanges(draft, { prompt, style, height, imageModel, takes, meshModel, quality, triangles, glow, underside }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
   return checked({ ...draft, ...given({ prompt, style, height }),
-    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles,
+    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }
 
@@ -128,19 +129,19 @@ export function draftStore(root) {
     },
     async finish(draft, dir, { run }) {
       const mesh = picked(draft, 'mesh');
-      const { triangles, glow } = draft.settings;
+      const { triangles, glow, underside } = draft.settings;
       const height = draft.height ?? null;
-      const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.height === height && sameGlow(glow, take.glow));
+      const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.height === height && sameGlow(glow, take.glow) && (take.underside || '') === (underside || ''));
       if (done) return [done];
       const id = randomUUID();
       const started = Date.now();
       const [built] = await run(['finish', draft.kind, join(dir, 'finish', id), join(dir, 'mesh', mesh.id),
         join(dir, picked(draft, 'image').picture), join(dir, picked(draft, 'cutout').picture),
-        ...(height ? ['--height', height] : []), '--triangles', triangles,
+        ...(height ? ['--height', height] : []), '--triangles', triangles, ...(underside ? [`--underside=${underside}`] : []),
         ...(glow ? ['--glow', glow.strength, ...(glow.colors ? ['--glow-colors', ...glow.colors] : [])] : [])]);
       const inside = file => relative(dir, file).replaceAll('\\', '/');
       const files = Object.fromEntries(['glb', 'fbx', 'preview', 'stats', 'rig', 'master'].flatMap(key => built[key] ? [[key, inside(built[key])]] : []));
-      return [{ id, from: mesh.id, triangles, height, glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
+      return [{ id, from: mesh.id, triangles, height, underside: underside || undefined, glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
         files, warnings: built.delivery.warnings, built: { ...built, ...files, image: undefined } }];
     },
   };
