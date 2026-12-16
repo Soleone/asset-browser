@@ -28,6 +28,12 @@ that take is skipped and the model starts again for the next one. Settings per k
 Props stay low because the baked normal map carries the detail. Characters need more triangles and a finer grid,
 or faces turn to mush up close.
 
+The rebuild wraps both sides of every wall, so a closed object gets a second layer inside that nobody can see.
+For props, `drop_hidden` in `simplify.py` removes what no ray from outside reaches, before simplifying. That nearly doubles the
+triangles and adds about a third more texture resolution on the visible side. Open insides, such as a crate's, stay.
+Characters keep the hidden layer: without it a cape outweighs the legs in the rig's pose fit, and they turn wrongly.
+Test it with `$MESH_MODELS/trellis2/env/bin/python test/mesh_hidden_test.py`, which needs the GPU.
+
 The coarse rebuild also pads the shape. Before unwrapping, `cleanup.py` moves each simplified vertex at most
 one grid cell toward the nearest point of the high-poly source. It backs off at folds, collapsing triangles
 and new intersections between triangles without shared vertices. If the checks don't converge, it keeps the

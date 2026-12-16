@@ -3,7 +3,7 @@ with "pixal3d", in that model's env. Loads once, then takes one JSON request per
 one JSON line; make.py keeps it running between jobs.
 
 {"cutout": <image>, "out": <png>} cuts the object out with BiRefNet, so the model doesn't build the floor or shadows in.
-{"image": <cutout>, "out": <stem>, "seed", "type", "lows", "low_resolution"} builds one take.
+{"image": <cutout>, "out": <stem>, "seed", "type", "lows", "low_resolution", "kind"} builds one take.
 
 Writes <stem>.ply (vertex base color), <stem>.material.npy
 (roughness and metallic in PLY vertex order), <stem>_<tris>.ply per "lows"
@@ -24,7 +24,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import cumesh
-from simplify import remesh, simplify
+from simplify import drop_hidden, remesh, simplify
 import numpy as np
 import torch
 import trimesh
@@ -108,7 +108,7 @@ def on_surface(points, vertices, faces):
     return (vertices[faces[face_id.long()]] * uvw.unsqueeze(-1)).sum(1)
 
 
-def make_take(image, out, seed, type, lows, low_resolution):
+def make_take(image, out, seed, type, lows, low_resolution, kind):
     """Everything one take allocates on the GPU lives in here, so it is freed before the next take starts."""
     torch.cuda.reset_peak_memory_stats()
     started = time.perf_counter()
@@ -169,6 +169,8 @@ def make_take(image, out, seed, type, lows, low_resolution):
     # merges them into solid shapes; cleanup.py bakes the lost detail back as a normal map.
     low, high = vertices.min(0).values, vertices.max(0).values
     coarse = remesh(vertices, faces, low_resolution, (low + high) / 2, float((high - low).max()))
+    if kind == "prop":
+        drop_hidden(coarse)
     for tris in sorted(lows, reverse=True):
         vertices, faces = simplify(coarse, tris)
         trimesh.Trimesh(vertices.cpu().numpy(), faces.cpu().numpy(), process=False).export(

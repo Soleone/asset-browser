@@ -158,7 +158,7 @@ def build(kind, out, image, height, quality, takes, triangles, keep):
         step(f"Building {of}")
         try:
             mesh_model.ask(image=cutout, out=out / "mesh" / take, seed=seed, type=QUALITIES[quality]["type"],
-                        lows=[settings["tris"]], low_resolution=settings["low_resolution"])
+                        lows=[settings["tris"]], low_resolution=settings["low_resolution"], kind=kind)
         except TrellisStopped as error:
             print(f"Skipping {take}: {error}", file=sys.stderr)
             lost += 1
@@ -195,7 +195,7 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
     mesh_model.load(model)
     step("Building the mesh")
     mesh_model.ask(model, image=cutout, out=stem, seed=seed, type=QUALITIES[quality]["type"], lows=[triangles],
-                   low_resolution=KINDS[kind]["low_resolution"])
+                   low_resolution=KINDS[kind]["low_resolution"], kind=kind)
 
 
 def paint_underside(mesh, look):
@@ -219,7 +219,7 @@ def finish_mesh(kind, out, stem, image, cutout, height, triangles, glow, undersi
     if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
         step("Simplifying the mesh")
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", stem.with_name(f"{stem.name}.ply"), settings["tris"],
-            settings["low_resolution"])
+            settings["low_resolution"], kind)
     # clean and deliver expect the mesh inside their output folder.
     inputs = out / "mesh"
     inputs.mkdir(parents=True)
@@ -254,7 +254,7 @@ def replay(kind, out, archive, target, route):
     grid = recipe["grid"] if route == "grid" else 0
     if target != recipe["triangles"] or not grid:
         step("Simplifying the winning surface")
-        run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid)
+        run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
                 "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow")}
     cutout = out / "winner.png"
