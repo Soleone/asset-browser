@@ -3,6 +3,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 use crate::backend::Backend;
 
@@ -67,6 +68,8 @@ async fn offer(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()
         }
     };
     app.state::<Backend>().stop();
+    // Installing ends the app without the exit event that saves this.
+    let _ = app.save_window_state(StateFlags::all());
     if let Err(error) = update.install(bytes) {
         app.dialog()
             .message(format!(

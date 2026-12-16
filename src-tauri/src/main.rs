@@ -26,6 +26,7 @@ fn main() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(backend::Backend::default())
         .setup(|app| {
             let app = app.handle().clone();
