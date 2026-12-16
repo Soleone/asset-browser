@@ -190,6 +190,8 @@ export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
     startedAt?: number;
     results: MeshResult[];
   };
+/** Parts in these colors give off light. Without colors, the brightest parts do. */
+export type Glow = { strength: number; colors?: string[] };
 export const draftSteps = ["image", "cutout", "mesh", "finish"] as const;
 export type DraftStep = (typeof draftSteps)[number];
 export type DraftTake = {
@@ -200,6 +202,9 @@ export type DraftTake = {
   quality?: MeshQuality;
   triangles?: number;
   height?: number | null;
+  glow?: Required<Glow> | null;
+  /** The main colors of a game mesh, most common first. */
+  palette?: string[];
   seconds?: number;
   seed?: number;
   /** What a picture was drawn from, when its asset's description was put in other words. */
@@ -216,6 +221,7 @@ type DraftSettings = {
   meshModel: string;
   quality: MeshQuality;
   triangles: number;
+  glow?: Glow | null;
 };
 /** An asset on its way to a pack, with every take of every step. */
 export type Draft = {

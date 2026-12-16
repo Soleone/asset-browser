@@ -5,6 +5,7 @@ import {
   type Draft,
   type DraftStep,
   type DraftTake,
+  type Glow,
   type MeshQuality,
   type MeshSnapshot,
   changeDraft,
@@ -22,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
+import { GlowField } from "@/GlowField";
 import { FilterSelect } from "@/FilterSelect";
 import { draftState, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
@@ -40,6 +42,11 @@ const onwards = {
   cutout: "Build the mesh",
   mesh: "Make the game mesh",
 };
+const sameGlow = (asked: Glow | null | undefined, made: DraftTake["glow"]) =>
+  asked && made
+    ? asked.strength === made.strength &&
+      (!asked.colors || asked.colors.toSorted().join() === made.colors.toSorted().join())
+    : !asked && !made;
 const details: Record<MeshQuality, string> = { draft: "Rough", standard: "Full" };
 
 /** One asset with its steps in a row: look at what a step made, pick or redo it, and go on. */
@@ -99,7 +106,9 @@ export function AssetPage({
   // The game mesh on screen no longer matches the fields beside it.
   const outdated =
     step === "finish" &&
-    (form.triangles !== current?.triangles || (form.height ?? null) !== (current.height ?? null));
+    (form.triangles !== current?.triangles ||
+      (form.height ?? null) !== (current.height ?? null) ||
+      !sameGlow(form.glow, current.glow));
   const seconds =
     step === "mesh"
       ? usualSeconds(state.drafts, "mesh", { model: form.meshModel, quality: form.quality })
@@ -266,6 +275,16 @@ export function AssetPage({
                   {warning}
                 </p>
               ))}
+              {step === "finish" && current?.review?.ok === false && (
+                <div className="flex flex-col gap-2">
+                  <Button size="lg" disabled={locked} onClick={() => run("mesh")}>
+                    Build another mesh
+                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    From the same picture. If that is wrong, go back to Picture and draw another.
+                  </p>
+                </div>
+              )}
               {step === "finish" && current && !saved && (
                 <SaveToPack
                   disabled={locked || outdated}
@@ -421,6 +440,7 @@ export function AssetPage({
                     />
                   </label>
                 )}
+                <GlowField value={form.glow} made={current} onChange={(glow) => change({ glow })} />
                 <div className="flex flex-col gap-2">
                   <Button
                     variant={outdated ? "default" : "outline"}
@@ -430,7 +450,9 @@ export function AssetPage({
                     Remake the game mesh
                   </Button>
                   <p className="text-xs text-muted-foreground">
-                    Uses the mesh you already have, without building it again.
+                    {outdated
+                      ? "Uses the full mesh you already have, so it takes under a minute."
+                      : "Change something above first. A wrong shape needs another mesh instead."}
                   </p>
                 </div>
               </>
@@ -483,7 +505,13 @@ function SaveToPack({
 
 /** Names takes by what tells them apart, so nothing is repeated under each one. */
 function takeLabels(takes: DraftTake[], step: DraftStep, state: MeshSnapshot) {
-  if (step === "finish") return takes.map((take) => madeWith(take, state));
+  if (step === "finish")
+    return takes.map((take, index) => {
+      const same = takes.filter((other) => madeWith(other, state) === madeWith(take, state));
+      return same.length > 1
+        ? `Version ${index + 1}, ${madeWith(take, state)}`
+        : madeWith(take, state);
+    });
   const varies = (key: "model" | "quality") => new Set(takes.map((take) => take[key])).size > 1;
   return takes.map((take, index) =>
     [
@@ -497,7 +525,8 @@ function takeLabels(takes: DraftTake[], step: DraftStep, state: MeshSnapshot) {
 }
 
 function madeWith(take: DraftTake, { models }: MeshSnapshot) {
-  if (take.triangles) return `${take.triangles.toLocaleString()} triangles`;
+  if (take.triangles)
+    return `${take.triangles.toLocaleString()} triangles${take.glow ? ", glows" : ""}`;
   if (take.model === "supplied") return "Your picture";
   const model = [...models.image, ...models.mesh].find(({ id }) => id === take.model)?.label;
   if (!model) return take.model ?? "Background removed";
