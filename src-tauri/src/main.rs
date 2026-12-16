@@ -4,7 +4,7 @@ mod backend;
 mod update;
 
 use tauri::{
-    menu::{Menu, MenuItem, Submenu},
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     webview::NewWindowResponse,
     Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
@@ -60,7 +60,10 @@ fn open(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let url = app.state::<backend::Backend>().start(app)?;
     let origin = url.origin();
     let updates = MenuItem::with_id(app, "updates", "Check for Updates…", true, None::<&str>)?;
-    let help = Submenu::with_items(app, "Help", true, &[&updates])?;
+    let version = format!("Version {}", app.package_info().version);
+    let version = MenuItem::new(app, version, false, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let help = Submenu::with_items(app, "Help", true, &[&updates, &separator, &version])?;
     let menu = Menu::with_items(app, &[&help])?;
     let opener = app.clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
