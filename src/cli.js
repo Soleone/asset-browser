@@ -41,6 +41,7 @@ const help = `Usage:
                          [--quality draft|standard] [--takes n] [--triangles n] [--no-master] [--db path | --server port]
   asset-browser draft new <description> --kind prop|character [--size meters] [--style text] [--images model | --image file.png]
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--auto [--pack name]] [--server port]
+  asset-browser draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]
   asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
   asset-browser draft set <id> [the options of new] [--prompt text] [--glow strength [--glow-colors '#40e0d0,...']] [--underside text]
                                                                           one asset step by step, as on the Generate page

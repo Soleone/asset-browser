@@ -230,9 +230,13 @@ type DraftSettings = {
   underside?: string;
 };
 /** An asset on its way to a pack, with every take of every step. */
+/** The mesh a skin was made for. Its master holds all looks of a mesh together. */
+export type SkinOf = { master: string; name: string; prompt: string; pack: string };
 export type Draft = {
   id: string;
   kind: MeshKind;
+  /** Set on a skin. Its prompt is only the look then. */
+  skinOf?: SkinOf;
   prompt: string;
   style: string;
   /** Meters of a prop's longest side, null until it is estimated. */
@@ -278,6 +282,8 @@ type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "sty
 type NewDraft = DraftChanges & { kind: MeshKind; imageData?: string; auto?: boolean };
 const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);
 export const createDraft = (input: NewDraft) => draftAction({ action: "new", ...input });
+export const createSkin = ({ pack, path }: Asset, look: string) =>
+  draftAction({ action: "new", skinOf: { pack, path }, prompt: look });
 export const changeDraft = (id: string, changes: DraftChanges) =>
   draftAction({ action: "set", id, ...changes });
 /** Runs a step again, or the next open one, up to the next stop, or without stopping. */
@@ -373,6 +379,8 @@ export function generatedSound(asset: Asset): GeneratedSound | null {
 export type GeneratedMesh = {
   kind: MeshKind;
   prompt: string;
+  skinOf?: SkinOf & { look: string };
+  master?: { id: string };
   style?: string;
   imageOrigin?: "supplied" | "openai" | "local";
   imageModel?: string | null;
@@ -450,6 +458,7 @@ export const loadLinks = (asset: Asset) =>
     canDeleteSound: boolean;
     /** The steps a generated mesh was made in, while they are kept. */
     draft?: Draft;
+    skins: Asset[];
   }>(`/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
 
 /** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */

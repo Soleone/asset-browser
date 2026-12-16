@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { openCatalog } from '../src/catalog.js';
+import { links, openCatalog } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
 import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
@@ -530,6 +530,27 @@ else require('node:fs').writeFileSync('answer.json', JSON.stringify({ object: 'd
   writeFileSync(stored, JSON.stringify({ ...old, height: 0.1 }));
   const [upgraded] = startJobs(t, db, previews, packs).drafts().drafts;
   assert.deepEqual([upgraded.size, upgraded.takes.finish[0].size, upgraded.height], [1, 1, undefined]);
+});
+
+test('generate.skins: a new look goes through the same steps, also after its mesh is gone, and joins the other looks', async t => {
+  const { db, meshes, pack, previews } = fixture(t);
+  const draft = async input => { const { id } = await meshes.draft(input); await meshes.wait(); return meshes.drafts().drafts.find(draft => draft.id === id); };
+  const { results: [key] } = await run(meshes, { kind: 'prop', prompt: 'Iron key: a single key', size: 1, pack: pack.title, triangles: 20000 });
+  const skin = { action: 'new', skinOf: { pack: pack.title, path: key.path }, prompt: 'polished gold' };
+  let gold = await draft(skin);
+  assert.deepEqual([gold.error, gold.settings.imageModel, gold.settings.triangles, gold.size], [undefined, 'flux2', 20000, 1]);
+  assert.ok(gold.pick.image && !gold.pick.cutout, 'it waits for a look at the picture');
+  await assert.rejects(meshes.draft({ action: 'set', id: gold.id, imageModel: 'openai' }), /flux2/);
+  await run(meshes, { pack: pack.title, path: key.path, action: 'purge' });
+  gold = await draft({ action: 'run', id: gold.id, auto: true, pack: pack.title });
+  assert.equal(gold.saved[0].path, 'iron-key-polished-gold_1.glb');
+  await assert.rejects(meshes.draft(skin), /were removed/);
+
+  // A skin of a skin belongs to the same original.
+  const bloody = await draft({ ...skin, skinOf: gold.saved[0], prompt: 'bloody', auto: true, pack: pack.title });
+  for (const { path } of [key, gold.saved[0], bloody.saved[0]]) {
+    assert.deepEqual(links(db, pack.pack, path, previews).skins.map(look => look.path), [key.path, gold.saved[0].path, 'iron-key-bloody_1.glb']);
+  }
 });
 
 test('generate.steps: a failed step says where, and running again goes on from there', async t => {

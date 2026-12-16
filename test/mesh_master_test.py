@@ -27,7 +27,7 @@ class MasterTest(unittest.TestCase):
 
     def test_exact_winner_only(self):
         out = self.root / 'restored'
-        recipe = restore(self.archive, out, 'prop')
+        recipe = restore(self.archive, out)
         self.assertNotIn('/tmp/', json.dumps(recipe))
         self.assertEqual(recipe['height'], .7)
         self.assertEqual((out / 'mesh/winner.material.npy').read_bytes(), b'take.material.npy')
@@ -39,7 +39,7 @@ class MasterTest(unittest.TestCase):
                 for name in z.namelist():
                     bad.writestr(name, b'wrong order' if name == 'high.material.npy' else z.read(name))
         with self.assertRaisesRegex(ValueError, 'checksum'):
-            restore(self.root / 'bad', self.root / 'failed', 'prop')
+            restore(self.root / 'bad', self.root / 'failed')
 
     def test_reject_changed_material_order_before_retention(self):
         with self.assertRaisesRegex(ValueError, 'after reconstruction'):

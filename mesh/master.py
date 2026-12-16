@@ -30,10 +30,10 @@ def retain(path, high, source, cutout, kind, settings, height, reconstruction):
             raise ValueError('Failed to save winning inputs')
 
 
-def restore(path, out, kind):
+def restore(path, out):
     with ZipFile(path) as archive:
         recipe = json.loads(archive.read('recipe.json'))
-        if (recipe['version'], recipe['kind']) != (1, kind):
+        if recipe['version'] != 1:
             raise ValueError('Incompatible master recipe')
         mesh = out / 'mesh'
         mesh.mkdir(parents=True)

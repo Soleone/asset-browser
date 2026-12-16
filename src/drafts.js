@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { imageModels, meshModels } from './generation-models.js';
 import { validSize } from './checks.js';
@@ -28,7 +28,8 @@ function checked(draft) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a description of 1 to 2000 characters');
   if (typeof draft.style !== 'string' || !draft.style.trim() || draft.style.length > 500) throw new Error('Enter a style of 1 to 500 characters');
   if (size != null && !validSize(size)) throw new Error('Choose a longest side of up to 100 meters, or none to have it estimated');
-  oneOf('an image model', settings.imageModel, Object.keys(imageModels));
+  // A skin's picture must keep the outline, which only FLUX.2 klein is known to do.
+  oneOf('an image model', settings.imageModel, draft.skinOf ? ['flux2'] : Object.keys(imageModels));
   const { most } = imageModels[settings.imageModel];
   if (!Number.isInteger(settings.takes) || settings.takes < 1 || settings.takes > most) throw new Error(`Choose 1 to ${most} pictures`);
   oneOf('a mesh model', settings.meshModel, Object.keys(meshModels));
@@ -109,12 +110,15 @@ export function draftStore(root) {
     return save(draft);
   }
 
+  // A skin has the same steps, but paints over the picture and the mesh of the asset it is for.
+  const skinArgs = (draft, dir) => draft.skinOf ? ['--skin-of', join(dir, 'original')] : [];
+
   // Each step makes its takes in the draft's folder with the tools the mesh queue lends it.
   const make = {
     async image(draft, dir, { draw }) {
       const { imageModel, takes } = draft.settings;
       const started = Date.now();
-      const drawn = await draw({ ...draft, model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
+      const drawn = await draw({ ...draft, original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
       const seconds = (Date.now() - started) / 1000 / drawn.length;
       mkdirSync(join(dir, 'image'), { recursive: true });
       return drawn.map(({ bytes, seed }) => {
@@ -126,18 +130,19 @@ export function draftStore(root) {
     async cutout(draft, dir, { run }) {
       const image = picked(draft, 'image');
       const id = randomUUID();
-      await run(['cutout', join(dir, image.picture), join(dir, 'cutout', `${id}.png`)]);
+      await run(['cutout', join(dir, image.picture), join(dir, 'cutout', `${id}.png`), ...skinArgs(draft, dir)]);
       return [{ id, from: image.id, picture: `cutout/${id}.png` }];
     },
     async mesh(draft, dir, { run }) {
       const cutout = picked(draft, 'cutout');
-      const { meshModel, quality, triangles } = draft.settings;
+      const { meshModel, triangles } = draft.settings;
+      const quality = draft.skinOf ? undefined : draft.settings.quality;
       const same = draft.takes.mesh.filter(take => take.from === cutout.id && take.model === meshModel && take.quality === quality);
       const seed = seeds[same.length] ?? same.length;
       const id = randomUUID();
       const started = Date.now();
-      await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--model', meshModel,
-        '--quality', quality, '--seed', seed, '--triangles', triangles]);
+      await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
+        ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles])]);
       return [{ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb` }];
     },
     async finish(draft, dir, { run, estimateSize }) {
@@ -167,15 +172,17 @@ export function draftStore(root) {
     list, get, lastStyle, folder, review,
     savedAs: (pack, path) => list().find(draft => draft.saved.some(saved => saved.pack === pack && saved.path === path)),
     next: draft => steps.find(step => !draft.pick[step]),
-    // A caller that may lose the answer names the asset itself, so it can find it again.
-    create({ id = randomUUID(), ...input }, reference) {
+    // A caller that may lose the answer names the asset itself, so it can find it again. A skin brings the working files
+    // of its mesh, which stay even when that mesh is deleted.
+    create({ id = randomUUID(), skinOf, ...input }, reference, original) {
       const { kind } = input;
       if (!uuid.test(id) || existsSync(join(root, id))) throw new Error('Choose a new id');
-      const draft = withChanges({ id, kind, createdAt: Date.now(), style: lastStyle(),
+      const draft = withChanges({ id, kind, skinOf, createdAt: Date.now(), style: lastStyle(),
         settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2) },
         takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
       const dir = join(root, draft.id);
       mkdirSync(join(dir, 'image'), { recursive: true });
+      if (original) linkSync(original, join(dir, 'original'));
       if (reference) {
         const id = randomUUID();
         writeFileSync(join(dir, 'image', `${id}.png`), reference);

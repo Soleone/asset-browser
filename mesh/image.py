@@ -26,9 +26,11 @@ def flux2(folder, prompts, pose):
     pipe.transformer.to("cuda")
     pipe.vae.to("cuda")
     image = Image.open(pose).convert("RGB") if pose else None
+    # A repainted picture keeps the size of the one it was painted over.
+    size = {} if image else {"height": 1024, "width": 1024}
     return lambda prompt, seed: pipe(
-        image=image, prompt_embeds=embeds[prompt], height=1024, width=1024, guidance_scale=1.0,
-        num_inference_steps=4, generator=torch.Generator("cuda").manual_seed(seed)).images[0]
+        image=image, prompt_embeds=embeds[prompt], **size, guidance_scale=1.0, num_inference_steps=4,
+        generator=torch.Generator("cuda").manual_seed(seed)).images[0]
 
 
 def flux3(folder, prompts, pose):

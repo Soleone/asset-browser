@@ -667,6 +667,18 @@ export function mannequinClip(db, previewDir) {
 }
 
 // mesh is the skeletal mesh an animation plays on by default, its own pack's first.
+// Every look of a generated mesh, the original first. Empty when it has only one.
+function skins(db, pack, path) {
+  const original = "coalesce(json_extract(source, '$.generated.skinOf.master'), json_extract(source, '$.generated.master.id'))";
+  const master = db.prepare(`SELECT ${original} AS master FROM assets WHERE pack = ? AND path = ?`).get(pack, path)?.master;
+  if (!master) return [];
+  // All generated packs lie in one folder, which starts their ids.
+  const found = db.prepare(`SELECT ${columns} FROM assets a WHERE pack > ?1 AND pack < ?1 || char(0x10ffff) AND ${original} = ?2
+    ORDER BY json_extract(source, '$.generated.skinOf.master') IS NOT NULL, json_extract(source, '$.generated.createdAt')`)
+    .all(pack.slice(0, pack.lastIndexOf('/') + 1), master);
+  return found.length > 1 ? found : [];
+}
+
 export function links(db, pack, path, previewDir) {
   const get = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`);
   const resolve = packageName => {
@@ -687,6 +699,7 @@ export function links(db, pack, path, previewDir) {
       AND a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1) ORDER BY a.name, a.pack, a.path`).all().map(row => present(previewDir, row))
       : skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'animation' AND json_extract(source, '$.Skeleton') = ?
       AND NOT (pack = ? AND path = ?) ORDER BY pack != ?, pack, path`).all(skeleton, pack, path, pack).map(row => present(previewDir, row)) : [],
+    skins: skins(db, pack, path).map(row => present(previewDir, row)),
     uses: db.prepare('SELECT uses AS p FROM package_uses WHERE pack = ? AND package = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
     usedBy: db.prepare('SELECT package AS p FROM package_uses WHERE pack = ? AND uses = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
   };

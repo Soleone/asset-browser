@@ -62,6 +62,14 @@ function locate(db, packs, { pack, path }) {
   return { dir, available, meta, file, sidecar, fbx, receiptHash: hash(sidecar) };
 }
 
+// The working files a skin is painted on.
+export function skinSource(db, packs, asset) {
+  const { file, meta, dir, available } = locate(db, packs, asset);
+  if (!available) throw new Error('The working files of this mesh were removed, so it can get no skins');
+  if (meta.model !== 'microsoft/TRELLIS.2-4B') throw new Error('Only meshes made by TRELLIS.2 can get skins');
+  return { file, meta, inputs: join(dir, 'inputs') };
+}
+
 export function previewSource(db, packs, job) {
   const { file, fbx, meta, dir, available } = locate(db, packs, job);
   if (meta.kind !== 'character' || !available || existsSync(join(dir, 'pending')) || hash(fbx) !== meta.delivery?.sha256) {

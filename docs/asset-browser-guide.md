@@ -84,6 +84,8 @@ It stops for you after Picture and Mesh. **Go on without stopping**, or **Build 
 
 **Longest side** is how long a prop really is, however it lies: the length of a key or plank, not its thickness. Leave it empty and ChatGPT estimates it through Codex from the description and the picture, with everyday sizes to compare to, after the mesh is built. Both are sent to OpenAI for that, also when a local model drew the picture. The details of every mesh show its width, depth and height.
 
+**Skins** are other looks for a mesh you saved: the same key in gold, the same goblin in blue. Open the mesh, press **New skin** and describe the look. FLUX.2 klein paints over its picture, then TRELLIS.2 paints the mesh to match, all on your GPU, in two to three minutes. The shape, size and triangles stay. Pick a picture, look at the result and save it like any asset; it becomes a mesh of its own, and the details of each show all the looks to switch between. Sides the picture doesn't show are made up, so paint another take if the back is wrong. If the original glows, check **Glow** on the Game mesh step, since the colors are new. It needs a mesh made by TRELLIS.2 that still has its local master.
+
 **Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail. A prop starts with 5,000, 10,000 or 20,000 triangles, a character with 30,000, 60,000 or 90,000. The detailed mesh everything is baked from always has up to a million triangles.
 
 | Model | Draws or builds | Good to know |
@@ -111,6 +113,7 @@ asset-browser draft set <id> --glow 3 --glow-colors '#41b4a8,#43cab9'           
 asset-browser draft set <id> --underside "plain weathered planks"                    # paints it; "" keeps the mesh model's guess
 asset-browser draft set <id> --size 0.8      # meters of the longest side; "auto" estimates it again
 asset-browser draft save <id> --pack "Dungeon Props"
+asset-browser draft new "polished gold" --skin-of "Dungeon Props/iron-key_1.glb"     # another look for a saved mesh
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
 

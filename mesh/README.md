@@ -15,6 +15,8 @@
    2 cm in either pose and breaks near ties (within 10%) by open edges. These are heuristics, not a cloth or
    animation simulation. Check `candidates` in the published `.glb.json` for per-take measurements.
 
+A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over the retained picture, the retained cutout lends its outline, and TRELLIS.2's texture stage paints the retained surface. Its shape encoder reads that surface in, so the mesh itself never changes.
+
 The Generate page and `asset-browser draft` run these one at a time with `make.py images`, `cutout`, `mesh` and `finish`, so someone
 can look in between. `make.py build` chains them; each one runs in its own Python environment in WSL. The app keeps `make.py serve`
 running, so TRELLIS loads once and waits in system memory between jobs. If TRELLIS crashes, usually out of GPU memory,

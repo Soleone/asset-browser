@@ -127,7 +127,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const path = url.searchParams.get('path') ?? '';
     const found = links(db, pack, path, previewDir);
     const page = item => item.kind ? forPage(item) : item;
-    return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), animations: found.animations.map(forPage), uses: found.uses.map(page), usedBy: found.usedBy.map(page),
+    return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), animations: found.animations.map(forPage), skins: found.skins.map(forPage), uses: found.uses.map(page), usedBy: found.usedBy.map(page),
       canDeleteSound: sounds?.canDeleteSound(pack, path) ?? false, draft: meshes?.draftOf(pack, path) });
   }
   if (req.method === 'GET' && url.pathname === '/api/similar') {

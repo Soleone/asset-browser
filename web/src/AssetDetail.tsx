@@ -42,6 +42,7 @@ import { Clipped, IconButton, Tip } from "@/Tip";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { GrowingDialogContent } from "@/components/variants/dialog";
+import { Skins } from "@/Skins";
 import { StepList } from "@/Steps";
 import { TagEditor } from "@/Tags";
 import { SoundView } from "@/viewers/SoundView";
@@ -234,6 +235,15 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                {made?.master && shown && (
+                  <Skins
+                    key={assetKey(asset) + "skins"}
+                    asset={asset}
+                    skins={shown.skins}
+                    onOpen={onOpen}
+                    onCreated={onSteps}
+                  />
+                )}
                 {made && (
                   <MeshHistory
                     key={assetKey(asset) + "history"}

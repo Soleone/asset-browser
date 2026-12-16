@@ -1,8 +1,9 @@
 """Text to game-ready FBX in WSL: reference images, then mesh, cleanup and (characters) a rig on the UE mannequin.
 
-usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0]
-       python3 make.py cutout <image> <out.png>
+usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0] [--skin-of m]
+       python3 make.py cutout <image> <out.png> [--skin-of m]
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
+                                     [--skin-of m]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
                                      [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"]
        python3 make.py build <kind> <out> <image> [--size m] [--quality standard] [--takes n] [--triangles n]
@@ -15,8 +16,11 @@ serve keeps the mesh model loaded between jobs: it takes the arguments of one co
 and ends each with a JSON line holding "end" (null, or the error). ["load"] only loads the model. "model: loading
 <name>", "model: ready <name>" and "model: off" lines follow its state. Closing stdin stops everything, even mid-job.
 cutout, mesh and finish are build's steps one at a time, for a pipeline that stops between them.
+--skin-of takes the retained inputs of a finished asset: images paints over its picture, cutout keeps its outline and
+mesh keeps its shape, with new colors and materials.
 """
-import argparse, json, os, queue, re, shutil, signal, subprocess, sys, threading
+import argparse, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from selection import pick_character
@@ -123,7 +127,15 @@ def blender(script, *args):
     run(BLENDER, "-b", "--python-exit-code", 1, "--python", HERE / script, "--", *args)
 
 
-def images(kind, out, prompt, model, takes, seed):
+@contextmanager
+def original(master, *names):
+    """Files of the asset a skin is made for, as paths."""
+    with tempfile.TemporaryDirectory() as folder:
+        restore(master, Path(folder))
+        yield [Path(folder) / name for name in names]
+
+
+def images(kind, out, prompt, model, takes, seed, skin_of):
     name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
     prompts = out / f".{name}.json"
     out.mkdir(parents=True, exist_ok=True)
@@ -131,10 +143,11 @@ def images(kind, out, prompt, model, takes, seed):
     if model != "flux2":
         mesh_model.close()  # the larger painters need its system memory too
     step(f"Drawing {takes} reference image{'s' if takes > 1 else ''}")
-    pose = ["--pose", POSE] if kind == "character" else []
+    poses = [POSE] if kind == "character" else []
     try:
-        run(IMAGE_PY[model], HERE / "image.py", model, MODELS / model / "model", out, prompts,
-            "--seeds", *range(seed, seed + takes), *pose)
+        with original(skin_of, "reference.png") if skin_of else nullcontext(poses) as pose:
+            run(IMAGE_PY[model], HERE / "image.py", model, MODELS / model / "model", out, prompts,
+                "--seeds", *range(seed, seed + takes), *(["--pose", *pose] if pose else []))
     finally:
         prompts.unlink()
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in range(seed, seed + takes)]}), flush=True)
@@ -180,11 +193,21 @@ def build(kind, out, image, size, quality, takes, triangles, keep):
     finish(out, image.stem, result)
 
 
-def cut_out(image, out):
+def cut_out(image, out, skin_of):
     step("Cutting out the reference")
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([TRELLIS / "env/bin/python", HERE / "cutout.py", image, out], check=True, stdin=subprocess.DEVNULL,
-                   stdout=sys.stderr, env=trellis_env())
+    with original(skin_of, "winner.png") if skin_of else nullcontext([]) as outline:
+        subprocess.run([TRELLIS / "env/bin/python", HERE / "cutout.py", image, out, *outline], check=True,
+                       stdin=subprocess.DEVNULL, stdout=sys.stderr, env=trellis_env())
+
+
+def build_skin(cutout, stem, seed, master):
+    mesh_model.load()
+    step("Painting the mesh")
+    with original(master, "mesh") as [mesh]:
+        mesh_model.ask(skin_of=mesh / "winner.ply", image=cutout, out=stem, seed=seed)
+        for low in mesh.glob("winner_*.ply"):
+            shutil.copyfile(low, stem.with_name(low.name.replace("winner", stem.name)))
 
 
 def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
@@ -257,7 +280,9 @@ def check_triangles(kind, triangles):
 def replay(kind, out, archive, target, route):
     check_triangles(kind, target)
     step("Checking retained inputs")
-    recipe = restore(archive, out, kind)
+    recipe = restore(archive, out)
+    if recipe["kind"] != kind:
+        raise ValueError("Incompatible master recipe")
     grid = recipe["grid"] if route == "grid" else 0
     if target != recipe["triangles"] or not grid:
         step("Simplifying the winning surface")
@@ -354,9 +379,11 @@ def finish(out, name, result):
 def execute(argv):
     args = parser.parse_args(argv)
     if args.step == "images":
-        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed)
+        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of)
     elif args.step == "cutout":
-        cut_out(args.image, args.out)
+        cut_out(args.image, args.out, args.skin_of)
+    elif args.step == "mesh" and args.skin_of:
+        build_skin(args.cutout, args.stem, args.seed, args.skin_of)
     elif args.step == "mesh":
         build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles)
     elif args.step == "finish":
@@ -403,9 +430,11 @@ p.add_argument("prompt")
 p.add_argument("--model", choices=IMAGE_PY, default="flux2")
 p.add_argument("--takes", type=int, default=4)
 p.add_argument("--seed", type=int, default=0)
+p.add_argument("--skin-of", type=Path)
 p = sub.add_parser("cutout")
 p.add_argument("image", type=Path)
 p.add_argument("out", type=Path)
+p.add_argument("--skin-of", type=Path)
 p = sub.add_parser("mesh")
 p.add_argument("kind", choices=KINDS)
 p.add_argument("cutout", type=Path)
@@ -414,6 +443,7 @@ p.add_argument("--model", choices=["trellis2", "pixal3d"], default="trellis2")
 p.add_argument("--quality", choices=QUALITIES, default="standard")
 p.add_argument("--seed", type=int, required=True)
 p.add_argument("--triangles", type=int)
+p.add_argument("--skin-of", type=Path)
 p = sub.add_parser("finish")
 p.add_argument("kind", choices=KINDS)
 p.add_argument("out", type=Path)

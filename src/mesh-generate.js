@@ -10,12 +10,13 @@ import { matchMannequin } from './mesh-preview.js';
 import { addMissingSizes, indexFolderMesh } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
-import { brief, drawWithOpenAI } from './openai-images.js';
+import { brief, drawWithOpenAI, skinBrief } from './openai-images.js';
 import { judgeSize, validSize } from './checks.js';
 import { draftStore, steps } from './drafts.js';
 import { imageModels, modelLibrary } from './generation-models.js';
 import { asker, parseVision } from './labelers.js';
-import { masterAction, previewSource, saveMaster, triangleLimits } from './mesh-master.js';
+import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
+import { meshSizeCm } from './mesh-size.js';
 
 const kinds = ['prop', 'character'];
 export const qualities = ['draft', 'standard'];
@@ -45,9 +46,12 @@ function request({ kind, prompt, pack, image, imageData, size, takes, quality = 
   return { kind, prompt: prompt.trim(), pack, size, takes, quality, triangles, retain };
 }
 
+const slugOf = (text, words) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, words).join('-').slice(0, 60);
+
 // Publish the GLB last so a scanner never sees it without its metadata and preview.
 async function publish(directory, built, metadata, index) {
-  const slug = metadata.prompt.split(':')[0].toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 5).join('-').slice(0, 60) || metadata.kind;
+  const { skinOf } = metadata;
+  const slug = skinOf ? `${skinOf.name}-${slugOf(skinOf.look, 3) || 'skin'}` : slugOf(metadata.prompt.split(':')[0], 5) || metadata.kind;
   for (let copy = 1; ; copy++) {
     const base = join(directory, `${slug}_${copy}`);
     const sidecar = `${base}.glb.json`;
@@ -186,8 +190,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     finally { drawing = undefined; }
   }
 
-  async function drawLocally(job, directory, { kind, prompt, style, model: painter, takes, seed = 0 }) {
-    const [{ images }] = await make(job, ['images', kind, directory, brief[kind](prompt, style), '--model', painter, '--takes', takes, '--seed', seed]);
+  async function drawLocally(job, directory, { kind, prompt, style, original, model: painter, takes, seed = 0 }) {
+    const [{ images }] = await make(job, ['images', kind, directory, original ? skinBrief(kind, prompt) : brief[kind](prompt, style),
+      '--model', painter, '--takes', takes, '--seed', seed, ...(original ? ['--skin-of', original] : [])]);
     return images.map(nativePath);
   }
 
@@ -201,11 +206,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const results = await make(job, args);
       return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value])));
     };
-    const draw = async ({ kind, prompt, style, model: painter, takes, seed }) => {
+    const draw = async ({ kind, prompt, style, original, model: painter, takes, seed }) => {
       if (painter !== 'openai') {
         await sounds?.unload();
         halt();
-        const files = await drawLocally(job, join(work, 'images'), { kind, prompt, style, model: painter, takes, seed });
+        const files = await drawLocally(job, join(work, 'images'), { kind, prompt, style, original, model: painter, takes, seed });
         return files.map((file, i) => ({ bytes: readFileSync(file), seed: seed + i }));
       }
       job.progress = 'Drawing with OpenAI';
@@ -230,7 +235,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const files = Object.fromEntries(Object.entries(finish.files).map(([key, file]) => [key, join(dir, file)]));
     const local = image.model !== 'openai' && image.model !== 'supplied';
     job.results = await saveToPack(job, work, { ...finish.built, delivery: { ...finish.built.delivery, quality: mesh.quality, warnings: [...finish.warnings] } },
-      files, join(dir, image.picture), { kind: draft.kind, prompt: draft.prompt, style: draft.style, size: finish.size, pack: job.pack, retain: true,
+      files, join(dir, image.picture), { kind: draft.kind, prompt: draft.skinOf ? `${draft.skinOf.prompt} Skin: ${draft.prompt}` : draft.prompt,
+        skinOf: draft.skinOf && { ...draft.skinOf, look: draft.prompt }, style: draft.style, size: finish.size, pack: job.pack, retain: true,
         imageOrigin: local ? 'local' : image.model, imageModel: local ? imageModels[image.model].label : null, imageSeed: image.seed });
     drafts.note(draft.id, { saved: [...draft.saved, { pack: job.results[0].pack, path: job.results[0].path, take: finish.id }] });
   }
@@ -264,7 +270,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     if (job.state === 'stopping') throw new Error('Stopped');
     const { directory, pack } = packs.target(asset.pack);
     const rig = files.rig && JSON.parse(readFileSync(files.rig, 'utf8'));
-    const metadata = { prompt: asset.prompt, style: asset.style, kind: asset.kind, size: asset.size ?? null,
+    const metadata = { prompt: asset.prompt, skinOf: asset.skinOf, style: asset.style, kind: asset.kind, size: asset.size ?? null,
       imageOrigin: asset.imageOrigin, imageModel: asset.imageModel, imageSeed: asset.imageSeed, delivery: built.delivery,
       model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
       referenceDetail: built.reference_detail, candidates: built.candidates,
@@ -372,10 +378,29 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, auto, pack, prompt, kind, state: 'queued', progress: 'Queued', results: [] });
   }
 
+  // Everything but the look comes from the mesh. A skin of a skin belongs to the same original.
+  function createSkin(id, { prompt, takes, skinOf }) {
+    const { pack } = packs.target(skinOf.pack);
+    const { file, meta, inputs } = skinSource(db, packs, { pack, path: skinOf.path });
+    const { delivery } = meta;
+    const original = meta.skinOf ?? { master: meta.master.id, name: skinOf.path.replace(/_\d+\.glb$/, ''), prompt: meta.prompt };
+    return drafts.create({ id, kind: meta.kind, prompt, style: meta.style, takes, imageModel: 'flux2',
+      size: meta.kind === 'prop' ? Math.round(Math.max(...meshSizeCm(file)) * 10) / 1000 : undefined,
+      triangles: delivery.requestedTriangles, underside: delivery.underside ?? undefined,
+      // Its colors are new, so the ones that glow have to be found again.
+      glow: delivery.glow ? { strength: delivery.glow.strength } : undefined,
+      skinOf: { master: original.master, name: original.name, prompt: original.prompt, pack } }, undefined, inputs);
+  }
+
   // Everything the page and the CLI can do with an asset in progress.
   async function draft({ action, id, step, take, auto, ok, reason, ...input }) {
     const pack = input.pack === undefined ? undefined : packs.target(input.pack).pack;
     if (pack && !auto && action !== 'save') throw new Error('Choose the pack when saving, or when nothing stops before it');
+    if (action === 'new' && input.skinOf) {
+      const created = createSkin(id, input);
+      startDraft(created.id, { auto, pack });
+      return created;
+    }
     if (action === 'new') {
       const { bytes } = input.image === undefined && input.imageData === undefined ? {} : reference(input);
       if (bytes) await validateReference(bytes);

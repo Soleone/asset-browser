@@ -49,6 +49,10 @@ export const reachedStep = (draft: Draft) =>
   draftSteps.findLast((step) => draft.pick[step]) ?? "image";
 export const nextStep = (draft: Draft) => draftSteps.find((step) => !draft.pick[step]);
 
+/** A skin is named after its mesh too, since "polished gold" could be anything. */
+export const draftTitle = ({ prompt, skinOf }: Draft) =>
+  skinOf ? `${skinOf.prompt.split(/[:,.]/)[0]}: ${prompt}` : prompt;
+
 export type DraftState = "working" | "waiting" | "saved";
 
 /** Whose turn it is. An asset saved once and changed since waits again. */

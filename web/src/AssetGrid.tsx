@@ -10,7 +10,14 @@ import {
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type DraftState, activeMesh, draftState, nextStep, pickedTake } from "@/mesh-jobs";
+import {
+  type DraftState,
+  activeMesh,
+  draftState,
+  draftTitle,
+  nextStep,
+  pickedTake,
+} from "@/mesh-jobs";
 
 const PAGE = 24;
 const filters = [
@@ -145,7 +152,7 @@ export function AssetGrid({
                     <AssetPicture draft={draft} />
                   </span>
                   <span className="flex flex-col gap-0.5 px-0.5 text-sm">
-                    <span className="line-clamp-2 font-medium">{draft.prompt}</span>
+                    <span className="line-clamp-2 font-medium">{draftTitle(draft)}</span>
                     <span
                       className={`flex items-center gap-1.5 text-xs ${draft.error && at !== "working" ? "text-destructive" : at === "waiting" ? "text-foreground" : "text-muted-foreground"}`}
                     >

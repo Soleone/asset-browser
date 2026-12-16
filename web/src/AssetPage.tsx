@@ -25,7 +25,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
 import { GlowField } from "@/GlowField";
 import { FilterSelect } from "@/FilterSelect";
-import { draftState, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
+import { draftState, draftTitle, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
@@ -113,7 +113,10 @@ export function AssetPage({
       !sameGlow(form.glow, current.glow));
   const seconds =
     step === "mesh"
-      ? usualSeconds(state.drafts, "mesh", { model: form.meshModel, quality: form.quality })
+      ? usualSeconds(state.drafts, "mesh", {
+          model: form.meshModel,
+          quality: draft.skinOf ? undefined : form.quality,
+        })
       : undefined;
 
   return (
@@ -123,7 +126,7 @@ export function AssetPage({
           <ArrowLeft />
         </Button>
         <h1 className="line-clamp-2 min-w-0 flex-1 pt-0.5 text-lg font-semibold text-balance">
-          {draft.prompt}
+          {draftTitle(draft)}
         </h1>
         {job ? (
           <Button
@@ -289,6 +292,7 @@ export function AssetPage({
               )}
               {step === "finish" && current && !saved && (
                 <SaveToPack
+                  pack={draft.skinOf?.pack}
                   disabled={locked || outdated}
                   onSave={(target) => void act(async () => saveDraft(draft.id, await target()))}
                 />
@@ -309,7 +313,7 @@ export function AssetPage({
               {step !== "finish" && goesOn && (
                 <div className="flex flex-col gap-2">
                   <Button size="lg" disabled={locked} onClick={() => run(after)}>
-                    {onwards[step]}
+                    {draft.skinOf && step === "cutout" ? "Paint the mesh" : onwards[step]}
                   </Button>
                   {step !== "mesh" && (
                     <Button variant="ghost" disabled={locked} onClick={() => run(after, true)}>
@@ -328,7 +332,7 @@ export function AssetPage({
             {step === "image" && (
               <>
                 <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">Description</span>
+                  <span className="font-medium">{draft.skinOf ? "Look" : "Description"}</span>
                   <Textarea
                     rows={4}
                     maxLength={2000}
@@ -336,25 +340,33 @@ export function AssetPage({
                     onChange={(event) => change({ prompt: event.target.value })}
                   />
                 </label>
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">Style</span>
-                  <Input
-                    maxLength={500}
-                    value={form.style}
-                    onChange={(event) => change({ style: event.target.value })}
-                  />
-                </label>
-                <ModelField
-                  label="Draw with"
-                  models={state.models.image}
-                  value={form.imageModel}
-                  onChange={(imageModel) =>
-                    change({
-                      imageModel,
-                      takes: state.models.image.find(({ id }) => id === imageModel)?.takes,
-                    })
-                  }
-                />
+                {draft.skinOf ? (
+                  <p className="text-xs text-muted-foreground">
+                    The shape stays. Only colors and materials change.
+                  </p>
+                ) : (
+                  <>
+                    <label className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-medium">Style</span>
+                      <Input
+                        maxLength={500}
+                        value={form.style}
+                        onChange={(event) => change({ style: event.target.value })}
+                      />
+                    </label>
+                    <ModelField
+                      label="Draw with"
+                      models={state.models.image}
+                      value={form.imageModel}
+                      onChange={(imageModel) =>
+                        change({
+                          imageModel,
+                          takes: state.models.image.find(({ id }) => id === imageModel)?.takes,
+                        })
+                      }
+                    />
+                  </>
+                )}
                 <div className="flex items-center gap-2">
                   <FilterSelect
                     label="How many pictures"
@@ -379,33 +391,43 @@ export function AssetPage({
             )}
             {step === "cutout" && (
               <p className="text-sm text-muted-foreground">
-                Only this part becomes a mesh. If a piece is missing, pick or draw another picture.
+                {draft.skinOf
+                  ? "The outline is the original's, so the colors land in the right place."
+                  : "Only this part becomes a mesh. If a piece is missing, pick or draw another picture."}
               </p>
             )}
             {step === "mesh" && (
               <>
-                <ModelField
-                  label="Build with"
-                  models={state.models.mesh}
-                  value={form.meshModel}
-                  note={
-                    form.meshModel !== state.loadedModel || state.model === "off"
-                      ? "It has to load first, which takes a minute or two."
-                      : undefined
-                  }
-                  onChange={(meshModel) => change({ meshModel })}
-                />
-                <Segments
-                  label="Detail"
-                  items={[
-                    { value: "draft", label: details.draft },
-                    { value: "standard", label: details.standard },
-                  ]}
-                  value={form.quality}
-                  onChange={(quality) => change({ quality })}
-                />
+                {draft.skinOf ? (
+                  <p className="text-sm text-muted-foreground">
+                    Sides the picture doesn't show are made up, and come out differently each time.
+                  </p>
+                ) : (
+                  <>
+                    <ModelField
+                      label="Build with"
+                      models={state.models.mesh}
+                      value={form.meshModel}
+                      note={
+                        form.meshModel !== state.loadedModel || state.model === "off"
+                          ? "It has to load first, which takes a minute or two."
+                          : undefined
+                      }
+                      onChange={(meshModel) => change({ meshModel })}
+                    />
+                    <Segments
+                      label="Detail"
+                      items={[
+                        { value: "draft", label: details.draft },
+                        { value: "standard", label: details.standard },
+                      ]}
+                      value={form.quality}
+                      onChange={(quality) => change({ quality })}
+                    />
+                  </>
+                )}
                 <Button variant="outline" onClick={() => run("mesh")}>
-                  Build another take
+                  {draft.skinOf ? "Paint another take" : "Build another take"}
                   {seconds !== undefined && (
                     <span className="font-normal text-muted-foreground">
                       about {elapsed(0, seconds * 1000)}
@@ -486,13 +508,15 @@ export function AssetPage({
 }
 
 function SaveToPack({
+  pack,
   disabled,
   onSave,
 }: {
+  pack?: string;
   disabled: boolean;
   onSave: (target: () => Promise<string>) => void;
 }) {
-  const choice = usePackTarget();
+  const choice = usePackTarget(pack);
   return (
     <form
       className="flex flex-col gap-4"

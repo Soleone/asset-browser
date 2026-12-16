@@ -4,6 +4,8 @@ one JSON line; make.py keeps it running between jobs.
 
 {"cutout": <image>, "out": <png>} cuts the object out with BiRefNet, so the model doesn't build the floor or shadows in.
 {"image": <cutout>, "out": <stem>, "seed", "type", "lows", "low_resolution", "kind"} builds one take.
+{"skin_of": <high.ply>, "image": <cutout>, "out": <stem>, "seed"} paints an earlier take's surface to match a new
+picture and writes the same files, except the low meshes. TRELLIS only.
 
 Writes <stem>.ply (vertex base color), <stem>.material.npy
 (roughness and metallic in PLY vertex order), <stem>_<tris>.ply per "lows"
@@ -36,6 +38,8 @@ MODEL = "TencentARC/Pixal3D" if PIXAL else "microsoft/TRELLIS.2-4B"
 MASTER_FACES = 1_000_000
 MAX_REBUILT_FACES = 20_000_000
 PREVIEW_FACES = 150_000
+# Painting time grows with the square of this. A slatted crate at full detail has 34k cells: two minutes and 18 GB.
+MAX_SKIN_CELLS = 20_000
 if PIXAL:
     from pixal import load, reconstruct, unload, TURN
 else:
@@ -70,6 +74,12 @@ def answer(value):
 
 def save_preview(path, vertices, faces, color):
     """A colored GLB of the detailed surface, light enough for a browser. glTF wants linear colors and Y up."""
+    detailed, detailed_faces = vertices, faces
+    preview = cumesh.CuMesh()
+    preview.init(vertices, faces)
+    vertices, faces = simplify(preview, PREVIEW_FACES)
+    _, face_id, uvw = cumesh.cuBVH(detailed, detailed_faces).unsigned_distance(vertices, return_uvw=True)
+    color = (color[detailed_faces[face_id.long()].long()] * uvw.unsqueeze(-1)).sum(1).clamp(0, 1)
     linear = torch.where(color <= 0.04045, color / 12.92, ((color + 0.055) / 1.055) ** 2.4)
     rgba = (torch.cat([linear, torch.ones_like(linear[:, :1])], 1) * 65535).round().cpu().numpy().astype(np.uint16)
     points = (vertices @ torch.tensor([[1., 0, 0], [0, 0, -1], [0, 1, 0]], device=vertices.device)).cpu().numpy()
@@ -159,12 +169,7 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
         "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
     }
     ply.with_suffix(".json").write_text(json.dumps(stats, indent=2))
-    preview = cumesh.CuMesh()
-    preview.init(vertices, faces)
-    points, triangles = simplify(preview, PREVIEW_FACES)
-    _, face_id, uvw = cumesh.cuBVH(vertices, faces).unsigned_distance(points, return_uvw=True)
-    save_preview(ply.with_suffix(".glb"), points, triangles,
-                 (color[faces[face_id.long()].long()] * uvw.unsqueeze(-1)).sum(1).clamp(0, 1))
+    save_preview(ply.with_suffix(".glb"), vertices, faces, color)
     # Simplifying the detailed surface tears thin walls (plank fronts, robe hems) into holes. A coarse rebuild first
     # merges them into solid shapes; cleanup.py bakes the lost detail back as a normal map.
     low, high = vertices.min(0).values, vertices.max(0).values
@@ -177,6 +182,62 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
             out.with_name(f"{out.name}_{tris}.ply"))
 
 
+def make_skin(skin_of, image, out, seed):
+    """New colors and materials for the vertices of an earlier take, from TRELLIS's own texture stage. Its shape encoder
+    stands in for the shape stage, which only knows the meshes it made itself."""
+    import o_voxel
+    from flex_gemm.ops.grid_sample import grid_sample_3d
+    from trellis2 import models
+    from trellis2.modules.sparse import SparseTensor
+    torch.cuda.reset_peak_memory_stats()
+    started = time.perf_counter()
+    encoder = models.from_pretrained(f"{MODEL}/ckpts/shape_enc_next_dc_f16c32_fp16").eval().cuda()
+    mesh = trimesh.load(skin_of, process=False)
+    vertices = torch.tensor(np.asarray(mesh.vertices), dtype=torch.float32)
+    faces = torch.tensor(np.asarray(mesh.faces))
+    # A long object reaches the very edge of the grid, where nothing is painted: both ends of a key came out black.
+    inside = vertices * 0.99
+    grid_size = 1024
+    while len(torch.unique(((inside + 0.5) * grid_size / 16).int().cuda(), dim=0)) > MAX_SKIN_CELLS:
+        grid_size -= 64
+    with torch.no_grad():
+        cells, points, crossings = o_voxel.convert.mesh_to_flexible_dual_grid(
+            inside, faces, grid_size=grid_size, aabb=[[-0.5] * 3, [0.5] * 3], face_weight=1.0, boundary_weight=0.2,
+            regularization_weight=1e-2, timing=False)
+        coords = torch.cat([torch.zeros_like(cells[:, :1]), cells], 1)
+        grid = SparseTensor(feats=points * grid_size - cells, coords=coords).to("cuda")
+        shape = encoder(grid, grid.replace(crossings.cuda()))
+        del encoder, grid
+        torch.cuda.empty_cache()  # what the encoder reserved would push sampling out of a 24 GB card
+        pipeline.cuda()
+        torch.manual_seed(seed)
+        cond = pipeline.get_cond([pipeline.preprocess_image(Image.open(image))], 1024)
+        # Full guidance reaches the sides the picture doesn't show. Without the rescale dark skins lose their accents.
+        texture = pipeline.decode_tex_slat(pipeline.sample_tex_slat(
+            cond, pipeline.models["tex_slat_flow_model_1024"], shape,
+            {"guidance_strength": 3.0, "guidance_rescale": 0.7, "guidance_interval": [0.0, 1.0]}), None)
+        attrs = grid_sample_3d(texture.feats.float(), texture.coords,
+                               shape=torch.Size([*texture.shape, *texture.spatial_shape]),
+                               grid=((inside.cuda() + 0.5) * grid_size).reshape(1, -1, 3), mode="trilinear")[0].clamp(0, 1)
+    del texture, shape
+    unload(pipeline)
+    torch.cuda.empty_cache()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ply, material = out.with_name(f"{out.name}.ply"), out.with_name(f"{out.name}.material.npy")
+    color = attrs[:, pipeline.pbr_attr_layout["base_color"]]
+    mesh.visual.vertex_colors[:, :3] = (color * 255).round().byte().cpu().numpy()
+    mesh.export(ply)
+    values = torch.cat([attrs[:, pipeline.pbr_attr_layout[k]] for k in ("roughness", "metallic")], dim=1)
+    np.save(material, (values * 255).round().byte().cpu().numpy())
+    save_preview(out.with_name(f"{out.name}.glb"), vertices.cuda(), faces.cuda().int(), color)
+    out.with_name(f"{out.name}.json").write_text(json.dumps({
+        "model": MODEL, "image": str(image), "seed": seed, "pipeline_type": "skin", "resolution": grid_size,
+        "generate_seconds": round(time.perf_counter() - started, 2),
+        "faces": int(faces.shape[0]), "vertices": int(vertices.shape[0]),
+        "ply_sha256": sha256(ply.read_bytes()).hexdigest(), "material_sha256": sha256(material.read_bytes()).hexdigest(),
+        "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2)}, indent=2))
+
+
 started = time.perf_counter()
 pipeline = load()
 load_seconds = time.perf_counter() - started
@@ -187,6 +248,6 @@ for line in sys.stdin:
     if "cutout" in request:
         cut_out(request["cutout"], request["out"])
     else:
-        make_take(**request)
+        (make_skin if "skin_of" in request else make_take)(**request)
         torch.cuda.empty_cache()
     answer({"done": str(request["out"])})
