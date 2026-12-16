@@ -8,6 +8,8 @@ import type { useMeshJobs } from "@/mesh-jobs";
 export type GenerateStart = {
   tab: "prop" | "character" | "sound";
   sound?: Partial<GenerationInput>;
+  /** An asset in progress to open right away. */
+  asset?: string;
 };
 
 /** Takes Browse's place while open: what to make on the left, its jobs and results on the right. */
@@ -28,7 +30,7 @@ export function Generate({
   const [kind, setKind] = useState<MeshKind>(start.tab === "sound" ? "prop" : start.tab);
   // Opening the sound tab loads its model, so it starts on the first visit. Both stay mounted to keep their forms.
   const [soundOpened, setSoundOpened] = useState(start.tab === "sound");
-  const [asset, setAsset] = useState<string | null>(null);
+  const [asset, setAsset] = useState<string | null>(start.asset ?? null);
   const choose = (next: GenerateStart["tab"]) => {
     localStorage.setItem("generateTab", next);
     setTab(next);

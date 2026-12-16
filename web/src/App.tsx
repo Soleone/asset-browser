@@ -594,6 +594,7 @@ export function App() {
       )}
       {generate && (
         <Generate
+          key={generate.asset}
           start={generate}
           meshes={meshes}
           onOpen={setOpen}
@@ -871,6 +872,10 @@ export function App() {
             tab: "sound",
             sound: { pack: asset.pack, prompt: meta.prompt, duration: meta.duration },
           });
+        }}
+        onSteps={({ id, kind }) => {
+          setOpen(null);
+          setGenerate({ tab: kind, asset: id });
         }}
         onDeleteSound={() => {
           setOpen(null);

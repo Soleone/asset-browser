@@ -14,12 +14,14 @@ import {
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Asset,
+  type Draft,
   type Linked,
   type TagChange,
   type TagCount,
   SHOWCASE,
   assetCopyPath,
   assetKey,
+  generatedMesh,
   generatedSound,
   masterLimits,
   canAddToProject,
@@ -31,6 +33,7 @@ import {
 import { actionCounts, nameHas, uniqueNames } from "@/clips";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { MeshDelivery } from "@/MeshDelivery";
+import { MeshHistory } from "@/MeshHistory";
 import { CustomSoundDelete } from "@/GenerateSound";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,6 +72,8 @@ type Props = {
   /** within: the clips Previous and Next step through, when one is opened from an animation list. */
   onOpen: (asset: Asset, within?: Asset[]) => void;
   onGenerate: (asset: Asset) => void;
+  /** Opens the steps a mesh was made in. */
+  onSteps: (draft: Draft) => void;
   onDeleteSound: () => void;
   /** The assets before and after this one in the results: null at either end, or for an asset opened from a link. */
   prev: Asset | null;
@@ -95,6 +100,7 @@ export function AssetDetail({
   onSkeleton,
   onOpen,
   onGenerate,
+  onSteps,
   onDeleteSound,
   prev,
   next,
@@ -125,6 +131,7 @@ export function AssetDetail({
   const copyPath = asset ? assetCopyPath(asset) : "";
   const limits = !SHOWCASE && asset ? masterLimits(asset) : null;
   const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
+  const made = !SHOWCASE && asset ? generatedMesh(asset) : null;
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const length = fact("Length");
   const fab = fact("Fab page");
@@ -227,6 +234,14 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                {made && (
+                  <MeshHistory
+                    key={assetKey(asset) + "history"}
+                    made={made}
+                    draft={shown?.draft}
+                    onSteps={onSteps}
+                  />
+                )}
                 {limits && (
                   <MeshDelivery
                     key={assetKey(asset)}

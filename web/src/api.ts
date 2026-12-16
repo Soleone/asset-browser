@@ -356,6 +356,21 @@ export function generatedSound(asset: Asset): GeneratedSound | null {
   return { prompt: meta.prompt, duration: meta.duration, seed: meta.seed };
 }
 
+/** What is saved with a generated mesh about how it was made. */
+export type GeneratedMesh = {
+  kind: MeshKind;
+  prompt: string;
+  style?: string;
+  imageOrigin?: "supplied" | "openai" | "local";
+  imageModel?: string | null;
+  imageSeed?: number;
+  model?: string;
+  createdAt?: string;
+  delivery?: { seed?: number; quality?: MeshQuality; triangles?: number; sourceTriangles?: number };
+};
+export const generatedMesh = (asset: Asset) =>
+  masterLimits(asset) && (asset.metadata.generated as GeneratedMesh);
+
 export const loadCatalog = () => api<Catalog>("/api/packs");
 export const loadPackInventory = (scope: PackScope, q: string, signal: AbortSignal) =>
   api<PackInventory>(
@@ -420,6 +435,8 @@ export const loadLinks = (asset: Asset) =>
     animations: Asset[];
     mesh: Asset | null;
     canDeleteSound: boolean;
+    /** The steps a generated mesh was made in, while they are kept. */
+    draft?: Draft;
   }>(`/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
 
 /** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */
