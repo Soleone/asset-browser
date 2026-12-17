@@ -116,7 +116,7 @@ console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map(
 
 test('import.fab-stopped: shows export progress and a separate outcome when the editor gives up', async t => {
   const f = await fixture(t, listings);
-  const server = f.start(['serve', '--port', '0', ...f.runArgs.slice(1, -2)], {
+  const server = f.start(['serve', '--port', '0', ...f.runArgs.slice(1)], {
     // Progress is sampled once a second; keep the fake worker in its export step for two ticks.
     TEST_FAIL_ALL: '1', TEST_STAGE_DELAY: '2200', ASSET_BROWSER_CODEX_USAGE_URL: 'http://127.0.0.1:9/',
   }, ['ignore', 'pipe', 'ignore']);
