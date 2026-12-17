@@ -51,6 +51,19 @@ test('usage shares an in-flight request and jitters the minute after it finishes
   assert.equal(calls, 2);
 });
 
+test('claude is read every 5 minutes, and an old reading keeps the time it was read', async t => {
+  let calls = 0;
+  const { usage, advance } = setup(t, () => ++calls === 1 ? claudeQuota() : limited());
+  const readAt = Date.now();
+  await usage('claude');
+  advance(5 * minute + 5000 - 1);
+  await usage('claude');
+  assert.equal(calls, 1);
+  advance(1);
+  assert.equal((await usage('claude'))[0].at, readAt);
+  assert.equal(calls, 2);
+});
+
 test('429 keeps the last reading, adds jitter to Retry-After, and does not throttle the other provider', async t => {
   let codexCalls = 0;
   const { usage, advance } = setup(t, (_url, { headers }) => {
@@ -74,7 +87,7 @@ test('429 keeps the last reading, adds jitter to Retry-After, and does not throt
   assert.deepEqual(await usage('codex'), windows);
   assert.equal(codexCalls, 3);
   advance(1);
-  assert.deepEqual(await usage('codex'), windows);
+  assert.equal((await usage('codex'))[0].at, Date.now());
   assert.equal(codexCalls, 4);
 });
 

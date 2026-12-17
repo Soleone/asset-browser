@@ -22,6 +22,8 @@ const readers = {
 };
 
 const minute = 60_000;
+// Anthropic's endpoint rate limits sustained polling.
+const refreshInterval = { codex: minute, claude: 5 * minute };
 const jitter = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
 
 class UsageRateLimit extends Error {
@@ -49,9 +51,11 @@ export function usageWindows() {
     if (entry.inFlight) return entry.inFlight;
     if (Date.now() < entry.refreshAt) return entry.windows;
     entry.inFlight = readers[provider]().then(windows => {
-      entry.windows = windows;
+      const at = Date.now();
+      // Each window carries when it was read, so the page can tell an old number from a current one.
+      entry.windows = windows.map(window => ({ ...window, at }));
       entry.rateLimits = 0;
-      entry.refreshAt = Date.now() + minute + jitter(0, 10_000);
+      entry.refreshAt = at + refreshInterval[provider] + jitter(0, 10_000);
     }).catch(error => {
       const now = Date.now();
       if (error instanceof UsageRateLimit) {

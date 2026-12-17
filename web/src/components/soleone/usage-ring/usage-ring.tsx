@@ -17,11 +17,13 @@ const PROVIDERS = {
 const WARN_AT = 20
 const MINUTE = 60_000
 const DAY = 1440 * MINUTE
+/** Past this age a number misleads more than it informs. */
+const MAX_AGE = 30 * MINUTE
 
 /**
  * One provider's usage as a ring: the outline is what's left of the 7-day window, the number what's
  * left of the 5-hour window. The tooltip leads with the time until each window resets. With asOf, the reading is an old one and
- * the ring fades.
+ * the ring fades; past 30 minutes it shows "?" and only the tooltip keeps the reading.
  */
 export function UsageRing({
   provider,
@@ -39,12 +41,17 @@ export function UsageRing({
   const { name, color, Logo } = PROVIDERS[provider]
   // An empty week leaves nothing to spend in the next 5 hours either.
   const usable = sevenDay.left <= 0 ? 0 : fiveHour.left
-  const ink = usable <= 0 ? "var(--destructive)" : usable <= WARN_AT ? "var(--warning)" : "var(--foreground)"
+  const unknown = asOf !== undefined && Date.now() - asOf > MAX_AGE
+  const ink = unknown ? "var(--foreground)" : usable <= 0 ? "var(--destructive)" : usable <= WARN_AT ? "var(--warning)" : "var(--foreground)"
   return (
     <Tooltip>
       <TooltipTrigger
         render={<span tabIndex={0} />}
-        aria-label={`${name}: ${fiveHour.left}% of 5 hours and ${sevenDay.left}% of 7 days left`}
+        aria-label={
+          unknown
+            ? `${name}: no recent usage reading`
+            : `${name}: ${fiveHour.left}% of 5 hours and ${sevenDay.left}% of 7 days left`
+        }
         className={cn(
           "inline-flex cursor-default select-none rounded-full",
           asOf !== undefined && "opacity-50",
@@ -53,7 +60,7 @@ export function UsageRing({
       >
         <svg width={28} height={28} viewBox="0 0 36 36" aria-hidden>
           <circle cx={18} cy={18} r={15.6} fill="none" stroke="var(--border)" strokeWidth={3} />
-          {sevenDay.left > 0 && (
+          {!unknown && sevenDay.left > 0 && (
             <circle
               cx={18}
               cy={18}
@@ -77,7 +84,7 @@ export function UsageRing({
             fill={ink}
             className="font-mono font-semibold tabular-nums"
           >
-            {Math.min(99, Math.round(usable))}
+            {unknown ? "?" : Math.min(99, Math.round(usable))}
           </text>
         </svg>
       </TooltipTrigger>
@@ -87,7 +94,7 @@ export function UsageRing({
           {name}
         </div>
         <div className="flex gap-7 whitespace-nowrap">
-          <Tile label="5 hours" window={fiveHour} ink={usable <= WARN_AT ? ink : undefined} />
+          <Tile label="5 hours" window={fiveHour} ink={!unknown && usable <= WARN_AT ? ink : undefined} />
           <Tile label="7 days" window={sevenDay} withDay className="text-[0.8em] opacity-80" />
         </div>
         {asOf !== undefined && (

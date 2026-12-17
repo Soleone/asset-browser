@@ -71,6 +71,9 @@ function PackBar({
   );
 }
 
+// Reads come at least every 5 minutes, so one this old means they're failing or nothing asked for a newer one.
+const staleAt = (at: number) => (Date.now() - at > 7 * 60_000 ? at : undefined);
+
 /** Each provider's quota as Factory shows it: what is left of the 5-hour window inside the week's ring. */
 export function UsageRings({ quota }: { quota: Record<string, UsageWindow[] | null> }) {
   const ring = (window: UsageWindow) => ({
@@ -87,6 +90,7 @@ export function UsageRings({ quota }: { quota: Record<string, UsageWindow[] | nu
         provider={provider === "claude" ? "claude" : "openai"}
         fiveHour={ring(fiveHour)}
         sevenDay={ring(week)}
+        asOf={staleAt(fiveHour.at)}
       />,
     ];
   });

@@ -621,7 +621,7 @@ export type ImportJob = {
 
 export type ImportSnapshot = { job: ImportJob | null; canStage: boolean; log: string[] };
 
-export type UsageWindow = { name: string; used: number; resetAt: number };
+export type UsageWindow = { name: string; used: number; resetAt: number; at: number };
 
 /** One pack an editor or the catalog works on, and since when it is in this step; an idle editor has only a step. */
 type LivePack = {
