@@ -107,7 +107,15 @@ jobs:
               exit 1
             fi
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Asset Browser ${GITHUB_REF_NAME#v}" --generate-notes
+            # Work lands on main without pull requests, which GitHub's own notes are made from.
+            previous="$(gh release view --json tagName --jq '.tagName')"
+            gh api "repos/$GH_REPO/compare/$previous...$GITHUB_REF_NAME" --jq '
+              def section(title; type): [.commits[].commit.message | split("\n")[0]
+                | capture("^" + type + "(\\([^)]*\\))?!?: (?<text>.+)").text | "- " + (.[:1] | ascii_upcase) + .[1:]]
+                | select(length > 0) | "## " + title + "\n\n" + join("\n") + "\n";
+              section("New"; "feat"), section("Faster"; "perf"), section("Fixed"; "fix"), "[All changes](" + .html_url + ")"
+            ' > "$RUNNER_TEMP/notes.md"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Asset Browser ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           gh release upload "$GITHUB_REF_NAME" release/*-setup.exe release/latest.json --clobber
           # A slower older build must not displace a newer version as latest.

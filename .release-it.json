@@ -14,7 +14,7 @@
     "release": false
   },
   "hooks": {
-    "before:bump": "node scripts/sync-desktop-version.mjs --check ${version}",
+    "before:bump": ["node scripts/sync-desktop-version.mjs --check ${version}", "pnpm test >&2", "pnpm test:python", "pnpm test:web >&2"],
     "after:bump": "node scripts/sync-desktop-version.mjs ${version}"
   }
 }
