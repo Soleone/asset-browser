@@ -80,7 +80,7 @@ test('429 keeps the last reading, adds jitter to Retry-After, and does not throt
 
 test('429 without a usable Retry-After backs off up to an hour and resets on success', async t => {
   let calls = 0;
-  const { usage, advance } = setup(t, () => ++calls === 5 ? codexQuota() : limited('invalid'));
+  const { usage, advance } = setup(t, () => ++calls === 5 ? codexQuota() : limited(calls % 2 ? '0' : 'invalid'));
   for (const [i, delay] of [10, 20, 40, 60].entries()) {
     assert.equal(await usage('codex'), null);
     advance(delay * minute + 10_000 - 1);

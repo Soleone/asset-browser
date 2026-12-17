@@ -28,7 +28,8 @@ class UsageRateLimit extends Error {
   constructor(retryAfter) {
     super('usage endpoint answered 429');
     this.retryAt = /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter);
-    if (!Number.isFinite(this.retryAt)) this.retryAt = null;
+    // Anthropic sends Retry-After: 0 while still limited. Treat it as no hint, so the backoff applies.
+    if (!(this.retryAt > Date.now())) this.retryAt = null;
   }
 }
 
