@@ -1,4 +1,5 @@
 """Orthographic contact sheet and registered silhouette overlays from Blender samples."""
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,7 +12,7 @@ faces = data['faces']
 width, height = 330, 205
 font = ImageFont.truetype('DejaVuSans.ttf', 16)
 background = '#141923'
-variants = ['reference', 'clean', 'damaged', 'automatic']
+variants = [key for key in data.files if key not in ('faces', 'times')]
 # One slightly elevated side view, framed once across all variants.
 camera = np.array([[.22, .15, 1], [1, 0, -.22], [0, -1, .15]])
 views = {k: data[k] @ camera for k in variants}
@@ -35,8 +36,8 @@ def draw(points):
     return image
 
 
-sheet = Image.new('RGB', (145 + 6 * width, 36 + 4 * height), background)
-overlay = Image.new('RGB', (sheet.width, 36 + 2 * height), background)
+sheet = Image.new('RGB', (145 + 6 * width, 36 + len(variants) * height), background)
+overlay = Image.new('RGB', (sheet.width, sheet.height - 2 * height), background)
 for canvas in (sheet, overlay):
     for col, time in enumerate(data.get('times', np.linspace(0, 1, 6))):
         ImageDraw.Draw(canvas).text((145 + col * width + 130, 10), f'{time:.2f} s', font=font)
@@ -59,3 +60,25 @@ for row, key in enumerate(variants):
 ImageDraw.Draw(overlay).text((16, 10), 'Reference', font=font, fill='#47c5fc')
 sheet.save(out / 'sheet.png')
 overlay.save(out / 'overlay.png')
+
+if (out / 'walk.npz').exists():
+    clips = np.load(out / 'walk.npz')
+    labels = {'reference': 'Artist reference', 'automatic': 'Blender automatic',
+              'skintokens': 'SkinTokens', 'unirig': 'UniRig'}
+    tiles = {k: [draw(p @ camera) for p in clips[k]] for k in labels}
+    with subprocess.Popen(['ffmpeg', '-v', 'error', '-n', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
+                           '-s', f'{width * 4}x260', '-r', '24', '-i', '-', '-vf', 'scale=1980:390',
+                           '-threads', '2', '-c:v', 'libx264', '-crf', '15', '-pix_fmt', 'yuv420p',
+                           str(out / 'compare.mp4')], stdin=subprocess.PIPE) as video:
+        for speed in (1, 2):
+            for frame in range(len(tiles['reference']) * 3 * speed):
+                image = Image.new('RGB', (width * 4, 260), background)
+                brush = ImageDraw.Draw(image)
+                for col, (key, label) in enumerate(labels.items()):
+                    tile = tiles[key][frame // speed % len(tiles[key])]
+                    image.paste(tile, (col * width, 31), tile)
+                    brush.text(((col + .5) * width, 20), label, anchor='mm', font=font)
+                brush.text((12, 235), 'Full speed' if speed == 1 else 'Half speed', font=font)
+                video.stdin.write(image.tobytes())
+    if video.returncode:
+        raise SystemExit(video.returncode)

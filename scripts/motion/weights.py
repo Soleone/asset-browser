@@ -6,7 +6,8 @@ from pathlib import Path
 import bpy
 import numpy as np
 
-source, out, *blind = map(Path, sys.argv[sys.argv.index('--') + 1:])
+source, out, *fox = map(Path, sys.argv[sys.argv.index('--') + 1:])
+blind = fox[:1]
 out.mkdir()
 frames = range(18 if blind else 31)
 
@@ -113,8 +114,49 @@ for variant in ('clean', 'damaged', 'automatic'):
     np.testing.assert_allclose(poses, motion, atol=1e-5, rtol=0)
     results[variant] = score(surfaces[variant])
 
+assert len(fox) <= 3
+for method, prediction in zip(('skintokens', 'unirig'), fox[1:]):
+    data = np.load(prediction)
+    names = data['names'].tolist()
+    assert names == [name for name, _ in hierarchy]
+    np.testing.assert_array_equal(data['parents'], [names.index(p) if p else -1 for _, p in hierarchy])
+    weights = data['skin']
+    center = (rest.min(0) + rest.max(0)) / 2
+    scale = np.ptp(rest, axis=0).max() / 2
+    vertices = data['vertices'] * scale + center
+    if method == 'skintokens':
+        # Validate pre-tokenization joints, not the quantized model output.
+        np.testing.assert_array_equal(data['parents'], data['original_parents'])
+        np.testing.assert_allclose(vertices, rest, atol=1e-5, rtol=0)
+        joints = data['original_joints']
+    else:
+        # UniRig welds split vertices. Require one exact spatial match per original vertex.
+        matches = np.linalg.norm(rest[:, None] - vertices, axis=2) < 1e-5
+        assert matches.any(axis=0).all() and (matches.sum(axis=1) == 1).all()
+        weights = weights[matches.argmax(axis=1)]
+        joints = data['joints']
+    np.testing.assert_allclose(joints * scale + center, binds[:, :3, 3], atol=1e-5, rtol=0)
+    assert weights.shape == (len(rest), len(names)) and np.isfinite(weights).all() and weights.min() >= 0
+    bpy.ops.wm.open_mainfile(filepath=str(out / 'original.blend'), load_ui=False)
+    rig, body = objects()
+    body.vertex_groups.clear()
+    groups = [body.vertex_groups.new(name=name) for name in names]
+    for vertex, row in enumerate(weights):
+        indices = row.argsort()[-4:]
+        total = row[indices].sum()
+        assert total > 0
+        for joint in indices:
+            groups[joint].add([vertex], float(row[joint] / total), 'REPLACE')
+    poses, surfaces[method] = sample()
+    np.testing.assert_allclose(poses, motion, atol=1e-5, rtol=0)
+    results[method] = score(surfaces[method])
+    bpy.context.scene.frame_set(0)
+    bpy.ops.wm.save_as_mainfile(filepath=str(out / f'{method}.blend'))
+
 assert results['clean']['maximum'] < 1e-5 and not results['clean']['unweighted']
 assert results['damaged']['p95'] > .01
+if len(fox) == 3:
+    np.savez(out / 'walk.npz', **{k: v[:-1] for k, v in surfaces.items() if k not in ('clean', 'damaged')})
 samples = np.linspace(0, frames[-1], 6).round().astype(int)
 np.savez(out / 'views.npz', faces=faces, times=samples / bpy.context.scene.render.fps,
          **{k: v[samples] for k, v in surfaces.items()})

@@ -35,7 +35,14 @@ node scripts/motion/fox.mjs "$run"
 "$G/trellis2/env/bin/python" scripts/motion/sheet.py "$run/control"
 ```
 
-Only `blind.glb` goes to the model. Blender checks its 24 joints, rest matrices, indexed topology and root-only placeholder weights against the reference before scoring the controls at 24 Hz. The 18-frame walk is held out.
+Only `blind.glb` goes to the model. Blender checks its 24 joints, rest matrices, indexed topology and root-only placeholder weights against the reference before scoring the controls at 24 Hz. The 18-frame walk is held out. To rescore the two retained M04 weight predictions without rerunning either network:
+
+```sh
+"$G/blender" -b -t 1 --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/motion/weights.py -- "$run/walk.glb" "$run/review" "$run/blind.glb" "$run/untrimmed.npz" "$run/unirig.npz"
+"$G/trellis2/env/bin/python" scripts/motion/sheet.py "$run/review"
+```
+
+Use a fresh output directory. These are instrumented NPZs, not vendor exports. See `results/M04.md` in the Motion plan for the exact revisions and local patches. We keep four normalized influences, check the supplied skeleton and map UniRig's welded vertices back to every matching split vertex within 10 micrometres. `compare.mp4` omits the duplicate loop endpoint.
 
 ## Manny proof
 
