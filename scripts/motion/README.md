@@ -71,3 +71,13 @@ LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true "$G/trellis2/env/bin/pyth
 `manny.blend` stores actions with root travel. The comparison removes that travel for display and holds the last frame of shorter takes. Contact drift is horizontal ball displacement between consecutive labeled frames. Transition support is pinned for ten frames by translating the root, not full-body IK. No corrective bone drivers, weapon or UE import here.
 
 Pass a previous takes folder as the second argument to `manny_preview.py` for paired before/after transitions instead of swings. The script won't overwrite `compare.mp4`. Arm clearance is tuned to these idle and walk clips. `hand_overlap_frames` gives zero-based frames with intersections between dominant-weight hand/finger and torso/leg regions, not an exhaustive collision check.
+
+### Isolated Manny delivery check
+
+```sh
+"$G/blender" -b "$run/arms/manny.blend" -t 2 --disable-autoexec --python-exit-code 1 -P scripts/motion/delivery.py -- "$run/cm"
+```
+
+Use a fresh directory. This writes the two accepted transitions, not the rejected attacks. GLB positions are metres. FBX bakes centimetres into mesh, binds and translation curves because Unreal drops the Armature wrapper. The JSON files are world-space Blender joint positions at 30 Hz.
+
+For UE 5.9 use **only** a new `cm/Proof/MotionProof.uproject` with PythonScriptPlugin and EditorScriptingUtilities enabled, empty Content, `disposable.txt` marker and `Interchange.FeatureFlags.Import.FBX=0` under `[ConsoleVariables]` in Config/DefaultEngine.ini. Copy `ue_playback.py` into Proof. Run the Python commandlet twice, once to import and again to reload and step the skeletal mesh component. See `results/M07.md` for the D:-scoped launcher. A passing `Proof/poses.json` requires one shared skeleton, 161 bones, expected duration and <1 mm position error on seven landmarks at every frame. This is headless playback on an imported skeleton, not PIE or a test on a game's existing skeleton.
