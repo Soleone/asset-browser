@@ -1,0 +1,205 @@
+"""Map Kimodo standard T-pose BVHs onto the full catalog Manny and sample the result."""
+import json
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Quaternion, Vector
+
+folder, out = map(Path, sys.argv[sys.argv.index('--') + 1:])
+out.mkdir()
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.fps = 30
+bpy.ops.import_scene.gltf(filepath=str(folder / 'walk.glb'))
+rig, = [o for o in scene.objects if o.type == 'ARMATURE']
+mesh, = [o for o in scene.objects if o.type == 'MESH' and o.find_armature() == rig]
+assert len(rig.data.bones) == 161
+mapping = {'pelvis': 'Hips', 'spine_01': 'Spine1', 'spine_02': 'Spine2', 'spine_03': 'Chest',
+           'neck_01': 'Neck1', 'neck_02': 'Neck2', 'head': 'Head'}
+children = {}
+for side, prefix in [('l', 'Left'), ('r', 'Right')]:
+    for chain in [(('clavicle', 'Shoulder'), ('upperarm', 'Arm'), ('lowerarm', 'ForeArm'), ('hand', 'Hand')),
+                  (('thigh', 'Leg'), ('calf', 'Shin'), ('foot', 'Foot'), ('ball', 'ToeBase'))]:
+        names = [f'{name}_{side}' for name, _ in chain]
+        children.update(zip(names, names[1:]))
+        for name, (_, joint) in zip(names, chain):
+            mapping[name] = prefix + joint
+
+
+def rest(armature, name):
+    return armature.data.bones[name].head_local
+
+
+def leg_length(armature, names):
+    return sum((rest(armature, a) - rest(armature, b)).length for a, b in zip(names, names[1:]))
+
+
+def retarget(file):
+    bpy.ops.import_anim.bvh(filepath=str(file), axis_forward='-Z', axis_up='Y', global_scale=.01)
+    src = bpy.context.object
+    data = np.load(file.with_suffix('.npz'))
+    scale = leg_length(rig, ['thigh_l', 'calf_l', 'foot_l']) / leg_length(src, ['LeftLeg', 'LeftShin', 'LeftFoot'])
+    # Align each limb's rest direction before applying source world rotations.
+    correction = {}
+    for name, child in children.items():
+        a = rest(rig, child) - rest(rig, name)
+        b = rest(src, mapping[child]) - rest(src, mapping[name])
+        correction[name] = a.rotation_difference(b)
+    travel = data['smooth_root_pos'][:, [0, 2]] * [scale, -scale]
+    travel -= travel[0].copy()
+    poses = []
+    for i, xy in enumerate(travel):
+        scene.frame_set(i + 1)
+        delta = {'root': Quaternion()}
+        local = {}
+        for bone in rig.data.bones:
+            if bone.name == 'root':
+                continue
+            parent = delta[bone.parent.name]
+            if bone.name not in mapping:
+                delta[bone.name] = parent
+                continue
+            joint = src.pose.bones[mapping[bone.name]]
+            rotation = joint.matrix.to_quaternion() @ joint.bone.matrix_local.to_quaternion().inverted()
+            delta[bone.name] = rotation @ correction.get(bone.name, Quaternion())
+            bind = bone.matrix_local.to_quaternion()
+            local[bone.name] = bind.inverted() @ parent.inverted() @ delta[bone.name] @ bind
+        root = Vector((*xy, 0))
+        pelvis = src.pose.bones['Hips'].head * scale - root - rest(rig, 'pelvis')
+        # Transfer vertical displacement, not the source hip socket height.
+        pelvis.z = (src.pose.bones['Hips'].head.z - rest(src, 'Hips').z) * scale
+        poses.append((root, pelvis, local))
+    source_action = src.animation_data.action
+    bpy.data.objects.remove(src, do_unlink=True)
+    bpy.data.actions.remove(source_action)
+    return poses, data['foot_contacts'][:, [1, 4]], scale
+
+
+def transition(idle, walk, contacts):
+    # A mid-air crossfade can drive the support foot through the floor.
+    start = next(i for i in range(len(walk) - 9) if contacts[i:i + 10].all(axis=0).any())
+    walk = walk[start:]
+    result = idle[:30]
+    position = result[-1][0].copy()
+    for i, (root, hips, rotations) in enumerate(walk):
+        u = min(i / 9, 1)
+        weight = u ** 2 * (3 - 2 * u)
+        if i:
+            position = position + (root - walk[i - 1][0]) * weight
+        if i < 10:
+            _, old_hips, old = idle[30 + i]
+            hips = old_hips.lerp(hips, weight)
+            rotations = {k: old[k].slerp(q, weight) for k, q in rotations.items()}
+        result.append((position, hips, rotations))
+    return result, start
+
+
+def bake(name, poses):
+    action = bpy.data.actions.new(name)
+    rig.animation_data.action = action
+    previous = {}
+    for frame, (root, pelvis, rotations) in enumerate(poses, 1):
+        for key, shift in [('root', root), ('pelvis', pelvis)]:
+            bone = rig.pose.bones[key]
+            bone.location = bone.bone.matrix_local.to_quaternion().inverted() @ shift
+            bone.keyframe_insert('location', frame=frame)
+        for key, q in rotations.items():
+            bone = rig.pose.bones[key]
+            if key in previous and previous[key].dot(q) < 0:
+                q = -q
+            previous[key] = q
+            bone.rotation_quaternion = q
+            bone.keyframe_insert('rotation_quaternion', frame=frame)
+    action.use_fake_user = True
+
+
+def support_blend(side):
+    # Translate the character to pin the supporting toe during the crossfade.
+    # Carry the resulting horizontal offset through the rest of the take.
+    root = rig.pose.bones['root']
+    inverse = root.bone.matrix_local.to_quaternion().inverted()
+    hips = rig.pose.bones['pelvis']
+    local_up = hips.bone.matrix_local.to_quaternion().inverted() @ Vector((0, 0, 1))
+    frames = []
+    for frame in range(31, scene.frame_end + 1):
+        scene.frame_set(frame)
+        toe = rig.pose.bones[f'ball_{side}'].head.copy()
+        if frame == 31:
+            anchor = toe
+        if frame <= 40:
+            correction = anchor - toe
+            obj = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            correction.z = 0
+            lift = max(0, -min(v.co.z for v in obj.data.vertices))
+        else:
+            lift = 0
+        frames.append((frame, root.location + inverse @ correction, hips.location + local_up * lift))
+    for frame, location, pelvis in frames:
+        if frame <= 40:
+            hips.location = pelvis
+            hips.keyframe_insert('location', frame=frame)
+        root.location = location
+        root.keyframe_insert('location', frame=frame)
+
+
+def evaluate(name, count, contacts=None, side=None):
+    bones = rig.pose.bones
+    tracks, shoulders, surfaces = [], [], []
+    for frame in range(count):
+        scene.frame_set(frame + (name != 'reference'))
+        tracks.append([bones[k].head[:] for k in ['root', 'ball_l', 'ball_r', 'hand_l', 'hand_r', 'head']])
+        shoulders.append([bones[k].matrix.to_quaternion()[:] for k in ['upperarm_l', 'upperarm_r']])
+        if frame % 2 == 0:
+            obj = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            verts = np.empty(len(obj.data.vertices) * 3, dtype=np.float32)
+            obj.data.vertices.foreach_get('co', verts)
+            surfaces.append(verts.reshape(-1, 3) - np.array(bones['root'].head, dtype=np.float32))
+    surfaces = np.array(surfaces)
+    np.save(out / f'{name}.npy', surfaces)
+    x, q = np.array(tracks), np.array(shoulders)
+    steps = abs((q[1:] * q[:-1]).sum(2))
+    relative = x - x[:, :1]
+    result = dict(surface_min_m=float(surfaces[:, :, 2].min()), travel_m=np.linalg.norm(x[-1, 0] - x[0, 0]),
+                  shoulder_step_deg=np.degrees(2 * np.arccos(np.clip(steps, 0, 1))).max(),
+                  seam_m=np.linalg.norm(relative[-1] - relative[0], axis=1).max(),
+                  hand_peak_m=x[:, 3:5, 2].max(), toe_min_m=x[:, 1:3, 2].min())
+    if side:
+        support = x[30:40, 1 if side == 'l' else 2, :2]
+        result['blend_drift_mm'] = np.linalg.norm(support - support[0], axis=1).max() * 1000
+    if contacts is not None:
+        moving = np.linalg.norm(np.diff(x[:, 1:3, :2], axis=0), axis=2)
+        drift = moving[contacts[1:] & contacts[:-1]]
+        result.update(contact_p95_mm=np.percentile(drift, 95) * 1000, contact_max_mm=drift.max() * 1000)
+    return result
+
+
+np.save(out / 'faces.npy', np.array([p.vertices[:] for p in mesh.data.polygons], dtype=np.int32))
+metrics = {'reference': evaluate('reference', 83)}
+rig.animation_data_clear()
+rig.animation_data_create()
+for bone in rig.pose.bones:
+    bone.rotation_mode = 'QUATERNION'
+    bone.location = (0, 0, 0)
+    bone.rotation_quaternion = Quaternion()
+    bone.scale = (1, 1, 1)
+for seed in (17, 41):
+    takes = {}
+    for kind in ('idle', 'walk', 'swing'):
+        name = f'{kind}-{seed}'
+        poses, contacts, scale = retarget(folder / f'{name}.bvh')
+        takes[kind] = poses, contacts
+        bake(name, poses)
+        metrics[name] = evaluate(name, len(poses), contacts) | {'scale': scale}
+    name = f'transition-{seed}'
+    poses, start = transition(takes['idle'][0], *takes['walk'])
+    bake(name, poses)
+    scene.frame_end = len(poses)
+    side = 'l' if takes['walk'][1][start:start + 10, 0].all() else 'r'
+    support_blend(side)
+    metrics[name] = evaluate(name, len(poses), side=side) | {'walk_start': start, 'support': side}
+scene.frame_start, scene.frame_end = 1, len(poses)
+scene.frame_set(1)
+bpy.ops.wm.save_as_mainfile(filepath=str(out / 'manny.blend'))
+(out / 'metrics.json').write_text(json.dumps(metrics, indent=2, allow_nan=False) + '\n')
