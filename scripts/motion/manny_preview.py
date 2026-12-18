@@ -38,6 +38,13 @@ target.use()
 font = ImageFont.truetype('DejaVuSans.ttf', 20)
 columns = ['reference', 'transition-17', 'transition-41', 'swing-17', 'swing-41']
 labels = ['Reference walk', 'Idle to walk  /  17', 'Idle to walk  /  41', 'Heavy swing  /  17', 'Heavy swing  /  41']
+comparison = len(sys.argv) == 3
+if comparison:
+    baseline = Path(sys.argv[2])
+    for seed in (17, 41):
+        clips[f'old-{seed}'] = np.load(baseline / f'transition-{seed}.npy', mmap_mode='r')
+    columns = ['reference', 'old-17', 'transition-17', 'old-41', 'transition-41']
+    labels = ['Reference walk', '17  /  Before', '17  /  Corrected', '41  /  Before', '41  /  Corrected']
 with subprocess.Popen(['ffmpeg', '-v', 'error', '-n', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '1800x540',
                        '-r', '15', '-i', '-', '-c:v', 'libx264', '-threads', '3', '-crf', '16', '-pix_fmt', 'yuv420p',
                        '-movflags', '+faststart', str(out / 'compare.mp4')], stdin=subprocess.PIPE) as video:
@@ -54,7 +61,8 @@ with subprocess.Popen(['ffmpeg', '-v', 'error', '-n', '-f', 'rawvideo', '-pix_fm
             canvas.paste(view.resize((360, 450), Image.Resampling.LANCZOS), (360 * i, 44))
             draw.text((360 * i + 180, 28), labels[i], fill='#d1dfef', font=font, anchor='mm')
         draw.line((0, 460, 1800, 460), fill='#435166')
-        draw.text((24, 500), f'{frame / 15:.2f} s     /     Root-following camera     /     Swings hold after 4 s', font=font)
+        note = 'Idle to walk  /  Same source motion' if comparison else 'Swings hold after 4 s'
+        draw.text((24, 500), f'{frame / 15:.2f} s     /     Root-following camera     /     {note}', font=font)
         video.stdin.write(canvas.tobytes())
 if video.returncode:
     raise SystemExit(video.returncode)

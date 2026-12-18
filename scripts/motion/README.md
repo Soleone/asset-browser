@@ -35,3 +35,5 @@ LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true "$G/trellis2/env/bin/pyth
 ```
 
 `manny.blend` stores actions with root travel. The comparison removes that travel for display and holds the last frame of shorter takes. Contact drift is horizontal ball displacement between consecutive labeled frames. Transition support is pinned for ten frames by translating the root, not full-body IK. No corrective bone drivers, weapon or UE import here.
+
+Pass a previous takes folder as the second argument to `manny_preview.py` for paired before/after transitions instead of swings. The script won't overwrite `compare.mp4`. Arm clearance is tuned to these idle and walk clips. `hand_overlap_frames` gives zero-based frames with intersections between dominant-weight hand/finger and torso/leg regions, not an exhaustive collision check.

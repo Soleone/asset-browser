@@ -5,7 +5,8 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
 
 folder, out = map(Path, sys.argv[sys.argv.index('--') + 1:])
 out.mkdir()
@@ -36,6 +37,12 @@ def leg_length(armature, names):
     return sum((rest(armature, a) - rest(armature, b)).length for a, b in zip(names, names[1:]))
 
 
+def palm_frame(armature, wrist, middle, index, pinky):
+    forward = (rest(armature, middle) - rest(armature, wrist)).normalized()
+    normal = forward.cross(rest(armature, index) - rest(armature, pinky)).normalized()
+    return Matrix((forward, normal.cross(forward), normal)).transposed().to_quaternion()
+
+
 def retarget(file):
     bpy.ops.import_anim.bvh(filepath=str(file), axis_forward='-Z', axis_up='Y', global_scale=.01)
     src = bpy.context.object
@@ -47,8 +54,15 @@ def retarget(file):
         a = rest(rig, child) - rest(rig, name)
         b = rest(src, mapping[child]) - rest(src, mapping[name])
         correction[name] = a.rotation_difference(b)
+    # The hand has no mapped child. Use knuckles to recover palm direction and roll.
+    for side, prefix in [('l', 'LeftHand'), ('r', 'RightHand')]:
+        target = palm_frame(rig, f'hand_{side}', f'middle_01_{side}', f'index_01_{side}', f'pinky_01_{side}')
+        source = palm_frame(src, prefix, prefix + 'Middle2', prefix + 'Index2', prefix + 'Pinky2')
+        correction[f'hand_{side}'] = source @ target.inverted()
     travel = data['smooth_root_pos'][:, [0, 2]] * [scale, -scale]
     travel -= travel[0].copy()
+    # Empirical clearance for these two relaxed motions only, not weapon poses.
+    clearance = {'idle': 14, 'walk': 5}.get(file.stem.split('-')[0], 0)
     poses = []
     for i, xy in enumerate(travel):
         scene.frame_set(i + 1)
@@ -64,6 +78,10 @@ def retarget(file):
             joint = src.pose.bones[mapping[bone.name]]
             rotation = joint.matrix.to_quaternion() @ joint.bone.matrix_local.to_quaternion().inverted()
             delta[bone.name] = rotation @ correction.get(bone.name, Quaternion())
+            if clearance and bone.name.startswith(('upperarm_', 'lowerarm_', 'hand_')):
+                axis = delta['spine_03'] @ Vector((0, 1, 0))
+                angle = np.radians(-clearance if bone.name.endswith('_l') else clearance)
+                delta[bone.name] = Quaternion(axis, angle) @ delta[bone.name]
             bind = bone.matrix_local.to_quaternion()
             local[bone.name] = bind.inverted() @ parent.inverted() @ delta[bone.name] @ bind
         root = Vector((*xy, 0))
@@ -144,18 +162,40 @@ def support_blend(side):
         root.keyframe_insert('location', frame=frame)
 
 
+def region_faces(prefixes):
+    # Only triangles fully assigned by dominant weight to the region.
+    groups = [mesh.vertex_groups[max(v.groups, key=lambda g: g.weight).group].name for v in mesh.data.vertices]
+    selected = [g.startswith(prefixes) for g in groups]
+    return [p.vertices[:] for p in mesh.data.polygons if all(selected[i] for i in p.vertices)]
+
+
+hand_faces = region_faces(('hand', 'index', 'middle', 'ring', 'thumb', 'pinky'))
+body_faces = region_faces(('pelvis', 'spine', 'thigh', 'calf'))
+assert hand_faces and body_faces
+
+
 def evaluate(name, count, contacts=None, side=None):
     bones = rig.pose.bones
     tracks, shoulders, surfaces = [], [], []
+    bends, intersections = [], []
     for frame in range(count):
         scene.frame_set(frame + (name != 'reference'))
         tracks.append([bones[k].head[:] for k in ['root', 'ball_l', 'ball_r', 'hand_l', 'hand_r', 'head']])
         shoulders.append([bones[k].matrix.to_quaternion()[:] for k in ['upperarm_l', 'upperarm_r']])
+        for suffix in ('l', 'r'):
+            elbow, wrist, knuckle = [bones[f'{part}_{suffix}'].head for part in ('lowerarm', 'hand', 'middle_01')]
+            bends.append(np.degrees((wrist - elbow).angle(knuckle - wrist)))
+        obj = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        verts = np.empty(len(obj.data.vertices) * 3, dtype=np.float32)
+        obj.data.vertices.foreach_get('co', verts)
+        verts = verts.reshape(-1, 3)
+        coords = verts.tolist()
+        hands = BVHTree.FromPolygons(coords, hand_faces, all_triangles=True)
+        body = BVHTree.FromPolygons(coords, body_faces, all_triangles=True)
+        if hands.overlap(body):
+            intersections.append(frame)
         if frame % 2 == 0:
-            obj = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
-            verts = np.empty(len(obj.data.vertices) * 3, dtype=np.float32)
-            obj.data.vertices.foreach_get('co', verts)
-            surfaces.append(verts.reshape(-1, 3) - np.array(bones['root'].head, dtype=np.float32))
+            surfaces.append(verts - np.array(bones['root'].head, dtype=np.float32))
     surfaces = np.array(surfaces)
     np.save(out / f'{name}.npy', surfaces)
     x, q = np.array(tracks), np.array(shoulders)
@@ -165,6 +205,7 @@ def evaluate(name, count, contacts=None, side=None):
                   shoulder_step_deg=np.degrees(2 * np.arccos(np.clip(steps, 0, 1))).max(),
                   seam_m=np.linalg.norm(relative[-1] - relative[0], axis=1).max(),
                   hand_peak_m=x[:, 3:5, 2].max(), toe_min_m=x[:, 1:3, 2].min())
+    result.update(wrist_median_deg=np.median(bends), hand_overlap_frames=intersections)
     if side:
         support = x[30:40, 1 if side == 'l' else 2, :2]
         result['blend_drift_mm'] = np.linalg.norm(support - support[0], axis=1).max() * 1000
