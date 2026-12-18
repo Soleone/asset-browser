@@ -114,8 +114,8 @@ for variant in ('clean', 'damaged', 'automatic'):
     np.testing.assert_allclose(poses, motion, atol=1e-5, rtol=0)
     results[variant] = score(surfaces[variant])
 
-assert len(fox) <= 3
-for method, prediction in zip(('skintokens', 'unirig'), fox[1:]):
+
+def predicted_weights(method, prediction):
     data = np.load(prediction)
     names = data['names'].tolist()
     assert names == [name for name, _ in hierarchy]
@@ -136,6 +136,26 @@ for method, prediction in zip(('skintokens', 'unirig'), fox[1:]):
         weights = weights[matches.argmax(axis=1)]
         joints = data['joints']
     np.testing.assert_allclose(joints * scale + center, binds[:, :3, 3], atol=1e-5, rtol=0)
+    return weights
+
+
+assert len(fox) <= 4
+candidates = {method: predicted_weights(method, path)
+              for method, path in zip(('skintokens', 'unirig'), fox[1:3])}
+if len(fox) == 4:
+    for lane, label in [('A', 'sol-medium'), ('B', 'sol-high'), ('C', 'astra-medium')]:
+        directory = fox[3] / lane
+        inputs = np.load(directory / 'rest.npz')
+        np.testing.assert_allclose(inputs['vertices'], rest, atol=1e-5, rtol=0)
+        np.testing.assert_array_equal(inputs['faces'], faces)
+        np.testing.assert_array_equal(inputs['names'], [name for name, _ in hierarchy])
+        weights = np.load(directory / 'weights.npy')
+        np.testing.assert_allclose(weights.sum(axis=1), 1, atol=1e-6, rtol=0)
+        assert (np.count_nonzero(weights, axis=1) <= 4).all()
+        candidates[label] = weights
+
+for method, weights in candidates.items():
+    names = [name for name, _ in hierarchy]
     assert weights.shape == (len(rest), len(names)) and np.isfinite(weights).all() and weights.min() >= 0
     bpy.ops.wm.open_mainfile(filepath=str(out / 'original.blend'), load_ui=False)
     rig, body = objects()
@@ -155,7 +175,7 @@ for method, prediction in zip(('skintokens', 'unirig'), fox[1:]):
 
 assert results['clean']['maximum'] < 1e-5 and not results['clean']['unweighted']
 assert results['damaged']['p95'] > .01
-if len(fox) == 3:
+if len(fox) >= 3:
     np.savez(out / 'walk.npz', **{k: v[:-1] for k, v in surfaces.items() if k not in ('clean', 'damaged')})
 samples = np.linspace(0, frames[-1], 6).round().astype(int)
 np.savez(out / 'views.npz', faces=faces, times=samples / bpy.context.scene.render.fps,

@@ -55,19 +55,23 @@ if (out / 'walk.npz').exists():
     clips = np.load(out / 'walk.npz')
     labels = {'reference': 'Artist reference', 'automatic': 'Blender automatic',
               'skintokens': 'SkinTokens', 'unirig': 'UniRig'}
+    if 'sol-medium' in clips:
+        labels.update({'sol-medium': 'Sol 6.2 medium', 'sol-high': 'Sol 6.2 high', 'astra-medium': 'Astra 6.3 medium'})
+    rows = 2 if len(labels) > 4 else 1
     tiles = {k: [draw(p @ camera) for p in clips[k]] for k in labels}
     with subprocess.Popen(['ffmpeg', '-v', 'error', '-n', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
-                           '-s', f'{width * 4}x260', '-r', '24', '-i', '-', '-vf', 'scale=1980:390',
+                           '-s', f'{width * 4}x{260 * rows}', '-r', '24', '-i', '-', '-vf', 'scale=1980:-2',
                            '-threads', '2', '-c:v', 'libx264', '-crf', '15', '-pix_fmt', 'yuv420p',
                            str(out / 'compare.mp4')], stdin=subprocess.PIPE) as video:
         for speed in (1, 2):
             for frame in range(len(tiles['reference']) * 3 * speed):
-                image = Image.new('RGB', (width * 4, 260), background)
+                image = Image.new('RGB', (width * 4, 260 * rows), background)
                 brush = ImageDraw.Draw(image)
-                for col, (key, label) in enumerate(labels.items()):
+                for index, (key, label) in enumerate(labels.items()):
+                    row, col = divmod(index, 4)
                     tile = tiles[key][frame // speed % len(tiles[key])]
-                    image.paste(tile, (col * width, 31), tile)
-                    brush.text(((col + .5) * width, 20), label, anchor='mm', font=font)
+                    image.paste(tile, (col * width, 260 * row + 31), tile)
+                    brush.text(((col + .5) * width, 260 * row + 20), label, anchor='mm', font=font)
                 brush.text((12, 235), 'Full speed' if speed == 1 else 'Half speed', font=font)
                 video.stdin.write(image.tobytes())
     if video.returncode:

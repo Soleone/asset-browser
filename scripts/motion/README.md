@@ -44,6 +44,8 @@ Only `blind.glb` goes to the model. Blender checks its 24 joints, rest matrices,
 
 Use a fresh output directory. These are instrumented NPZs, not vendor exports. See `results/M04.md` in the Motion plan for the exact revisions and local patches. We keep four normalized influences, check the supplied skeleton and map UniRig's welded vertices back to every matching split vertex within 10 micrometres. `compare.mp4` omits the duplicate loop endpoint.
 
+For M05, append the `M05` trial directory to the M04 Blender scoring command. It reads `A`, `B`, `C` in Sol medium, Sol high, Astra medium order. Each contains `rest.npz` (Blender world-space vertices, faces and bone names) and `weights.npy` (normalized vertex by bone matrix, at most four influences). Only arrays are loaded, not trial solver code. Use the same sheet command for the seven-way comparison.
+
 ## Shared canine skeleton
 
 M08 uses the same credited Fox rig and all three clips. `dog.py` creates a separate mesh around the bind pose. Use a fresh `dog` path and the M04 `run` folder containing `Fox.glb`:
