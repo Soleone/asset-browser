@@ -38,11 +38,14 @@ def flux3(folder, prompts, pose):
     index = folder / "modular_model_index.json"  # names the parts by their online address
     index.write_text(index.read_text().replace('"black-forest-labs/flux-3-image-klein"', json.dumps(str(folder))))
     manager = ComponentsManager()
-    manager.enable_auto_cpu_offload(device="cuda", offload_strategy=lambda others, *_: others)  # one part at a time
+    manager.enable_auto_cpu_offload(device="cuda")
     blocks = ModularPipeline.from_pretrained(str(folder)).blocks
     blocks.sub_blocks.pop("prompt_upsampler")
     pipe = blocks.init_pipeline(str(folder), components_manager=manager)
     pipe.load_components(dtype={"vae": torch.float32, "default": torch.bfloat16})
+    # One part on the GPU at a time. Set after loading: adding a part resets the manager to its default strategy,
+    # which reads free memory past our cap and kept the text encoder beside the transformer.
+    manager.set_offload_strategy(lambda hooks, **_: hooks)
     references = {"image": Image.open(pose).convert("RGB")} if pose else {}
     return lambda prompt, seed: pipe(prompt=prompt, height=1024, width=1024, output="images",
                                      generator=torch.Generator().manual_seed(seed), **references)[0]
