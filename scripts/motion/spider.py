@@ -6,34 +6,50 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Euler, Matrix, Vector
 
 out = Path(sys.argv[-1])
 out.mkdir()
 fps = 96
 legs = [(side, row) for side in (-1, 1) for row in range(4)]
 upper, lower = .46, .65
+stance = .66
 
 
 def phase(i, t):
     side, row = legs[i]
-    # Put the seam halfway through double support, away from touchdown.
-    return (t + .03 + .5 * ((row + (side > 0)) % 2)) % 1
+    # The rear pair pushes first, then the wave reaches the probing front legs.
+    offset = (.046, .018, -.012, -.047)[row] + side * .004
+    return (t + .08 + offset + .5 * ((row + (side > 0)) % 2)) % 1
+
+
+def body_rotation(t, stride):
+    a = math.tau * t
+    if not stride:
+        return Matrix.Identity(3)
+    return Euler((.055 * math.sin(a), .035 * math.sin(2 * a - .4), .045 * math.sin(a + .5))).to_matrix()
 
 
 def solve(t, stride):
-    root = Vector((stride * t, 0, .34 + .012 * math.cos(4 * math.pi * t)))
+    a = math.tau * t
+    if stride:
+        root = Vector((stride * (t + .025 * math.sin(2 * a)), .032 * math.sin(a - .4),
+                       .34 + .016 * math.cos(2 * a) + .005 * math.sin(a)))
+    else:
+        root = Vector((0, .004 * math.sin(a), .34 + .009 * math.cos(a) + .003 * math.cos(2 * a)))
+    rotation = body_rotation(t, stride)
     chains = []
     for i, (side, row) in enumerate(legs):
         # Ground-relative velocity is zero in stance. Quintic swing has
         # zero velocity and acceleration at both ends in world space.
         p = phase(i, t)
-        u = max(0, (p - .56) / .44)
+        u = max(0, (p - stance) / (1 - stance))
         swing = u ** 3 * (10 - 15 * u + 6 * u ** 2)
-        lift = .12 * (4 * u * (1 - u)) ** 3 if stride else 0
-        hip = root + Vector(((row - 1.5) * .115, side * .12, 0))
-        tip = Vector(((row - 1.5) * .39 + stride * (t + .28 - p + swing),
-                      side * (.79 if row in (1, 2) else .68), lift))
+        arc = (4 * u * (1 - u)) ** 3 if stride else 0
+        lift = (.085, .07, .09, .135)[row] * arc
+        hip = root + rotation @ Vector(((row - 1.5) * .115, side * .12, 0))
+        reach = (.79 if row in (1, 2) else .68) + .035 * arc
+        tip = Vector(((row - 1.5) * .39 + stride * (t + stance / 2 - p + swing), side * reach, lift))
         direction = tip - hip
         d = direction.length
         angle = math.degrees(math.acos((upper ** 2 + lower ** 2 - d ** 2) / (2 * upper * lower)))
@@ -92,10 +108,14 @@ def bake(rig, stride):
     for frame in range(fps + 1):
         root, chains = solve(frame / fps, stride)
         base = rig.pose.bones['body']
-        base.location = base.bone.matrix_local.to_3x3().inverted() @ (root - base.bone.head_local)
+        bind = base.bone.matrix_local.to_3x3()
+        attitude = body_rotation(frame / fps, stride)
+        base.location = bind.inverted() @ (root - base.bone.head_local)
+        base.rotation_quaternion = (bind.inverted() @ attitude @ bind).to_quaternion()
         base.keyframe_insert('location', frame=frame + 1)
+        base.keyframe_insert('rotation_quaternion', frame=frame + 1)
         for i, (hip, knee, tip) in enumerate(chains):
-            parent_rotation = Matrix.Identity(3)
+            parent_rotation = attitude
             for name, delta in [(f'upper{i}', knee - hip), (f'lower{i}', tip - knee)]:
                 bone = rig.pose.bones[name]
                 rest = bone.bone.matrix_local.to_3x3()
@@ -144,7 +164,7 @@ def measure(points, stride):
     assert points[:, :, 2, 2].min() > -.001
     for i in range(8):
         for f in range(fps):
-            if not stride or phase(i, f / fps) <= .56 - 1 / fps:
+            if not stride or phase(i, f / fps) <= stance - 1 / fps:
                 slip = max(slip, np.linalg.norm(points[f + 1, i, 2] - points[f, i, 2]))
     links = np.diff(points, axis=2)
     axes = links / np.linalg.norm(links, axis=-1, keepdims=True)
@@ -152,11 +172,13 @@ def measure(points, stride):
     # Segment samples every <= 7 mm, with a full step margin on capsule clearance.
     samples = points[:, :, :2, None, :] + links[:, :, :, None, :] * np.linspace(0, 1, 101)[None, :, None]
     samples = samples.reshape(fps + 1, 8, -1, 3)
-    # Opposite sides stay in separate half-spaces.
-    assert np.all(samples[:, :4, :, 1] < -.10) and np.all(samples[:, 4:, :, 1] > .10)
-    # Exclude the first 10 cm of each upper link inside its body socket.
+    # Check the moving body's midplane and ellipsoid in its own frame.
     center = points[:, :, 0].mean(1)[:, None, None, :]
-    assert np.all(np.linalg.norm((samples[:, :, 22:] - center) / [.34, .21, .175], axis=-1) > 1)
+    axes = np.array([body_rotation(f / fps, stride) for f in range(fps + 1)])
+    local = (samples - center) @ axes[:, None]
+    assert np.all(local[:, :4, :, 1] < -.10) and np.all(local[:, 4:, :, 1] > .10)
+    # Exclude the first 10 cm of each upper link inside its body socket.
+    assert np.all(np.linalg.norm(local[:, :, 22:] / [.34, .21, .175], axis=-1) > 1)
     clearance = min(np.linalg.norm(samples[:, i, :, None] - samples[:, j, None], axis=-1).min()
                     for i in range(8) for j in range(i) if legs[i][0] == legs[j][0])
     stats = dict(target_mm=error * 1000, seam_mm=seam * 1000, velocity_m_s=np.linalg.norm(velocity, axis=-1).max(),

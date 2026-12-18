@@ -23,7 +23,7 @@ Use a new `$run` path. No model or external mesh is needed.
 "$G/trellis2/env/bin/python" scripts/motion/spider_preview.py "$run"
 ```
 
-One second per clip at 96 Hz. Each leg has two rigid links and a tip marker; fixed upward knee pole, knee interior 55–135°, alternating four-leg groups, 56% stance. Each GLB/FBX is read back before scoring. `walk.mp4` shows the GLB joint positions at 48 Hz, not a mesh render. The second cycle repeats with measured forward travel added. `metrics.json` reports per-sample stance displacement, residual seam after removing root travel, one-sided velocity difference and conservative sampled capsule gap. Checks are at baked frames, not continuous collision detection.
+One second per clip at 96 Hz. Each leg has two rigid links and a tip marker; fixed upward knee pole, knee interior 55–135°, alternating four-leg groups staggered rear to front, 66% stance. The body shifts and rotates over world-space targets. Each GLB/FBX is read back before scoring. `walk.mp4` shows the GLB joint positions at 48 Hz, not a mesh render. The second cycle repeats with measured forward travel added. `metrics.json` reports per-sample stance displacement, residual seam after removing root travel, one-sided velocity difference and conservative sampled capsule gap. Checks are at baked frames, not continuous collision detection.
 
 ## Manny proof
 

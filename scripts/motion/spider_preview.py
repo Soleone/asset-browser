@@ -38,9 +38,14 @@ with subprocess.Popen(['ffmpeg', '-v', 'error', '-n', '-f', 'rawvideo', '-pix_fm
             pose[..., 0] += (t // 96) * (clip[-1, 0, 0, 0] - clip[0, 0, 0, 0])
             for i, (hip, knee, foot) in enumerate(pose):
                 if i == 4:
-                    x, y = project(*pose[:, 0].mean(0))
-                    draw.ellipse((x - 105, y - 53, x + 105, y + 53), fill='#aebed2')
-                    dot((x + 76, y - 14), 37, '#e1eaf5')
+                    hips = pose[:, 0]
+                    center = hips.mean(0)
+                    forward = (hips[3] - hips[0]) / .345
+                    across = (hips[4] - hips[0]) / .24
+                    outline = [project(*(center + .28 * np.cos(a) * forward + .17 * np.sin(a) * across))
+                               for a in np.linspace(0, 2 * np.pi, 48)]
+                    draw.polygon(outline, fill='#aebed2')
+                    dot(project(*(center + .21 * forward)), 37, '#e1eaf5')
                 color = '#77ebba' if foot[2] < .001 else '#ffab68'
                 draw.line([project(*hip), project(*knee), project(*foot)], fill='#0b1019', width=23)
                 draw.line([project(*hip), project(*knee), project(*foot)], fill=color, width=13)
