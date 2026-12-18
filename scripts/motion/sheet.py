@@ -1,10 +1,12 @@
 """Orthographic contact sheet and registered silhouette overlays from Blender samples."""
+from functools import partial
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+from surface import tile
 
 out = Path(sys.argv[1])
 data = np.load(out / 'views.npz')
@@ -21,19 +23,7 @@ center = (all_xy.min(0) + all_xy.max(0)) / 2
 scale = min(([width - 12, height - 12] / np.ptp(all_xy, axis=0)))
 
 
-def draw(points):
-    image = Image.new('RGBA', (width, height))
-    brush = ImageDraw.Draw(image)
-    xy = (points[:, :2] - center) * scale + [width / 2, height / 2]
-    triangles = points[faces]
-    a, b, c = triangles.transpose(1, 0, 2)
-    normal = np.cross(b - a, c - a)
-    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
-    light = np.abs(normal @ [-.3, -.7, .6])
-    for i in triangles[:, :, 2].mean(1).argsort():
-        shade = int(70 + 150 * light[i])
-        brush.polygon(xy[faces[i]].flatten().tolist(), (shade - 20, shade, shade + 22))
-    return image
+draw = partial(tile, faces=faces, width=width, height=height, center=center, scale=scale)
 
 
 sheet = Image.new('RGB', (145 + 6 * width, 36 + len(variants) * height), background)

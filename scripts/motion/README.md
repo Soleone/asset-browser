@@ -44,6 +44,21 @@ Only `blind.glb` goes to the model. Blender checks its 24 joints, rest matrices,
 
 Use a fresh output directory. These are instrumented NPZs, not vendor exports. See `results/M04.md` in the Motion plan for the exact revisions and local patches. We keep four normalized influences, check the supplied skeleton and map UniRig's welded vertices back to every matching split vertex within 10 micrometres. `compare.mp4` omits the duplicate loop endpoint.
 
+## Shared canine skeleton
+
+M08 uses the same credited Fox rig and all three clips. `dog.py` creates a separate mesh around the bind pose. Use a fresh `dog` path and the M04 `run` folder containing `Fox.glb`:
+
+```sh
+"$G/blender" -b -t 4 --factory-startup --python-exit-code 1 -P scripts/motion/dog.py -- "$dog"
+node scripts/motion/fox.mjs "$run" "$dog"
+# Run the M04 instrumented SkinTokens on $dog/blind.glb only, output $dog/hound.npz.
+# For the saved M08 trial, start here and choose a fresh output directory.
+"$G/blender" -b -t 2 --factory-startup --python-exit-code 1 -P scripts/motion/reuse.py -- "$dog" "$dog/review2"
+"$G/trellis2/env/bin/python" -B scripts/motion/reuse_preview.py "$dog/review2"
+```
+
+`shared.blend` opens on Run (0 to 27). Survey and Walk are separate actions. Toggle the meshes one at a time. Edge strain measures deformation from rest, not error against artist weights. See the Motion plan's `results/M08.md` for limits.
+
 ## Manny proof
 
 Use a private `$run` with full Manny plus matching reference `walk.glb` from `prepare.mjs`. Generate 4 s Kimodo SOMA RP v1.2 takes `idle`, `walk` and `swing` each with `--seed 17` and `--seed 41`, `--bvh --bvh_standard_tpose --output "$run/$kind-$seed"`. Keep the NPZ beside each BVH. Use 30 Hz and the six-channel SOMA77 contact format. Ensure space for ~320 MiB of sampled vertices. Use a new output folder.
