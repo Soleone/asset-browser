@@ -68,6 +68,17 @@ test('generate.model-install: cancelling ends the download and keeps what is the
   assert.deepEqual([named('flux3').installed, named('flux3').error, existsSync(join(root, 'flux3'))], [false, undefined, true]);
 });
 
+test('generate.model-folder: picking a folder or cancelling leaves downloads in place', async t => {
+  const { directory, root, models } = library(t);
+  const picker = join(directory, 'bin/powershell.exe');
+  writeFileSync(picker, '#!/bin/sh\necho "D:/My Models"\n', { mode: 0o755 });
+  writeFileSync(join(directory, 'bin/wslpath'), '#!/bin/sh\necho "/mnt/d/${2#D:/}"\n', { mode: 0o755 });
+  assert.deepEqual(await models.files('pick'), { folder: '/mnt/d/My Models' });
+  writeFileSync(picker, '#!/bin/sh\nexit 0\n');
+  assert.deepEqual(await models.files('pick'), { folder: null });
+  assert.equal((await models.files()).folder, realpathSync(root));
+});
+
 test('generate.model-folder: moving takes every download along, also from other folders and to another disk, and back', async t => {
   const { directory, root, models, settled, moved } = library(t, { uv: 'case "$*" in *"hf download"*) echo new > "$9/weights";; esac' });
   const read = path => readFileSync(join(root, path), 'utf8');

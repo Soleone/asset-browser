@@ -1,8 +1,8 @@
-"""Where the models' downloads are: python3 model_files.py show | move <folder>
+"""Where the models' downloads are: python3 model_files.py show | pick | move <folder>
 Each is at MESH_MODELS/<model>/<name>, itself or as a link into the chosen folder, which MESH_MODELS/downloads links to.
 Python environments stay in MESH_MODELS, because they only work where they were made. show prints JSON. move prints
 "step: ..." lines and ends when stdin closes; every model works all along, and running it again goes on from there."""
-import json, os, re, shutil, signal, sys, threading
+import json, os, re, shutil, signal, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -100,6 +100,27 @@ def show():
     print(json.dumps({"folder": str(folder()), "free": shutil.disk_usage(folder()).free, "models": models}))
 
 
+def pick():
+    # The model service runs inside WSL even when the app runs on Windows.
+    if shutil.which("powershell.exe"):
+        script = r"""
+        $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dialog.Description = 'Choose where to keep downloaded models'
+        if ($dialog.ShowDialog() -eq 'OK') { $dialog.SelectedPath }
+        """
+        selected = subprocess.check_output(["powershell.exe", "-NoProfile", "-STA", "-Command", script], text=True).rstrip("\r\n")
+        if selected:
+            return subprocess.check_output(["wslpath", "-u", selected], text=True).rstrip("\n")
+    else:
+        result = subprocess.run(["zenity", "--file-selection", "--directory", "--filename", f"{folder()}/"], stdout=subprocess.PIPE, text=True)
+        if result.returncode != 1:  # Cancel
+            result.check_returncode()
+            return result.stdout.rstrip("\n")
+
+
 def copy(source, target):
     """Skips what an earlier try already copied."""
     target.mkdir(parents=True, exist_ok=True)
@@ -164,6 +185,11 @@ if __name__ == "__main__":
     try:
         if sys.argv[1] == "show":
             show()
+        elif sys.argv[1] == "pick":
+            try:
+                print(json.dumps({"folder": pick()}))
+            except (OSError, subprocess.CalledProcessError):
+                sys.exit("Could not open the folder picker. Enter a path instead.")
         else:
             stop_with_stdin()
             move(sys.argv[2])

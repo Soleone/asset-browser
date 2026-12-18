@@ -110,9 +110,9 @@ export function modelLibrary(db, root, python) {
     list,
     move: () => ({ progress: current?.id === 'move' ? current.progress : undefined, error: failures.move }),
     /** Which folder downloads go to, what is free there, and the size of each model and whether it is somewhere else. */
-    async files() {
+    async files(command = 'show') {
       if (!root) throw new Error('Set meshModels in the Asset Browser config first');
-      const [cmd, args] = python('model_files.py', ['show']);
+      const [cmd, args] = python('model_files.py', [command]);
       return JSON.parse((await promisify(execFile)(cmd, args, { windowsHide: true })).stdout);
     },
     /** The one a new asset starts with. */

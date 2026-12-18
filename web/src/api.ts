@@ -274,6 +274,7 @@ export type ModelFiles = {
   models: Record<string, { bytes: number; elsewhere: boolean }>;
 };
 export const loadModelFiles = () => api<ModelFiles>("/api/models");
+export const pickModelFolder = () => api<{ folder: string | null }>("/api/models/pick-folder", {});
 /** "move" takes a folder, and cancel also ends a "move". */
 export type ModelAction = "on" | "off" | "install" | "cancel" | "move";
 export const changeModel = (action: ModelAction, id: string) =>

@@ -7,6 +7,7 @@ import {
   type ModelFiles,
   changeModel,
   loadModelFiles,
+  pickModelFolder,
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -239,6 +240,21 @@ function ModelFolder({
   act: Act;
 }) {
   const [folder, setFolder] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [pickerFailed, setPickerFailed] = useState(false);
+  async function chooseFolder() {
+    setPicking(true);
+    setPickerFailed(false);
+    try {
+      const selected = await pickModelFolder();
+      if (selected.folder) setFolder(selected.folder);
+    } catch {
+      setPickerFailed(true);
+      setFolder(folder ?? files.folder);
+    } finally {
+      setPicking(false);
+    }
+  }
   const used = Object.values(files.models).reduce((sum, { bytes }) => sum + bytes, 0);
   return (
     <div className={`${tile} flex-col`}>
@@ -254,16 +270,9 @@ function ModelFolder({
             Cancel
           </Button>
         ) : (
-          folder === null && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={waiting}
-              onClick={() => setFolder(files.folder)}
-            >
-              Change folder
-            </Button>
-          )
+          <Button variant="outline" size="sm" disabled={waiting || picking} onClick={chooseFolder}>
+            {picking ? "Choosing folder…" : folder === null ? "Change folder" : "Browse…"}
+          </Button>
         )}
       </div>
       {move.progress && <Working>{move.progress}</Working>}
@@ -277,14 +286,14 @@ function ModelFolder({
           <Button
             variant="outline"
             size="sm"
-            disabled={waiting}
+            disabled={waiting || picking}
             onClick={() => act("move", files.folder)}
           >
             Move here
           </Button>
         </div>
       )}
-      {folder !== null && (
+      {folder !== null && !move.progress && (
         <form
           className="flex flex-col gap-2"
           onSubmit={(event) => {
@@ -293,6 +302,9 @@ function ModelFolder({
             setFolder(null);
           }}
         >
+          {pickerFailed && (
+            <Problem>Could not open the folder picker. Enter a path instead.</Problem>
+          )}
           <label className="flex flex-col gap-1.5">
             <span className="font-medium">New folder</span>
             <Input
@@ -309,10 +321,20 @@ function ModelFolder({
               " Models load several times slower from a Windows drive."}
           </p>
           <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={folder.trim() === files.folder}>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={waiting || picking || !folder.trim() || folder.trim() === files.folder}
+            >
               Move models
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setFolder(null)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={picking}
+              onClick={() => setFolder(null)}
+            >
               Keep it here
             </Button>
           </div>
