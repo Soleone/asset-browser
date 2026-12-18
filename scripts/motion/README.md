@@ -25,6 +25,18 @@ Use a new `$run` path. No model or external mesh is needed.
 
 One second per clip at 96 Hz. Each leg has two rigid links and a tip marker; fixed upward knee pole, knee interior 55–135°, alternating four-leg groups staggered rear to front, 66% stance. The body shifts and rotates over world-space targets. Each GLB/FBX is read back before scoring. `walk.mp4` shows the GLB joint positions at 48 Hz, not a mesh render. The second cycle repeats with measured forward travel added. `metrics.json` reports per-sample stance displacement, residual seam after removing root travel, one-sided velocity difference and conservative sampled capsule gap. Checks are at baked frames, not continuous collision detection.
 
+## Neural skinning control
+
+Do not feed the M03 wolf or the second catalog wolf into a model. Both carry Fab NoAI. Instead use [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox): PixelMannen model (CC0), tomkranis rig and animation, AsoboStudio and scurest glTF conversion ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Put `glTF-Binary/Fox.glb` in a fresh `$run`. The script checks its Git blob ID, converts cm to m, removes materials and separates the walk from the blind skeleton input.
+
+```sh
+node scripts/motion/fox.mjs "$run"
+"$G/blender" -b -t 1 --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/motion/weights.py -- "$run/walk.glb" "$run/control" "$run/blind.glb"
+"$G/trellis2/env/bin/python" scripts/motion/sheet.py "$run/control"
+```
+
+Only `blind.glb` goes to the model. Blender checks its 24 joints, rest matrices, indexed topology and root-only placeholder weights against the reference before scoring the controls at 24 Hz. The 18-frame walk is held out.
+
 ## Manny proof
 
 Use a private `$run` with full Manny plus matching reference `walk.glb` from `prepare.mjs`. Generate 4 s Kimodo SOMA RP v1.2 takes `idle`, `walk` and `swing` each with `--seed 17` and `--seed 41`, `--bvh --bvh_standard_tpose --output "$run/$kind-$seed"`. Keep the NPZ beside each BVH. Use 30 Hz and the six-channel SOMA77 contact format. Ensure space for ~320 MiB of sampled vertices. Use a new output folder.

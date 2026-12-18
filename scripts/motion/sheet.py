@@ -38,8 +38,8 @@ def draw(points):
 sheet = Image.new('RGB', (145 + 6 * width, 36 + 4 * height), background)
 overlay = Image.new('RGB', (sheet.width, 36 + 2 * height), background)
 for canvas in (sheet, overlay):
-    for col in range(6):
-        ImageDraw.Draw(canvas).text((145 + col * width + 130, 10), f'{col / 5:.1f} s', font=font)
+    for col, time in enumerate(data.get('times', np.linspace(0, 1, 6))):
+        ImageDraw.Draw(canvas).text((145 + col * width + 130, 10), f'{time:.2f} s', font=font)
 for row, key in enumerate(variants):
     ImageDraw.Draw(sheet).text((16, 36 + row * height + 90), key.title(), font=font)
     if row >= 2:
