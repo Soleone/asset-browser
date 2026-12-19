@@ -64,6 +64,12 @@ export function proposeGesture({ snapshot, rig, frames, fps, performance }) {
     return textOnly("unsupported-target-or-timing");
   const action = recognize(snapshot.raw);
   if (!action) return textOnly("outside-reviewed-vocabulary");
+  return authoredGesture(action, snapshot, performance);
+}
+
+// Intent may also come from a separately reviewed offline proposal, never from arbitrary keys.
+export function authoredGesture(action, snapshot, performance) {
+  if (!Object.hasOwn(recipes, action) || typeof action !== "string") throw Error("Unknown gesture");
   const { direction, beats } = recipes[action];
   const persona = snapshot.layers.find((l) => l.layer === "Persona");
   const restrained =
