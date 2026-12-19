@@ -8,7 +8,29 @@ import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
-folder, out = map(Path, sys.argv[sys.argv.index('--') + 1:])
+args = sys.argv[sys.argv.index('--') + 1:]
+job = args[0] == '--job'
+if job:
+    import hashlib
+    sys.path.insert(0, str(Path(__file__).parent))
+    from generate import ROOT, TARGET, validate
+
+    _, source, out = args
+    source, out = Path(source), Path(out)
+    folder = ROOT / 'runs/M07'
+    if hashlib.sha256((folder / 'walk.glb').read_bytes()).hexdigest() != '375409261c2c2429facce45ab0d78cc82ee765c5e1210a3efc033f5e4675c3c8':
+        raise ValueError('Unexpected Manny bind fixture')
+    recipe = json.loads((source / 'job.json').read_text())
+    count = recipe['takes']
+    stems = ['source'] if count == 1 else [f'source/source_{i:02}' for i in range(count)]
+    if not (recipe['status'] == 'completed' and recipe['id'] == source.name and recipe['local_evaluation'] is True
+            and recipe['target'] == 'SKM_Manny' and recipe['targetHashes'] == TARGET and recipe['fps'] == 30
+            and 1 <= count <= 4 and recipe['sources'] == stems and recipe['duration'] in range(2, 7)):
+        raise ValueError('Expected a completed full Manny job')
+    for stem in stems:
+        validate(source / stem, recipe['duration'] * 30)
+else:
+    folder, out = map(Path, args)
 out.mkdir()
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -43,7 +65,7 @@ def palm_frame(armature, wrist, middle, index, pinky):
     return Matrix((forward, normal.cross(forward), normal)).transposed().to_quaternion()
 
 
-def retarget(file):
+def retarget(file, clearance, forward=0):
     bpy.ops.import_anim.bvh(filepath=str(file), axis_forward='-Z', axis_up='Y', global_scale=.01)
     src = bpy.context.object
     data = np.load(file.with_suffix('.npz'))
@@ -61,8 +83,6 @@ def retarget(file):
         correction[f'hand_{side}'] = source @ target.inverted()
     travel = data['smooth_root_pos'][:, [0, 2]] * [scale, -scale]
     travel -= travel[0].copy()
-    # Empirical clearance for these two relaxed motions only, not weapon poses.
-    clearance = {'idle': 14, 'walk': 5}.get(file.stem.split('-')[0], 0)
     poses = []
     for i, xy in enumerate(travel):
         scene.frame_set(i + 1)
@@ -82,6 +102,17 @@ def retarget(file):
                 axis = delta['spine_03'] @ Vector((0, 1, 0))
                 angle = np.radians(-clearance if bone.name.endswith('_l') else clearance)
                 delta[bone.name] = Quaternion(axis, angle) @ delta[bone.name]
+                if forward:
+                    lift = delta['spine_03'] @ Vector((1, 0, 0))
+                    delta[bone.name] = Quaternion(lift, np.radians(-forward)) @ delta[bone.name]
+            # For unarmed locomotion, limit wrist flexion without discarding palm roll.
+            if job and bone.name.startswith('hand_'):
+                wrist = rest(rig, bone.name)
+                forearm = parent @ (wrist - rest(rig, bone.parent.name))
+                palm = delta[bone.name] @ (rest(rig, 'middle_01_' + bone.name[-1]) - wrist)
+                align = palm.rotation_difference(forearm)
+                if align.angle > np.radians(18):
+                    delta[bone.name] = Quaternion(align.axis, align.angle - np.radians(18)) @ delta[bone.name]
             bind = bone.matrix_local.to_quaternion()
             local[bone.name] = bind.inverted() @ parent.inverted() @ delta[bone.name] @ bind
         root = Vector((*xy, 0))
@@ -194,14 +225,17 @@ def evaluate(name, count, contacts=None, side=None):
         body = BVHTree.FromPolygons(coords, body_faces, all_triangles=True)
         if hands.overlap(body):
             intersections.append(frame)
-        if frame % 2 == 0:
+        if job:
+            surfaces.append(verts[:, 2].min())
+        elif frame % 2 == 0:
             surfaces.append(verts - np.array(bones['root'].head, dtype=np.float32))
     surfaces = np.array(surfaces)
-    np.save(out / f'{name}.npy', surfaces)
+    if not job:
+        np.save(out / f'{name}.npy', surfaces)
     x, q = np.array(tracks), np.array(shoulders)
     steps = abs((q[1:] * q[:-1]).sum(2))
     relative = x - x[:, :1]
-    result = dict(surface_min_m=float(surfaces[:, :, 2].min()), travel_m=np.linalg.norm(x[-1, 0] - x[0, 0]),
+    result = dict(surface_min_m=float(surfaces.min() if job else surfaces[:, :, 2].min()), travel_m=np.linalg.norm(x[-1, 0] - x[0, 0]),
                   shoulder_step_deg=np.degrees(2 * np.arccos(np.clip(steps, 0, 1))).max(),
                   seam_m=np.linalg.norm(relative[-1] - relative[0], axis=1).max(),
                   hand_peak_m=x[:, 3:5, 2].max(), toe_min_m=x[:, 1:3, 2].min())
@@ -212,12 +246,17 @@ def evaluate(name, count, contacts=None, side=None):
     if contacts is not None:
         moving = np.linalg.norm(np.diff(x[:, 1:3, :2], axis=0), axis=2)
         drift = moving[contacts[1:] & contacts[:-1]]
-        result.update(contact_p95_mm=np.percentile(drift, 95) * 1000, contact_max_mm=drift.max() * 1000)
+        if drift.size:
+            result.update(contact_p95_mm=np.percentile(drift, 95) * 1000, contact_max_mm=drift.max() * 1000)
+        else:
+            result.update(contact_p95_mm=None, contact_max_mm=None)
     return result
 
 
-np.save(out / 'faces.npy', np.array([p.vertices[:] for p in mesh.data.polygons], dtype=np.int32))
-metrics = {'reference': evaluate('reference', 83)}
+metrics = {}
+if not job:
+    np.save(out / 'faces.npy', np.array([p.vertices[:] for p in mesh.data.polygons], dtype=np.int32))
+    metrics['reference'] = evaluate('reference', 83)
 rig.animation_data_clear()
 rig.animation_data_create()
 for bone in rig.pose.bones:
@@ -225,11 +264,37 @@ for bone in rig.pose.bones:
     bone.location = (0, 0, 0)
     bone.rotation_quaternion = Quaternion()
     bone.scale = (1, 1, 1)
-for seed in (17, 41):
+if job:
+    for index, stem in enumerate(stems, 1):
+        name = f'Motion{index:02}'
+        # Keep the least altered collision-free action. Never replace a better take with a worse repair.
+        best = None
+        for clearance, forward in [(5, 0), (14, 0), (5, 24), (5, 36)]:
+            poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), clearance, forward)
+            bake(name, poses)
+            action = rig.animation_data.action
+            report = evaluate(name, len(poses), contacts)
+            if best and len(report['hand_overlap_frames']) >= len(metrics[name]['hand_overlap_frames']):
+                bpy.data.actions.remove(action)
+                continue
+            if best:
+                bpy.data.actions.remove(best)
+            best = action
+            best.name = name
+            metrics[name] = report | {
+                'source': stem, 'job': source.name, 'scale': scale, 'clearance_deg': clearance,
+                'forward_deg': forward, 'wrist_limit_deg': 18, 'loop_verified': False,
+            }
+            if not report['hand_overlap_frames']:
+                break
+        rig.animation_data.action = best
+        rig.animation_data.action_slot = best.slots[0]
+
+for seed in (() if job else (17, 41)):
     takes = {}
     for kind in ('idle', 'walk', 'swing'):
         name = f'{kind}-{seed}'
-        poses, contacts, scale = retarget(folder / f'{name}.bvh')
+        poses, contacts, scale = retarget(folder / f'{name}.bvh', {'idle': 14, 'walk': 5, 'swing': 0}[kind])
         takes[kind] = poses, contacts
         bake(name, poses)
         metrics[name] = evaluate(name, len(poses), contacts) | {'scale': scale}

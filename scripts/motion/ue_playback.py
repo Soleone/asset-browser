@@ -8,15 +8,19 @@ import unreal as ue
 def stock_checks(clip, component, take, frames):
     # Keep stored clips travelling. Test extraction on the reloaded object in memory only.
     assert not clip.get_editor_property('enable_root_motion') and not clip.get_editor_property('force_root_lock')
-    foot = 'ball_l' if take == 'Take17' else 'ball_r'
-    drift = max(10 * math.dist(f[foot][:2], frames[30][foot][:2]) for f in frames[30:40])
-    assert drift < 1, drift
+    drift = None
+    if take in ('Take17', 'Take41'):
+        foot = 'ball_l' if take == 'Take17' else 'ball_r'
+        drift = max(10 * math.dist(f[foot][:2], frames[30][foot][:2]) for f in frames[30:40])
+        assert drift < 1, drift
     # Manny faces +Y. A -90 degree mesh yaw maps that travel to actor +X.
     component.set_world_rotation(ue.Rotator(roll=0, pitch=0, yaw=-90), False, False)
     end = component.get_socket_location('root')
     component.set_world_rotation(ue.Rotator(), False, False)
     x, y, z = frames[-1]['root']
-    assert end.x > 0 and math.dist([end.x, end.y, end.z], [y, -x, z]) < .1
+    if drift is not None:
+        assert end.x > 0
+    assert math.dist([end.x, end.y, end.z], [y, -x, z]) < .1
     clip.set_editor_property('enable_root_motion', True)
     options = ue.AnimPoseEvaluationOptions()
     options.set_editor_property('evaluation_type', ue.AnimDataEvalType.COMPRESSED)
@@ -39,6 +43,11 @@ folder = project.parent.parent
 manifest = project.parent / 'imports.json'
 stock = (project.parent / 'stock.txt').is_file()
 target = '/Game/Characters/Mannequins/Meshes/SKM_Manny'
+takes = sorted(path.stem for path in folder.glob('Motion*.fbx'))
+if takes:
+    assert stock and len(takes) <= 4 and takes == [f'Motion{i+1:02}' for i in range(len(takes))]
+else:
+    takes = ['Take17', 'Take41']
 if not manifest.exists():
     imports = {}
     skeleton = None
@@ -46,7 +55,7 @@ if not manifest.exists():
         mesh = ue.load_asset(target)
         skeleton = mesh.get_editor_property('skeleton')
         assert skeleton.get_path_name() == '/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin'
-    for take in ('Take17', 'Take41'):
+    for take in takes:
         task = ue.AssetImportTask()
         task.filename = str(folder / f'{take}.fbx')
         task.destination_path = f'/Game/{take}'
@@ -129,5 +138,5 @@ else:
             assert mesh_path == target + '.SKM_Manny'
             results[take]['stock'] = stock_checks(clip, component, take, playback)
     actors.destroy_actor(actor)
-    assert len(results) == 2 and len({r['skeleton'] for r in results.values()}) == 1
+    assert sorted(results) == takes and len({r['skeleton'] for r in results.values()}) == 1
     (project.parent / 'poses.json').write_text(json.dumps(results))

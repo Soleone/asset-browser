@@ -102,6 +102,17 @@ One sentence, 2–6 whole seconds, 1–4 samples per batch. Reproduce with the s
 
 Read `D:/Supplydrop/Motion/runs/M16/<job-id>/job.json` for status and provenance. Only `completed` jobs publish `sources`, the relative stems of paired SOMA BVH and NPZ files with contact labels. They are **not Manny exports**. Failed or cancelled directories may contain incomplete output. No character files go to Kimodo.
 
+## M17: prepare a completed locomotion job
+
+Use the existing full Manny `M07/walk.glb` fixture. Set `job` to a completed M16 folder and `out` to a **new** path on D:; both must be absolute. Use the same Linux Blender as M07.
+
+```sh
+"$G/blender" -b --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/motion/manny.py -- --job "$job" "$out"
+"$G/blender" -b --disable-autoexec "$out/manny.blend" --python-exit-code 1 -P scripts/motion/delivery.py -- --stock --job "$out/clips"
+```
+
+`metrics.json` records the source, travel, contact drift, floor minimum, endpoint gap, sampled intersections and chosen arm corrections. The bounded wrist and shoulder adjustments are for unarmed locomotion only. A high forward correction can change the gesture; inspect it. The first collision-free candidate wins, otherwise the one with fewest sampled overlap frames. No loop or visual approval is implied. `clips/MotionNN` pairs the GLB preview and animation-only FBX with a JSON pose oracle. The M12 disposable stock check also recognizes these numbered jobs; a null blend drift means no fixed crossfade was tested.
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.
