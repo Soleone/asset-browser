@@ -1,0 +1,95 @@
+// Local M14 experiment. Build Browse with a private entry in memory, never touch dist or the catalog.
+import { createHash } from "node:crypto";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+
+const web = resolve(import.meta.dirname, "../../web");
+const runs = "/mnt/d/Supplydrop/Motion/runs";
+const output = `${runs}/M14/exports`;
+const target = "777b2aa0a679b5d326814440204787ff0ba56b4ad9477a407b24d689155b050c";
+const files = new Map();
+async function verified(path, hash) {
+  const bytes = await readFile(`${runs}/${path}`);
+  if (createHash("sha256").update(bytes).digest("hex") !== hash)
+    throw Error(`Unexpected fixture: ${path}`);
+  return bytes;
+}
+await verified("M12/clips/Proof/Content/Characters/Mannequins/Meshes/SK_Mannequin.uasset", target);
+const takes = new Map();
+for (const [id, preview, animation] of [
+  [
+    "17",
+    "867df47701f9d0e816c09174dbe4fdd599891be079026c7c17c5c2889bd56d56",
+    "4bca88f98f6bd96821c8a4ee78bcde7897848769f38bceb9a6adfa40c79ba799",
+  ],
+  [
+    "41",
+    "27d2c3db038aed59dcfd45b052ed1ec5903387023758dab2075b88835282283e",
+    "2ea5b6be8588a0a09cdeb27bc1010725e472420782332fb8aa61529a100375a0",
+  ],
+]) {
+  files.set(`/Take${id}.glb`, await verified(`M07/cm/Take${id}.glb`, preview));
+  takes.set(id, await verified(`M12/clips/Take${id}.fbx`, animation));
+}
+process.chdir(web);
+const { build } = await import(createRequire(`${web}/package.json`).resolve("vite"));
+const entry = await readFile(new URL("Preview.tsx", import.meta.url), "utf8");
+const bundle = await build({
+  root: web,
+  publicDir: false,
+  logLevel: "error",
+  define: { __TARGET__: JSON.stringify(target) },
+  build: { write: false },
+  plugins: [
+    {
+      name: "motion-fixture",
+      enforce: "pre",
+      async load(id) {
+        if (id === `${web}/src/main.tsx`) return entry;
+        if (id === `${web}/src/index.css`)
+          return `${await readFile(id, "utf8")}\n@source "../../scripts/motion/Preview.tsx";`;
+      },
+    },
+  ],
+});
+for (const item of bundle.output)
+  files.set("/" + item.fileName, item.type === "chunk" ? item.code : item.source);
+files.set("/", files.get("/index.html"));
+files.set("/favicon.svg", await readFile("public/favicon.svg"));
+const types = {
+  js: "text/javascript",
+  css: "text/css",
+  svg: "image/svg+xml",
+  woff2: "font/woff2",
+  glb: "model/gltf-binary",
+};
+const host = "127.0.0.1:4374";
+createServer(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader("X-Frame-Options", "DENY");
+  if (req.headers.host !== host) return res.writeHead(403).end();
+  if (req.method === "GET" && files.has(req.url)) {
+    res.setHeader("Content-Type", types[req.url.split(".").pop()] ?? "text/html");
+    return res.end(files.get(req.url));
+  }
+  const id = /^\/export\/(17|41)$/.exec(req.url)?.[1];
+  if (!id || req.method !== "POST") return res.writeHead(404).end();
+  if (
+    req.headers.origin !== `http://${host}` ||
+    req.headers["x-target"] !== target ||
+    req.headers["x-rights"] !== "local-evaluation"
+  )
+    return res.writeHead(403).end();
+  const name = `Take${id}-${Date.now()}.fbx`;
+  try {
+    await mkdir(output, { recursive: true });
+    await writeFile(`${output}/${name}`, takes.get(id), { flag: "wx" });
+    res.end(name);
+  } catch (error) {
+    console.error(error);
+    res.writeHead(500).end();
+  }
+}).listen(4374, "127.0.0.1", () => console.log(`http://${host}/`));
