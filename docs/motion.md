@@ -35,6 +35,10 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 [Compare the beckoning gesture on port 4380](http://127.0.0.1:4380/). P and Q use the same beckoning action. Q also uses N’s quieter shoulder turn and steadier stance. The reviewer found the gesture workable and favored Q as a match for the character.
 
+Two limits matter when inspecting these takes. The recorded hand intersections in N, P and Q are against the thighs during the opening movement, not during the held gestures. The right hand clears by frame 6 and the left by frame 20, counting from zero. This check does not cover finger self-contact.
+
+The original comparison viewer also uses four skin weights per vertex. These clips contain up to eight. Replaying the viewer’s skinning math against Blender found surface differences up to 19.8 mm, mostly around the upper arm, despite close joint agreement. Retaining the additional weights in a separate CPU check reduced the worst difference below 0.0013 mm. The hand-intersection frame ranges were unchanged. This is a surface comparison, not a measurement of visible pixel error or Unreal delivery.
+
 ### Offline direction experiments
 
 The editor below and the experimental director are separate. The director checks the full request before proposing an existing right-handed gesture. It can also omit conflicting notes, for example the Veteran’s muted handling when the request specifies a loud draw. It records what it omitted. These are limited English rules, not a model, and they don’t run a generator. The [technical notes](generative-animation.md) explain the limits.
