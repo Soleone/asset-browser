@@ -11,7 +11,8 @@ import { ThemeProvider } from "@/components/soleone/theme";
 import { themeOptions } from "virtual:theme-options";
 import "./index.css";
 
-const sets = ["ABCDEF", "GHI"];
+declare const __SERIES__: string[];
+const sets = __SERIES__;
 const duration = 89 / 30;
 
 type View = {
@@ -114,7 +115,7 @@ function Pane({ id, time, left, detail, ready, loaded }: View & { loaded: boolea
 function Compare() {
   const [group, setGroup] = useState(0);
   const [take, setTake] = useState(1);
-  const [pair, setPair] = useState(["A", "B"]);
+  const [pair, setPair] = useState([sets[0][0], sets[0][1]]);
   const [readyA, loadA] = useState("");
   const [readyB, loadB] = useState("");
   const [time, seek] = useState(0);
@@ -144,25 +145,27 @@ function Compare() {
       <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
         <h1 className="text-xl font-semibold tracking-tight">Compare motion</h1>
         <div className="flex flex-wrap gap-3">
-          <ButtonGroup aria-label="Series">
-            {sets.map((letters, i) => (
-              <Button
-                key={letters}
-                aria-pressed={group === i}
-                variant={group === i ? "secondary" : "outline"}
-                onClick={() => {
-                  if (group !== i) {
-                    play(false);
-                    seek(0);
-                    setGroup(i);
-                    setPair([letters[0], letters[i === 0 ? 1 : 2]]);
-                  }
-                }}
-              >
-                Series {i + 1}
-              </Button>
-            ))}
-          </ButtonGroup>
+          {sets.length > 1 && (
+            <ButtonGroup aria-label="Series">
+              {sets.map((letters, i) => (
+                <Button
+                  key={letters}
+                  aria-pressed={group === i}
+                  variant={group === i ? "secondary" : "outline"}
+                  onClick={() => {
+                    if (group !== i) {
+                      play(false);
+                      seek(0);
+                      setGroup(i);
+                      setPair([letters[0], letters[i === 0 ? 1 : 2]]);
+                    }
+                  }}
+                >
+                  Series {i + 1}
+                </Button>
+              ))}
+            </ButtonGroup>
+          )}
           <ButtonGroup aria-label="Take">
             {[1, 2].map((n) => (
               <Button

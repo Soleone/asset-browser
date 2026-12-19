@@ -27,6 +27,8 @@ Open [the private comparison on port 4376](http://127.0.0.1:4376/) on the config
 
 Choose another letter on either side to keep the same frame. **Take 2** changes the performance. **Series 2** tests a different gesture. Scrub to inspect the fingers, hide the hand close-ups or drag to orbit. Report the most convincing clip and any unnatural moment by ID and frame. The viewer does not collect feedback or export files.
 
+[Compare restrained reach on port 4377](http://127.0.0.1:4377/). B is the original, J keeps the elbow bent, and K draws the hand back during the stop. Both takes use the same body motion across versions. Hide the hand views to judge the overall acting first.
+
 ## Try the earlier fixed comparison
 
 This is a developer preview, not a public demo. It requires the existing web dependencies and locally licensed test files. A fresh checkout alone will **not** run it. No models, characters or animations are included in the repository.

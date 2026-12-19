@@ -6,7 +6,9 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
 const workspace = process.argv.includes("--workspace");
-const comparison = process.argv.includes("--compare");
+const direction = process.argv.includes("--direction");
+const comparison = direction || process.argv.includes("--compare");
+const series = direction ? ["BKJ"] : ["ABCDEF", "GHI"];
 if (workspace && comparison) throw Error("Choose one preview mode");
 const motion = workspace && (await import("./workspace.mjs")).motion;
 const web = resolve(import.meta.dirname, "../../web");
@@ -23,12 +25,12 @@ async function verified(path, hash) {
 await verified("M12/clips/Proof/Content/Characters/Mannequins/Meshes/SK_Mannequin.uasset", target);
 const takes = new Map();
 if (comparison) {
-  const key = JSON.parse(await readFile(`${runs}/M24/key.json`, "utf8"));
-  for (const letter of "ABCDEFGHI") {
+  const key = JSON.parse(await readFile(`${runs}/${direction ? "M25" : "M24"}/key.json`, "utf8"));
+  for (const letter of series.join("")) {
     for (const take of [1, 2]) {
       const id = letter + take;
       const { path, hash } = key[id];
-      if (!/^M(18|20|21|22|24)(\/[a-z0-9-]+)?\/clips\/Motion0[12]\.glb$/.test(path))
+      if (!/^M(18|20|21|22|24|25)(\/[a-z0-9-]+)?\/clips\/Motion0[12]\.glb$/.test(path))
         throw Error(`Unexpected review clip: ${id}`);
       files.set(`/${id}.glb`, await verified(path, hash));
     }
@@ -62,7 +64,11 @@ const bundle = await build({
   root: web,
   publicDir: false,
   logLevel: "error",
-  define: { __TARGET__: JSON.stringify(target), __WORKSPACE__: JSON.stringify(workspace) },
+  define: {
+    __SERIES__: JSON.stringify(series),
+    __TARGET__: JSON.stringify(target),
+    __WORKSPACE__: JSON.stringify(workspace),
+  },
   build: { write: false },
   plugins: [
     {
@@ -92,7 +98,7 @@ const types = {
   woff2: "font/woff2",
   glb: "model/gltf-binary",
 };
-const port = comparison ? 4376 : workspace ? 4375 : 4374;
+const port = direction ? 4377 : comparison ? 4376 : workspace ? 4375 : 4374;
 const host = `127.0.0.1:${port}`;
 createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");

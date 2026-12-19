@@ -51,6 +51,8 @@ That last step **authored** the upper limb performance; the model supplied the s
 
 **Human review (M24).** The reviewer recognized the requested point and stop only with arm and palm targeting, but found the performance theatrical. For the alternate gesture, the reviewer recognized a stop followed by an unnatural fist and preferred finger poses alone, even though that version missed the stop threshold. Keep arm targeting optional and judge the acting separately from the joint angles.
 
+**Expanding the brief (M25).** Translate “less theatrical” into something testable: keep the elbow bent, draw the hand back while opening it, then let it settle. On the same bodies this lowered peak wrist bend from 73° to 57° without losing either gesture hold. These were manually specified wrist targets, not a result of feeding the generator more adjectives. Whether the acting improves is a separate question.
+
 **Model selection (M23).** Check the released interface, not just the paper. [HandPrior's preview](https://github.com/AIGAnimation/HandPrior/releases/tag/preview) lists single-hand editing and semantic panel controls as unfinished. [ContextHands](https://arxiv.org/abs/2611.34027) describes timed per-hand conditioning, but we did not establish a licensed runnable checkpoint. Neither was installed or benchmarked. For now, [compare the actual takes](motion.md#compare-gesture-experiments) without method labels. Record whether the viewer already knows the prompt.
 
 ## 2. Ask three different questions about a creature rig

@@ -81,28 +81,33 @@ def apply(rig, poses, plan, trial, targeted):
     upper = rest('lowerarm') - rest('upperarm')
     lower = rest('hand') - rest('lowerarm')
     pole = direction.cross(UP) * sign - UP * 1.8
-    distance = (upper.length + lower.length) * .945
-    elbow = elbow_offset(direction, pole, upper.length, lower.length, distance)
-    forearm = direction * distance - elbow
-    shoulder_rot = upper.rotation_difference(elbow)
-    # Rotate the forearm with the palm instead of dumping all axial twist into the wrist.
-    hand_side = UP.cross(direction) * sign
-    forearm_rot = frame(forearm, hand_side) @ frame(lower, thumbward).inverted()
-    targets = {}
-    for label in set(labels[1:]):
+    # Shoulder-relative forward reach and drop, both in fractions of arm length.
+    path = plan.get('wrist', [(.945, 0)] * len(keys))
+    if len(path) != len(keys):
+        raise ValueError('Expected one wrist offset per pose key')
+    targets = [None]
+    shoulders = [None]
+    for label, (reach, drop) in zip(labels[1:], path[1:]):
         target = fingers(label)
         if targeted:
+            wrist = (direction * reach - UP * drop) * (upper.length + lower.length)
+            elbow = elbow_offset(wrist.normalized(), pole, upper.length, lower.length, wrist.length)
+            shoulder_rot = upper.rotation_difference(elbow)
+            shoulders.append(shoulder_rot)
+            # Rotate the forearm with the palm instead of dumping all axial twist into the wrist.
+            hand_side = UP.cross(direction) * sign
+            forearm_rot = frame(wrist - elbow, hand_side) @ frame(lower, thumbward).inverted()
             hand_rot = (frame(UP, direction) if label == 'stop' else frame(direction, -UP)) @ palm_bind.inverted()
             target[name('lowerarm')] = local('lowerarm', shoulder_rot, forearm_rot)
             target[name('hand')] = local('hand', forearm_rot, hand_rot)
-        targets[label] = target
+        targets.append(target)
 
     for index, (_, _, rotations) in enumerate(poses):
         end = next(i for i in range(1, len(keys)) if index <= keys[i])
         t = (index - keys[end-1]) / (keys[end] - keys[end-1])
         weight = t*t*(3 - 2*t)
-        start = targets.get(labels[end-1], rotations)
-        for key, goal in targets[labels[end]].items():
+        start = targets[end-1] or rotations
+        for key, goal in targets[end].items():
             rotations[key] = start.get(key, Quaternion()).slerp(goal, weight)
         if targeted:
             parent = Quaternion()
@@ -111,5 +116,6 @@ def apply(rig, poses, plan, trial, targeted):
                     bind = bone.matrix_local.to_quaternion()
                     parent = parent @ bind @ rotations[bone.name] @ bind.inverted()
             key = name('upperarm')
-            goal = local('upperarm', parent, shoulder_rot)
+            shoulder = shoulders[end] if end == 1 else shoulders[end-1].slerp(shoulders[end], weight)
+            goal = local('upperarm', parent, shoulder)
             rotations[key] = rotations[key].slerp(goal, weight if end == 1 else 1)
