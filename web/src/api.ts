@@ -594,7 +594,7 @@ export type FetchJob = {
   phases: FetchPhase[];
   progress: string[];
   result?: {
-    copied?: { pack: string; files: number }[];
+    copied?: { pack: string; files: number; kept: string | null }[];
     imported?: { to: string; nanite: boolean }[];
     warning?: string;
   };

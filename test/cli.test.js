@@ -629,7 +629,7 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   rmSync(join(f.dir, 'Game', 'Content', 'Props', 'T_Moss.uasset'));
   const scratch = join(f.dir, 'scratch');
   const applied = await plan('/Game/Props/SM_Pillar.SM_Pillar', '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', join(f.dir, 'cache'));
-  assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 4, files: 5 }]);
+  assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 4, files: 5, kept: null }]);
   assert.deepEqual(readdirSync(join(f.dir, 'Game', 'Content', 'Props')).sort(),
     ['MI_Moss.uasset', 'SM_Pillar.uasset', 'T_Mask.uasset', 'T_Moss.uasset', 'T_Moss.ubulk']);
   assert.deepEqual(readdirSync(scratch), []);
@@ -762,9 +762,10 @@ if (move) {
     const project = join(dir, `${name}.uproject`);
     writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
     if (relocate) writeFileSync(join(dir, 'asset-browser.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
-    await f.cli('fetch', '--project', project, '--pack', pack, '--path', `/Game/Props/${pick}.${pick}`,
+    const result = await f.cli('fetch', '--project', project, '--pack', pack, '--path', `/Game/Props/${pick}.${pick}`,
       '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', cache);
     assert.equal(readFileSync(join(dir, 'Content', ...(relocate ? ['Packs'] : []), 'Props', `${pick}.uasset`), 'utf8'), 'x');
+    return result;
   };
   const stageCount = () => readFileSync(calls, 'utf8').trim().split('\n').length;
   const downloaded = () => f.cli('packs', '--scope', 'downloaded', '--scratch', scratch);
@@ -774,12 +775,12 @@ if (move) {
     const past = new Date(Date.now() - hours * 3600_000);
     utimesSync(marker, past, past);
   };
-  await apply('First', 'SM_A', true);
+  assert.equal((await apply('First', 'SM_A', true)).copied[0].kept, retained);
   assert.deepEqual(readdirSync(join(retained, 'Content', 'Props')).sort(), ['SM_A.uasset', 'SM_B.uasset']);
   assert.equal((await downloaded()).totals.retainedBytes, 2);
   age(23);
   const secondStarted = Date.now();
-  await apply('Second', 'SM_B', true);
+  assert.equal((await apply('Second', 'SM_B', true)).copied[0].kept, retained);
   assert.equal(stageCount(), 1);
   assert.ok(statSync(marker).mtimeMs >= secondStarted - 1000);
 
@@ -991,7 +992,7 @@ if (request.move) {
 }
 `, { mode: 0o700 });
   const applied = await plan('--apply', '--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache'));
-  assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 2, files: 2 }]);
+  assert.deepEqual(applied.copied, [{ pack: 'Ruins', assets: ['/Game/Props/SM_Pillar.SM_Pillar'], packages: 2, files: 2, kept: null }]);
   assert.deepEqual(readdirSync(join(content, 'Packs', 'Props')).sort(), ['MI_Moss.uasset', 'SM_Pillar.uasset']);
   assert.equal(existsSync(join(content, 'Props')), false);
 

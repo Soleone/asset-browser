@@ -475,12 +475,13 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
       const timer = setTimeout(() => copyDeadline.abort(new Error(`${stalled('copying', limits.copying).message}; some files may already be in the project`)), limits.copying).unref();
       try { await copyFiles(files, content, plan.content, copyDeadline.signal); }
       finally { clearTimeout(timer); }
+      let keptAt = null;
       try {
-        if (reused) touchRetainedPack(kept);
-        else if (canRetain && packRevision(db, pack) === revision) retainPack(db, scratch, pack, workspace, packages);
+        if (reused) touchRetainedPack(keptAt = kept);
+        else if (canRetain && packRevision(db, pack) === revision) keptAt = retainPack(db, scratch, pack, workspace, packages);
       } catch (error) { log(`files were copied but the fetch cache could not be updated: ${error.message}`); }
       await rm(workspace, { recursive: true });
-      copied.push({ pack, assets: picked, packages: found.size, files: files.length });
+      copied.push({ pack, assets: picked, packages: found.size, files: files.length, kept: keptAt });
     } catch (error) {
       if (plan.download) {
         await rm(workspace, { recursive: true });
