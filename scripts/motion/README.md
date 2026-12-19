@@ -213,6 +213,8 @@ M39 `director/review.mjs` is independent of the keyword candidate. `briefFor()` 
 
 [Description-only trial](director/description-protocol.md): `node scripts/motion/director/descriptions.mjs` prints 24 synthetic briefs. Two bypass controls stay local. `node scripts/motion/director/assess.mjs < responses.json` checks a saved JSON array, prints every row and exits 1 on findings. It distinguishes invalid records, wrong suggestions, conflicts and abstentions. A clean structural report does **not** mean useful direction. No model is connected.
 
+`node --test scripts/motion/lineage.test.mjs` exercises the M50 mesh history proposal with disposable prop and character drafts and mock steps. `imageHistory()` follows a finish ID back through mesh and cutout to its originating image, independently of the current form and picks. Unknown history returns `null`. The fixture simulates per-image records using a second write. It does not change how real drafts are stored or establish crash safety.
+
 ### M32: local creative direction
 
 `node scripts/motion/preview.mjs --briefs` serves `http://127.0.0.1:4382/`. The Project and Persona menus create and edit local records. Expand Creative direction for exclusions and one-off edits. Save direction freezes the wording and applied revisions, not a real job. Uses this browser origin’s `creativeDesk` local storage, separate from the catalog, Unreal, and the disposable M31 demo. `node --test scripts/motion/direction.test.mjs` checks the resolver and identity rules.
