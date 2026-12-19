@@ -37,7 +37,9 @@ def measure(tracks, side):
         curl.append(angle(b - a, c - b))
     return dict(bend=angle(hand - joint('lowerarm'), axis), palm=angle(normal, FORWARD),
                 aim=angle(directions[0], FORWARD), up=angle(np.stack(directions), UP).max(axis=0),
-                curl=np.stack(curl), reach=angle(hand - joint('upperarm'), FORWARD))
+                curl=np.stack(curl), reach=angle(hand - joint('upperarm'), FORWARD),
+                wrist_step_mm=np.linalg.norm(np.diff(hand, axis=0), axis=1) * 1000,
+                palm_step_deg=angle(normal[1:], normal[:-1]))
 
 
 def score(m):
@@ -45,6 +47,7 @@ def score(m):
     point = spans((m['aim'] <= 30) & (m['curl'][0] <= 30) & (np.abs(curled - 90) <= 30).all(axis=0))
     stop = spans((m['palm'] <= 30) & (m['up'] <= 30) & (m['curl'] <= 30).all(axis=0))
     return dict(point=point, stop=stop, ordered_pose_proxy=any(p[1] < s[0] for p in point for s in stop),
+                peak_wrist_step_mm=float(m['wrist_step_mm'].max()), peak_palm_step_deg=float(m['palm_step_deg'].max()),
                 palm_only=spans(m['palm'] <= 30), aim_only=spans(m['aim'] <= 30),
                 reach_only=spans(m['reach'] <= 30), max_bend=float(m['bend'].max()),
                 min_palm=float(m['palm'].min()), min_up=float(m['up'].min()),
@@ -53,10 +56,12 @@ def score(m):
 
 if __name__ == '__main__':
     for folder in map(Path, sys.argv[1:]):
-        reports = json.loads((folder / 'evidence.json').read_text())['reports']
+        evidence = json.loads((folder / 'evidence.json').read_text())
+        reports = evidence['reports']
+        stages = evidence.get('stages', ('native', 'neutral', 'wrist', 'arms', 'published'))
         results = {}
         for file in (folder / f'{name}-{stage}.npz' for name in reports
-                     for stage in ('native', 'neutral', 'wrist', 'arms', 'published')):
+                     for stage in stages):
             with np.load(file) as tracks:
                 results[file.stem] = {side: score(measure(tracks, side)) for side in ('l', 'r')}
         if not results:

@@ -10,7 +10,8 @@ from mathutils.bvhtree import BVHTree
 
 args = sys.argv[sys.argv.index('--') + 1:]
 diagnose = args[0] == '--gesture'
-job = diagnose or args[0] == '--job'
+neutral = args[0] == '--neutral'
+job = diagnose or neutral or args[0] == '--job'
 if job:
     import hashlib
     sys.path.insert(0, str(Path(__file__).parent))
@@ -270,6 +271,18 @@ for bone in rig.pose.bones:
 if diagnose:
     from gesture import compare
     compare(source, review, out, rig, retarget, bake, evaluate)
+elif neutral:
+    from gesture import native, sample
+    for index, stem in enumerate(stems, 1):
+        name = f'Motion{index:02}'
+        original, varying = native(source / stem)
+        np.savez(out / f'{name}-native.npz', **original)
+        poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), 0, limit_wrist=False)
+        bake(name, poses)
+        metrics[name] = evaluate(name, len(poses), contacts) | {'source': stem, 'job': source.name, 'scale': scale}
+        np.savez(out / f'{name}-neutral.npz', **sample(rig, len(poses)))
+        metrics[name]['varying'] = varying
+    (out / 'evidence.json').write_text(json.dumps({'reports': metrics, 'stages': ['native', 'neutral']}, allow_nan=False))
 elif job:
     for index, stem in enumerate(stems, 1):
         name = f'Motion{index:02}'
