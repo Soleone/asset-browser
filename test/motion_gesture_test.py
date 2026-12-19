@@ -36,6 +36,13 @@ class GestureTest(unittest.TestCase):
             self.assertTrue(result['ordered_pose_proxy'])
             self.assertFalse(score({k: v[..., ::-1] for k, v in m.items()})['ordered_pose_proxy'])
 
+    def test_fist_requires_all_four_curls_after_stop(self):
+        m = measure(reference('l'), 'l')
+        reversed_pose = {k: v[..., ::-1].copy() for k, v in m.items()}
+        self.assertFalse(score(reversed_pose)['stop_then_fist'])
+        reversed_pose['curl'][0, 9:] = 88
+        self.assertTrue(score(reversed_pose)['stop_then_fist'])
+
     def test_rigid_hand_is_not_pointing(self):
         m = measure(reference('r'), 'r')
         m['curl'][:] = 0

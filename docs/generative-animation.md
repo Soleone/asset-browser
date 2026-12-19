@@ -45,6 +45,10 @@ A user asked for a single finger pointing forward, followed by an open palm faci
 
 [Reimporting the staged files](../scripts/motion/README.md#m19-offline-gesture-diagnostics-not-a-workspace-mode) in Blender reproduced 40 landmarks including finger joints within 0.031 mm. The loss was upstream of export. Test wording separately from timing; supply missing finger controls explicitly. A pointing index direction by itself also occurs when all fingers extend together. Score the other fingers, then judge the action without captions. These thresholds are diagnostic proxies, not artist approval.
 
+**M20–22: change one thing at a time.** A physical rewrite held the arm forward longer on both takes. Splitting those same words into two 1.5 s instructions improved the closest palm direction in the second half, but still missed by 62° and 70°. Neither approach produced the finger change. On the same two rewritten body takes, authored digit poses achieved a pointing shape but not a stop. Adding a two-bone arm solve and palm orientation produced both ordered holds on both takes. The same controls met geometric thresholds for a left-hand stop then fist on two new takes without per-take tuning.
+
+That last step **authored** the upper limb performance; the model supplied the surrounding body movement. It did not infer the action plan. Fixed holds can look rigid, thumb contact is unverified, and hand/body intersections remain. [Reproduce the comparison](../scripts/motion/README.md#m22-controlled-gesture-benchmark) before treating it as evidence of natural acting.
+
 ## 2. Ask three different questions about a creature rig
 
 1. **Placement:** are the pivots in plausible anatomical locations for this body?

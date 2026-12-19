@@ -46,7 +46,9 @@ def score(m):
     curled = m['curl'][1:]
     point = spans((m['aim'] <= 30) & (m['curl'][0] <= 30) & (np.abs(curled - 90) <= 30).all(axis=0))
     stop = spans((m['palm'] <= 30) & (m['up'] <= 30) & (m['curl'] <= 30).all(axis=0))
-    return dict(point=point, stop=stop, ordered_pose_proxy=any(p[1] < s[0] for p in point for s in stop),
+    fist = spans((np.abs(m['curl'] - 90) <= 30).all(axis=0))
+    return dict(point=point, stop=stop, fist=fist, ordered_pose_proxy=any(p[1] < s[0] for p in point for s in stop),
+                stop_then_fist=any(s[1] < f[0] for s in stop for f in fist),
                 peak_wrist_step_mm=float(m['wrist_step_mm'].max()), peak_palm_step_deg=float(m['palm_step_deg'].max()),
                 palm_only=spans(m['palm'] <= 30), aim_only=spans(m['aim'] <= 30),
                 reach_only=spans(m['reach'] <= 30), max_bend=float(m['bend'].max()),

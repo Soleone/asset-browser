@@ -58,7 +58,7 @@ Save, reopen and inspect the transition on Manny. Check the first supporting foo
 
 ## Where the workflow is going
 
-The first workflow now runs on one target. **Before building the library**, we need to see a character point forward with one finger, then open that same hand into a convincing stop signal. The test is whether a viewer can recognize both actions in order without reading the prompt. We plan to compare the original movement, different wording, timed instructions and explicit hand poses on the same body. These controls are not yet in the workspace. The remaining workflows are design goals.
+The first workflow now runs on one target. **Before building the library**, we need to see a character point forward with one finger, then open that same hand into a convincing stop signal. The test is whether a viewer can recognize both actions in order without reading the prompt. In offline tests, better wording and timed instructions alone failed. Explicit finger poses plus arm and palm targeting met the geometric checks on both takes and a second gesture. Those controls are not in the generation workspace, and natural motion still needs human review. The remaining workflows are design goals.
 
 ### 1. Animate a character you already have
 

@@ -153,6 +153,21 @@ TMPDIR=$(dirname "$out") "$G/blender" -b --factory-startup --disable-autoexec -t
 
 `--neutral` retains bind alignment and source motion. Verify the two jobs' revision hashes, source pairs and frame counts before comparing their scores. Check the action boundary for jumps, not just the duration.
 
+### M22: controlled gesture benchmark
+
+Use the same neutral job and commands as M20 but replace `--neutral "$job" "$out"` with `--poses "$job" "$out" "$plan" primary` (finger shapes only) or `--targeted "$job" "$out" "$plan" primary` (also solve arm and palm). Use separate fresh destinations. For the held-out job pass `transfer` instead of `primary`. Run `gesture_score.py` on each. Minimal plan for the 90-frame trial:
+
+```json
+{
+  "keys": [0, 20, 36, 53, 79, 89],
+  "target": [0, -1, 0],
+  "primary": {"side":"r", "poses":["source","point","point","stop","stop","stop"]},
+  "transfer": {"side":"l", "poses":["source","stop","stop","fist","fist","fist"]}
+}
+```
+
+The horizontal direction is in Blender space. The solver fixes the wrist at 94.5% arm reach relative to the animated shoulder and blends between authored poses. It does **not** infer the plan, solve thumb contact, remove body intersections or check arbitrary rigs. The fist test is a four-finger curl proxy. Inspect actual deformed hands, especially transitions. This is offline evidence, not an option in the generation workspace.
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.
