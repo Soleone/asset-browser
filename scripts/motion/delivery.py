@@ -6,6 +6,7 @@ from pathlib import Path
 import bpy
 from mathutils import Matrix
 
+stock = '--stock' in sys.argv[sys.argv.index('--') + 1:]
 out = Path(sys.argv[-1])
 out.mkdir()
 scene = bpy.context.scene
@@ -37,6 +38,8 @@ for seed in (17, 41):
 
 # Unreal strips the Armature wrapper, so its unit conversion would be lost. Bake cm
 # into mesh, bind and keyed translations together, leaving object scales at one.
+if stock:
+    mesh.select_set(False)  # Animation-only FBX; GLB preview above still needs the mesh.
 scene.unit_settings.scale_length = .01
 for obj in (mesh, rig):
     obj.data.transform(Matrix.Scale(100, 4))
@@ -52,6 +55,8 @@ for seed in (17, 41):
     scene.frame_start, scene.frame_end = map(int, action.frame_range)
     scene.frame_set(scene.frame_start)
     bpy.ops.export_scene.fbx(filepath=str(out / f'Take{seed}.fbx'), use_selection=True,
+                             # Restore Manny's local axes before UE applies stock bone translations.
+                             primary_bone_axis='Z' if stock else 'Y', secondary_bone_axis='X',
                              add_leaf_bones=False, bake_anim_use_all_actions=False,
                              bake_anim_use_nla_strips=False, bake_anim_simplify_factor=0,
                              mesh_smooth_type='FACE', use_mesh_modifiers=False)
