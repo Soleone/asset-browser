@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { descriptionTrials, packet } from "./descriptions.mjs";
 import { assess } from "./assess.mjs";
+import { blind } from "./blind.mjs";
 
 const trials = descriptionTrials();
 const key = (id) => trials.find((t) => t.id === id).brief.request;
@@ -37,6 +38,29 @@ test("a candidate can pass structural checks with no creative value, never a hum
   assert.deepEqual(report.eligibleMotions, { total: 6, suggested: 0, abstained: 6 });
   assert.equal(report.humanReview, "pending");
   assert.equal(report.rows.find((r) => r.id === "verbatim").effective, "  Wind through reeds  ");
+});
+
+test("a blind packet preserves all five triples, including indistinguishable answers", () => {
+  const rows = empty();
+  assert.throws(() => blind(rows), /assessment issues/);
+  rows[rows.indexOf(get(rows, "injury"))] = { request: key("injury"), hold: "Conflict" };
+  const { groups, key: mapping } = blind(rows);
+  const report = assess(rows);
+  assert.equal(groups.length, 5);
+  for (const [i, group] of groups.entries()) {
+    const labels = group.map((r) => r.label);
+    assert.deepEqual(
+      labels,
+      [..."ABC"].map((letter) => `${i + 1}${letter}`),
+    );
+    assert.equal(new Set(group.map((r) => r.text)).size, 1);
+    const expected = report.rows.slice(i * 3, i * 3 + 3);
+    assert.deepEqual(labels.map((l) => mapping[l]).sort(), expected.map((r) => r.id).sort());
+    for (const row of group) {
+      assert.deepEqual(Object.keys(row), ["label", "text"]);
+      assert.equal(row.text, expected.find((r) => r.id === mapping[row.label]).effective);
+    }
+  }
 });
 
 test("mismatched and missing results do not disappear, collide, or get the last answer", () => {
