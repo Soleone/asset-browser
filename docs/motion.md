@@ -31,6 +31,8 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 [Review posture edits on port 4378](http://127.0.0.1:4378/). Start with K, compare L for less shoulder turn, then switch to M for a closer elbow. Scrub to frame 36 to inspect the point.
 
+[Compare the stance on port 4379](http://127.0.0.1:4379/). L keeps the previous posture. N plants both feet and steadies the hips while keeping the same upper-body action. Try Take 2 to see the clearest difference in knee bend.
+
 ### Reusable performance profiles (proposed)
 
 A profile describes how a character usually moves, independently of a particular mesh or project. For example, **Cool and collected** favors small shoulder turns, elbows near the body and economical gestures. A character can use the same profile for an idle, a warning and a conversation. A scene can make that character angry without discarding their habitual restraint.

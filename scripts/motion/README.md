@@ -182,6 +182,10 @@ Use M22 `--targeted` with `primary` and `runs/M25/{compact,moving}.json`. Option
 
 Use M25 commands with `runs/M26/quiet.json` or `tucked.json`. `quietTurn` (0–1) reduces shoulder-line yaw change relative to the opening frame across the three mapped spine bones. It preserves head orientation, not position. `elbowOut` scales the outward component of the elbow pole. Use `node scripts/motion/preview.mjs --posture` for K/L/M on 4378. Check the opposite arm for collisions.
 
+### M27: stationary stance
+
+Use the M26 primary commands with `runs/M27/planted.json`, output `grounded`, then `node scripts/motion/preview.mjs --stance` on 4379. `stanceWidth` is the ankle separation in metres. Only for these stationary full Manny takes: the opening shoe angles, ankle height and pelvis offset were checked together. This replaces the leg animation and root travel. Do not apply to steps or locomotion.
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.

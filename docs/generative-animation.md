@@ -55,6 +55,8 @@ That last step **authored** the upper limb performance; the model supplied the s
 
 **Posture (M26).** Shortening a reach relative to the shoulder does not stop the shoulder moving forward. At frame 36 the shoulder itself had advanced 28–34 cm. Reducing the change in shoulder-line yaw brought this to 12–13 cm. A second pass brought the elbow closer. Both kept the gesture holds, but hand overlap flags increased by three frames on each take. Judge the whole body before carrying this style to other actions.
 
+**Stance (M27).** Both quieter shoulder passes looked better to the reviewer, with little perceived difference between elbow settings. The next note was apparent toe loading. Joint positions cannot tell you foot pressure. The right ankle barely rose, but the right knee bent up to 26°. Test a level pelvis and planted stance while preserving the upper-body performance, then check for stiffness.
+
 **Model selection (M23).** Check the released interface, not just the paper. [HandPrior's preview](https://github.com/AIGAnimation/HandPrior/releases/tag/preview) lists single-hand editing and semantic panel controls as unfinished. [ContextHands](https://arxiv.org/abs/2611.34027) describes timed per-hand conditioning, but we did not establish a licensed runnable checkpoint. Neither was installed or benchmarked. For now, [compare the actual takes](motion.md#compare-gesture-experiments) without method labels. Record whether the viewer already knows the prompt.
 
 ## 2. Ask three different questions about a creature rig

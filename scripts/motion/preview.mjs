@@ -6,13 +6,14 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
 const workspace = process.argv.includes("--workspace");
-const review = process.argv.includes("--posture")
-  ? "M26"
-  : process.argv.includes("--direction")
-    ? "M25"
-    : "M24";
-const comparison = review !== "M24" || process.argv.includes("--compare");
-const series = { M24: ["ABCDEF", "GHI"], M25: ["BKJ"], M26: ["KLM"] }[review];
+const reviews = [
+  ["--compare", "M24", 4376, ["ABCDEF", "GHI"]],
+  ["--direction", "M25", 4377, ["BKJ"]],
+  ["--posture", "M26", 4378, ["KLM"]],
+  ["--stance", "M27", 4379, ["LN"]],
+];
+const [comparison, review, reviewPort, series = []] =
+  reviews.find(([flag]) => process.argv.includes(flag)) ?? [];
 if (workspace && comparison) throw Error("Choose one preview mode");
 const motion = workspace && (await import("./workspace.mjs")).motion;
 const web = resolve(import.meta.dirname, "../../web");
@@ -34,7 +35,7 @@ if (comparison) {
     for (const take of [1, 2]) {
       const id = letter + take;
       const { path, hash } = key[id];
-      if (!/^M(18|20|21|22|24|25|26)(\/[a-z0-9-]+)?\/clips\/Motion0[12]\.glb$/.test(path))
+      if (!/^M(18|20|21|22|24|25|26|27)(\/[a-z0-9-]+)?\/clips\/Motion0[12]\.glb$/.test(path))
         throw Error(`Unexpected review clip: ${id}`);
       files.set(`/${id}.glb`, await verified(path, hash));
     }
@@ -102,7 +103,7 @@ const types = {
   woff2: "font/woff2",
   glb: "model/gltf-binary",
 };
-const port = comparison ? { M24: 4376, M25: 4377, M26: 4378 }[review] : workspace ? 4375 : 4374;
+const port = reviewPort ?? (workspace ? 4375 : 4374);
 const host = `127.0.0.1:${port}`;
 createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");

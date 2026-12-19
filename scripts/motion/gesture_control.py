@@ -54,6 +54,51 @@ def quiet_turn(bones, poses, strength):
             parent = goal
 
 
+def planted_stance(bones, poses, width):
+    """Stationary full Manny only. Keep the opening shoe angles and the animated spine in world space."""
+    def rest(key):
+        return bones[key].head_local
+
+    def basis(key):
+        return bones[key].matrix_local.to_quaternion()
+
+    def delta(key, rotations):
+        bind = basis(key)
+        return bind @ rotations[key] @ bind.inverted()
+
+    def set_delta(key, rotation):
+        bind = basis(key)
+        rotations[key] = bind.inverted() @ rotation @ bind
+
+    first = poses[0][2]
+    shoes = {}
+    for side in ('r', 'l'):
+        shoes[side] = (delta('pelvis', first) @ delta('thigh_' + side, first)
+                       @ delta('calf_' + side, first) @ delta('foot_' + side, first))
+
+    # Full Manny's opening shoe pitch leaves 86.5 mm from sole to ankle.
+    ankle_height = .0865
+    for root, shift, rotations in poses:
+        # Retain a little sway without carrying the pelvis onto one leg.
+        sway = (root + shift) * .15
+        root.zero()
+        shift[:] = (sway.x, sway.y, ankle_height + .8715 - rest('pelvis').z)
+        set_delta('spine_01', delta('pelvis', rotations) @ delta('spine_01', rotations))
+        rotations['pelvis'] = Quaternion()
+        for side, sign in [('r', -1), ('l', 1)]:
+            thigh, calf, foot = [part + '_' + side for part in ('thigh', 'calf', 'foot')]
+            upper = rest(calf) - rest(thigh)
+            lower = rest(foot) - rest(calf)
+            ankle = Vector((sign * width / 2, .01, ankle_height)) - rest(thigh) - shift
+            knee = elbow_offset(ankle.normalized(), Vector((sign * .15, -1, 0)),
+                                upper.length, lower.length, ankle.length)
+            femur = upper.rotation_difference(knee)
+            shin = lower.rotation_difference(ankle - knee)
+            set_delta(thigh, femur)
+            set_delta(calf, femur.inverted() @ shin)
+            set_delta(foot, shin.inverted() @ shoes[side])
+
+
 def apply(rig, poses, plan, trial, targeted):
     keys = plan['keys']
     side, labels = plan[trial]['side'], plan[trial]['poses']
@@ -155,3 +200,5 @@ def apply(rig, poses, plan, trial, targeted):
             shoulder = shoulders[end] if end == 1 else shoulders[end-1].slerp(shoulders[end], weight)
             goal = local('upperarm', parent, shoulder)
             rotations[key] = rotations[key].slerp(goal, weight if end == 1 else 1)
+    if targeted and 'stanceWidth' in plan:
+        planted_stance(bones, poses, plan['stanceWidth'])
