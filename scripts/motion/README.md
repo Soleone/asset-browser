@@ -88,6 +88,20 @@ For UE 5.9 use **only** a new `cm/Proof/MotionProof.uproject` with PythonScriptP
 
 For the stock Manny test (M12), use `-- --stock /path/to/fresh/output` instead of the delivery script's usual output argument. This exports animation-only FBXs with Manny's local Z/X bone axes. Do not use the default Y/X FBXs with stock Manny: the feet can be off by 22 cm. In the new disposable Proof project, copy the licensed Mannequins folder to `Content/Characters/Mannequins` and add an empty `stock.txt` next to `disposable.txt`. Run the same two commandlets. Verify only two AnimSequences were added and hash-check the original content. Stored clips retain travel; the second process also checks mesh yaw -90°, support drift and root-extracted pose in memory. See `results/M12.md` for tested target and limits.
 
+## M16: offline job worker (experimental, WSL only)
+
+This is separate from the M14 viewer. It requires the existing M12 full Manny fixture and local Kimodo environment and cached model revisions. Use only when licensed for local evaluation and the GPU is idle. No installer or online fallback. The first fresh end-to-end job is still pending.
+
+```sh
+~/.local/share/asset-gen/kimodo/.venv/bin/python -B scripts/motion/generate.py \
+  --target SKM_Manny --local-evaluation --seed 83 --duration 4 --takes 2 \
+  'A cautious guard walks slowly forward with short careful steps and looks to the left'
+```
+
+One sentence, 2–6 whole seconds, 1–4 samples per batch. Reproduce with the same seed **and batch size**. A period splits prompts in Kimodo, so only a final period is accepted. Ctrl+C or SIGTERM requests cancellation. A busy GPU fails the request without waiting or retrying.
+
+Read `D:/Supplydrop/Motion/runs/M16/<job-id>/job.json` for status and provenance. Only `completed` jobs publish `sources`, the relative stems of paired SOMA BVH and NPZ files with contact labels. They are **not Manny exports**. Failed or cancelled directories may contain incomplete output. No character files go to Kimodo.
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.
