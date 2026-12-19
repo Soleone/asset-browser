@@ -153,6 +153,47 @@ test("only the exact inspected assumptions select the authored comparison recipe
   );
 });
 
+test("reordered JSON records replay the same review but changing array order still matters", () => {
+  const original = fixture();
+  const sorted = JSON.parse(
+    JSON.stringify(original, (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+        : value,
+    ),
+  );
+  const { input, response, review } = sorted;
+  assert.deepEqual(briefFor(input), briefFor(original.input));
+  assert.deepEqual(
+    inspectRecipe(input, response, review),
+    inspectRecipe(original.input, original.response, original.review),
+  );
+  input.snapshot.layers.reverse();
+  assert.throws(() => preview(input, response), /Stale/);
+});
+
+test("reviews cannot smuggle in unreviewed changes or extra action assumptions", () => {
+  const { input, response, review } = fixture();
+  for (const extra of [{ sideOverride: "left" }, { stanceWidth: 0.52 }, { approved: true }])
+    assert.throws(
+      () => inspectRecipe(input, response, { ...review, ...extra }),
+      /Unexpected review/,
+    );
+  for (const field of ["target", "performance"]) {
+    const changed = structuredClone(input);
+    changed[field].unreviewed = true;
+    assert.throws(() => briefFor(changed), new RegExp(`Unexpected ${field}`));
+  }
+  const signal = { ...response, action: "point-stop" };
+  const wrong = { ...review, action: signal.action, revision: preview(input, signal).revision };
+  assert.throws(() => inspectRecipe(input, signal, wrong), /Unexpected review/);
+  for (const id of [1, {}, "  "]) {
+    const changed = structuredClone(input);
+    changed.snapshot.layers[0].id = id;
+    assert.throws(() => briefFor(changed), /Invalid context revision/);
+  }
+});
+
 test("no context and explicit final edits skip interpretation and cannot carry controls", () => {
   const { input, response } = fixture();
   for (const snapshot of [

@@ -23,7 +23,8 @@ export function briefFor({ snapshot, target, performance }) {
   const local = layers.map(({ layer, id, revision, text }) => {
     if (
       !["Project", "Persona"].includes(layer) ||
-      !id ||
+      typeof id !== "string" ||
+      !id.trim() ||
       !Number.isSafeInteger(revision) ||
       revision < 1 ||
       typeof text !== "string" ||
@@ -33,7 +34,16 @@ export function briefFor({ snapshot, target, performance }) {
     return { layer, id, revision, text };
   });
   return {
-    request: fingerprint({ resolver, medium, raw, local, target, performance }),
+    request: fingerprint({
+      resolver,
+      medium,
+      raw,
+      local,
+      target: target && orderedFields(target, ["model", "frames", "fps"], "target"),
+      performance:
+        performance &&
+        orderedFields(performance, ["personaId", "revision", "posture"], "performance"),
+    }),
     medium,
     raw,
     notes: local.map(({ layer, text }) => ({ layer, text })),
@@ -41,7 +51,13 @@ export function briefFor({ snapshot, target, performance }) {
   };
 }
 
-function exactFields(value, keys) {
+// JSON stores may reorder object properties. Keep the original contract order in the fingerprint.
+function orderedFields(value, keys, label) {
+  exactFields(value, keys, label);
+  return Object.fromEntries(keys.map((key) => [key, value[key]]));
+}
+
+function exactFields(value, keys, label = "proposal") {
   if (
     !value ||
     typeof value !== "object" ||
@@ -49,7 +65,7 @@ function exactFields(value, keys) {
     Object.keys(value).length !== keys.length ||
     !keys.every((k) => Object.hasOwn(value, k))
   )
-    throw Error("Unexpected proposal fields");
+    throw Error(`Unexpected ${label} fields`);
 }
 
 /** A suggestion can select notes and describe the result, never provide bone data.
@@ -132,6 +148,9 @@ export function inspectRecipe(input, response, review) {
   const draft = preview(input, response);
   if (!draft.action || !draft.revision || draft.revision !== review?.revision)
     throw Error("Review this exact direction first");
+  const keys = ["revision", "action", "stationary", "side", "target", "posture"];
+  if (draft.action === "beckon") keys.push("curls");
+  exactFields(review, keys, "review");
   if (
     review.action !== draft.action ||
     review.stationary !== true ||
