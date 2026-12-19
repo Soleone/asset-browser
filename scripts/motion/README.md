@@ -90,7 +90,7 @@ For the stock Manny test (M12), use `-- --stock /path/to/fresh/output` instead o
 
 ## M16: offline job worker (experimental, WSL only)
 
-This is separate from the M14 viewer. It requires the existing M12 full Manny fixture and local Kimodo environment and cached model revisions. Use only when licensed for local evaluation and the GPU is idle. No installer or online fallback. The first fresh end-to-end job is still pending.
+This is separate from the M14 viewer. It requires the existing M12 full Manny fixture and local Kimodo environment and cached model revisions. Use only when licensed for local evaluation and the GPU is idle. No installer or online fallback. Verified with two fresh four-second takes. The CPU-encoder job reserves 6 GiB of free VRAM at launch and excludes competing compute and games, not normal browser playback.
 
 ```sh
 ~/.local/share/asset-gen/kimodo/.venv/bin/python -B scripts/motion/generate.py \

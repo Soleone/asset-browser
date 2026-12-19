@@ -81,13 +81,23 @@ Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
 Where-Object UtilizationPercentage -gt 0 | ForEach-Object {
     $name = (Get-Process -Id ($_.Name -split '_')[1]).Name
     $engine = ($_.Name -split 'engtype_')[-1]
-    if ($name -notin 'wezterm-gui','dwm' -or $engine -notin '3D','Copy') { "$name $engine" }
+    "$name $engine"
 }'''
-    busy = subprocess.check_output([ps, '-NoProfile', '-Command', engines], text=True, timeout=20).strip()
+    activity = subprocess.check_output([ps, '-NoProfile', '-Command', engines], text=True, timeout=20)
+    busy = []
+    for line in activity.splitlines():
+        name, engine = line.lower().rsplit(' ', 1)
+        if engine == 'copy' or engine.startswith('video'):
+            continue
+        if engine == '3d' and name in ('wezterm-gui', 'dwm', 'brave', 'chrome', 'msedge', 'firefox'):
+            continue
+        busy.append(line)
     jobs = subprocess.check_output([smi, '--query-compute-apps=pid', '--format=csv,noheader'], text=True, timeout=10)
     free = subprocess.check_output([smi, '--query-gpu=memory.free', '--format=csv,noheader,nounits'], text=True, timeout=10)
-    if busy or jobs.strip() or int(free) <= 19000:
-        raise RuntimeError(f'GPU unavailable: {busy or jobs.strip() or "low memory"}, {free.strip()} MiB free. Retry when idle.')
+    # CPU text encoder: M07 measured 1157 MiB in Torch. Reserve room for CUDA and larger batches.
+    if busy or jobs.strip() or int(free) < 6144:
+        reason = ', '.join(busy) or jobs.strip() or 'need 6144 MiB free'
+        raise RuntimeError(f'GPU unavailable: {reason}, {free.strip()} MiB free. Retry when idle.')
 
 
 def validate(stem, frames):

@@ -23,9 +23,11 @@ class MotionJob(unittest.TestCase):
                 motion.request(args)
 
     def test_gpu_requires_idle_compute_graphics_and_memory(self):
-        with patch.object(motion.subprocess, 'check_output', side_effect=['', '', '19001']):
+        desktop = 'brave VideoDecode\nbrave 3D\nSystem Copy\nwezterm-gui 3D\ndwm 3D\n'
+        with patch.object(motion.subprocess, 'check_output', side_effect=[desktop, '', '6144']):
             motion.check_gpu()
-        for responses in [['game 3D', '', '20000'], ['', '555', '20100'], ['', '', '19000']]:
+        for responses in [['game 3D', '', '20000'], [desktop, '555', '20100'], ['', '', '6143'],
+                          ['brave Compute', '', '19000']]:
             with self.subTest(responses=responses), self.assertRaises(RuntimeError), \
                     patch.object(motion.subprocess, 'check_output', side_effect=responses):
                 motion.check_gpu()
