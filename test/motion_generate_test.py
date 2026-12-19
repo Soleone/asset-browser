@@ -22,13 +22,25 @@ class MotionJob(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
                 motion.request(args)
 
+    def test_timing_is_opt_in_and_preserves_the_words_and_total(self):
+        from scripts.motion.gesture_timing import split_beats
+        original = motion.request(self.args[:-1] + ['--duration', '3', 'Point, then stop.'])
+        timed = split_beats(original)
+        self.assertEqual(timed['prompt'], 'Point. then stop')
+        self.assertEqual(timed['segments'], [1.5, 1.5])
+        self.assertEqual(sum(timed['segments']), original['duration'])
+        self.assertNotIn('segments', original)
+        with self.assertRaises(ValueError):
+            split_beats(motion.request(self.args))
+
     def test_gpu_requires_idle_compute_graphics_and_memory(self):
         desktop = ('brave VideoDecode 12\nbrave 3D 2\nmsedgewebview2 3D 1\nSystem Copy 6\n'
-                   'wezterm-gui 3D 4\ndwm 3D 1\nUnrealEditor 3D 2\n')
+                   'wezterm-gui 3D 4\ndwm 3D 1\nUnrealEditor 3D 2\nPotPlayerMini64 3D 6\nPotPlayerMini64 VideoDecode 9\n')
         with patch.object(motion.subprocess, 'check_output', side_effect=[desktop, '', '6144']):
             motion.check_gpu()
         for responses in [['game 3D 4', '', '20000'], [desktop, '555', '20100'], ['', '', '6143'],
-                          ['brave Compute 1', '', '19000'], ['UnrealEditor 3D 25', '', '19000']]:
+                          ['brave Compute 1', '', '19000'], ['UnrealEditor 3D 25', '', '19000'],
+                          ['PotPlayerMini64 Compute 1', '', '19000']]:
             with self.subTest(responses=responses), self.assertRaises(RuntimeError), \
                     patch.object(motion.subprocess, 'check_output', side_effect=responses):
                 motion.check_gpu()

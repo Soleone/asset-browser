@@ -91,7 +91,7 @@ Where-Object UtilizationPercentage -gt 0 | ForEach-Object {
             continue
         if engine == 'copy' or engine.startswith('video'):
             continue
-        if engine == '3d' and name in ('wezterm-gui', 'dwm', 'brave', 'chrome', 'msedge', 'msedgewebview2', 'firefox'):
+        if engine == '3d' and name in ('wezterm-gui', 'dwm', 'brave', 'chrome', 'msedge', 'msedgewebview2', 'firefox', 'potplayermini64'):
             continue
         busy.append(line)
     jobs = subprocess.check_output([smi, '--query-compute-apps=pid', '--format=csv,noheader'], text=True, timeout=10)
@@ -120,7 +120,8 @@ def validate(stem, frames):
 def generate(folder, recipe):
     from kimodo.scripts import generate as cli
     output = folder / 'source'
-    sys.argv = ['kimodo_gen', '--model', MODEL, '--seed', str(recipe['seed']), '--duration', str(recipe['duration']),
+    duration = ' '.join(map(str, recipe.get('segments', [recipe['duration']])))
+    sys.argv = ['kimodo_gen', '--model', MODEL, '--seed', str(recipe['seed']), '--duration', duration,
                 '--diffusion_steps', str(recipe['steps']), '--num_samples', str(recipe['takes']), '--bvh',
                 '--bvh_standard_tpose', '--output', str(output), '--', recipe['prompt']]
     cli.main()
@@ -160,8 +161,7 @@ def cancel(signum, frame):
     raise KeyboardInterrupt
 
 
-def main():
-    recipe = request(sys.argv[1:])
+def launch(recipe):
     if not os.path.ismount('/mnt/d') or shutil.disk_usage(ROOT).free < 51 * 2**30:
         raise RuntimeError('Need a mounted D: with 51 GiB free including scratch space')
     jobs = ROOT / 'runs/M16'
@@ -182,4 +182,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(launch(request(sys.argv[1:])))

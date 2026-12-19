@@ -137,6 +137,22 @@ TMPDIR=$(dirname "$out") "$G/blender" -b --factory-startup --disable-autoexec -t
 
 `evidence.json` records file hashes, varying native joints, per-variant fit checks and Blender reimport errors. `scores.json` compares native, neutral, wrist-only, arms-only and published tracks on both sides. `MotionNN.png` projects the right hand at frames 20, 40 and 60 (59 instead of 60 on two-second clips). These are diagnostic skeletons, not a substitute for visual approval. Test axes against mirrored reference poses before changing the scorer. A nine-frame hold is 0.3 s at 30 Hz. See `gesture_score.py` for geometric proxies, which exclude thumbs and distal tips.
 
+### M20–21: matched single vs timed instructions
+
+Use the same M16 arguments including the same **one** sentence with exactly one `, then ` separator. Run `generate.py` for a single instruction or the private `gesture_timing.py` for equal-duration beats through Kimodo's native multi-prompt path. The latter changes only the comma to a period and passes half of the requested total seconds for each segment. The workspace still rejects multiple sentences. Both paths use the same local checks, generation lock, model and total frame validation. The normal video renderer in PotPlayer, like browser playback, is not a compute job.
+
+For each completed job set `job` to its M16 directory and `out` to a fresh fit directory. Use the same `G` and `P` as M19. No arm or wrist cleanup is applied here.
+
+```sh
+TMPDIR=$(dirname "$out") "$G/blender" -b --factory-startup --disable-autoexec -t 6 --python-exit-code 1 \
+  -P scripts/motion/manny.py -- --neutral "$job" "$out"
+"$P" -B scripts/motion/gesture_score.py "$out"
+"$G/blender" -b --disable-autoexec "$out/manny.blend" --python-exit-code 1 \
+  -P scripts/motion/delivery.py -- --stock --job "$out/clips"
+```
+
+`--neutral` retains bind alignment and source motion. Verify the two jobs' revision hashes, source pairs and frame counts before comparing their scores. Check the action boundary for jumps, not just the duration.
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.
