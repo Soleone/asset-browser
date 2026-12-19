@@ -12,6 +12,7 @@ const reviews = [
   ["--posture", "M26", 4378, ["KLM"]],
   ["--stance", "M27", 4379, ["LN"]],
   ["--beckon", "M28", 4380, ["PQ"]],
+  ["--context", "M31", 4381, []],
 ];
 const [comparison, review, reviewPort, series = []] =
   reviews.find(([flag]) => process.argv.includes(flag)) ?? [];
@@ -28,9 +29,14 @@ async function verified(path, hash) {
     throw Error(`Unexpected fixture: ${path}`);
   return bytes;
 }
-await verified("M12/clips/Proof/Content/Characters/Mannequins/Meshes/SK_Mannequin.uasset", target);
+const context = review === "M31";
+if (!context)
+  await verified(
+    "M12/clips/Proof/Content/Characters/Mannequins/Meshes/SK_Mannequin.uasset",
+    target,
+  );
 const takes = new Map();
-if (comparison) {
+if (series.length) {
   const key = JSON.parse(await readFile(`${runs}/${review}/key.json`, "utf8"));
   for (const letter of series.join("")) {
     for (const take of [1, 2]) {
@@ -41,7 +47,7 @@ if (comparison) {
       files.set(`/${id}.glb`, await verified(path, hash));
     }
   }
-} else if (!workspace)
+} else if (!workspace && !context)
   for (const [id, preview, animation] of [
     [
       "17",
@@ -61,7 +67,13 @@ process.chdir(web);
 const { build } = await import(createRequire(`${web}/package.json`).resolve("vite"));
 const entry = await readFile(
   new URL(
-    comparison ? "Compare.tsx" : workspace ? "Workspace.tsx" : "Preview.tsx",
+    context
+      ? "Context.tsx"
+      : comparison
+        ? "Compare.tsx"
+        : workspace
+          ? "Workspace.tsx"
+          : "Preview.tsx",
     import.meta.url,
   ),
   "utf8",

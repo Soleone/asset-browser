@@ -37,7 +37,7 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 ### Projects and Personas (planned)
 
-The next step is to preview how one set of creative choices could guide **mesh, sound and motion** before connecting it to live generation.
+[Try the private direction preview](http://127.0.0.1:4381/). Pin a prop, switch from Breakwater to Relay and compare the wording. The Veteran stays selected. Try Sound or Motion to see different notes for that same character. The demo combines editable sample text, not AI-generated output. Reloading clears changes. The live generators are unchanged.
 
 - **Project:** add an optional world brief to the current project. Its technical settings and the destination for Add to stay separate from creative direction.
 - **Persona:** choose a reusable character from a global list, or None. A performance profile is the movement part of a persona, alongside optional appearance, voice and equipment notes.
