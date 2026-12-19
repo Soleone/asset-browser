@@ -119,6 +119,10 @@ Run `node scripts/motion/preview.mjs --workspace` on the configured host. The lo
 
 A new job runs the M16 and M17 commands above, never Unreal. `runs/M18/<uuid>/review.json` records its M16 source ID, recipe, target, clip hashes, metrics and decisions. `worker.log` also exists for unsuccessful attempts. Only published reviews are reopened after restart. Discard hides without deleting. Automatic previews and staged FBXs are private; only explicitly exported files appear under `runs/M18/exports`. Local developer tool, no shared network deployment.
 
+### Gesture diagnostics (planned, not a workspace mode)
+
+Trace `review.json` → `runs/M16/<source>/job.json` → `source/source_NN.npz` and BVH. Source 00 is Motion01. Compare local finger rotations, wrist-to-knuckle bend and palm orientation before and after fitting. M16 accepts one sentence, even though upstream Kimodo can schedule multiple prompts. M17 maps through the hands, not the finger chains, and applies walking corrections even to gestures. Preserve originals and use separate output directories for control experiments. See [field notes](../../docs/generative-animation.md#point-then-stop).
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.

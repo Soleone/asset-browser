@@ -8,6 +8,8 @@ For the reasoning behind the workflow, see [Generative animation field notes](ge
 
 ## Generate your own motion
 
+**Start with unarmed locomotion, not hand acting.** The workspace accepts text like “point, then signal stop” but treats it as one movement. It does not animate individual fingers on Manny, and its walking corrections can straighten an intentionally bent wrist. Changing the wording cannot restore those controls. See [what failed](generative-animation.md#point-then-stop).
+
 On the configured WSL machine run `node scripts/motion/preview.mjs --workspace` from the repo root. Open [Motion on port 4375](http://127.0.0.1:4375/). This private evaluation build reads two character entries from the local catalog without writing to it. It needs the existing model cache, Blender, Kimodo environment, licensed Manny fixtures, web dependencies and D: workspace described in the [script guide](../scripts/motion/README.md). Nothing downloads automatically.
 
 1. Choose **Generate motion** on full `SKM_Manny`. The Simple rig is shown but unsupported. Alternatively, in Browse started with `vp dev --mode motion` from `web/`, open the exact full Manny asset and choose **Generate motion**. The separate workspace server must already be running.
@@ -56,7 +58,7 @@ Save, reopen and inspect the transition on Manny. Check the first supporting foo
 
 ## Where the workflow is going
 
-The first workflow now runs on one target. The remaining workflows are design goals.
+The first workflow now runs on one target. **Before building the library**, we need to see a character point forward with one finger, then open that same hand into a convincing stop signal. The test is whether a viewer can recognize both actions in order without reading the prompt. We plan to compare the original movement, different wording, timed instructions and explicit hand poses on the same body. These controls are not yet in the workspace. The remaining workflows are design goals.
 
 ### 1. Animate a character you already have
 

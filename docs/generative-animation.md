@@ -33,6 +33,16 @@ That demonstrates reach, not convincing combat. The torso was fixed, knuckles st
 
 Methods: [retarget and measure](../scripts/motion/manny.py) · [constrained strike](../scripts/motion/hammer.py) · [Kimodo source revision](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954)
 
+### Point, then stop
+
+A user asked for a single finger pointing forward, followed by an open palm facing the opponent on the same hand. The result was unreadable to them. Two three-second prompt variants produced four takes. Inspecting the data revealed three distinct problems:
+
+- **Representation.** Kimodo SOMA RP v1.2 predicts on 30 joints and expands to 77 for export. In both takes of the explicit one-finger prompt the native index joints had no changing local rotations. An exported finger bone is not evidence of independent control. Our Manny mapping also stops at the hand.
+- **Timing.** Kimodo supports multiple timed prompts, but our worker sends one sentence. “Then” is a hint, not a scheduled transition. This failure does not establish that timed generation fails.
+- **Retargeting.** In the first take the native right hand bent about 63° relative to the forearm at frame 20 (zero-based). Our walking correction targets at most 18° of bend. It can erase the very cue we need. Bend alone cannot tell us whether the palm faces the opponent.
+
+Compare the native motion, an uncorrected transfer and the walking preset before spending more GPU time. Test wording separately from timing. A language model could specify which hand, when, what shape and where to aim; a pose or IK layer must actually execute missing controls. Judge the result at normal speed without captions, then inspect the hand up close. Neither a successful export nor a low collision count proves intent. This is a test plan, not a verified gesture solution.
+
 ## 2. Ask three different questions about a creature rig
 
 1. **Placement:** are the pivots in plausible anatomical locations for this body?

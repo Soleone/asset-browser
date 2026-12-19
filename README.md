@@ -49,7 +49,7 @@ The local catalog and preview cache stay on your machine. Semantic search can us
 
 ## Motion experiments
 
-[Motion guide](docs/motion.md) covers the local Manny preview, Unreal export and planned workflows. [Generative animation field notes](docs/generative-animation.md) explains how we tested rigging, movement and delivery, including what failed. The preview is separate from the sample catalog.
+[Motion guide](docs/motion.md) covers the local Manny preview, Unreal export and planned workflows. [Generative animation field notes](docs/generative-animation.md) explains how we tested rigging, movement and delivery, including what failed. The preview is separate from the sample catalog. Its current target is unarmed locomotion, not [precise hand gestures](docs/generative-animation.md#point-then-stop).
 
 ## Development
 
