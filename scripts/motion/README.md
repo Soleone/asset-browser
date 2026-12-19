@@ -217,6 +217,8 @@ M39 `director/review.mjs` is independent of the keyword candidate. `briefFor()` 
 
 ### M32: local creative direction
 
+Regression check for the private desk: save a one-off motion change, start a second one, then promote a preference from the first. Both saved edits must show the original notes and revision. Only the next unedited request should use the new preference. Reload and confirm all three histories still agree.
+
 `node scripts/motion/preview.mjs --briefs` serves `http://127.0.0.1:4382/`. The Project and Persona menus create and edit local records. Expand Creative direction for exclusions and one-off edits. Save direction freezes the wording and applied revisions, not a real job. Uses this browser origin’s `creativeDesk` local storage, separate from the catalog, Unreal, and the disposable M31 demo. `node --test scripts/motion/direction.test.mjs` checks the resolver and identity rules.
 
 ### M31: Projects and Personas preview

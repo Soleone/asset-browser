@@ -171,8 +171,10 @@ function DeskView() {
   const [medium, select] = useState<Medium>("Prop");
   const [prompts, change] = useState(requests);
   const [excluded, omit] = useState<Layer[]>([]);
-  const [override, revise] = useState<string>();
-  const resolved = resolveDirection(library, medium, prompts[medium], excluded);
+  // Promoting a past preference must not rebase a one-off edit already in progress.
+  const [pending, revise] = useState<Snapshot>();
+  const resolved = pending ?? resolveDirection(library, medium, prompts[medium], excluded);
+  const { override } = resolved;
   const effective = override ?? resolved.effective;
   const invalid = directionError({ medium, raw: resolved.raw, effective });
   const [preference, propose] = useState<{
@@ -306,7 +308,9 @@ function DeskView() {
                 <div>
                   <p>{record.name}</p>
                   <p className="text-muted-foreground">
-                    {record.cues[medium]?.trim() || record.general.trim() || "No direction set"}
+                    {(excluded.includes(layer)
+                      ? record.cues[medium]?.trim() || record.general.trim()
+                      : resolved.layers.find((l) => l.layer === layer)?.text) || "No direction set"}
                   </p>
                 </div>
               </div>
@@ -315,11 +319,14 @@ function DeskView() {
         })}
         <label className="grid gap-2">
           Effective request
-          <Textarea value={effective} onChange={(e) => revise(e.target.value)} />
+          <Textarea
+            value={effective}
+            onChange={(e) => revise({ ...resolved, override: e.target.value })}
+          />
         </label>
         <p className="text-muted-foreground">
-          This preview joins notes as written. Changing the request, medium or context resets
-          one-off edits.
+          This preview joins notes as written. Changing the request, medium or selection resets
+          one-off edits. Saved preferences apply to the next request.
         </p>
         {override !== undefined && (
           <div className="space-y-2">
@@ -338,7 +345,7 @@ function DeskView() {
           if (
             persist({
               ...desk,
-              history: [{ id: crypto.randomUUID(), ...resolved, override }, ...history],
+              history: [{ id: crypto.randomUUID(), ...resolved }, ...history],
             })
           ) {
             revise(undefined);
