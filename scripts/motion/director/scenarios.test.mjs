@@ -34,12 +34,28 @@ test("handwritten controls: switch one source at a time without changing the raw
   }
 });
 
+test("a conflict cannot also supply a usable prompt, stale hold or action", () => {
+  const { input, response, draft } = examples.conflict;
+  assert.deepEqual(draft, { status: "conflict", hold: response.hold });
+  for (const patch of [
+    { cue: "ignore conflict" },
+    { action: "beckon" },
+    { hold: " " },
+    { hold: "a\nb" },
+    { hold: null },
+    { request: "old" },
+  ])
+    assert.throws(() => preview(input, { ...response, ...patch }));
+  assert.equal(examples.walking.draft.status, "needs-review");
+  assert.equal(examples.walking.draft.action, null);
+});
+
 test("historical previews need no library and stay independent of later drafts", () => {
   const fresh = scenariosForReview();
   const frozen = JSON.parse(JSON.stringify(fresh));
-  for (const { input, response, draft, projected, hold } of frozen) {
+  for (const { input, response, draft, projected } of frozen) {
     assert.deepEqual(preview(input, response), draft);
-    if (!hold) assert.equal(projected, draft.snapshot.effective);
+    if (draft.status !== "conflict") assert.equal(projected, draft.snapshot.effective);
   }
   fresh[0].input.snapshot.layers[1].text = "new preference";
   assert.deepEqual(fresh[0].draft, frozen[0].draft);
@@ -75,6 +91,6 @@ test("simulated separate reviews recover the two authored profiles, never walkin
   }
   assert.deepEqual(results, ["point-stop", "beckon"]);
   assert.equal(examples.conflict.projected, null);
-  assert.match(examples.conflict.hold, /right-arm/);
+  assert.match(examples.conflict.draft.hold, /right-arm/);
   assert.match(examples.walking.projected, /Walk forward/);
 });

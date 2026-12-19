@@ -96,8 +96,6 @@ const scenarios = [
     medium: "Motion",
     raw: beckon,
     context: "right arm stays in a sling",
-    use: [],
-    cue: "",
     hold: "Resolve the right-arm conflict before choosing a gesture.",
   },
   { id: "final", medium: "Motion", raw: beckon, override: "Walk away instead" },
@@ -135,14 +133,19 @@ export function scenariosForReview() {
         input.performance = { personaId: "veteran", revision: 1, posture: "restrained-stationary" };
       }
       const brief = briefFor(input);
-      const response = brief ? { request: brief.request, use: [...use], cue, action } : undefined;
+      const response = !brief
+        ? undefined
+        : hold
+          ? { request: brief.request, hold }
+          : { request: brief.request, use: [...use], cue, action };
       const draft = preview(input, response);
-      const projected = hold
-        ? null
-        : medium === "Prop" || medium === "Character"
-          ? meshInput(draft.snapshot, "", "draw").prompt
-          : approved(draft.snapshot).effective;
-      return { id, input, response, draft, hold, projected };
+      const projected =
+        draft.status === "conflict"
+          ? null
+          : medium === "Prop" || medium === "Character"
+            ? meshInput(draft.snapshot, "", "draw").prompt
+            : approved(draft.snapshot).effective;
+      return { id, input, response, draft, projected };
     },
   );
 }
@@ -150,7 +153,7 @@ export function scenariosForReview() {
 if (import.meta.main)
   console.log(
     JSON.stringify(
-      scenariosForReview().map(({ id, input, draft, hold, projected }) => ({
+      scenariosForReview().map(({ id, input, draft, projected }) => ({
         id,
         medium: input.snapshot.medium,
         raw: input.snapshot.raw,
@@ -158,7 +161,7 @@ if (import.meta.main)
         handwritten: projected,
         omitted: draft.omitted,
         action: draft.action,
-        hold,
+        hold: draft.hold,
       })),
       null,
       2,

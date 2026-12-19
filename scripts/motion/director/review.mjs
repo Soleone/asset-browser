@@ -64,8 +64,21 @@ export function preview(input, response) {
     approved(snapshot);
     return { snapshot, action: null, status: "verbatim" };
   }
-  exactFields(response, ["request", "use", "cue", "action"]);
+  const held = response != null && Object.hasOwn(response, "hold");
+  exactFields(response, held ? ["request", "hold"] : ["request", "use", "cue", "action"]);
   if (response.request !== brief.request) throw Error("Stale interpretation");
+  if (held) {
+    const { hold } = response;
+    if (
+      typeof hold !== "string" ||
+      !hold.trim() ||
+      hold.length > 500 ||
+      /[\u0000-\u001f]/.test(hold)
+    )
+      throw Error("Invalid conflict explanation");
+    // No snapshot: an unresolved conflict must not look like valid text-only direction.
+    return { status: "conflict", hold };
+  }
   const { use, cue, action } = response;
   if (
     !Array.isArray(use) ||
