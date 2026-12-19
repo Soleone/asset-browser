@@ -13,6 +13,7 @@ import "./index.css";
 
 declare const __SERIES__: string[];
 const sets = __SERIES__;
+const posture = sets[0] === "KLM";
 const duration = 89 / 30;
 
 type View = {
@@ -120,7 +121,7 @@ function Compare() {
   const [readyB, loadB] = useState("");
   const [time, seek] = useState(0);
   const [playing, play] = useState(false);
-  const [detail, show] = useState(true);
+  const [detail, show] = useState(!posture);
   const loaded = [readyA, readyB].map((id, i) => id === pair[i] + take);
   const complete = time >= duration;
   useEffect(() => {
@@ -184,8 +185,9 @@ function Compare() {
         </div>
       </header>
       <p className="text-sm">
-        What does the character do first and next? Watch both at normal speed, then compare the
-        hands.
+        {posture
+          ? "K: starting take. L: less shoulder turn. M: same quieter turn, elbow closer to the body."
+          : "What does the character do first and next? Watch both at normal speed, then compare the hands."}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         {pair.map((letter, i) => (

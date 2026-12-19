@@ -53,6 +53,8 @@ That last step **authored** the upper limb performance; the model supplied the s
 
 **Expanding the brief (M25).** Translate “less theatrical” into something testable: keep the elbow bent, draw the hand back while opening it, then let it settle. On the same bodies this lowered peak wrist bend from 73° to 57° without losing either gesture hold. These were manually specified wrist targets, not a result of feeding the generator more adjectives. Whether the acting improves is a separate question.
 
+**Posture (M26).** Shortening a reach relative to the shoulder does not stop the shoulder moving forward. At frame 36 the shoulder itself had advanced 28–34 cm. Reducing the change in shoulder-line yaw brought this to 12–13 cm. A second pass brought the elbow closer. Both kept the gesture holds, but hand overlap flags increased by three frames on each take. Judge the whole body before carrying this style to other actions.
+
 **Model selection (M23).** Check the released interface, not just the paper. [HandPrior's preview](https://github.com/AIGAnimation/HandPrior/releases/tag/preview) lists single-hand editing and semantic panel controls as unfinished. [ContextHands](https://arxiv.org/abs/2611.34027) describes timed per-hand conditioning, but we did not establish a licensed runnable checkpoint. Neither was installed or benchmarked. For now, [compare the actual takes](motion.md#compare-gesture-experiments) without method labels. Record whether the viewer already knows the prompt.
 
 ## 2. Ask three different questions about a creature rig

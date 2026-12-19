@@ -20,6 +20,40 @@ def elbow_offset(direction, pole, a, b, distance):
     return direction * x + outward * math.sqrt(a*a - x*x)
 
 
+def quiet_turn(bones, poses, strength):
+    """Reduce shoulder-line yaw relative to frame zero, keeping the head facing as before."""
+    if not 0 <= strength <= 1:
+        raise ValueError('Expected turn reduction between zero and one')
+    chain = ['spine_01', 'spine_02', 'spine_03', 'neck_01']
+    for index, (_, _, rotations) in enumerate(poses):
+        world = {}
+        for key in ['pelvis', *chain, 'clavicle_l', 'clavicle_r']:
+            bone = bones[key]
+            parent = bone.parent
+            while parent and parent.name not in world:
+                parent = parent.parent
+            bind = bone.matrix_local.to_quaternion()
+            rotation = bind @ rotations[key] @ bind.inverted()
+            world[key] = world[parent.name] @ rotation if parent else rotation
+
+        line = world['spine_03'] @ (bones['clavicle_l'].head_local - bones['clavicle_r'].head_local)
+        for side, sign in [('l', 1), ('r', -1)]:
+            clavicle = f'clavicle_{side}'
+            offset = bones[f'upperarm_{side}'].head_local - bones[clavicle].head_local
+            line += (world[clavicle] @ offset) * sign
+        yaw = math.atan2(line.y, line.x)
+        if index == 0:
+            initial = yaw
+        correction = strength * math.remainder(initial - yaw, math.tau)
+        # Share the turn across the spine, then cancel it at the neck.
+        parent = world['pelvis']
+        for key, fraction in zip(chain, (1/3, 2/3, 1, 0)):
+            bind = bones[key].matrix_local.to_quaternion()
+            goal = Quaternion(UP, correction * fraction) @ world[key]
+            rotations[key] = bind.inverted() @ parent.inverted() @ goal @ bind
+            parent = goal
+
+
 def apply(rig, poses, plan, trial, targeted):
     keys = plan['keys']
     side, labels = plan[trial]['side'], plan[trial]['poses']
@@ -80,7 +114,9 @@ def apply(rig, poses, plan, trial, targeted):
 
     upper = rest('lowerarm') - rest('upperarm')
     lower = rest('hand') - rest('lowerarm')
-    pole = direction.cross(UP) * sign - UP * 1.8
+    pole = direction.cross(UP) * sign * plan.get('elbowOut', 1) - UP * 1.8
+    if targeted and 'quietTurn' in plan:
+        quiet_turn(bones, poses, plan['quietTurn'])
     # Shoulder-relative forward reach and drop, both in fractions of arm length.
     path = plan.get('wrist', [(.945, 0)] * len(keys))
     if len(path) != len(keys):

@@ -29,6 +29,14 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 [Compare restrained reach on port 4377](http://127.0.0.1:4377/). B is the original, J keeps the elbow bent, and K draws the hand back during the stop. Both takes use the same body motion across versions. Hide the hand views to judge the overall acting first.
 
+[Review posture edits on port 4378](http://127.0.0.1:4378/). Start with K, compare L for less shoulder turn, then switch to M for a closer elbow. Scrub to frame 36 to inspect the point.
+
+### Reusable performance profiles (proposed)
+
+A profile describes how a character usually moves, independently of a particular mesh or project. For example, **Cool and collected** favors small shoulder turns, elbows near the body and economical gestures. A character can use the same profile for an idle, a warning and a conversation. A scene can make that character angry without discarding their habitual restraint.
+
+Keep the action and its requirements separate from the profile and the temporary emotion. A note such as “keep the elbow closer” should change just the current take first. Compare with the previous version, revert, or explicitly promote the preference to a new shared profile revision. Existing takes should retain their original settings. The current comparisons are precomputed; there is no profile inventory or live editor yet.
+
 ## Try the earlier fixed comparison
 
 This is a developer preview, not a public demo. It requires the existing web dependencies and locally licensed test files. A fresh checkout alone will **not** run it. No models, characters or animations are included in the repository.

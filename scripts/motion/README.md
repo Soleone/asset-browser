@@ -178,6 +178,10 @@ Run `node scripts/motion/preview.mjs --compare` on the configured host, then `no
 
 Use M22 `--targeted` with `primary` and `runs/M25/{compact,moving}.json`. Optional `wrist` pairs give forward reach and downward offset in arm lengths at each pose key. The first key keeps the source pose. The solver interpolates joint rotations between goals, not a straight wrist path. Omit `wrist` for the M22 target. `node scripts/motion/preview.mjs --direction` uses the private M25 key on 4377 (B original, J compact, K pullback). It does not process prose.
 
+### M26: posture passes
+
+Use M25 commands with `runs/M26/quiet.json` or `tucked.json`. `quietTurn` (0–1) reduces shoulder-line yaw change relative to the opening frame across the three mapped spine bones. It preserves head orientation, not position. `elbowOut` scales the outward component of the elbow pole. Use `node scripts/motion/preview.mjs --posture` for K/L/M on 4378. Check the opposite arm for collisions.
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.
