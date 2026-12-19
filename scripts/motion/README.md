@@ -209,6 +209,8 @@ node --test scripts/motion/director/*.test.mjs
 
 M39 `director/review.mjs` is independent of the keyword candidate. `briefFor()` selects only raw wording, medium, active notes, action vocabulary and an opaque request fingerprint. `preview()` accepts `{request, use, cue, action}` and produces text for inspection, never controls. `inspectRecipe()` compares an explicit, separate review of the revision, action, posture, right hand, stationary position, forward target and beckon count against fixed recipes and the full Manny target. Fingerprints catch stale comparisons, not impersonation. Handwritten examples do not establish semantic accuracy, rights, identity or permission to generate. No service consumes the brief.
 
+`node scripts/motion/director/scenarios.mjs` compares baseline and handwritten direction for the same knife and draw across two actors and settings, plus gestures, a conflict, opt-outs and a temporary exception. No model, generator or user review was involved.
+
 ### M32: local creative direction
 
 `node scripts/motion/preview.mjs --briefs` serves `http://127.0.0.1:4382/`. The Project and Persona menus create and edit local records. Expand Creative direction for exclusions and one-off edits. Save direction freezes the wording and applied revisions, not a real job. Uses this browser origin’s `creativeDesk` local storage, separate from the catalog, Unreal, and the disposable M31 demo. `node --test scripts/motion/direction.test.mjs` checks the resolver and identity rules.

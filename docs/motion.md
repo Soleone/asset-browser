@@ -39,6 +39,8 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 The editor below and the experimental director are separate. The director checks the full request before proposing an existing right-handed gesture. It can also omit conflicting notes, for example the Veteran’s muted handling when the request specifies a loud draw. It records what it omitted. These are limited English rules, not a model, and they don’t run a generator. The [technical notes](generative-animation.md) explain the limits.
 
+For example, imagine the same sentry’s sheathed knife at a coastal fortress and an orbital station. The blade and sheath change from blackened steel and leather to alloy and sealed polymer. The padding at the sheath mouth stays because the sentry dislikes rattles. Drawing the blade still sounds muted, but the room reflections change. A request for a deliberately noisy draw changes this take, not the sentry. These are [handwritten test cases](../scripts/motion/director/scenarios.mjs), not generated assets.
+
 ### Projects and Personas (planned)
 
 [Open the local direction editor](http://127.0.0.1:4382/). Create or edit briefs from the header menus. Save a prop direction, switch from Breakwater to Relay and compare the wording. The Veteran stays selected. Try Sound or Motion for the same character. Expand **Creative direction** to exclude either layer or edit the wording for one request. A medium-specific note replaces that brief’s general text; this is a simple rule, not AI interpretation.
