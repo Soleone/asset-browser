@@ -194,6 +194,14 @@ test("reviews cannot smuggle in unreviewed changes or extra action assumptions",
   }
 });
 
+test("malformed persisted selections cannot become a verbatim bypass", () => {
+  const { input } = fixture();
+  for (const fields of [{ override: null }, { override: false }, { layers: {} }, { layers: "" }]) {
+    const snapshot = { ...input.snapshot, ...fields };
+    assert.throws(() => preview({ snapshot }), /Invalid request/);
+  }
+});
+
 test("no context and explicit final edits skip interpretation and cannot carry controls", () => {
   const { input, response } = fixture();
   for (const snapshot of [

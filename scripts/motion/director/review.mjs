@@ -14,7 +14,9 @@ export function briefFor({ snapshot, target, performance }) {
   if (
     !["Motion", "Sound", "Prop", "Character"].includes(medium) ||
     typeof raw !== "string" ||
-    !raw.trim()
+    !raw.trim() ||
+    !Array.isArray(layers) ||
+    (override !== undefined && typeof override !== "string")
   )
     throw Error("Invalid request");
   if (override !== undefined || !layers.length) return null;
