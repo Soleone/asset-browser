@@ -18,7 +18,7 @@ function scratch(t) {
   return root;
 }
 
-test("sound: only the approved wording reaches the fake worker; a pick keeps provenance and raw naming", async (t) => {
+test("generate.saved: only the approved wording reaches the fake worker; a pick keeps provenance and raw naming", async (t) => {
   const root = scratch(t);
   const file = join(root, "catalog.sqlite");
   const db = openCatalog(file);
@@ -38,7 +38,11 @@ test("sound: only the approved wording reaches the fake worker; a pick keeps pro
     const resolved = resolveDirection(samples, "Sound", "fail", []);
     const direction = approved({ ...resolved, override: "One loud catch" });
     const input = { pack, prompt: resolved.raw, seed: 42, duration: 1, takes: 2 };
+    const expected = structuredClone(direction);
+    direction.layers[0].text = "private unselected note";
+    direction.privatePath = "private project path";
     const job = jobs.enqueue(input, { draft: true, direction });
+    direction.layers[0].revision++;
     direction.effective = "fail";
     await jobs.wait();
     assert.equal(job.state, "done", job.error);
@@ -49,6 +53,7 @@ test("sound: only the approved wording reaches the fake worker; a pick keeps pro
     const meta = JSON.parse(readFileSync(`${picked.file}.json`, "utf8"));
     assert.match(picked.file, /fail_42/);
     assert.equal(meta.prompt, "fail");
+    assert.deepEqual(meta.direction, expected);
     assert.equal(meta.direction.effective, "One loud catch");
     assert.equal(meta.direction.overridden, true);
     assert.doesNotMatch(JSON.stringify(meta), /guardhouse|Veteran/);
@@ -56,6 +61,40 @@ test("sound: only the approved wording reaches the fake worker; a pick keeps pro
     await jobs.wait();
     assert.equal(retry.state, "done", retry.error);
     assert.equal(jobs.preview(job.id, second.id), undefined);
+    const again = await jobs.pick({ id: retry.id, take: retry.results[0].id });
+    assert.deepEqual(
+      JSON.parse(readFileSync(`${again.file}.json`, "utf8")).direction,
+      meta.direction,
+    );
+
+    // The worker rejects 'fail' but not '  fail  '. Detect normalization between review and dispatch.
+    const raw = "  fail  ";
+    const plain = approved(resolveDirection(samples, "Sound", raw, ["Project", "Persona"]));
+    const spaced = jobs.enqueue(
+      { ...input, prompt: raw, takes: 1 },
+      { draft: true, direction: plain },
+    );
+    await jobs.wait();
+    assert.equal(spaced.state, "done", spaced.error);
+    const saved = await jobs.pick({ id: spaced.id, take: spaced.results[0].id });
+    assert.deepEqual(JSON.parse(readFileSync(`${saved.file}.json`, "utf8")).direction, plain);
+    const wrongMedium = approved(resolveDirection(samples, "Prop", input.prompt, []));
+    assert.throws(() => jobs.enqueue(input, { direction: wrongMedium }), /sound direction/i);
+    assert.throws(() => jobs.enqueue(input, { direction: resolved }), /sound direction/i);
+    for (const layers of [
+      [null],
+      [expected.layers[0], expected.layers[0]],
+      [{ ...expected.layers[0], revision: 0 }],
+    ]) {
+      assert.throws(
+        () => jobs.enqueue(input, { direction: { ...expected, layers } }),
+        /sound direction/i,
+      );
+    }
+    assert.throws(
+      () => jobs.enqueue(input, { direction: { ...expected, effective: " ".repeat(3) } }),
+      /Enter a prompt/,
+    );
     assert.throws(
       () => jobs.enqueue({ ...input, prompt: "different" }, { direction }),
       /different request/,

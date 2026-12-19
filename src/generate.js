@@ -40,6 +40,17 @@ function publishTake(directory, temporary, metadata) {
   }
 }
 
+function soundDirection(input, { medium, raw, effective, resolver, overridden, layers }) {
+  if (raw !== input.prompt) throw new Error('Direction belongs to a different request');
+  if (medium !== 'Sound' || typeof overridden !== 'boolean' || typeof resolver !== 'string' || !resolver
+    || !Array.isArray(layers) || new Set(layers.map(entry => entry?.layer)).size !== layers.length
+    || layers.some(entry => !['Project', 'Persona'].includes(entry?.layer) || typeof entry.id !== 'string' || !entry.id
+      || !Number.isSafeInteger(entry.revision) || entry.revision < 1)) throw new Error('Expected approved sound direction');
+  // Validate worker limits without replacing the reviewed text with a trimmed display name.
+  request({ ...input, prompt: effective });
+  return { medium, raw, effective, resolver, overridden, layers: layers.map(({ layer, id, revision }) => ({ layer, id, revision })) };
+}
+
 export function generationJobs(db, previews, packs, configuredPython) {
   const modelRoot = process.env.ASSET_BROWSER_AUDIO_MODELS;
   const fake = process.env.ASSET_BROWSER_GENERATE_WORKER;
@@ -205,11 +216,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       if (active >= 8) throw new Error('The generation queue is full');
       const spec = request(input);
       // Trusted local adapter only. Keep the original prompt for naming and never broadcast notes.
-      const snapshot = direction && structuredClone(direction);
-      if (snapshot) {
-        if (snapshot.raw !== input.prompt) throw new Error('Direction belongs to a different request');
-        snapshot.effective = request({ ...input, prompt: snapshot.effective }).prompt;
-      }
+      const snapshot = direction && soundDirection(input, direction);
       const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] };
       if (draft) {
         drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'asset-browser-takes-')), takes: new Map() });

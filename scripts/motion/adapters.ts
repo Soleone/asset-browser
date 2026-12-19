@@ -24,6 +24,7 @@ export function approved(snapshot: Snapshot) {
   const error = directionError({ raw, medium, effective });
   if (error) throw Error(error);
   return {
+    medium,
     raw,
     effective,
     resolver,
