@@ -182,9 +182,7 @@ export function AssetComposer({
           onChange={setQuality}
         />
 
-        {kind === "prop" && (
-          <SizeField value={size} onChange={setSize} />
-        )}
+        {kind === "prop" && <SizeField value={size} onChange={setSize} />}
 
         <div className="flex flex-col gap-3">
           <label className="flex items-center gap-2 text-sm">
