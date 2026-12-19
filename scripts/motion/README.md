@@ -194,6 +194,8 @@ Use M27 commands with `runs/M28/base.json` and `profile.json` and separate desti
 
 `node scripts/motion/director/evaluate.mjs` emits the M35 baseline for 26 authored examples. `cases.mjs` specifies required wording, exclusions, exact overrides and control eligibility. `evaluate.mjs` binds a test profile by ID and revision; no free-text note grants controls. This is a specification suite, not a recognition score. The M34 editor remains separate.
 
+`MOTION_REFERENCE_RUNS=/mnt/d/Supplydrop/Motion/runs node --test scripts/motion/director/gestures.test.mjs` verifies parsed equality against hash-pinned N, P and Q acting plans. Those three tests skip without the private fixtures. `gestures.mjs` recognizes only a narrow stationary right-hand grammar. Its return value is an offline proposal, not a validated rig or an execution request.
+
 ### M32: local creative direction
 
 `node scripts/motion/preview.mjs --briefs` serves `http://127.0.0.1:4382/`. The Project and Persona menus create and edit local records. Expand Creative direction for exclusions and one-off edits. Save direction freezes the wording and applied revisions, not a real job. Uses this browser origin’s `creativeDesk` local storage, separate from the catalog, Unreal, and the disposable M31 demo. `node --test scripts/motion/direction.test.mjs` checks the resolver and identity rules.
