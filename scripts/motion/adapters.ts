@@ -1,5 +1,11 @@
 import type { Snapshot } from "./direction.ts";
 
+// generate.py strips surrounding whitespace and a final period. Never store
+// this worker form in place of the exact wording the person reviewed.
+export function motionPrompt(effective: string) {
+  return effective.trim().replace(/\.$/, "").trim();
+}
+
 export function directionError({
   raw,
   medium,
@@ -8,13 +14,14 @@ export function directionError({
   const limit = medium === "Motion" ? 500 : 2000;
   if (!raw.trim() || !effective.trim() || raw.length > limit || effective.length > limit)
     return `Use 1 to ${limit} characters for the request and direction.`;
-  if (
-    medium === "Motion" &&
-    (!effective.trim().replace(/\.$/, "") ||
-      /[\r\n\0]/.test(effective) ||
-      effective.trim().replace(/\.$/, "").includes("."))
-  )
-    return "Motion needs one sentence.";
+  if (medium === "Motion") {
+    const prompt = motionPrompt(effective);
+    if (!prompt || /[\r\n\0]/.test(effective) || prompt.includes("."))
+      return "Motion needs one sentence.";
+    // Python's isprintable excludes separators and controls except ASCII space.
+    if (/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/u.test(effective))
+      return "Use printable characters and ordinary spaces for Motion.";
+  }
 }
 
 // Explicit projections: neither the worker nor the painter needs the library or its IDs.

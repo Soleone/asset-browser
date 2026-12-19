@@ -10,7 +10,7 @@ import { generationJobs } from "../../src/generate.js";
 import { draftStore } from "../../src/drafts.js";
 import { brief, skinBrief } from "../../src/openai-images.js";
 import { samples, resolveDirection, requests } from "./direction.ts";
-import { approved, meshInput } from "./adapters.ts";
+import { approved, meshInput, motionPrompt } from "./adapters.ts";
 
 function scratch(t) {
   const root = mkdtempSync(join(tmpdir(), "direction-"));
@@ -126,6 +126,28 @@ test("mesh: resume the frozen draft without reapplying notes; preserve style and
     const skin = meshInput({ ...snapshot, raw: "Blue enamel" }, "Ink", "skin");
     assert.doesNotMatch(skinBrief(skin.kind, skin.prompt), /padded|weathered face/i);
   }
+});
+
+test("motion: don't approve invisible characters that the offline worker rejects", () => {
+  const snapshot = resolveDirection(samples, "Motion", "Turn left", []);
+  for (const gap of [
+    "\t",
+    "\x7f",
+    "\u2028",
+    "\u00a0",
+    "\u202f",
+    "\u200b",
+    "\ufeff",
+    "\u00ad",
+    "\ud800",
+    "\u202e",
+  ]) {
+    assert.throws(() => approved({ ...snapshot, override: `Turn${gap}left` }), /ordinary spaces/);
+  }
+  const text = "  Lève le bras 👋 .   ";
+  assert.equal(approved({ ...snapshot, override: text }).effective, text);
+  assert.equal(motionPrompt(text), "Lève le bras 👋");
+  assert.equal(approved({ ...snapshot, medium: "Sound", override: "a\tb" }).effective, "a\tb");
 });
 
 test("motion: reject unsupported instructions without trimming; no automatic stationary controls", () => {
