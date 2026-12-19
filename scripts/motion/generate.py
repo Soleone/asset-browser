@@ -81,15 +81,17 @@ Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
 Where-Object UtilizationPercentage -gt 0 | ForEach-Object {
     $name = (Get-Process -Id ($_.Name -split '_')[1]).Name
     $engine = ($_.Name -split 'engtype_')[-1]
-    "$name $engine"
+    "$name $engine $($_.UtilizationPercentage)"
 }'''
     activity = subprocess.check_output([ps, '-NoProfile', '-Command', engines], text=True, timeout=20)
     busy = []
     for line in activity.splitlines():
-        name, engine = line.lower().rsplit(' ', 1)
+        name, engine, usage = line.lower().rsplit(' ', 2)
+        if engine == '3d' and name == 'unrealeditor' and int(usage) <= 5:
+            continue
         if engine == 'copy' or engine.startswith('video'):
             continue
-        if engine == '3d' and name in ('wezterm-gui', 'dwm', 'brave', 'chrome', 'msedge', 'firefox'):
+        if engine == '3d' and name in ('wezterm-gui', 'dwm', 'brave', 'chrome', 'msedge', 'msedgewebview2', 'firefox'):
             continue
         busy.append(line)
     jobs = subprocess.check_output([smi, '--query-compute-apps=pid', '--format=csv,noheader'], text=True, timeout=10)
