@@ -190,6 +190,10 @@ Use the M26 primary commands with `runs/M27/planted.json`, output `grounded`, th
 
 Use M27 commands with `runs/M28/base.json` and `profile.json` and separate destinations. `offer` opens the palm upward, `draw` curls the fingers and tips the palm inward. Check two curls, not the point/stop score. `node scripts/motion/preview.mjs --beckon` serves the matched pairs on 4380.
 
+### Offline direction checks
+
+`node scripts/motion/director/evaluate.mjs` emits the M35 baseline for 26 authored examples. `cases.mjs` specifies required wording, exclusions, exact overrides and control eligibility. `evaluate.mjs` binds a test profile by ID and revision; no free-text note grants controls. This is a specification suite, not a recognition score. The M34 editor remains separate.
+
 ### M32: local creative direction
 
 `node scripts/motion/preview.mjs --briefs` serves `http://127.0.0.1:4382/`. The Project and Persona menus create and edit local records. Expand Creative direction for exclusions and one-off edits. Save direction freezes the wording and applied revisions, not a real job. Uses this browser origin’s `creativeDesk` local storage, separate from the catalog, Unreal, and the disposable M31 demo. `node --test scripts/motion/direction.test.mjs` checks the resolver and identity rules.
