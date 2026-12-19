@@ -6,6 +6,8 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
 const workspace = process.argv.includes("--workspace");
+const comparison = process.argv.includes("--compare");
+if (workspace && comparison) throw Error("Choose one preview mode");
 const motion = workspace && (await import("./workspace.mjs")).motion;
 const web = resolve(import.meta.dirname, "../../web");
 const runs = "/mnt/d/Supplydrop/Motion/runs";
@@ -20,7 +22,18 @@ async function verified(path, hash) {
 }
 await verified("M12/clips/Proof/Content/Characters/Mannequins/Meshes/SK_Mannequin.uasset", target);
 const takes = new Map();
-if (!workspace)
+if (comparison) {
+  const key = JSON.parse(await readFile(`${runs}/M24/key.json`, "utf8"));
+  for (const letter of "ABCDEFGHI") {
+    for (const take of [1, 2]) {
+      const id = letter + take;
+      const { path, hash } = key[id];
+      if (!/^M(18|20|21|22|24)(\/[a-z0-9-]+)?\/clips\/Motion0[12]\.glb$/.test(path))
+        throw Error(`Unexpected review clip: ${id}`);
+      files.set(`/${id}.glb`, await verified(path, hash));
+    }
+  }
+} else if (!workspace)
   for (const [id, preview, animation] of [
     [
       "17",
@@ -39,7 +52,10 @@ if (!workspace)
 process.chdir(web);
 const { build } = await import(createRequire(`${web}/package.json`).resolve("vite"));
 const entry = await readFile(
-  new URL(workspace ? "Workspace.tsx" : "Preview.tsx", import.meta.url),
+  new URL(
+    comparison ? "Compare.tsx" : workspace ? "Workspace.tsx" : "Preview.tsx",
+    import.meta.url,
+  ),
   "utf8",
 );
 const bundle = await build({
@@ -76,7 +92,7 @@ const types = {
   woff2: "font/woff2",
   glb: "model/gltf-binary",
 };
-const port = workspace ? 4375 : 4374;
+const port = comparison ? 4376 : workspace ? 4375 : 4374;
 const host = `127.0.0.1:${port}`;
 createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -88,6 +104,7 @@ createServer(async (req, res) => {
     res.setHeader("Content-Type", types[req.url.split(".").pop()] ?? "text/html");
     return res.end(files.get(req.url));
   }
+  if (comparison) return res.writeHead(404).end();
   if (motion && req.method === "GET") return motion(req, res).catch(fail);
   function fail(error) {
     console.error(error);

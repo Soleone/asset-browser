@@ -168,6 +168,12 @@ Use the same neutral job and commands as M20 but replace `--neutral "$job" "$out
 
 The horizontal direction is in Blender space. The solver fixes the wrist at 94.5% arm reach relative to the animated shoulder and blends between authored poses. It does **not** infer the plan, solve thumb contact, remove body intersections or check arbitrary rigs. The fist test is a four-finger curl proxy. Inspect actual deformed hands, especially transitions. This is offline evidence, not an option in the generation workspace.
 
+### M24: method-blind review
+
+Run `node scripts/motion/preview.mjs --compare` on the configured host, then `node --test scripts/motion/compare.test.mjs` against port 4376. The private `runs/M24/key.json` maps IDs A1–I2 to `{path, hash}` entries (relative GLB paths under runs and SHA-256). Keep that assignment fixed across restarts and outside the web bundle. The two series contain six and three methods respectively, with two takes each. All have 90 samples at 30 Hz. Do not use this player with different lengths.
+
+**Rule `motion.compare`:** serve only the pinned comparison takes under neutral labels and the in-memory viewer. No answer key, export, workspace or generation endpoints. A letter or take switch preserves the frame; changing series resets it. Compare the same pose in the body view and the tracking hand inset. Capture the user's assessment separately before disclosing methods.
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.

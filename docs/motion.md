@@ -21,6 +21,12 @@ On the configured WSL machine run `node scripts/motion/preview.mjs --workspace` 
 
 The seed 92 traveler was generated through the workspace. The seed 83 guard was generated with the same worker from the command line and added for comparison. These are review examples, not guaranteed prompt matches. A four-second, 30 Hz batch has 120 samples: the last key is at 3.97 s.
 
+## Compare gesture experiments
+
+Open [the private comparison on port 4376](http://127.0.0.1:4376/) on the configured host. This is a separate read-only viewer, not a new generator. Press **Play** and watch both clips at normal speed. What happened first, what changed, and which hand did it? Note the clip IDs before checking the methods.
+
+Choose another letter on either side to keep the same frame. **Take 2** changes the performance. **Series 2** tests a different gesture. Scrub to inspect the fingers, hide the hand close-ups or drag to orbit. Report the most convincing clip and any unnatural moment by ID and frame. The viewer does not collect feedback or export files.
+
 ## Try the earlier fixed comparison
 
 This is a developer preview, not a public demo. It requires the existing web dependencies and locally licensed test files. A fresh checkout alone will **not** run it. No models, characters or animations are included in the repository.
