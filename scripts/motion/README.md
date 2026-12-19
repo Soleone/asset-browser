@@ -1,5 +1,7 @@
 # Motion experiments (local only)
 
+Start with the [Motion guide](../../docs/motion.md) to use the preview or the [field notes](../../docs/generative-animation.md) to interpret the measurements. This page covers running the experiments.
+
 ## Wolf weight control
 
 Use licensed local copies only. `prepare.mjs` expects a meshopt catalog mesh and a single clip with matching rest joints and a common position decode transform. Run outside the catalog, in a fresh output directory on the verified scratch drive:

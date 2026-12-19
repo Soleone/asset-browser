@@ -1,0 +1,122 @@
+# Generative animation field notes
+
+A practical question for anyone turning generated motion into game assets: **where did the movement first go wrong?** A bad wrist can come from a rest-pose mismatch. A bad swing can be missing from the source altogether. A foot that looks fine in Blender can move 22 cm on import. Each calls for a different fix.
+
+These notes draw on small local experiments with editable skeletal motion, Blender 5.3.1 and Unreal Engine 5.9. They are not a ranking of the field. The experiment IDs identify our trials; links point to the methods and upstream sources. Private characters, model weights and generated clips are not distributed here. For the working prototype, see the [Motion guide](motion.md).
+
+## Start with the cheapest test that could rule out a result
+
+| What you see | Isolate first | What to try before regenerating |
+| --- | --- | --- |
+| A hammer swing looks like an elbow jab | Wrist and weapon paths on the **source** rig | Check lift, grip spacing, impact position and velocity. If the action is absent, change the source. |
+| The action reads correctly but wrists twist | Source and target rest orientations | Compare palm frames, not just forearm directions. |
+| An elbow bends in the wrong place | Joint positions on the unposed mesh | Fit the skeleton before predicting weights. |
+| A moving leg pulls the belly along | Vertex influences under a known pose | Transfer or repair weights with the skeleton and clip held fixed. |
+| Several weighting methods sink equally far into the floor | World-space paw trajectory and leg reach | Adapt the clip to the new proportions. |
+| Only the engine version drifts | Units, local bone axes, bind pose and importer | Compare after reload on the actual target, not on a newly imported skeleton. |
+| Two good clips look wrong together | Support foot, speed, posture and equipment | Choose a compatible phase or different neighbor before increasing blend time. |
+
+Keep an editable artifact at each boundary: native motion and contact labels, target rig and bind pose, fitted animation, export, then reloaded engine poses. A rendered video is useful for review but cannot tell you which transform changed.
+
+## 1. Separate action quality from retargeting quality
+
+**M07.** We generated six four-second clips locally with [Kimodo-SOMA-RP-v1.2](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2): two seeds each for idle, walking and a two-handed hammer swing. We preserved the native arrays and exported standard T-pose BVH for editing. Two visually similar failures had different causes.
+
+- **Broken wrists were repairable.** A forearm direction does not define palm roll. We used the wrist-to-middle-knuckle direction and the span across the knuckles to align the terminal hand. Median bend fell from 48–57° to 3.9–13.9° across the measured locomotion clips. Additional arm clearance helped avoid body intersections. The offsets were tuned to Manny, not universal constants.
+- **The overhead strikes were missing.** Neither wrist moved vertically more than about 15 cm in either source take. Fixing palm orientation could not create a wind-up. One corrected attack still showed hand/body intersections in 107 of 120 frames. We rejected both.
+
+**M15.** For the next trial we defined the weapon path first, fixed two grip points 18 cm apart and required an overhead lift and a descending hit at a known target. The first path passed those tests but still put the handle into the body. Moving the rear grip forward 5 cm and shortening the handle while preserving impact resolved the sampled collisions. The grip points peaked at 1.82 and 1.99 m.
+
+That demonstrates reach, not convincing combat. The torso was fixed, knuckles stood in for closed hands, and the test did not establish balance, weapon/arm clearance or impact response. A next test should include weight shift, finger closure and recovery before spending time on presentation.
+
+Methods: [retarget and measure](../scripts/motion/manny.py) · [constrained strike](../scripts/motion/hammer.py) · [Kimodo source revision](https://github.com/nv-tlabs/kimodo/tree/e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954)
+
+## 2. Ask three different questions about a creature rig
+
+1. **Placement:** are the pivots in plausible anatomical locations for this body?
+2. **Skinning:** when a pivot rotates, which vertices follow it, and by how much?
+3. **Motion adaptation:** can these limb lengths and proportions perform the source action while satisfying contacts?
+
+A skinning benchmark with perfect joints answers only the second question. A body modeled around known joints does not test independent fitting. We ran both easier controls before trying a body designed without the rig.
+
+### With an artist reference: measure deformation error
+
+**M04–M05.** On the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox), we hid artist weights and animation from the solvers. We retained the indexed mesh, hierarchy and bind pose, normalized to at most four influences per vertex and evaluated the same held-out walk. The clean control reproduced the reference; a deliberately damaged control gave 12.834% error.
+
+For each vertex at each sampled pose, measure the distance to the artist-deformed vertex and divide by the rest mesh's bounding-box diagonal. The table reports the 95th percentile. Smaller is closer to the reference, not necessarily more attractive.
+
+| Method on the same 24-joint Fox | Walk error, p95 | Severely stretched edges | Peak paw deviation |
+| --- | ---: | ---: | ---: |
+| Blender automatic weights | 6.868% | 111 | 0.30 mm |
+| UniRig | 1.932% | 118 | 3.11 mm |
+| SkinTokens | 1.124% | 24 | 0.68 mm |
+| Sol 6.2 medium, custom solver | 1.208% | 52 | 0.22 mm |
+| Sol 6.2 high, custom solver | 0.866% | 16 | 0.78 mm |
+| Astra 6.3 medium, custom solver | 1.415% | 62 | 0.86 mm |
+
+A severe edge grew by **both** more than 50% and more than 2 cm in at least one frame. Count each edge once. The absolute threshold is scale-dependent: reconsider it for a mouse or a giant. Compare counts only on the same topology.
+
+The agents wrote anatomy-specific weighting code, not weights from a trained skinning model. Each got one independent attempt and one correction under the same budget. The best custom solver also did well on Run, but did not win every contact measure. One low-poly animal, one trial per setting and repeated scoring of stored predictions cannot establish a universal winner. A useful next test would freeze those solvers and evaluate unseen bodies without further tuning.
+
+**Implementation trap:** a tool's “use skeleton” option may still trim unweighted bones or change the bind pose. One importer dropped 23 of 24 joints from a root-only placeholder. Another pipeline operated on 290 welded positions instead of the original 1,728 indexed vertices. We extracted weights, validated the original joints and parent order, and mapped results back to the unchanged mesh. Check the data actually passed to the model, not just what the exported rig looks like.
+
+Methods: [blind-input preparation](../scripts/motion/fox.mjs) · [scoring](../scripts/motion/weights.py) · [SkinTokens](https://github.com/VAST-AI-Research/SkinTokens) · [UniRig](https://github.com/VAST-AI-Research/UniRig#skinning-weight-prediction)
+
+### Without an artist reference: measure strain and contacts separately
+
+**M08 and M13.** A guided hound built around the Fox skeleton shared its Survey, Walk and Run clips. Neural weights did not consistently beat transfer. Then we froze a short-legged terrier before fitting. A uniform scale and translation left six of 22 anatomical joint heads outside the mesh. Manual placement brought all inside. Containment is a sanity check, not proof of anatomical correctness or automatic rigging.
+
+We adapted the skeleton, scaled hip displacement and warped the transfer source to the new proportions. Then we compared nearest-triangle transfer and fresh neural weights on the same terrier. Unlike the Fox test, **there was no artist answer**. Here p95 measures absolute edge-length change relative to rest, including intentional flexion.
+
+| Terrier clip | p95 edge change, transfer → neural | Severe edges | Lowest contact height |
+| --- | ---: | ---: | ---: |
+| Survey | 14.80% → 12.56% | 20 → 4 | +0.42 → +0.42 mm |
+| Walk | 31.72% → 30.00% | 119 → 32 | −35.59 → −36.35 mm |
+| Run | 49.32% → 42.86% | 236 → 142 | −45.62 → −45.84 mm |
+
+**The diagnostic result is the last column.** The neural pass removed 94 severe edges in Run but did not recover even a millimetre of ground clearance. Another weight pass would be a poor next experiment. Check the source contacts, adapt stride and body height, then solve the planted legs within reach. Compare paw slip in world space as well as penetration. A rigid paw can still skate.
+
+Methods: [independent geometry](../scripts/motion/dog.py) · [manual fit](../scripts/motion/terrier.mjs) · [transfer and evaluation](../scripts/motion/reuse.py)
+
+## 3. Choose a motion method by the constraint
+
+**M06/M06b.** An eight-legged walk has a useful specification even without a training set: which feet support the body, when they release, where each lands and how the body moves over them. We authored a procedural gait on an original proxy, solved the legs and baked the motion. A stagger of roughly 100 ms from rear to front, a 66% stance fraction and varied swing arcs made the revision more convincing than synchronized footfalls.
+
+Check planted feet in world coordinates, but check left/right limb clearance relative to the moving body. Test the reimported file, not just the mathematical curves. Both FBX and GLB passed our sampled support, clearance and seam tests for idle and two strides. That does not establish skin deformation on a real spider or terrain adaptation.
+
+Use generation for variation in posture and timing, a known clip when reuse fits, and explicit constraints when an action must hit a measurable target. These can coexist in a single take.
+
+Methods: [gait, inverse kinematics and round-trip checks](../scripts/motion/spider.py)
+
+## 4. Review a sequence, not just its clips
+
+**M07.** Blending into an arbitrary walk frame produced about 55 mm of floor penetration. Choosing a support interval, easing root travel, pinning the supporting toe horizontally and lifting the pelvis during the blend reduced the sampled minima to about −9 mm and 0 mm for the two transitions. A pinned toe is stationary by construction. Check the heel, the other foot and the rendered surface independently.
+
+For an idle → walk → run → stop set, compare posture, cadence, lead foot, root velocity, hand occupancy and intent at each boundary. A shared skeleton only tells you the clips may be playable. Matching elapsed percentages helps inspect alternatives but does not align gait phase.
+
+A transition can be usable without being a loop. Our two generated walks had root-relative endpoint gaps of roughly 30 and 83 cm at the measured landmarks. Before calling a clip cyclic, compare endpoint pose **and velocity**, contact phase and expected root displacement. Preview repeated cycles both with travel and in place.
+
+## 5. Test delivery on the skeleton the game already uses
+
+**M07 versus M12.** We first got excellent agreement after importing a new mesh and skeleton together. Applying the same export conventions to an existing stock Manny skeleton then produced a foot error of **215.63 mm**. The new skeleton had hidden the incompatibility.
+
+For this particular Blender-to-Manny path, baking centimetres consistently into geometry, binds and translation curves fixed a 100× scale error. Changing FBX primary/secondary bone axes from Y/X to Z/X restored the expected local basis on the stock target. These are observed settings for this pipeline, not a universal FBX preset.
+
+A release check worth copying:
+
+1. Hash the existing target files in a disposable project. Record the importer, skeleton revision, expected forward direction, units and root policy.
+2. Import animation only. Count the new assets and check the original files again.
+3. Save, reopen in a fresh process and evaluate compressed motion on a skeletal mesh component. Compare known landmarks against source poses at the same times.
+4. Inspect root travel and extracted poses separately. Then test gameplay displacement, collision and visual quality as distinct questions.
+
+On UE 5.9's legacy FBX path, two transitions produced exactly two AnimSequences and left all 124 existing files unchanged. Seven landmark positions across 295 frames differed from Blender by less than 0.005 mm at worst. This is a **transport fidelity** result. It says nothing about whether the performer looks natural, every joint rotation is correct or gameplay movement works.
+
+Methods: [export](../scripts/motion/delivery.py) · [Unreal verification](../scripts/motion/ue_playback.py)
+
+## What to keep with each experiment
+
+Record the source and permissions, model and dependency revisions, prompt and seed, frame rate, units, skeleton and bind identity, contact labels, correction settings, export options and import target. Keep an unmodified source, a known-good control, a deliberately broken control when practical, and an example that failed. Distinguish a repeat evaluation from a fresh generation.
+
+Check permission for **each use**: viewing, model input, modification, redistribution and commercial use are different decisions. We excluded two locally owned wolf packs marked NoAI from model trials. For the Fox control, credit PixelMannen (CC0 model), tomkranis (rig and animation) and AsoboStudio/scurest (conversion), with the latter contributions under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [asset record](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox) documents the source. Review model, encoder and asset terms separately before shipping.
+
+**Open questions:** Can a guided fitter place joints reliably on unseen anatomy? Can contact repair preserve the character of a stride across different proportions? Can constrained hands, torso, feet and a prop produce a convincing strike together? These are the tests that would change the recommendations above.

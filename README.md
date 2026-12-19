@@ -47,6 +47,10 @@ Use the browser to star assets in a named pick list. `picks` gives an agent thos
 
 The local catalog and preview cache stay on your machine. Semantic search can use a local embedding model; vision labels are optional, and providers you configure may receive preview images. See the [Asset Browser reference](docs/asset-browser-guide.md) for settings, Unreal export, model setup, and importing your Fab library.
 
+## Motion experiments
+
+[Motion guide](docs/motion.md) covers the local Manny preview, Unreal export and planned workflows. [Generative animation field notes](docs/generative-animation.md) explains how we tested rigging, movement and delivery, including what failed. The preview is separate from the sample catalog.
+
 ## Development
 
 ```sh
