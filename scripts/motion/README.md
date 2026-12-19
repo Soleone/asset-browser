@@ -190,6 +190,10 @@ Use the M26 primary commands with `runs/M27/planted.json`, output `grounded`, th
 
 Use M27 commands with `runs/M28/base.json` and `profile.json` and separate destinations. `offer` opens the palm upward, `draw` curls the fingers and tips the palm inward. Check two curls, not the point/stop score. `node scripts/motion/preview.mjs --beckon` serves the matched pairs on 4380.
 
+### M32: local creative direction
+
+`node scripts/motion/preview.mjs --briefs` serves `http://127.0.0.1:4382/`. The Project and Persona menus create and edit local records. Expand Creative direction for exclusions and one-off edits. Save direction freezes the wording and applied revisions, not a real job. Uses this browser origin’s `creativeDesk` local storage, separate from the catalog, Unreal, and the disposable M31 demo. `node --test scripts/motion/direction.test.mjs` checks the resolver and identity rules.
+
 ### M31: Projects and Personas preview
 
 `node scripts/motion/preview.mjs --context` serves a disposable local text preview at `http://127.0.0.1:4381/`. No Manny, catalog or real generation endpoint is needed. Pin the sample prop, switch projects and verify the persona and pin remain unchanged. Turn off both layers to see only the original request. A reload resets the demo.

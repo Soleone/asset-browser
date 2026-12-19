@@ -37,7 +37,9 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 ### Projects and Personas (planned)
 
-[Try the private direction preview](http://127.0.0.1:4381/). Pin a prop, switch from Breakwater to Relay and compare the wording. The Veteran stays selected. Try Sound or Motion to see different notes for that same character. The demo combines editable sample text, not AI-generated output. Reloading clears changes. The live generators are unchanged.
+[Open the local direction editor](http://127.0.0.1:4382/). Create or edit briefs from the header menus. Save a prop direction, switch from Breakwater to Relay and compare the wording. The Veteran stays selected. Try Sound or Motion for the same character. Expand **Creative direction** to exclude either layer or edit the wording for one request. A medium-specific note replaces that brief’s general text; this is a simple rule, not AI interpretation.
+
+Saved directions keep the original wording and applied revisions even after a persona changes or is deleted. Data stays in this browser on this address. Clearing site storage removes it. These creative projects aren’t connected to real Unreal destinations. The [original disposable demo](http://127.0.0.1:4381/) and live generators are unchanged.
 
 - **Project:** add an optional world brief to the current project. Its technical settings and the destination for Add to stay separate from creative direction.
 - **Persona:** choose a reusable character from a global list, or None. A performance profile is the movement part of a persona, alongside optional appearance, voice and equipment notes.

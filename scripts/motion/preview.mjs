@@ -13,6 +13,7 @@ const reviews = [
   ["--stance", "M27", 4379, ["LN"]],
   ["--beckon", "M28", 4380, ["PQ"]],
   ["--context", "M31", 4381, []],
+  ["--briefs", "M32", 4382, []],
 ];
 const [comparison, review, reviewPort, series = []] =
   reviews.find(([flag]) => process.argv.includes(flag)) ?? [];
@@ -29,7 +30,7 @@ async function verified(path, hash) {
     throw Error(`Unexpected fixture: ${path}`);
   return bytes;
 }
-const context = review === "M31";
+const context = review === "M31" || review === "M32";
 if (!context)
   await verified(
     "M12/clips/Proof/Content/Characters/Mannequins/Meshes/SK_Mannequin.uasset",
@@ -68,7 +69,9 @@ const { build } = await import(createRequire(`${web}/package.json`).resolve("vit
 const entry = await readFile(
   new URL(
     context
-      ? "Context.tsx"
+      ? review === "M32"
+        ? "Briefs.tsx"
+        : "Context.tsx"
       : comparison
         ? "Compare.tsx"
         : workspace
@@ -93,6 +96,8 @@ const bundle = await build({
       name: "motion-fixture",
       enforce: "pre",
       resolveId(id) {
+        if (review === "M32" && id === "./direction.ts")
+          return resolve(import.meta.dirname, "direction.ts");
         if (id === "./MotionReview") return `${web}/src/MotionReview.tsx`;
       },
       async load(id) {
