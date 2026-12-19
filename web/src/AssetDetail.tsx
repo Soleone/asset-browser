@@ -36,6 +36,7 @@ import { MeshDelivery } from "@/MeshDelivery";
 import { MeshHistory } from "@/MeshHistory";
 import { CustomSoundDelete } from "@/GenerateSound";
 import { Button } from "@/components/ui/button";
+import { motionLink } from "@/motion";
 import { Input } from "@/components/ui/input";
 import { Thumb } from "@/Thumb";
 import { Clipped, IconButton, Tip } from "@/Tip";
@@ -130,6 +131,7 @@ export function AssetDetail({
   );
   const shown = links && asset && links.key === assetKey(asset) ? links : null;
   const copyPath = asset ? assetCopyPath(asset) : "";
+  const motion = asset && motionLink(import.meta.env.MODE, asset);
   const limits = !SHOWCASE && asset ? masterLimits(asset) : null;
   const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
   const made = !SHOWCASE && asset ? generatedMesh(asset) : null;
@@ -251,6 +253,14 @@ export function AssetDetail({
                     draft={shown?.draft}
                     onSteps={onSteps}
                   />
+                )}
+                {motion && (
+                  <Button
+                    variant="outline"
+                    onClick={() => window.open(motion, "_blank", "noopener,noreferrer")}
+                  >
+                    Generate motion
+                  </Button>
                 )}
                 {limits && (
                   <MeshDelivery

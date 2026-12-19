@@ -113,6 +113,12 @@ Use the existing full Manny `M07/walk.glb` fixture. Set `job` to a completed M16
 
 `metrics.json` records the source, travel, contact drift, floor minimum, endpoint gap, sampled intersections and chosen arm corrections. The bounded wrist and shoulder adjustments are for unarmed locomotion only. A high forward correction can change the gesture; inspect it. The first collision-free candidate wins, otherwise the one with fewest sampled overlap frames. No loop or visual approval is implied. `clips/MotionNN` pairs the GLB preview and animation-only FBX with a JSON pose oracle. The M12 disposable stock check also recognizes these numbered jobs; a null blend drift means no fixed crossfade was tested.
 
+## M18: local workspace
+
+Run `node scripts/motion/preview.mjs --workspace` on the configured host. The loopback server on 4375 uses an in-memory Browse build and two read-only catalog entries. The `motion` Vite mode adds an optional link in Browse's full Manny detail. The ordinary app is unchanged. Use the [Motion guide](../../docs/motion.md) for controls.
+
+A new job runs the M16 and M17 commands above, never Unreal. `runs/M18/<uuid>/review.json` records its M16 source ID, recipe, target, clip hashes, metrics and decisions. `worker.log` also exists for unsuccessful attempts. Only published reviews are reopened after restart. Discard hides without deleting. Automatic previews and staged FBXs are private; only explicitly exported files appear under `runs/M18/exports`. Local developer tool, no shared network deployment.
+
 ## M14: local comparison only
 
 Run `node scripts/motion/preview.mjs` with the existing `web` dependencies. Open http://127.0.0.1:4374/ on this machine. Ctrl+C stops it. The build substitutes `Preview.tsx` for Browse's entry in memory, not in `web/dist`. Requires the exact private M07/cm GLBs, M12/clips animation-only FBXs and M12 proof skeleton under `D:/Supplydrop/Motion/runs`. No assets ship in Git.

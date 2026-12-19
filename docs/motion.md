@@ -2,11 +2,24 @@
 
 Motion is an experimental part of Supplydrop. The goal is to let you start with a character, describe what it should do, judge the movement **on that character**, and take the result into a game without replacing your rig.
 
-**Available now:** a local comparison of two prepared idle-to-walk transitions on full Unreal Manny, with animation-only FBX export. **Not yet available in Browse:** generating new takes, saving a motion library or rigging your own creature. The generation and rigging experiments run separately.
+**Available in the opt-in local workspace:** prompt-to-motion generation, fitting to full Unreal Manny, take comparison, saved reviews and animation-only FBX export. The standard app and public demo do not start the worker. A general animation library and creature fitting are still planned.
 
 For the reasoning behind the workflow, see [Generative animation field notes](generative-animation.md). For experiment commands, see [Motion scripts](../scripts/motion/README.md).
 
-## Try the comparison
+## Generate your own motion
+
+On the configured WSL machine run `node scripts/motion/preview.mjs --workspace` from the repo root. Open [Motion on port 4375](http://127.0.0.1:4375/). This private evaluation build reads two character entries from the local catalog without writing to it. It needs the existing model cache, Blender, Kimodo environment, licensed Manny fixtures, web dependencies and D: workspace described in the [script guide](../scripts/motion/README.md). Nothing downloads automatically.
+
+1. Choose **Generate motion** on full `SKM_Manny`. The Simple rig is shown but unsupported. Alternatively, in Browse started with `vp dev --mode motion` from `web/`, open the exact full Manny asset and choose **Generate motion**. The separate workspace server must already be running.
+2. Describe one unarmed movement in a single sentence, for example *A tired traveler walks forward slowly with loose arms and a slight stoop.* Choose 2–6 whole seconds, 1–4 takes and a seed. Keep the batch size as well as the seed to replay a recipe. Confirm local evaluation rights and submit.
+3. Watch the stages: local checks, generation, fitting and contact checks, then previews and FBX. A cold start can take several minutes. **Cancel generation** stops the job. If the GPU is occupied by another compute workload or game, retry later. Normal browser playback is fine.
+4. Compare the takes. Switching keeps the same percentage, not necessarily the same footfall. Orbit to inspect hands, play in Travel to spot sliding and try Stationary to inspect posture. The report flags estimated floor depth, hand intersections and arm corrections. Negative floor height means part of the sampled body went below the ground. A low collision count is not visual approval.
+5. **Keep take** makes that draft eligible for export. **Discard take** hides a draft from review; source files remain on disk. Kept takes cannot be discarded here. Use **All takes** to reopen recent jobs after a restart. The list is local to this workspace, not a catalog import.
+6. Check the intended skeleton and confirm permission for the export. **Export Take … as FBX** writes a new file under `D:\Supplydrop\Motion\runs\M18\exports`. This always includes root travel. No Unreal project is opened or changed. See [Unreal checks](#check-the-result-in-unreal) below.
+
+The seed 92 traveler was generated through the workspace. The seed 83 guard was generated with the same worker from the command line and added for comparison. These are review examples, not guaranteed prompt matches. A four-second, 30 Hz batch has 120 samples: the last key is at 3.97 s.
+
+## Try the earlier fixed comparison
 
 This is a developer preview, not a public demo. It requires the existing web dependencies and locally licensed test files. A fresh checkout alone will **not** run it. No models, characters or animations are included in the repository.
 
@@ -43,7 +56,7 @@ Save, reopen and inspect the transition on Manny. Check the first supporting foo
 
 ## Where the workflow is going
 
-The following are design goals, **not controls in the current preview**.
+The first workflow now runs on one target. The remaining workflows are design goals.
 
 ### 1. Animate a character you already have
 
@@ -51,7 +64,7 @@ Select a compatible character in Browse and ask for something like *“A tired g
 
 Generation should show progress and allow cancellation. Each take should keep the original motion and recipe alongside the version fitted to your character. Compare takes at the same point, inspect flagged foot or hand problems, keep a favorite and discard the rest. Come back tomorrow, reopen that take and export it without generating it again.
 
-**This is the next milestone.** It starts with local humanoid locomotion on the verified Manny target. The test is whether a new prompt makes it through that whole journey. Replaying the two prepared clips does not count.
+The current scope is unarmed locomotion on the verified Manny target. Supporting other characters requires checking their rest pose, bind and engine playback, not just matching a skeleton name.
 
 ### 2. Bring a generated mesh to life
 

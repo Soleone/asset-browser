@@ -13,15 +13,34 @@ import { themeOptions } from "virtual:theme-options";
 import "./index.css";
 
 declare const __TARGET__: string;
-const takes = [17, 41];
-const urls = takes.map((id) => `/Take${id}.glb`);
+declare const __WORKSPACE__: boolean;
+export type Clip = {
+  name: string;
+  state: string;
+  stats: {
+    travel_m: number;
+    surface_min_m: number;
+    contact_p95_mm: number | null;
+    hand_overlap_frames: number[];
+    forward_deg: number;
+    seam_m: number;
+  };
+};
+type Review = {
+  id: string;
+  prompt: string;
+  clips: Clip[];
+  decide: (name: string, action: string) => Promise<void>;
+};
 
 function Stage({
+  urls,
   index,
   phase,
   travel,
   ready,
 }: {
+  urls: string[];
   index: number;
   phase: number;
   travel: boolean;
@@ -96,7 +115,11 @@ function Stage({
   );
 }
 
-function Preview() {
+export function Preview({ review }: { review?: Review }) {
+  const takes = review ? review.clips.map((c) => Number(c.name.slice(-2))) : [17, 41];
+  const urls = review
+    ? review.clips.map((c) => `/motion/${review.id}/${c.name}/preview`)
+    : takes.map((id) => `/Take${id}.glb`);
   const [lengths, ready] = useState<number[]>([]);
   const [index, select] = useState(0);
   const [phase, seek] = useState(0);
@@ -110,6 +133,8 @@ function Preview() {
   const [saving, save] = useState(false);
   const duration = lengths[index] ?? 0;
   const id = takes[index];
+  const clip = review?.clips[index];
+  const stats = clip?.stats;
   useEffect(() => {
     if (!playing) return;
     let last = performance.now();
@@ -144,13 +169,16 @@ function Preview() {
     save(true);
     report("");
     try {
-      const result = await fetch(`/export/${id}`, {
-        method: "POST",
-        headers: {
-          "X-Target": target,
-          "X-Rights": rights ? "local-evaluation" : "",
+      const result = await fetch(
+        review ? `/motion/${review.id}/${clip!.name}/export` : `/export/${id}`,
+        {
+          method: "POST",
+          headers: {
+            "X-Target": target,
+            "X-Rights": rights ? "local-evaluation" : "",
+          },
         },
-      });
+      );
       if (!result.ok) throw Error();
       report(`Saved ${await result.text()}`);
     } catch {
@@ -161,10 +189,14 @@ function Preview() {
   }
   const Icon = phase === 1 ? RotateCcw : playing ? Pause : Play;
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-5 p-4 md:p-8">
+    <main
+      className={
+        review ? "flex flex-col gap-3" : "mx-auto flex max-w-6xl flex-col gap-5 p-4 md:p-8"
+      }
+    >
       <header className="flex items-baseline justify-between gap-3">
-        <h1 className="text-xl font-semibold tracking-tight">Idle to walk</h1>
-        <span className="text-sm text-muted-foreground">Manny · 30 fps</span>
+        <h1 className="text-xl font-semibold tracking-tight">{review?.prompt ?? "Idle to walk"}</h1>
+        {!review && <span className="text-sm text-muted-foreground">Manny · 30 fps</span>}
       </header>
       <div className="grid gap-6 lg:grid-cols-3">
         <section className="flex min-w-0 flex-col gap-4 lg:col-span-2">
@@ -198,18 +230,24 @@ function Preview() {
               ))}
             </ButtonGroup>
           </div>
-          <div className="relative h-96 overflow-hidden rounded-lg bg-muted md:h-112">
+          <div
+            className={
+              review
+                ? "relative h-96 overflow-hidden rounded-lg bg-muted"
+                : "relative h-96 overflow-hidden rounded-lg bg-muted md:h-112"
+            }
+          >
             <Canvas
               camera={{ fov: 35, position: [3.2, 1.45, 2.1] }}
               dpr={[1, 1.5]}
               frameloop={playing ? "always" : "demand"}
             >
               <Suspense fallback={null}>
-                <Stage index={index} phase={phase} travel={travel} ready={ready} />
+                <Stage urls={urls} index={index} phase={phase} travel={travel} ready={ready} />
               </Suspense>
             </Canvas>
             {!duration && (
-              <p className="absolute inset-0 grid place-items-center">Loading both takes…</p>
+              <p className="absolute inset-0 grid place-items-center">Loading motion…</p>
             )}
           </div>
           <div className="flex items-center gap-3">
@@ -242,10 +280,56 @@ function Preview() {
             </output>
           </div>
           <p className="text-sm text-muted-foreground">
-            Drag to orbit. Switch takes to compare the same point in the transition.
+            Drag to orbit. Switch takes to compare the same percentage of each clip.
           </p>
         </section>
         <aside className="flex min-w-0 flex-col gap-4 text-sm lg:border-l lg:pl-6">
+          {review && clip && stats && (
+            <>
+              <h2 className="font-semibold">
+                Take {id} · {clip.state === "kept" ? "Kept" : "For review"}
+              </h2>
+              <p>
+                {stats.travel_m.toFixed(2)} m travel ·{" "}
+                {stats.contact_p95_mm === null
+                  ? "No sustained contact"
+                  : `${stats.contact_p95_mm.toFixed(1)} mm/frame foot drift (p95)`}
+              </p>
+              <p>
+                Lowest point: {(stats.surface_min_m * 1000).toFixed(1)} mm relative to floor.{" "}
+                {stats.hand_overlap_frames.length} frames with hand/body overlap.
+              </p>
+              {stats.forward_deg > 0 && (
+                <p>
+                  Arms raised {stats.forward_deg}° to reduce clipping. Check the gesture from the
+                  side.
+                </p>
+              )}
+              <p>Not a verified loop. Endpoint gap: {(stats.seam_m * 100).toFixed(1)} cm.</p>
+              {clip.state === "draft" && (
+                <div className="flex gap-2">
+                  {["keep", "discard"].map((action) => (
+                    <Button
+                      key={action}
+                      variant={action === "keep" ? "default" : "outline"}
+                      disabled={saving || !duration}
+                      onClick={async () => {
+                        save(true);
+                        try {
+                          await review.decide(clip.name, action);
+                        } finally {
+                          save(false);
+                        }
+                      }}
+                    >
+                      {action === "keep" ? "Keep take" : "Discard take"}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <hr />
+            </>
+          )}
           <h2 className="font-semibold">Unreal Engine 5.9</h2>
           <div className="flex flex-col gap-1">
             <p>SKM_Manny · Full skeleton</p>
@@ -313,7 +397,9 @@ function Preview() {
             I have permission to use these assets for local evaluation.
           </label>
           <Button
-            disabled={!duration || !rights || target !== __TARGET__ || saving}
+            disabled={
+              !duration || !rights || target !== __TARGET__ || saving || clip?.state === "draft"
+            }
             onClick={write}
           >
             <FileOutput />
@@ -321,7 +407,9 @@ function Preview() {
           </Button>
           <div className="flex flex-col gap-1 text-muted-foreground">
             <p>New file in</p>
-            <code className="break-all text-xs">D:\Supplydrop\Motion\runs\M14\exports</code>
+            <code className="break-all text-xs">
+              D:\Supplydrop\Motion\runs\{review ? "M18" : "M14"}\exports
+            </code>
           </div>
           <p role="status" className="break-all">
             {message}
@@ -332,9 +420,11 @@ function Preview() {
   );
 }
 
-document.title = "Idle to walk · Motion";
-createRoot(document.getElementById("root")!).render(
-  <ThemeProvider themes={themeOptions} storageKey="motion-preview">
-    <Preview />
-  </ThemeProvider>,
-);
+if (!__WORKSPACE__) {
+  document.title = "Idle to walk · Motion";
+  createRoot(document.getElementById("root")!).render(
+    <ThemeProvider themes={themeOptions} storageKey="motion-preview">
+      <Preview />
+    </ThemeProvider>,
+  );
+}
