@@ -186,6 +186,10 @@ Use M25 commands with `runs/M26/quiet.json` or `tucked.json`. `quietTurn` (0–1
 
 Use the M26 primary commands with `runs/M27/planted.json`, output `grounded`, then `node scripts/motion/preview.mjs --stance` on 4379. `stanceWidth` is the ankle separation in metres. Only for these stationary full Manny takes: the opening shoe angles, ankle height and pelvis offset were checked together. This replaces the leg animation and root travel. Do not apply to steps or locomotion.
 
+### M58–62: checking the rendered skin
+
+The original comparisons use Three’s four-weight skinning. `surface.mjs` is a separate, pinned-Manny shader experiment, not a global material patch. M59 compared every frame with Blender. M61 tested WebGL2 vertex positions and normals; M62 rendered the same frame with the standard material before and after `shader.vertexShader = fullSkinVertex(shader.vertexShader)`. Only use it on skinned geometry with the verified `joints_1` and `weights_1` attributes and a separate material program cache key. It assumes Three r187 normalized the first set. It does not change CPU picking, shadows or export. See `runs/M61` and `runs/M62` for the private fixtures, reports and a matched frame.
+
 ### M28: beckoning
 
 Use M27 commands with `runs/M28/base.json` and `profile.json` and separate destinations. `offer` opens the palm upward, `draw` curls the fingers and tips the palm inward. Check two curls, not the point/stop score. `node scripts/motion/preview.mjs --beckon` serves the matched pairs on 4380.
