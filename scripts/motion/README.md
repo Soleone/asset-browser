@@ -225,6 +225,17 @@ Regression check for the private desk: save a one-off motion change, start a sec
 
 `node scripts/motion/preview.mjs --briefs` serves `http://127.0.0.1:4382/`. The Project and Persona menus create and edit local records. Expand Creative direction for exclusions and one-off edits. Save direction freezes the wording and applied revisions, not a real job. Uses this browser origin’s `creativeDesk` local storage, separate from the catalog, Unreal, and the disposable M31 demo. `node --test scripts/motion/direction.test.mjs` checks the resolver and identity rules.
 
+**Checking Motion wording without running a model.** The desk preserves the reviewed text. The Motion parser strips surrounding whitespace and one final period. The desk also enforces the original 500 UTF-16 unit cap and ordinary spaces. Node and Python may recognize different Unicode characters, so use the target Python, not just the system interpreter, to check a proposed sentence. From the repository root this calls only argument parsing with synthetic options:
+
+```sh
+printf '%s' '  Turn left.  ' | "$HOME/.local/share/asset-gen/kimodo/.venv/bin/python" -B -c '
+import sys
+from scripts.motion.generate import request
+print(repr(request(["--target", "SKM_Manny", "--local-evaluation", "--seed", "0", "--", sys.stdin.read()])["prompt"]))'
+```
+
+This prints `'Turn left'`. Do not run `generate.py` as the entry point to check wording. A successful parse grants no rights or permission to generate. It also says nothing about whether the model understands the instruction.
+
 ### M31: Projects and Personas preview
 
 `node scripts/motion/preview.mjs --context` serves a disposable local text preview at `http://127.0.0.1:4381/`. No Manny, catalog or real generation endpoint is needed. Pin the sample prop, switch projects and verify the persona and pin remain unchanged. Turn off both layers to see only the original request. A reload resets the demo.
