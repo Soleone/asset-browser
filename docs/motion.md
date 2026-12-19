@@ -33,11 +33,17 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 [Compare the stance on port 4379](http://127.0.0.1:4379/). L keeps the previous posture. N plants both feet and steadies the hips while keeping the same upper-body action. Try Take 2 to see the clearest difference in knee bend.
 
-[Compare the beckoning gesture on port 4380](http://127.0.0.1:4380/). Both versions use the same hand movement. Which looks like the character from N?
+[Compare the beckoning gesture on port 4380](http://127.0.0.1:4380/). P and Q use the same beckoning action. Q also uses N’s quieter shoulder turn and steadier stance. The reviewer found the gesture workable and favored Q as a match for the character.
 
-### Reusable performance profiles (proposed)
+### Projects and Personas (planned)
 
-A performance profile could be the movement part of a **persona** shared across projects. The project sets the world, the persona describes the character, and the job specifies the immediate request. With no persona selected, the project brief alone could guide an environmental asset.
+The next step is to preview how one set of creative choices could guide **mesh, sound and motion** before connecting it to live generation.
+
+- **Project:** add an optional world brief to the current project. Its technical settings and the destination for Add to stay separate from creative direction.
+- **Persona:** choose a reusable character from a global list, or None. A performance profile is the movement part of a persona, alongside optional appearance, voice and equipment notes.
+- **Request:** describe the asset, action or temporary mood. Inspect and edit what each generator would receive. A request for the character’s weapon should yield a weapon, not a picture of its owner.
+
+For example, a veteran who travels quietly might carry a lined sheath, draw a blade with a muted scrape and signal with a small hand motion. Switch worlds and the sheath might become a padded holster without changing the veteran’s habits. For ambient wind, select no persona. Leave both layers off to use the original request.
 
 A profile describes how a character usually moves, independently of a particular mesh or project. For example, **Cool and collected** favors small shoulder turns, elbows near the body and economical gestures. A character can use the same profile for an idle, a warning and a conversation. A scene can make that character angry without discarding their habitual restraint.
 
@@ -80,7 +86,7 @@ Save, reopen and inspect the transition on Manny. Check the first supporting foo
 
 ## Where the workflow is going
 
-The first workflow now runs on one target. The reviewer judged the point followed by a stop usable after several directed revisions. Before building a library, test whether the same movement preferences work for another action. In offline tests, better wording and timed instructions alone failed. Explicit finger poses plus arm and palm targeting met the geometric checks on both takes and a second gesture. The first targeted version looked theatrical. A quieter shoulder turn and a steadier stance made the difference in review. For a stop followed by a fist, the reviewer preferred finger poses alone and still found the fist unnatural. These controls are experimental and not in the generation workspace. The remaining workflows are design goals.
+The first workflow now runs on one target. The reviewer judged the point followed by a stop usable after several directed revisions. A second action showed promise on the same bodies. The next question is whether those character preferences also help when directing other kinds of assets. In offline tests, better wording and timed instructions alone failed. Explicit finger poses plus arm and palm targeting met the geometric checks on both takes and a second gesture. The first targeted version looked theatrical. A quieter shoulder turn and a steadier stance made the difference in review. For a stop followed by a fist, the reviewer preferred finger poses alone and still found the fist unnatural. These controls are experimental and not in the generation workspace. The remaining workflows are design goals.
 
 ### 1. Animate a character you already have
 
