@@ -26,7 +26,7 @@ export const samples: Library = {
         cues: {
           Prop: "Salt-stained leather and blackened steel.",
           Character: "Waxed canvas and tarnished brass.",
-          Sound: "Leather sliding on steel in a stone guardhouse.",
+          Sound: "Short, diffuse reflections from stone guardhouse walls.",
           Motion: "balancing against the sea wind",
         },
       },
@@ -36,9 +36,9 @@ export const samples: Library = {
         name: "Relay",
         general: "An orbital salvage station",
         cues: {
-          Prop: "Sealed polymer and a magnetic latch.",
+          Prop: "Sealed polymer and brushed alloy.",
           Character: "Patched pressure suit with rubberized fasteners.",
-          Sound: "A magnetic catch releasing inside a metal airlock.",
+          Sound: "Tight metallic reflections in a pressurized station.",
           Motion: "on the deck of a salvage station",
         },
       },
@@ -53,9 +53,9 @@ export const samples: Library = {
         name: "The Veteran",
         general: "Restrained, practical and meticulous",
         cues: {
-          Prop: "Well maintained with a padded lining to prevent rattling.",
+          Prop: "Well maintained with padded contact surfaces where needed.",
           Character: "Weathered face, broad shoulders and practical kit.",
-          Sound: "A controlled, muted draw with almost no rattle.",
+          Sound: "Controlled, muted handling with almost no rattle.",
           Motion: "with restrained shoulder movement and steady, economical gestures",
         },
       },
@@ -67,7 +67,7 @@ export const samples: Library = {
         cues: {
           Prop: "Factory finish with a bright training tag.",
           Character: "Young adult with immaculate gear and an uneasy expression.",
-          Sound: "A hesitant tug, a brief snag and a sharp release.",
+          Sound: "Uneven timing and nervous, abrupt accents.",
           Motion: "with a small shift of weight",
         },
       },
@@ -107,7 +107,7 @@ export function resolveDirection(library: Library, medium: Medium, raw: string, 
     ? raw
     : medium === "Motion"
       ? [raw.trim().replace(/\.$/, ""), ...cues].join(", ")
-      : [raw.trim(), ...cues].join(" ");
+      : [raw.trim(), ...cues].join("\n");
   return { medium, raw, layers, effective, resolver: "medium-note-1" };
 }
 export type Snapshot = ReturnType<typeof resolveDirection> & { override?: string };

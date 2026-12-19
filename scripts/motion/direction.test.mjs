@@ -16,7 +16,7 @@ test("a different world retains the persona; earlier directions survive revision
   desk.Persona.records = [];
   assert.equal(selected(desk.Persona), undefined);
   assert.equal(first.layers[1].revision, 1);
-  assert.match(first.effective, /leather.*padded/);
+  assert.match(first.effective, /leather.*padded/s);
 });
 
 test("same name does not reattach a deleted identity; duplicates require a new name", () => {
@@ -33,6 +33,13 @@ test("medium notes replace general text without leaking other notes; omitted and
   const sound = resolveDirection(desk, "Sound", raw, ["Persona"]);
   assert.equal(sound.layers.length, 1);
   assert.match(sound.effective, /guardhouse/);
+  const station = structuredClone(desk);
+  station.Project.active = "station";
+  const ambient = resolveDirection(station, "Sound", "Airlock ambience", ["Persona"]);
+  assert.equal(
+    ambient.effective,
+    "Airlock ambience\nTight metallic reflections in a pressurized station.",
+  );
   assert.doesNotMatch(JSON.stringify(sound), /brass|Veteran|windswept/);
   assert.equal(resolveDirection(desk, "Sound", raw, ["Project", "Persona"]).effective, raw);
   desk.Project.active = "";

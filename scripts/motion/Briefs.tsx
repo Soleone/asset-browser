@@ -28,6 +28,7 @@ import {
   type Layer,
   type Snapshot,
 } from "./direction.ts";
+import { directionError } from "./adapters.ts";
 import "./index.css";
 
 const media = Object.keys(requests) as Medium[];
@@ -173,6 +174,14 @@ function DeskView() {
   const [override, revise] = useState<string>();
   const resolved = resolveDirection(library, medium, prompts[medium], excluded);
   const effective = override ?? resolved.effective;
+  const invalid = directionError({ medium, raw: resolved.raw, effective });
+  const [preference, propose] = useState<{
+    source: string;
+    layer: Layer;
+    record: Brief;
+    medium: Medium;
+    text: string;
+  }>();
   function persist(next: Desk) {
     try {
       const current = load();
@@ -313,13 +322,18 @@ function DeskView() {
           one-off edits.
         </p>
         {override !== undefined && (
-          <Button variant="outline" onClick={() => revise(undefined)}>
-            Undo edit
-          </Button>
+          <div className="space-y-2">
+            <p className="text-muted-foreground">Before your edit</p>
+            <p className="whitespace-pre-wrap wrap-anywhere">{resolved.effective}</p>
+            <Button variant="outline" onClick={() => revise(undefined)}>
+              Undo edit
+            </Button>
+          </div>
         )}
       </details>
+      {invalid && <p role="alert">{invalid} Expand Creative direction to review the wording.</p>}
       <Button
-        disabled={!effective.trim() || !resolved.raw.trim()}
+        disabled={Boolean(invalid)}
         onClick={() => {
           if (
             persist({
@@ -345,11 +359,38 @@ function DeskView() {
                   "Request only"}
               </p>
               <p className="whitespace-pre-wrap">{s.override ?? s.effective}</p>
+              {s.override !== undefined && (
+                <div className="flex flex-wrap gap-2">
+                  {s.layers.map(({ layer, id }) => {
+                    const record = selected(library[layer]);
+                    if (!record || record.id !== id) return null;
+                    return (
+                      <Button
+                        key={layer}
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          propose({
+                            source: s.id,
+                            layer,
+                            record,
+                            medium: s.medium,
+                            text: record.cues[s.medium] || record.general,
+                          })
+                        }
+                      >
+                        Update {record.name}…
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
               <details>
                 <summary className="cursor-pointer text-muted-foreground">
                   Original request and notes
                 </summary>
                 <p>{s.raw}</p>
+                {s.override !== undefined && <p>Before the edit: {s.effective}</p>}
                 {s.layers.map((l) => (
                   <p key={l.layer}>
                     {l.name}: {l.text}
@@ -367,6 +408,63 @@ function DeskView() {
             </article>
           ))}
         </section>
+      )}
+      {preference && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) propose(undefined);
+          }}
+        >
+          <AnchoredDialogContent>
+            <DialogHeader>
+              <DialogTitle>Update {preference.record.name}</DialogTitle>
+              <DialogDescription>
+                Write only the habit or style to reuse for future {preference.medium.toLowerCase()}{" "}
+                requests. This replaces the current note
+                {preference.layer === "Persona" ? " across all projects" : " for this world"}. Saved
+                directions won’t change.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2 text-sm">
+              <p className="text-muted-foreground">One-off direction</p>
+              <p className="wrap-anywhere">
+                {history.find((s) => s.id === preference.source)?.override}
+              </p>
+            </div>
+            <label className="grid gap-2 text-sm">
+              Reusable {preference.medium.toLowerCase()} note
+              <Textarea
+                value={preference.text}
+                onChange={(e) => propose({ ...preference, text: e.target.value })}
+              />
+            </label>
+            {error && <p role="alert">{error}</p>}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => propose(undefined)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={
+                  !preference.text.trim() ||
+                  preference.text.trim() ===
+                    (preference.record.cues[preference.medium] || preference.record.general).trim()
+                }
+                onClick={() => {
+                  const { layer, record, text, medium: target } = preference;
+                  const group = saveBrief(library[layer], {
+                    ...record,
+                    cues: { ...record.cues, [target]: text.trim() },
+                  });
+                  if (persist({ ...desk, library: { ...library, [layer]: group } }))
+                    propose(undefined);
+                }}
+              >
+                Save preference
+              </Button>
+            </DialogFooter>
+          </AnchoredDialogContent>
+        </Dialog>
       )}
       {editor && (
         <Editor

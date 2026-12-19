@@ -96,8 +96,8 @@ const bundle = await build({
       name: "motion-fixture",
       enforce: "pre",
       resolveId(id) {
-        if (review === "M32" && id === "./direction.ts")
-          return resolve(import.meta.dirname, "direction.ts");
+        if (review === "M32" && ["./direction.ts", "./adapters.ts"].includes(id))
+          return resolve(import.meta.dirname, id);
         if (id === "./MotionReview") return `${web}/src/MotionReview.tsx`;
       },
       async load(id) {
