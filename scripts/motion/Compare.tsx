@@ -15,6 +15,7 @@ declare const __SERIES__: string[];
 const sets = __SERIES__;
 const posture = sets[0] === "KLM";
 const stance = sets[0] === "LN";
+const fixedPair = sets[0].length === 2;
 const duration = 89 / 30;
 
 type View = {
@@ -190,7 +191,9 @@ function Compare() {
           ? "L: previous posture. N: planted feet and steadier hips. Compare the knees during the point, then watch the whole movement."
           : posture
             ? "K: starting take. L: less shoulder turn. M: same quieter turn, elbow closer to the body."
-            : "What does the character do first and next? Watch both at normal speed, then compare the hands."}
+            : fixedPair
+              ? "Which performance feels like the same character? Watch the hands, then hide the close-ups to compare the posture."
+              : "What does the character do first and next? Watch both at normal speed, then compare the hands."}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         {pair.map((letter, i) => (
@@ -200,7 +203,7 @@ function Compare() {
                 Clip {letter}
                 {take}
               </h2>
-              {!stance && (
+              {!fixedPair && (
                 <ButtonGroup aria-label={`Choose clip ${i + 1}`}>
                   {[...sets[group]].map((option) => (
                     <Button
@@ -260,7 +263,7 @@ function Compare() {
         </Button>
       </div>
       <p className="text-sm text-muted-foreground">
-        Drag to orbit. {!stance && "Switch letters at the same frame."} Take 2 repeats the
+        Drag to orbit. {!fixedPair && "Switch letters at the same frame."} Take 2 repeats the
         comparison with a different performance.
       </p>
     </main>

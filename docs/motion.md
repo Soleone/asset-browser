@@ -33,7 +33,11 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 [Compare the stance on port 4379](http://127.0.0.1:4379/). L keeps the previous posture. N plants both feet and steadies the hips while keeping the same upper-body action. Try Take 2 to see the clearest difference in knee bend.
 
+[Compare the beckoning gesture on port 4380](http://127.0.0.1:4380/). Both versions use the same hand movement. Which looks like the character from N?
+
 ### Reusable performance profiles (proposed)
+
+A performance profile could be the movement part of a **persona** shared across projects. The project sets the world, the persona describes the character, and the job specifies the immediate request. With no persona selected, the project brief alone could guide an environmental asset.
 
 A profile describes how a character usually moves, independently of a particular mesh or project. For example, **Cool and collected** favors small shoulder turns, elbows near the body and economical gestures. A character can use the same profile for an idle, a warning and a conversation. A scene can make that character angry without discarding their habitual restraint.
 

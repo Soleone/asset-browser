@@ -1,4 +1,4 @@
-"""Two-beat Manny benchmark. Author local digit shapes, optionally solve the reaching arm."""
+"""Timed Manny benchmark. Author local digit shapes, optionally solve the reaching arm."""
 import math
 
 from mathutils import Matrix, Quaternion, Vector
@@ -105,7 +105,7 @@ def apply(rig, poses, plan, trial, targeted):
     direction = Vector(plan['target'])
     if (side not in ('l', 'r') or len(keys) != len(labels) or keys[0] != 0 or keys[-1] != len(poses) - 1
             or any(a >= b for a, b in zip(keys, keys[1:])) or labels[0] != 'source'
-            or not set(labels[1:]) <= {'point', 'stop', 'fist'} or direction.length < .001 or abs(direction.z) > .001):
+            or not set(labels[1:]) <= {'point', 'stop', 'fist', 'offer', 'draw'} or direction.length < .001 or abs(direction.z) > .001):
         raise ValueError('Expected timed hand poses and a horizontal target direction')
     direction.normalize()
     sign = 1 if side == 'r' else -1
@@ -131,9 +131,14 @@ def apply(rig, poses, plan, trial, targeted):
         result = {}
         for finger, spread in [('index', .13), ('middle', .02), ('ring', -.08), ('pinky', -.21)]:
             curl = label == 'fist' or (label == 'point' and finger != 'index')
-            forward = (axis + thumbward * (spread if label == 'stop' else 0)).normalized()
+            forward = (axis + thumbward * (spread if label in ('stop', 'offer') else 0)).normalized()
+            angles = (63, 151, 46) if curl else (0, 0, 0)
+            if label == 'offer':
+                angles = (6, 17, 6)
+            elif label == 'draw':
+                angles = (59, 123, 26)
             parent = Quaternion()
-            for i, degrees in enumerate((63, 151) if curl else (0, 0), 1):
+            for i, degrees in enumerate(angles[:2], 1):
                 part = f'{finger}_0{i}'
                 segment = rest(f'{finger}_0{i+1}') - rest(part)
                 angle = math.radians(degrees)
@@ -142,13 +147,13 @@ def apply(rig, poses, plan, trial, targeted):
                 result[name(part)] = local(part, parent, delta)
                 parent = delta
             # Terminal bone axes are not fingertip positions on this imported rig.
-            fold = Quaternion(forward.cross(normal), math.radians(46 if curl else 0))
+            fold = Quaternion(forward.cross(normal), math.radians(angles[2]))
             result[name(f'{finger}_03')] = local(f'{finger}_03', parent, fold @ parent)
         parent = Quaternion()
         for i in (1, 2):
             part = f'thumb_0{i}'
             segment = rest(f'thumb_0{i+1}') - rest(part)
-            if label == 'stop':
+            if label in ('stop', 'offer', 'draw'):
                 goal = axis * .7 + thumbward * .65 + normal * .12
             else:
                 goal = axis * .65 + normal * .8 if i == 1 else axis * .3 - thumbward * .85 + normal * .2
@@ -177,8 +182,14 @@ def apply(rig, poses, plan, trial, targeted):
             shoulders.append(shoulder_rot)
             # Rotate the forearm with the palm instead of dumping all axial twist into the wrist.
             hand_side = UP.cross(direction) * sign
+            if label in ('offer', 'draw'):
+                hand_side = -hand_side
+                tilt = math.radians(26 if label == 'draw' else 6)
+                palm = frame(direction * math.cos(tilt) + UP * math.sin(tilt), UP)
+            else:
+                palm = frame(UP, direction) if label == 'stop' else frame(direction, -UP)
             forearm_rot = frame(wrist - elbow, hand_side) @ frame(lower, thumbward).inverted()
-            hand_rot = (frame(UP, direction) if label == 'stop' else frame(direction, -UP)) @ palm_bind.inverted()
+            hand_rot = palm @ palm_bind.inverted()
             target[name('lowerarm')] = local('lowerarm', shoulder_rot, forearm_rot)
             target[name('hand')] = local('hand', forearm_rot, hand_rot)
         targets.append(target)

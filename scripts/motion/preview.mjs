@@ -11,6 +11,7 @@ const reviews = [
   ["--direction", "M25", 4377, ["BKJ"]],
   ["--posture", "M26", 4378, ["KLM"]],
   ["--stance", "M27", 4379, ["LN"]],
+  ["--beckon", "M28", 4380, ["PQ"]],
 ];
 const [comparison, review, reviewPort, series = []] =
   reviews.find(([flag]) => process.argv.includes(flag)) ?? [];
@@ -35,7 +36,7 @@ if (comparison) {
     for (const take of [1, 2]) {
       const id = letter + take;
       const { path, hash } = key[id];
-      if (!/^M(18|20|21|22|24|25|26|27)(\/[a-z0-9-]+)?\/clips\/Motion0[12]\.glb$/.test(path))
+      if (!/^M(18|20|21|22|24|25|26|27|28)(\/[a-z0-9-]+)?\/clips\/Motion0[12]\.glb$/.test(path))
         throw Error(`Unexpected review clip: ${id}`);
       files.set(`/${id}.glb`, await verified(path, hash));
     }
