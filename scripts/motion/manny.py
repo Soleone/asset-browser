@@ -9,12 +9,15 @@ from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
 args = sys.argv[sys.argv.index('--') + 1:]
-job = args[0] == '--job'
+diagnose = args[0] == '--gesture'
+job = diagnose or args[0] == '--job'
 if job:
     import hashlib
     sys.path.insert(0, str(Path(__file__).parent))
     from generate import ROOT, TARGET, validate
 
+    if diagnose:
+        review = Path(args.pop())
     _, source, out = args
     source, out = Path(source), Path(out)
     folder = ROOT / 'runs/M07'
@@ -65,7 +68,7 @@ def palm_frame(armature, wrist, middle, index, pinky):
     return Matrix((forward, normal.cross(forward), normal)).transposed().to_quaternion()
 
 
-def retarget(file, clearance, forward=0):
+def retarget(file, clearance, forward=0, *, limit_wrist=job):
     bpy.ops.import_anim.bvh(filepath=str(file), axis_forward='-Z', axis_up='Y', global_scale=.01)
     src = bpy.context.object
     data = np.load(file.with_suffix('.npz'))
@@ -106,7 +109,7 @@ def retarget(file, clearance, forward=0):
                     lift = delta['spine_03'] @ Vector((1, 0, 0))
                     delta[bone.name] = Quaternion(lift, np.radians(-forward)) @ delta[bone.name]
             # For unarmed locomotion, limit wrist flexion without discarding palm roll.
-            if job and bone.name.startswith('hand_'):
+            if limit_wrist and bone.name.startswith('hand_'):
                 wrist = rest(rig, bone.name)
                 forearm = parent @ (wrist - rest(rig, bone.parent.name))
                 palm = delta[bone.name] @ (rest(rig, 'middle_01_' + bone.name[-1]) - wrist)
@@ -264,7 +267,10 @@ for bone in rig.pose.bones:
     bone.location = (0, 0, 0)
     bone.rotation_quaternion = Quaternion()
     bone.scale = (1, 1, 1)
-if job:
+if diagnose:
+    from gesture import compare
+    compare(source, review, out, rig, retarget, bake, evaluate)
+elif job:
     for index, stem in enumerate(stems, 1):
         name = f'Motion{index:02}'
         # Keep the least altered collision-free action. Never replace a better take with a worse repair.
@@ -305,7 +311,8 @@ for seed in (() if job else (17, 41)):
     side = 'l' if takes['walk'][1][start:start + 10, 0].all() else 'r'
     support_blend(side)
     metrics[name] = evaluate(name, len(poses), side=side) | {'walk_start': start, 'support': side}
-scene.frame_start, scene.frame_end = 1, len(poses)
-scene.frame_set(1)
-bpy.ops.wm.save_as_mainfile(filepath=str(out / 'manny.blend'))
-(out / 'metrics.json').write_text(json.dumps(metrics, indent=2, allow_nan=False) + '\n')
+if not diagnose:
+    scene.frame_start, scene.frame_end = 1, len(poses)
+    scene.frame_set(1)
+    bpy.ops.wm.save_as_mainfile(filepath=str(out / 'manny.blend'))
+    (out / 'metrics.json').write_text(json.dumps(metrics, indent=2, allow_nan=False) + '\n')

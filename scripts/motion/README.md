@@ -119,9 +119,23 @@ Run `node scripts/motion/preview.mjs --workspace` on the configured host. The lo
 
 A new job runs the M16 and M17 commands above, never Unreal. `runs/M18/<uuid>/review.json` records its M16 source ID, recipe, target, clip hashes, metrics and decisions. `worker.log` also exists for unsuccessful attempts. Only published reviews are reopened after restart. Discard hides without deleting. Automatic previews and staged FBXs are private; only explicitly exported files appear under `runs/M18/exports`. Local developer tool, no shared network deployment.
 
-### Gesture diagnostics (planned, not a workspace mode)
+### M19: offline gesture diagnostics (not a workspace mode)
 
 Trace `review.json` → `runs/M16/<source>/job.json` → `source/source_NN.npz` and BVH. Source 00 is Motion01. Compare local finger rotations, wrist-to-knuckle bend and palm orientation before and after fitting. M16 accepts one sentence, even though upstream Kimodo can schedule multiple prompts. M17 maps through the hands, not the finger chains, and applies walking corrections even to gestures. Preserve originals and use separate output directories for control experiments. See [field notes](../../docs/generative-animation.md#point-then-stop).
+
+Use a completed, trusted M18 review and its matching M16 source. Set `job`, `review` and a **new** `out` directory under the verified D: runs folder. No generation or GPU render is needed.
+
+```sh
+G=$HOME/.local/share/asset-gen
+P=$G/kimodo/.venv/bin/python
+TMPDIR=$(dirname "$out") "$G/blender" -b --factory-startup --disable-autoexec -t 6 --python-exit-code 1 \
+  -P scripts/motion/manny.py -- --gesture "$job" "$out" "$review"
+"$P" -B test/motion_gesture_test.py
+"$P" -B scripts/motion/gesture_score.py "$out"
+"$P" -B scripts/motion/gesture_sheet.py "$out"
+```
+
+`evidence.json` records file hashes, varying native joints, per-variant fit checks and Blender reimport errors. `scores.json` compares native, neutral, wrist-only, arms-only and published tracks on both sides. `MotionNN.png` projects the right hand at frames 20, 40 and 60 (59 instead of 60 on two-second clips). These are diagnostic skeletons, not a substitute for visual approval. Test axes against mirrored reference poses before changing the scorer. A nine-frame hold is 0.3 s at 30 Hz. See `gesture_score.py` for geometric proxies, which exclude thumbs and distal tips.
 
 ## M14: local comparison only
 

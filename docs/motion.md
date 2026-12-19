@@ -8,7 +8,7 @@ For the reasoning behind the workflow, see [Generative animation field notes](ge
 
 ## Generate your own motion
 
-**Start with unarmed locomotion, not hand acting.** The workspace accepts text like “point, then signal stop” but treats it as one movement. It does not animate individual fingers on Manny, and its walking corrections can straighten an intentionally bent wrist. Changing the wording cannot restore those controls. See [what failed](generative-animation.md#point-then-stop).
+**Start with unarmed locomotion, not hand acting.** The workspace accepts text like “point, then signal stop” but treats it as one movement. It does not animate individual fingers on Manny, and its walking corrections can straighten an intentionally bent wrist. In four saved takes the original motion already lacked the finger change, so turning off walking corrections alone would not fix it. See [what failed](generative-animation.md#point-then-stop).
 
 On the configured WSL machine run `node scripts/motion/preview.mjs --workspace` from the repo root. Open [Motion on port 4375](http://127.0.0.1:4375/). This private evaluation build reads two character entries from the local catalog without writing to it. It needs the existing model cache, Blender, Kimodo environment, licensed Manny fixtures, web dependencies and D: workspace described in the [script guide](../scripts/motion/README.md). Nothing downloads automatically.
 
