@@ -41,6 +41,8 @@ The editor below and the experimental director are separate. The director checks
 
 For example, imagine the same sentry’s sheathed knife at a coastal fortress and an orbital station. The blade and sheath change from blackened steel and leather to alloy and sealed polymer. The padding at the sheath mouth stays because the sentry dislikes rattles. Drawing the blade still sounds muted, but the room reflections change. A request for a deliberately noisy draw changes this take, not the sentry. These are [handwritten test cases](../scripts/motion/director/scenarios.mjs), not generated assets.
 
+**What actually changes the motion?** An acting note such as “lift the hand higher” is still text. It does not change a wrist key. The offline comparison now lists the fixed action, assumed hand and stance, optional posture and text-only cue separately. Selecting a different world does not silently edit animation curves.
+
 ### Projects and Personas (planned)
 
 [Open the local direction editor](http://127.0.0.1:4382/). Create or edit briefs from the header menus. Save a prop direction, switch from Breakwater to Relay and compare the wording. The Veteran stays selected. Try Sound or Motion for the same character. Expand **Creative direction** to exclude either layer or edit the wording for one request. A medium-specific note replaces that brief’s general text; this is a simple rule, not AI interpretation.

@@ -45,6 +45,30 @@ test("minimal brief excludes unrelated fields and emits no plan or permission", 
   assert.throws(() => inspectRecipe(input, response), /Review this exact/);
 });
 
+test("a different acting cue changes the review, not the fixed motion", () => {
+  const { input, response, review } = fixture();
+  const first = preview(input, response);
+  const change = { ...response, cue: "lifting the hand much higher and moving twice as fast" };
+  const second = preview(input, change);
+  assert.notEqual(first.revision, second.revision);
+  assert.equal(second.comparison.textOnlyCue, change.cue);
+  assert.equal(second.comparison.fixedDirection, first.comparison.fixedDirection);
+  assert.equal(second.comparison.posture, "restrained-stationary");
+  assert.deepEqual(second.comparison.assumptions, {
+    side: "right",
+    target: "ahead",
+    stationary: true,
+    curls: 2,
+  });
+  assert.deepEqual(
+    inspectRecipe(input, change, { ...review, revision: second.revision }).plan,
+    inspectRecipe(input, response, review).plan,
+  );
+  const noTarget = { snapshot: input.snapshot };
+  const unsupported = preview(noTarget, { ...response, request: briefFor(noTarget).request });
+  assert.equal(unsupported.comparison.unavailable, "Unsupported target or timing");
+});
+
 test("a suggestion cannot supply transforms, approvals, unknown roles, newlines or invalid motion prompts", () => {
   const { input, response } = fixture();
   for (const patch of [

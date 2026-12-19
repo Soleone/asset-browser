@@ -105,9 +105,25 @@ export function preview(input, response) {
   const snapshot = { medium, raw, layers, effective, resolver };
   approved(snapshot);
   const omitted = brief.notes.map((n) => n.layer).filter((role) => !use.includes(role));
-  // Bind review to what would be used, not just the original wording.
-  const revision = fingerprint({ request: brief.request, snapshot, action });
-  return { snapshot, omitted, action, revision, status: "needs-review" };
+  // The suggestion chooses an existing action. Free text does not edit the recipe.
+  const recipe =
+    action && supported(input.target) ? authoredGesture(action, snapshot, input.performance) : null;
+  const revision = fingerprint({ request: brief.request, snapshot, action, recipe });
+  const draft = { snapshot, omitted, action, revision, status: "needs-review" };
+  if (action)
+    draft.comparison = recipe
+      ? {
+          assumptions: recipe.assumptions,
+          posture: recipe.posture,
+          fixedDirection: recipe.plan.direction,
+          textOnlyCue: cue,
+        }
+      : { unavailable: "Unsupported target or timing" };
+  return draft;
+}
+
+function supported(target) {
+  return target?.model === mannyModel && target.frames === 90 && target.fps === 30;
 }
 
 // A content fingerprint prevents accidental stale replay, not impersonation. This
@@ -124,9 +140,7 @@ export function inspectRecipe(input, response, review) {
     (draft.action === "beckon" && review.curls !== 2)
   )
     throw Error("Incompatible action assumptions");
-  const target = input.target;
-  if (target?.model !== mannyModel || target.frames !== 90 || target.fps !== 30)
-    throw Error("Unsupported target or timing");
+  if (!supported(input.target)) throw Error("Unsupported target or timing");
   const result = authoredGesture(draft.action, draft.snapshot, input.performance);
   if (review.posture !== result.posture) throw Error("Review posture separately");
   return result;
