@@ -49,6 +49,8 @@ A user asked for a single finger pointing forward, followed by an open palm faci
 
 That last step **authored** the upper limb performance; the model supplied the surrounding body movement. It did not infer the action plan. Fixed holds can look rigid, thumb contact is unverified, and hand/body intersections remain. [Reproduce the comparison](../scripts/motion/README.md#m22-controlled-gesture-benchmark) before treating it as evidence of natural acting.
 
+**Human review (M24).** The reviewer recognized the requested point and stop only with arm and palm targeting, but found the performance theatrical. For the alternate gesture, the reviewer recognized a stop followed by an unnatural fist and preferred finger poses alone, even though that version missed the stop threshold. Keep arm targeting optional and judge the acting separately from the joint angles.
+
 **Model selection (M23).** Check the released interface, not just the paper. [HandPrior's preview](https://github.com/AIGAnimation/HandPrior/releases/tag/preview) lists single-hand editing and semantic panel controls as unfinished. [ContextHands](https://arxiv.org/abs/2611.34027) describes timed per-hand conditioning, but we did not establish a licensed runnable checkpoint. Neither was installed or benchmarked. For now, [compare the actual takes](motion.md#compare-gesture-experiments) without method labels. Record whether the viewer already knows the prompt.
 
 ## 2. Ask three different questions about a creature rig
