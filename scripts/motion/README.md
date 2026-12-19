@@ -196,6 +196,15 @@ Use M27 commands with `runs/M28/base.json` and `profile.json` and separate desti
 
 `MOTION_REFERENCE_RUNS=/mnt/d/Supplydrop/Motion/runs node --test scripts/motion/director/gestures.test.mjs` verifies parsed equality against hash-pinned N, P and Q acting plans. Those three tests skip without the private fixtures. `gestures.mjs` recognizes only a narrow stationary right-hand grammar. Its return value is an offline proposal, not a validated rig or an execution request.
 
+To compare the M37 rule candidate against the frozen baseline without any service or inference, run from the repository root:
+
+```sh
+node --input-type=module -e 'import {direct} from "./scripts/motion/director/direct.mjs"; import {evaluate} from "./scripts/motion/director/evaluate.mjs"; console.log(JSON.stringify(evaluate(direct),null,2))'
+node --test scripts/motion/director/*.test.mjs
+```
+
+`direct()` returns a fresh snapshot, omission reasons and an optional proposal. A final wording override suppresses inherited controls. Its vocabulary is deliberately narrow. Do not treat the included English keyword checks as natural-language understanding or import authorization.
+
 ### M32: local creative direction
 
 `node scripts/motion/preview.mjs --briefs` serves `http://127.0.0.1:4382/`. The Project and Persona menus create and edit local records. Expand Creative direction for exclusions and one-off edits. Save direction freezes the wording and applied revisions, not a real job. Uses this browser origin’s `creativeDesk` local storage, separate from the catalog, Unreal, and the disposable M31 demo. `node --test scripts/motion/direction.test.mjs` checks the resolver and identity rules.

@@ -35,6 +35,10 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 [Compare the beckoning gesture on port 4380](http://127.0.0.1:4380/). P and Q use the same beckoning action. Q also uses N’s quieter shoulder turn and steadier stance. The reviewer found the gesture workable and favored Q as a match for the character.
 
+### Offline direction experiments
+
+The editor below and the experimental director are separate. The director checks the full request before proposing an existing right-handed gesture. It can also omit conflicting notes, for example the Veteran’s muted handling when the request specifies a loud draw. It records what it omitted. These are limited English rules, not a model, and they don’t run a generator. The [technical notes](generative-animation.md) explain the limits.
+
 ### Projects and Personas (planned)
 
 [Open the local direction editor](http://127.0.0.1:4382/). Create or edit briefs from the header menus. Save a prop direction, switch from Breakwater to Relay and compare the wording. The Veteran stays selected. Try Sound or Motion for the same character. Expand **Creative direction** to exclude either layer or edit the wording for one request. A medium-specific note replaces that brief’s general text; this is a simple rule, not AI interpretation.
