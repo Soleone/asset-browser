@@ -31,11 +31,13 @@ Choose another letter on either side to keep the same frame. **Take 2** changes 
 
 [Review posture edits on port 4378](http://127.0.0.1:4378/). Start with K, compare L for less shoulder turn, then switch to M for a closer elbow. Scrub to frame 36 to inspect the point.
 
-[Compare the stance on port 4379](http://127.0.0.1:4379/). L keeps the previous posture. N plants both feet and steadies the hips while keeping the same upper-body action. Try Take 2 to see the clearest difference in knee bend.
+[Compare the stance on port 4379](http://127.0.0.1:4379/). L keeps the previous posture. N locks the ankle positions and steadies the hips while keeping the same upper-body action. Try Take 2 to see the clearest difference in knee bend.
 
 [Compare the beckoning gesture on port 4380](http://127.0.0.1:4380/). P and Q use the same beckoning action. Q also uses N’s quieter shoulder turn and steadier stance. The reviewer found the gesture workable and favored Q as a match for the character.
 
-Two limits matter when inspecting these takes. The recorded hand intersections in N, P and Q are against the thighs during the opening movement, not during the held gestures. The right hand clears by frame 6 and the left by frame 20, counting from zero. This check does not cover finger self-contact.
+Locked feet are not necessarily flat. In N and Q the heels sit about 0.5–0.7 mm above the plane, but the lowest points in the front thirds of the shoes are 15.8–17.0 mm up. Most of the difference comes from retaining the opening foot orientation, about 5.5° toe-up relative to rest. The mesh shows clearance, not weight distribution.
+
+Two other limits matter when inspecting these takes. The recorded hand intersections in N, P and Q are against the thighs during the opening movement, not during the held gestures. The right hand clears by frame 6 and the left by frame 20, counting from zero. This check does not cover finger self-contact.
 
 The original comparison viewer also uses four skin weights per vertex. These clips contain up to eight. Replaying the viewer’s skinning math against Blender found surface differences up to 19.8 mm, mostly around the upper arm, despite close joint agreement. Retaining the additional weights in a separate CPU check reduced the worst difference below 0.0013 mm. The hand-intersection frame ranges were unchanged. This is a surface comparison, not a measurement of visible pixel error or Unreal delivery.
 
