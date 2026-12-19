@@ -39,7 +39,7 @@ export const samples: Library = {
           Prop: "Sealed polymer and a magnetic latch.",
           Character: "Patched pressure suit with rubberized fasteners.",
           Sound: "A magnetic catch releasing inside a metal airlock.",
-          Motion: "standing on the deck of a salvage station",
+          Motion: "on the deck of a salvage station",
         },
       },
     ],
@@ -56,7 +56,7 @@ export const samples: Library = {
           Prop: "Well maintained with a padded lining to prevent rattling.",
           Character: "Weathered face, broad shoulders and practical kit.",
           Sound: "A controlled, muted draw with almost no rattle.",
-          Motion: "with a quiet shoulder turn and planted feet",
+          Motion: "with restrained shoulder movement and steady, economical gestures",
         },
       },
       {
