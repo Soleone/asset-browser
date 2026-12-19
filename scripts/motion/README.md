@@ -203,6 +203,8 @@ node --input-type=module -e 'import {direct} from "./scripts/motion/director/dir
 node --test scripts/motion/director/*.test.mjs
 ```
 
+`node scripts/motion/director/challenge.mjs` reports the separate M38 probes. These deliberately include known failures and are not a green test suite. Preserve M37 as a baseline rather than tuning to these examples.
+
 `direct()` returns a fresh snapshot, omission reasons and an optional proposal. A final wording override suppresses inherited controls. Its vocabulary is deliberately narrow. Do not treat the included English keyword checks as natural-language understanding or import authorization.
 
 ### M32: local creative direction
