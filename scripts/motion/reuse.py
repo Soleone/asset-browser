@@ -8,7 +8,8 @@ import numpy as np
 from mathutils import Vector, geometry
 from mathutils.bvhtree import BVHTree
 
-folder, out = map(Path, sys.argv[sys.argv.index('--') + 1:])
+folder, out = map(Path, sys.argv[sys.argv.index('--') + 1:][:2])
+transfer_only = '--transfer-only' in sys.argv
 out.mkdir()
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -63,17 +64,20 @@ for point in rest:
     bary = geometry.barycentric_transform(hit, *map(Vector, source[ids]), *map(Vector, np.eye(3)))
     transfer.append(np.array(bary).clip(0, 1) @ artist[ids])
 
-prediction = np.load(folder / 'hound.npz')
-assert names == prediction['names'].tolist()
-for key in ('parents', 'original_parents'):
-    np.testing.assert_array_equal(prediction[key], parents)
-center = (rest.min(0) + rest.max(0)) / 2
-scale = np.ptp(rest, axis=0).max() / 2
-for key, expected in [('vertices', rest), ('original_joints', bind[:, :3, 3])]:
-    np.testing.assert_allclose(prediction[key] * scale + center, expected, atol=1e-5, rtol=0)
+candidates = {'Transfer': np.array(transfer)}
+if not transfer_only:
+    prediction = np.load(folder / 'hound.npz')
+    assert names == prediction['names'].tolist()
+    for key in ('parents', 'original_parents'):
+        np.testing.assert_array_equal(prediction[key], parents)
+    center = (rest.min(0) + rest.max(0)) / 2
+    scale = np.ptp(rest, axis=0).max() / 2
+    for key, expected in [('vertices', rest), ('original_joints', bind[:, :3, 3])]:
+        np.testing.assert_allclose(prediction[key] * scale + center, expected, atol=1e-5, rtol=0)
+    candidates['SkinTokens'] = prediction['skin']
 
 bodies = {'Fox': fox}
-for label, rows in [('Transfer', np.array(transfer)), ('SkinTokens', prediction['skin'])]:
+for label, rows in candidates.items():
     obj = dog.copy()
     obj.name = label
     obj.data = dog.data.copy()
@@ -135,7 +139,7 @@ for name in ('Survey', 'Walk', 'Run'):
 scene.frame_start = 0
 scene.frame_end = len(transforms) - 1  # The active action is Run.
 scene.frame_set(0)
-for key in ('Fox', 'Transfer'):
+for key in (('Fox',) if transfer_only else ('Fox', 'Transfer')):
     bodies[key].hide_set(True)
     bodies[key].hide_render = True
 bpy.ops.wm.save_as_mainfile(filepath=str(out / 'shared.blend'))

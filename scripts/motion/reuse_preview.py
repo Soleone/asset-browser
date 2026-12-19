@@ -9,6 +9,9 @@ from surface import tile
 
 out = Path(sys.argv[1])
 labels = {'Fox': 'Fox  /  artist', 'Transfer': 'Hound  /  transfer', 'SkinTokens': 'Hound  /  SkinTokens'}
+terrier = '--terrier' in sys.argv
+if terrier:
+    labels = {'Fox': 'Fitted transfer cage', 'Transfer': 'Terrier  /  transfer', 'SkinTokens': 'Terrier  /  SkinTokens'}
 font = ImageFont.truetype('DejaVuSans.ttf', 23)
 side = np.array([[0, 0, 1], [1, 0, 0], [0, -1, 0]])
 angle = np.array([[.8, -.18, .6], [.6, .24, -.8], [0, -.954, -.3]])
@@ -27,7 +30,8 @@ with subprocess.Popen(['ffmpeg', '-v', 'error', '-n', '-f', 'rawvideo', '-pix_fm
                 x = 540 * i
                 brush.text((x + 270, 34), label, font=font, anchor='mm')
                 for y, camera in [(65, side), (435, angle)]:
-                    view = tile(points @ camera, indices, 540, 360, [.115, -.4], 280)
+                    center, scale = ([-.025, -.25], 448) if terrier else ([.115, -.4], 280)
+                    view = tile(points @ camera, indices, 540, 360, center, scale)
                     image.paste(view, (x, y), view)
             brush.text((24, 796), clip, font=font, fill='#77d6fc')
             frames.append(image.tobytes())

@@ -37,6 +37,11 @@ async function save(name) {
   await doc.transform(prune({ keepLeaves: true }));
   await writeFile(join(dog || folder, name), await io.writeBinary(doc), { flag: 'wx' });
 }
+if (process.argv[4] === '--terrier') {
+  assert(dog);
+  const { fitTerrier } = await import('./terrier.mjs');
+  fitTerrier(root, skin, primitive);
+}
 await save(dog ? 'clips.glb' : 'walk.glb');
 for (const animation of root.listAnimations()) removeAnimation(animation);
 if (dog) {
