@@ -6,6 +6,14 @@ export function motionPrompt(effective: string) {
   return effective.trim().replace(/\.$/, "").trim();
 }
 
+export function subscriptionPrompt(medium: string, effective: string) {
+  const framing =
+    medium === "Character"
+      ? "One full-body game character, front view, arms down and away from the body, hands open, feet apart, all extremities in frame."
+      : "One game prop, whole object centered in frame, three-quarter view from slightly above.";
+  return `Use the built-in image_gen tool once to draw one square reference image, then stop. ${framing} Grounded game art, realistic PBR materials, plain light grey background, soft neutral studio light, no cast shadows or text. Subject: ${effective}`;
+}
+
 export function directionError({
   raw,
   medium,

@@ -34,7 +34,14 @@ export function localModels(
       });
     }
     return {
-      image: available(imageModels, ["flux2", "hidream"]),
+      image: [
+        ...available(imageModels, ["flux2", "hidream"]),
+        ...(hidden.has("openai")
+          ? []
+          : [
+              { value: "openai", label: "GPT Image · ChatGPT plan", note: imageModels.openai.note },
+            ]),
+      ],
       mesh: available(meshModels, ["trellis2", "pixal3d"]),
     };
   } finally {
@@ -46,7 +53,7 @@ export function withModels(job, request, models = localModels()) {
   function choose(type) {
     const id = request[`${type}Model`];
     if (!models[type].some((m) => m.value === id))
-      throw Error(`Choose an active local ${type} model. Refresh to check Settings.`);
+      throw Error(`Choose an active ${type} model. Refresh to check Settings.`);
     return id;
   }
   if (job.medium !== "Mesh") job.imageModel = choose("image");

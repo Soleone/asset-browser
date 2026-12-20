@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { codexPainter } from "../../src/labelers.js";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { localModels, withModels } from "./models.mjs";
 import { brief } from "../../src/openai-images.js";
-import { directionError } from "./adapters.ts";
+import { directionError, subscriptionPrompt } from "./adapters.ts";
 
 const root = "/mnt/d/Supplydrop/Motion/runs/M80/assets";
 const types = new Map([
@@ -42,7 +43,36 @@ export function workerRequest({ medium, effective, seed, source, meshSeed, build
   return job;
 }
 
+export function confirmImage(job, request) {
+  const prompt = subscriptionPrompt(job.medium, request.effective);
+  if (request.confirmedPrompt !== prompt)
+    throw Error("Review the current GPT Image prompt before sending.");
+  job.prompt = prompt;
+}
+
+export async function subscriptionImage(
+  dir,
+  job,
+  paint = codexPainter(AbortSignal.timeout(600000)),
+) {
+  const [bytes] = await paint(job.prompt, []).catch(() => {
+    throw Error(
+      "GPT Image failed. Check Codex ChatGPT sign-in and plan limits. No retry was made.",
+    );
+  });
+  if (!bytes?.length) throw Error("GPT Image returned no image.");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  await writeFile(`${dir}/asset.png`, bytes, { flag: "wx" });
+  await writeFile(
+    `${dir}/openai-${job.seed}.json`,
+    JSON.stringify({ model: "openai", sha256, prompt: job.prompt, seed: null }),
+    { flag: "wx" },
+  );
+  await writeFile(`${dir}/ready`, "png", { flag: "wx" });
+}
+
 async function run(dir, job) {
+  if (job.imageModel === "openai") return subscriptionImage(dir, job);
   const log = await open(`${dir}/worker.log`, "wx");
   try {
     const child = spawn("python3", ["-B", `${import.meta.dirname}/desk.py`], {
@@ -125,6 +155,7 @@ export async function studio(req, res) {
       const request = JSON.parse(body);
       job = workerRequest(request);
       if (["Prop", "Character", "Mesh"].includes(job.medium)) withModels(job, request);
+      if (job.imageModel === "openai") confirmImage(job, request);
     } catch (error) {
       return json({ error: error.message }, 400);
     }

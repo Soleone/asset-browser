@@ -51,7 +51,7 @@ def mesh(source, model, mesh_seed=None):
     (OUT / 'reference.png').write_bytes(image)
     seed = original['seed'] if mesh_seed is None else mesh_seed
     (OUT / 'origin.json').write_text(json.dumps(dict(source=source, sha256=info['sha256'],
-                                                   seed=original['seed'], meshSeed=seed, meshModel=model)))
+                                                   seed=info.get('seed', original['seed']), meshSeed=seed, meshModel=model)))
     # make.py selects the installed TRELLIS cache via HF_HOME, not the audio hub.
     del os.environ['HF_HUB_CACHE']
     make = HERE.parents[1] / 'mesh/make.py'

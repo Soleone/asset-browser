@@ -32,7 +32,7 @@ import {
   type Layer,
   type Snapshot,
 } from "./direction.ts";
-import { directionError } from "./adapters.ts";
+import { directionError, subscriptionPrompt } from "./adapters.ts";
 import { directorPrompt } from "./director/prompt.ts";
 import { ImagePreview } from "./ImagePreview.tsx";
 import type { ComponentRef } from "react";
@@ -403,9 +403,13 @@ function Suggestion({ snapshot, apply }: { snapshot: Snapshot; apply: (s: Snapsh
 
 type Choice = { value: string; label: string; note: string };
 const modelName = (id: string) =>
-  ({ flux2: "FLUX.2 klein", hidream: "HiDream-O1", trellis2: "TRELLIS.2", pixal3d: "Pixal3D" })[
-    id
-  ] ?? id;
+  ({
+    openai: "GPT Image",
+    flux2: "FLUX.2 klein",
+    hidream: "HiDream-O1",
+    trellis2: "TRELLIS.2",
+    pixal3d: "Pixal3D",
+  })[id] ?? id;
 function ModelChoice({
   label,
   items,
@@ -592,12 +596,17 @@ function DeskView() {
         ? "3D mesh"
         : activeJob?.medium.toLowerCase();
   const results = history.filter((s) => s.medium === medium && s.seed !== undefined && !s.pending);
-  const duplicate = results.some(
-    (s) =>
-      (!visual || (s.imageModel ?? "flux2") === imageModel) &&
-      s.seed === Number(seed) &&
-      (s.override ?? s.effective) === effective,
-  );
+  const online = visual && imageModel === "openai";
+  const jobSeed = online && !buildMesh ? 83 : Number(seed);
+  const outgoing = online ? subscriptionPrompt(medium, effective) : undefined;
+  const duplicate =
+    !online &&
+    results.some(
+      (s) =>
+        (!visual || (s.imageModel ?? "flux2") === imageModel) &&
+        s.seed === Number(seed) &&
+        (s.override ?? s.effective) === effective,
+    );
   const [more, showMore] = useState(!!activeJob && results.indexOf(activeJob) >= 2);
   const [paused, pause] = useState(false);
   useEffect(() => {
@@ -659,8 +668,9 @@ function DeskView() {
             : {
                 medium,
                 effective,
-                seed: Number(seed),
+                seed: jobSeed,
                 buildMesh: visual && buildMesh,
+                confirmedPrompt: outgoing,
                 imageModel: visual ? imageModel : undefined,
                 meshModel: visual && buildMesh ? meshModel : undefined,
               },
@@ -695,7 +705,7 @@ function DeskView() {
             {
               ...resolved,
               id,
-              seed: Number(seed),
+              seed: jobSeed,
               pending: true,
               imageModel: visual ? imageModel : undefined,
               mesh: meshId
@@ -775,7 +785,8 @@ function DeskView() {
         </div>
       </header>
       <p className="text-muted-foreground">
-        Assets generate locally. Optional Pi or Claude suggestions send text to your provider.
+        Local generation unless you choose GPT Image. Pi and Claude suggestions send text to your
+        provider.
       </p>
       {error && <p role="alert">{error}</p>}
       <Tabs
@@ -834,7 +845,9 @@ function DeskView() {
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              Active local models from Settings. Online and gated models aren’t offered here.
+              {online
+                ? "GPT Image sends the text below to OpenAI via Codex. Uses ChatGPT plan limits, not API billing. No files sent. Mesh generation stays local."
+                : "Active models from Settings. Gated models aren’t offered here."}
             </p>
           </section>
         ) : (
@@ -924,12 +937,17 @@ function DeskView() {
       </details>
       {invalid && <p role="alert">{invalid} Expand Creative direction to review the wording.</p>}
       <div className="flex flex-wrap items-end gap-3">
+        {online && (
+          <div className="w-full space-y-1 text-sm">
+            <p className="font-medium">Text sent to OpenAI</p>
+            <p className="whitespace-pre-wrap wrap-anywhere text-muted-foreground">{outgoing}</p>
+          </div>
+        )}
         <Button
           disabled={
             Boolean(invalid || starting || activeJob || duplicate) ||
             (visual && (!imageModel || (buildMesh && !meshModel))) ||
-            !/^\d{1,10}$/.test(seed) ||
-            Number(seed) >= 2 ** 32
+            ((!online || buildMesh) && (!/^\d{1,10}$/.test(seed) || Number(seed) >= 2 ** 32))
           }
           onClick={() => generate()}
         >
@@ -937,23 +955,29 @@ function DeskView() {
             ? "Starting…"
             : activeJob
               ? `Generating ${jobName}…`
-              : medium === "Sound"
-                ? "Generate sound"
-                : medium === "Motion"
-                  ? "Generate motion"
-                  : buildMesh
-                    ? "Generate 3D mesh"
-                    : "Generate image"}
+              : online
+                ? buildMesh
+                  ? "Send to GPT Image & build mesh"
+                  : "Send to GPT Image"
+                : medium === "Sound"
+                  ? "Generate sound"
+                  : medium === "Motion"
+                    ? "Generate motion"
+                    : buildMesh
+                      ? "Generate 3D mesh"
+                      : "Generate image"}
         </Button>
-        <label className="grid gap-1 text-xs text-muted-foreground">
-          Seed
-          <Input
-            className="w-28"
-            inputMode="numeric"
-            value={seed}
-            onChange={(e) => setSeed(e.target.value)}
-          />
-        </label>
+        {(!online || buildMesh) && (
+          <label className="grid gap-1 text-xs text-muted-foreground">
+            {online ? "Mesh seed" : "Seed"}
+            <Input
+              className="w-28"
+              inputMode="numeric"
+              value={seed}
+              onChange={(e) => setSeed(e.target.value)}
+            />
+          </label>
+        )}
         <span className="pb-2 text-xs text-muted-foreground">
           {medium === "Sound"
             ? "Stable Audio · 4 seconds"
@@ -966,8 +990,9 @@ function DeskView() {
       </div>
       {activeJob && !paused && (
         <p role="status">
-          Generating {jobName} locally. Loading can take several minutes. You can prepare your next
-          request or reload this page.
+          Generating {jobName}{" "}
+          {activeJob.pending && activeJob.imageModel === "openai" ? "with GPT Image" : "locally"}.
+          Loading can take several minutes. You can prepare your next request or reload this page.
         </p>
       )}
       {!activeJob && duplicate && (
@@ -1012,7 +1037,8 @@ function DeskView() {
                   />
                 )}
                 <p className="text-muted-foreground">
-                  {visual && `${modelName(s.imageModel ?? "flux2")} · `}Seed {s.seed} ·{" "}
+                  {visual && `${modelName(s.imageModel ?? "flux2")} · `}
+                  {s.imageModel !== "openai" && `Seed ${s.seed} · `}
                   {s.layers.map((l) => `${l.name} (rev. ${l.revision})`).join(" + ") ||
                     "Request only"}
                 </p>
