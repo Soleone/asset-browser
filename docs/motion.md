@@ -53,7 +53,9 @@ For example, imagine the same sentry’s sheathed knife at a coastal fortress an
 
 [Open Generate](http://127.0.0.1:4382/). [Compare two sentries](http://127.0.0.1:4382/sentries.png) made from the same request, world, pose reference and seed. Only the persona cue changed. Try **Generate image** with another persona or world. Switching projects keeps your persona. The two most recent results for that medium appear together. Change the seed for another variation, or keep it fixed to compare notes.
 
-Prop and Character draw reference images, not meshes. Sound makes a four-second WAV. Motion makes a three-second body animation on full Manny, not a procedural hand gesture. Models run locally, one job at a time. Loading can take several minutes. Expand **Creative direction** to exclude either layer or edit the wording for one request. A medium-specific note replaces that brief’s general text; this is a simple rule, not AI interpretation.
+Prop and Character draw reference images first. Choose **Build 3D draft** under a result to reconstruct that exact image, even after changing the form. Drag to rotate, scroll to zoom, and switch back to the original with **Show reference**. [Try the spyglass and Recruit](http://127.0.0.1:4382/drafts) without starting a job. These are colored static previews, not rigged characters or finished game meshes.
+
+Sound makes a four-second WAV. Motion makes a three-second body animation on full Manny, not a procedural hand gesture. Models run locally, one job at a time. Loading can take several minutes. Expand **Creative direction** to exclude either layer or edit the wording for one request. A medium-specific note replaces that brief’s general text; this is a simple rule, not AI interpretation.
 
 To try a correction, edit **Effective request** and compare it with **Before your edit**. **Generate** uses the exception for that request only. To reuse a habit, choose **Update The Veteran…** on that result and write just the habit, for example “keeping elbows low”. Confirming changes that persona’s Motion note across projects, not its Sound or Prop notes. You can update the project instead for a world-specific preference.
 

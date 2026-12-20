@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { OrbitControls, useGLTF } from "@react-three/drei";
+import { Bounds, OrbitControls, useGLTF } from "@react-three/drei";
 import { AnimationMixer } from "three";
 import { dress } from "@/viewers/ModelView";
 import { createRoot } from "react-dom/client";
@@ -36,10 +36,21 @@ import { directionError } from "./adapters.ts";
 import "./index.css";
 
 declare const __SENTRIES__: boolean;
+declare const __DRAFTS__: {
+  id: string;
+  mesh: string;
+  title: string;
+  medium: "Character" | "Prop";
+}[];
 const media = Object.keys(requests) as Medium[];
 const layers: Layer[] = ["Project", "Persona"];
 const storageKey = "creativeDesk";
-type Entry = Snapshot & { id: string; seed?: number; pending?: boolean };
+type Entry = Snapshot & {
+  id: string;
+  seed?: number;
+  pending?: boolean;
+  mesh?: { id: string; pending: boolean };
+};
 type Desk = { library: Library; history: Entry[] };
 
 function Take({ url }: { url: string }) {
@@ -57,26 +68,52 @@ function Take({ url }: { url: string }) {
   return <primitive object={scene} />;
 }
 
-function Output({ entry }: { entry: Entry }) {
+function Surface({ id }: { id: string }) {
+  const { scene } = useGLTF(`/results/${id}/asset`, false, true);
+  return <primitive object={scene} />;
+}
+
+function Output({ entry }: { entry: Pick<Entry, "medium" | "id" | "raw" | "mesh"> }) {
+  const [picture, showPicture] = useState(false);
   const url = `/results/${entry.id}/asset`;
   if (entry.medium === "Sound") return <audio className="w-full" controls src={url} />;
-  if (entry.medium !== "Motion")
-    return (
-      <a href={url} target="_blank" rel="noreferrer">
-        <img className="w-full rounded-lg" alt={entry.raw} src={url} loading="lazy" />
-      </a>
-    );
+  const mesh = entry.mesh && !entry.mesh.pending ? entry.mesh.id : undefined;
+  const image = entry.medium !== "Motion" && (!mesh || picture);
   return (
-    <div className="h-80 rounded-lg bg-muted">
-      <Canvas camera={{ position: [1.6, 1.3, 3.6], fov: 36 }}>
-        <hemisphereLight intensity={2} />
-        <directionalLight position={[2, 4, 3]} intensity={2} />
-        <Suspense fallback={null}>
-          <Take url={url} />
-        </Suspense>
-        <OrbitControls target={[0, 1, 0]} />
-      </Canvas>
-    </div>
+    <>
+      {image ? (
+        <a href={url} target="_blank" rel="noreferrer">
+          <img className="w-full rounded-lg" alt={entry.raw} src={url} loading="lazy" />
+        </a>
+      ) : (
+        <div className="h-80 rounded-lg bg-muted">
+          <Canvas camera={{ position: [1.6, 1.3, 3.6], fov: 36 }}>
+            <hemisphereLight intensity={2} />
+            <directionalLight position={[2, 4, 3]} intensity={2} />
+            <Suspense fallback={null}>
+              {mesh ? (
+                <Bounds fit clip observe margin={1.15}>
+                  <Surface id={mesh} />
+                </Bounds>
+              ) : (
+                <Take url={url} />
+              )}
+            </Suspense>
+            {mesh ? <OrbitControls makeDefault /> : <OrbitControls target={[0, 1, 0]} />}
+          </Canvas>
+        </div>
+      )}
+      {mesh && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => showPicture(!picture)}>
+            {picture ? "Show 3D" : "Show reference"}
+          </Button>
+          <span className="text-muted-foreground">
+            {picture ? "Original image" : "Static draft · Drag to orbit"}
+          </span>
+        </div>
+      )}
+    </>
   );
 }
 function load(): Desk {
@@ -212,7 +249,8 @@ function DeskView() {
   const { library, history } = desk;
   const [error, report] = useState("");
   const [editor, edit] = useState<{ layer: Layer; draft: Brief }>();
-  const [medium, select] = useState<Medium>("Character");
+  const activeJob = history.find((s) => s.pending || s.mesh?.pending);
+  const [medium, select] = useState<Medium>(activeJob?.medium ?? "Character");
   const [prompts, change] = useState({
     ...requests,
     Motion: "Take two steps forward and look over the right shoulder",
@@ -249,12 +287,13 @@ function DeskView() {
   }
   const [starting, start] = useState(false);
   const [seed, setSeed] = useState("83");
-  const activeJob = history.find((s) => s.pending);
+  const jobId = activeJob?.mesh?.id ?? activeJob?.id;
+  const jobName = activeJob?.mesh ? "3D draft" : activeJob?.medium.toLowerCase();
   const results = history.filter((s) => s.medium === medium && s.seed !== undefined && !s.pending);
   const duplicate = results.some(
     (s) => s.seed === Number(seed) && (s.override ?? s.effective) === effective,
   );
-  const [more, showMore] = useState(false);
+  const [more, showMore] = useState(!!activeJob && results.indexOf(activeJob) >= 2);
   const [paused, pause] = useState(false);
   useEffect(() => {
     if (!activeJob || paused) return;
@@ -262,7 +301,7 @@ function DeskView() {
     let timer: ReturnType<typeof setTimeout>;
     async function check() {
       try {
-        const response = await fetch(`/results/${activeJob!.id}`);
+        const response = await fetch(`/results/${jobId}`);
         if (!response.ok) throw Error("Status unavailable");
         const status = await response.json();
         if (stopped) return;
@@ -270,17 +309,23 @@ function DeskView() {
           timer = setTimeout(check, 2000);
           return;
         }
-        const finished = history.map((s) => (s === activeJob ? { ...s, pending: false } : s));
+        const finished = history.map((s) => {
+          if (s !== activeJob) return s;
+          if (s.mesh)
+            return { ...s, mesh: status.error ? undefined : { ...s.mesh, pending: false } };
+          return { ...s, pending: false };
+        });
         if (
           !persist({
             ...desk,
-            history: status.error ? history.filter((s) => s !== activeJob) : finished,
+            history:
+              status.error && !activeJob?.mesh ? history.filter((s) => s !== activeJob) : finished,
           })
         ) {
           pause(true);
           return;
         }
-        if (status.error) report(`${status.error} Job ${activeJob!.id}`);
+        if (status.error) report(`${status.error} Job ${jobId}`);
       } catch {
         if (!stopped) {
           pause(true);
@@ -294,17 +339,28 @@ function DeskView() {
       clearTimeout(timer);
     };
   }, [desk, paused]);
-  async function generate() {
+  async function generate(source?: Entry) {
     start(true);
     report("");
     try {
       const response = await fetch("/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ medium, effective, seed: Number(seed) }),
+        body: JSON.stringify(
+          source
+            ? { medium: "Mesh", source: source.id }
+            : { medium, effective, seed: Number(seed) },
+        ),
       });
       const { id, error } = await response.json();
       if (!response.ok) throw Error(error);
+      if (source) {
+        persist({
+          ...desk,
+          history: history.map((s) => (s === source ? { ...s, mesh: { id, pending: true } } : s)),
+        });
+        return;
+      }
       if (
         persist({
           ...desk,
@@ -467,12 +523,12 @@ function DeskView() {
             !/^\d{1,10}$/.test(seed) ||
             Number(seed) >= 2 ** 32
           }
-          onClick={generate}
+          onClick={() => generate()}
         >
           {starting
             ? "Starting…"
             : activeJob
-              ? `Generating ${activeJob.medium.toLowerCase()}…`
+              ? `Generating ${jobName}…`
               : medium === "Sound"
                 ? "Generate sound"
                 : medium === "Motion"
@@ -493,13 +549,13 @@ function DeskView() {
             ? "Stable Audio · 4 seconds"
             : medium === "Motion"
               ? "Kimodo · 3 seconds · Body motion only, no finger controls"
-              : "FLUX.2 · Reference image, not a mesh"}
+              : "FLUX.2 · Generate an image, then build a 3D draft"}
         </span>
       </div>
       {activeJob && !paused && (
         <p role="status">
-          Generating {activeJob.medium.toLowerCase()} locally. Loading can take several minutes. You
-          can prepare your next request or reload this page.
+          Generating {jobName} locally. Loading can take several minutes. You can prepare your next
+          request or reload this page.
         </p>
       )}
       {!activeJob && duplicate && (
@@ -529,10 +585,21 @@ function DeskView() {
       {results.length > 0 && (
         <section className="space-y-4 border-t pt-4">
           <h2 className="font-medium">{medium} results · newest first</h2>
-          <div className="grid gap-5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             {results.slice(0, more ? results.length : 2).map((s) => (
               <article key={s.id} className="space-y-2 wrap-anywhere">
                 <Output entry={s} />
+                {(s.medium === "Character" || s.medium === "Prop") &&
+                  (!s.mesh || s.mesh.pending) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={starting || !!activeJob}
+                      onClick={() => generate(s)}
+                    >
+                      {s.mesh ? "Building 3D draft…" : "Build 3D draft"}
+                    </Button>
+                  )}
                 <p className="text-muted-foreground">
                   Seed {s.seed} ·{" "}
                   {s.layers.map((l) => `${l.name} (rev. ${l.revision})`).join(" + ") ||
@@ -578,6 +645,7 @@ function DeskView() {
                   ))}
                   <Button
                     variant="outline"
+                    disabled={starting || !!s.mesh?.pending}
                     onClick={() =>
                       persist({ ...desk, history: history.filter((item) => item.id !== s.id) })
                     }
@@ -594,6 +662,11 @@ function DeskView() {
             </Button>
           )}
         </section>
+      )}
+      {__DRAFTS__.length > 0 && (
+        <a className="block underline underline-offset-4" href="/drafts">
+          Explore example 3D drafts
+        </a>
       )}
       {history.some((s) => s.seed === undefined) && (
         <details>
@@ -678,9 +751,31 @@ function DeskView() {
     </main>
   );
 }
-document.title = "Creative direction";
+function Examples() {
+  return (
+    <main className="mx-auto max-w-4xl space-y-6 p-4 text-sm sm:p-6">
+      <h1 className="text-xl font-semibold">From reference to 3D</h1>
+      <p className="text-muted-foreground">
+        FLUX.2 images reconstructed with TRELLIS.2 · Seed 83 · Drag to rotate, scroll to zoom.
+      </p>
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+        {__DRAFTS__.map(({ id, mesh, title, medium }) => (
+          <article className="space-y-3" key={id}>
+            <h2 className="font-medium">{title}</h2>
+            <Output entry={{ id, medium, raw: title, mesh: { id: mesh, pending: false } }} />
+          </article>
+        ))}
+      </div>
+      <a href="/" className="block underline underline-offset-4">
+        Generate your own
+      </a>
+    </main>
+  );
+}
+const examples = location.pathname === "/drafts";
+document.title = examples ? "Reference to 3D" : "Generate";
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider themes={themeOptions} storageKey="motion-preview">
-    <DeskView />
+    {examples ? <Examples /> : <DeskView />}
   </ThemeProvider>,
 );

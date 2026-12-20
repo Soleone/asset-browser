@@ -1,5 +1,7 @@
 """Run one isolated local desk request. No catalog, provider or pack access."""
 import fcntl
+from hashlib import sha256
+from uuid import UUID
 import json
 import os
 from pathlib import Path
@@ -36,13 +38,38 @@ def fit():
     return OUT / 'clips/Motion01.glb'
 
 
+def mesh(source):
+    parent = OUT.parent / str(UUID(source))
+    original = json.loads((parent / 'request.json').read_text())
+    if original['medium'] not in ('Prop', 'Character') or (parent / 'ready').read_text() != 'png':
+        raise ValueError('Expected a completed reference image')
+    receipt, = parent.glob(f"*-{original['seed']}.json")
+    info = json.loads(receipt.read_text())
+    image = (parent / 'asset.png').read_bytes()
+    if sha256(image).hexdigest() != info['sha256'] or info['prompt'] != original['prompt']:
+        raise ValueError('Reference no longer matches the drawing receipt')
+    (OUT / 'reference.png').write_bytes(image)
+    (OUT / 'origin.json').write_text(json.dumps(dict(source=source, sha256=info['sha256'], seed=original['seed'])))
+    # make.py selects the installed TRELLIS cache via HF_HOME, not the audio hub.
+    del os.environ['HF_HUB_CACHE']
+    make = HERE.parents[1] / 'mesh/make.py'
+    generate.check_gpu(18432)
+    command('python3', make, 'cutout', OUT / 'reference.png', OUT / 'cutout.png')
+    generate.check_gpu(18432)
+    command('python3', make, 'mesh', original['medium'].lower(), OUT / 'cutout.png', OUT / 'draft',
+            '--quality', 'draft', '--seed', str(original['seed']))
+    return OUT / 'draft.glb'
+
+
 def run(job):
-    medium, prompt, seed = job['medium'], job['prompt'], job['seed']
     cache = OUT.parent / 'cache'
     os.environ.update(HOME=str(OUT), TMPDIR=str(OUT), XDG_CACHE_HOME=str(cache), CUDA_CACHE_PATH=str(cache / 'cuda'),
                       TORCH_HOME=str(cache / 'torch'), HF_HOME=str(cache / 'hf'), HF_HUB_CACHE=str(generate.HUB),
                       HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1',
                       PYTHONDONTWRITEBYTECODE='1', MESH_MODELS=str(TOOLS))
+    if job['medium'] == 'Mesh':
+        return mesh(job['source'])
+    medium, prompt, seed = job['medium'], job['prompt'], job['seed']
     if medium == 'Motion':
         command(TOOLS / 'kimodo/.venv/bin/python', '-B', __file__, 'motion', data=json.dumps(job))
         return fit()

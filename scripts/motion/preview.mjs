@@ -32,7 +32,20 @@ async function verified(path, hash) {
 }
 const context = review === "M31" || review === "M32";
 const studio = review === "M32" && (await import("./studio.mjs")).studio;
+const drafts = [];
 if (studio) {
+  try {
+    const examples = await verified(
+      "M81/examples.json",
+      "3a6a3ec3f42698cf42c516655bcba97436950b83a61c8d375dc20d3c7b15dad0",
+    );
+    for (const item of JSON.parse(examples)) {
+      await readFile(`${runs}/M80/assets/${item.mesh}/ready`);
+      drafts.push(item);
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const sample = await verified(
     "M80/sentries.png",
     "fda065c93b335ea51efa471d2979bbe887077f51b5eaa2cf44c09db074024c9d",
@@ -97,6 +110,7 @@ const bundle = await build({
   logLevel: "error",
   define: {
     __SENTRIES__: JSON.stringify(files.has("/sentries.png")),
+    __DRAFTS__: JSON.stringify(drafts),
     __SERIES__: JSON.stringify(series),
     __TARGET__: JSON.stringify(target),
     __WORKSPACE__: JSON.stringify(workspace),
@@ -124,6 +138,7 @@ const bundle = await build({
 for (const item of bundle.output)
   files.set("/" + item.fileName, item.type === "chunk" ? item.code : item.source);
 files.set("/", files.get("/index.html"));
+if (drafts.length) files.set("/drafts", files.get("/index.html"));
 files.set("/favicon.svg", await readFile("public/favicon.svg"));
 const types = {
   png: "image/png",

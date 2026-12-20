@@ -73,7 +73,7 @@ def require_cuda():
         raise RuntimeError('CUDA unavailable, refusing CPU fallback')
 
 
-def check_gpu():
+def check_gpu(minimum=6144):
     smi = '/usr/lib/wsl/lib/nvidia-smi'
     ps = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
     engines = '''$ErrorActionPreference = 'Stop'
@@ -97,8 +97,8 @@ Where-Object UtilizationPercentage -gt 0 | ForEach-Object {
     jobs = subprocess.check_output([smi, '--query-compute-apps=pid', '--format=csv,noheader'], text=True, timeout=10)
     free = subprocess.check_output([smi, '--query-gpu=memory.free', '--format=csv,noheader,nounits'], text=True, timeout=10)
     # CPU text encoder: M07 measured 1157 MiB in Torch. Reserve room for CUDA and larger batches.
-    if busy or jobs.strip() or int(free) < 6144:
-        reason = ', '.join(busy) or jobs.strip() or 'need 6144 MiB free'
+    if busy or jobs.strip() or int(free) < minimum:
+        reason = ', '.join(busy) or jobs.strip() or f'need {minimum} MiB free'
         raise RuntimeError(f'GPU unavailable: {reason}, {free.strip()} MiB free. Retry when idle.')
 
 

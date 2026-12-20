@@ -38,6 +38,9 @@ class MotionJob(unittest.TestCase):
                    'wezterm-gui 3D 4\ndwm 3D 1\nUnrealEditor 3D 2\nPotPlayerMini64 3D 6\nPotPlayerMini64 VideoDecode 9\n')
         with patch.object(motion.subprocess, 'check_output', side_effect=[desktop, '', '6144']):
             motion.check_gpu()
+        with patch.object(motion.subprocess, 'check_output', side_effect=[desktop, '', '18431']), \
+                self.assertRaisesRegex(RuntimeError, '18432 MiB'):
+            motion.check_gpu(18432)
         for responses in [['game 3D 4', '', '20000'], [desktop, '555', '20100'], ['', '', '6143'],
                           ['brave Compute 1', '', '19000'], ['UnrealEditor 3D 25', '', '19000'],
                           ['PotPlayerMini64 Compute 1', '', '19000']]:

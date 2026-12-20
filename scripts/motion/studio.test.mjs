@@ -17,6 +17,22 @@ test("desk.generate: only the reviewed words, medium and seed reach the local wo
   }
 });
 
+test("desk.mesh: only a local image identity is used, not the current form or a file path", () => {
+  const source = "6fdf75d7-70f1-47de-bb7b-06ef82c29032";
+  assert.deepEqual(
+    workerRequest({
+      medium: "Mesh",
+      source,
+      seed: 99,
+      effective: "Next request",
+      path: "/other.png",
+    }),
+    { medium: "Mesh", source },
+  );
+  for (const invalid of [undefined, "../asset.png", source + "/asset", [source]])
+    assert.throws(() => workerRequest({ medium: "Mesh", source: invalid }), /generated image/);
+});
+
 test("desk.generate: invalid directions, foreign origins and arbitrary paths cannot launch a worker or fetch files", async () => {
   const valid = { medium: "Motion", effective: "Step back", seed: 83 };
   const host = "127.0.0.1:4382";

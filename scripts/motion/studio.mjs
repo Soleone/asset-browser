@@ -12,7 +12,15 @@ const types = new Map([
 ]);
 let running;
 
-export function workerRequest({ medium, effective, seed }) {
+export function workerRequest({ medium, effective, seed, source }) {
+  if (medium === "Mesh") {
+    if (
+      typeof source !== "string" ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(source)
+    )
+      throw Error("Choose a generated image");
+    return { medium, source };
+  }
   if (
     !["Prop", "Character", "Sound", "Motion"].includes(medium) ||
     typeof effective !== "string" ||
@@ -42,7 +50,12 @@ async function run(dir, job) {
     });
     if (code !== 0)
       throw Error("Local generation failed. Check GPU availability and the worker log.");
-    const file = job.medium === "Motion" ? "glb" : job.medium === "Sound" ? "wav" : "png";
+    const file =
+      job.medium === "Motion" || job.medium === "Mesh"
+        ? "glb"
+        : job.medium === "Sound"
+          ? "wav"
+          : "png";
     await writeFile(`${dir}/ready`, file);
   } finally {
     await log.close();
