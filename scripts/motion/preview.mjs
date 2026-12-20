@@ -138,6 +138,8 @@ const bundle = await build({
       name: "motion-fixture",
       enforce: "pre",
       resolveId(id) {
+        if (review === "M32" && id === "./ImagePreview.tsx")
+          return `${web}/src/MotionImagePreview.tsx`;
         if (
           review === "M32" &&
           ["./direction.ts", "./adapters.ts", "./director/prompt.ts"].includes(id)
@@ -147,6 +149,8 @@ const bundle = await build({
       },
       async load(id) {
         if (id === `${web}/src/main.tsx`) return entry;
+        if (id === `${web}/src/MotionImagePreview.tsx`)
+          return readFile(new URL("ImagePreview.tsx", import.meta.url), "utf8");
         if (workspace && id === `${web}/src/MotionReview.tsx`)
           return readFile(new URL("Preview.tsx", import.meta.url), "utf8");
         if (id === `${web}/src/index.css`)
@@ -158,8 +162,12 @@ const bundle = await build({
 for (const item of bundle.output)
   files.set("/" + item.fileName, item.type === "chunk" ? item.code : item.source);
 files.set("/", files.get("/index.html"));
-if (drafts.length) files.set("/drafts", files.get("/index.html"));
-if (files.has("/recruit.glb")) files.set("/recruit", files.get("/index.html"));
+if (studio) {
+  for (const page of ["character", "prop", "motion", "sound"])
+    files.set(`/generate/${page}`, files.get("/index.html"));
+  if (drafts.length) files.set("/generate/examples", files.get("/index.html"));
+  if (files.has("/recruit.glb")) files.set("/generate/examples/recruit", files.get("/index.html"));
+}
 files.set("/favicon.svg", await readFile("public/favicon.svg"));
 const types = {
   png: "image/png",
@@ -177,6 +185,14 @@ createServer(async (req, res) => {
   res.setHeader("X-Frame-Options", "DENY");
   if (req.headers.host !== host) return res.writeHead(403).end();
   if (workspace && req.url.startsWith("/?")) req.url = "/";
+  if (studio && req.method === "GET") {
+    const destination = new Map([
+      ["/drafts", "/generate/examples"],
+      ["/recruit", "/generate/examples/recruit"],
+      ["/generate", "/generate/character"],
+    ]).get(req.url);
+    if (destination) return res.writeHead(302, { Location: destination }).end();
+  }
   if (req.method === "GET" && files.has(req.url)) {
     res.setHeader("Content-Type", types[req.url.split(".").pop()] ?? "text/html");
     return res.end(files.get(req.url));

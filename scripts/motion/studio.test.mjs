@@ -17,6 +17,26 @@ test("desk.generate: only the reviewed words, medium and seed reach the local wo
   }
 });
 
+test("desk.mesh: only explicit image requests can chain a reconstruction", () => {
+  for (const medium of ["Prop", "Character", "Motion", "Sound"]) {
+    const request = { medium, effective: "Turn slowly", seed: 83 };
+    assert.equal(workerRequest(request).buildMesh, undefined);
+    assert.equal(workerRequest({ ...request, buildMesh: "true" }).buildMesh, undefined);
+    assert.equal(
+      workerRequest({ ...request, buildMesh: true }).buildMesh,
+      ["Character", "Prop"].includes(medium) ? true : undefined,
+    );
+  }
+});
+
+test("desk.mesh: independent reconstruction seed is bounded and cannot replace the image identity", () => {
+  const request = { medium: "Mesh", source: "6fdf75d7-70f1-47de-bb7b-06ef82c29032" };
+  for (const meshSeed of [0, 84, 2 ** 32 - 1])
+    assert.deepEqual(workerRequest({ ...request, meshSeed, seed: 83 }), { ...request, meshSeed });
+  for (const meshSeed of [-1, 2 ** 32, 1.1, "83", null])
+    assert.throws(() => workerRequest({ ...request, meshSeed }), /Invalid mesh seed/);
+});
+
 test("desk.mesh: only a local image identity is used, not the current form or a file path", () => {
   const source = "6fdf75d7-70f1-47de-bb7b-06ef82c29032";
   assert.deepEqual(

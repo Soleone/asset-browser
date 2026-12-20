@@ -34,6 +34,8 @@ import {
 } from "./direction.ts";
 import { directionError } from "./adapters.ts";
 import { directorPrompt } from "./director/prompt.ts";
+import { ImagePreview } from "./ImagePreview.tsx";
+import type { ComponentRef } from "react";
 import "./index.css";
 
 declare const __SENTRIES__: boolean;
@@ -50,7 +52,8 @@ type Entry = Snapshot & {
   id: string;
   seed?: number;
   pending?: boolean;
-  mesh?: { id: string; pending: boolean };
+  mesh?: { id: string; pending: boolean; seed?: number };
+  variants?: { id: string; seed: number }[];
 };
 type Desk = { library: Library; history: Entry[] };
 
@@ -115,16 +118,34 @@ function Model({ url, clip, frame, hand, onFrame }: { url: string } & Playback) 
 }
 
 function Inspect({ url, prop = false, ...playback }: { url: string; prop?: boolean } & Playback) {
+  const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   return (
-    <div className="h-96 overflow-hidden rounded-lg bg-muted">
-      <Canvas camera={{ position: prop ? [3.1, 1.3, 1.9] : [0, 0.22, 3.8], fov: 36 }}>
-        <Studio />
-        <Suspense fallback={null}>
-          <Model url={url} {...playback} />
-        </Suspense>
-        <OrbitControls makeDefault enablePan={false} minDistance={0.35} maxDistance={9} />
-      </Canvas>
-    </div>
+    <>
+      <div className="h-96 overflow-hidden rounded-lg bg-muted">
+        <Canvas camera={{ position: prop ? [3.1, 1.3, 1.9] : [0, 0.22, 3.8], fov: 36 }}>
+          <Studio />
+          <Suspense fallback={null}>
+            <Model url={url} {...playback} />
+          </Suspense>
+          <OrbitControls
+            ref={controls}
+            makeDefault
+            enablePan
+            enableDamping={false}
+            screenSpacePanning
+            zoomToCursor
+            minDistance={0.12}
+            maxDistance={9}
+          />
+        </Canvas>
+      </div>
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>Drag to orbit · Right-drag to pan · Scroll to zoom</span>
+        <Button variant="ghost" size="sm" onClick={() => controls.current?.reset()}>
+          Reset view
+        </Button>
+      </div>
+    </>
   );
 }
 
@@ -132,32 +153,49 @@ function Output({
   entry,
   example,
 }: {
-  entry: Pick<Entry, "medium" | "id" | "raw" | "mesh">;
+  entry: Pick<Entry, "medium" | "id" | "raw" | "mesh" | "variants" | "seed">;
   example?: string;
 }) {
   const [picture, showPicture] = useState(false);
   const url = `/results/${entry.id}/asset`;
+  const [choice, pick] = useState("");
   if (entry.medium === "Sound") return <audio className="w-full" controls src={url} />;
-  const mesh =
-    example ?? (entry.mesh && !entry.mesh.pending ? `/results/${entry.mesh.id}/asset` : undefined);
+  const variants = [
+    ...(entry.mesh && !entry.mesh.pending ? [entry.mesh] : []),
+    ...(entry.variants ?? []),
+  ];
+  const selected = variants.find((m) => m.id === choice) ?? variants[0];
+  const mesh = example ?? (selected ? `/results/${selected.id}/asset` : undefined);
   const image = entry.medium !== "Motion" && (!mesh || picture);
   return (
     <>
       {image ? (
-        <a href={url} target="_blank" rel="noreferrer">
-          <img className="w-full rounded-lg" alt={entry.raw} src={url} loading="lazy" />
-        </a>
+        <ImagePreview src={url} alt={entry.raw} />
       ) : (
-        <Inspect prop={entry.medium === "Prop"} url={mesh ?? url} />
+        <Inspect key={mesh ?? url} prop={entry.medium === "Prop"} url={mesh ?? url} />
       )}
       {mesh && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => showPicture(!picture)}>
             {picture ? "Show 3D" : "Show reference"}
           </Button>
-          <span className="text-muted-foreground">
-            {picture ? "Original image" : "Drag to orbit · Scroll to zoom"}
-          </span>
+          {variants.length > 1 && (
+            <select
+              aria-label="Mesh version"
+              className="rounded-md border bg-background p-1"
+              value={selected.id}
+              onChange={(e) => {
+                pick(e.target.value);
+                showPicture(false);
+              }}
+            >
+              {variants.map((v) => (
+                <option key={v.id} value={v.id}>
+                  Mesh · Seed {v.seed ?? entry.seed}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       )}
     </>
@@ -357,13 +395,82 @@ function Suggestion({ snapshot, apply }: { snapshot: Snapshot; apply: (s: Snapsh
   );
 }
 
+function MeshBuilder({
+  entry,
+  disabled,
+  build,
+}: {
+  entry: Entry;
+  disabled: boolean;
+  build: (seed: number) => void;
+}) {
+  const used = [
+    ...(entry.variants ?? []).map((v) => v.seed),
+    ...(entry.mesh ? [entry.mesh.seed ?? entry.seed!] : []),
+  ];
+  let next = entry.seed!;
+  while (used.includes(next)) next = (next + 1) % 2 ** 32;
+  const [value, set] = useState(String(next));
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="grid gap-1 text-xs text-muted-foreground">
+          Mesh seed
+          <Input
+            className="w-28"
+            inputMode="numeric"
+            value={value}
+            onChange={(e) => set(e.target.value)}
+          />
+        </label>
+        <Button
+          disabled={
+            disabled ||
+            !/^\d{1,10}$/.test(value) ||
+            Number(value) >= 2 ** 32 ||
+            used.includes(Number(value))
+          }
+          onClick={() => build(Number(value))}
+        >
+          {entry.mesh?.pending
+            ? "Building mesh…"
+            : used.length
+              ? "Build another mesh"
+              : "Build 3D mesh"}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Change the mesh seed for a different reconstruction of this image.
+      </p>
+    </div>
+  );
+}
+const routeMedium = () => media.find((m) => location.pathname === `/generate/${m.toLowerCase()}`);
 function DeskView() {
   const [desk, update] = useState(load);
   const { library, history } = desk;
   const [error, report] = useState("");
   const [editor, edit] = useState<{ layer: Layer; draft: Brief }>();
   const activeJob = history.find((s) => s.pending || s.mesh?.pending);
-  const [medium, select] = useState<Medium>(activeJob?.medium ?? "Character");
+  const [medium, select] = useState<Medium>(routeMedium() ?? activeJob?.medium ?? "Character");
+  const visual = medium === "Character" || medium === "Prop";
+  const [buildMesh, setBuildMesh] = useState(true);
+  function switchMedium(next: Medium) {
+    select(next);
+    showMore(false);
+    revise(undefined);
+    omit([]);
+  }
+  useEffect(() => {
+    const back = () => switchMedium(routeMedium() ?? "Character");
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+  useEffect(() => {
+    document.title = `Generate · ${medium}`;
+    if (location.pathname === "/")
+      window.history.replaceState(null, "", `/generate/${medium.toLowerCase()}`);
+  }, [medium]);
   const [prompts, change] = useState({
     ...requests,
     Motion: "Take two steps forward and look over the right shoulder",
@@ -400,8 +507,13 @@ function DeskView() {
   }
   const [starting, start] = useState(false);
   const [seed, setSeed] = useState("83");
-  const jobId = activeJob?.mesh?.id ?? activeJob?.id;
-  const jobName = activeJob?.mesh ? "3D draft" : activeJob?.medium.toLowerCase();
+  const jobId = activeJob?.pending ? activeJob.id : activeJob?.mesh?.id;
+  const jobName =
+    activeJob?.pending && activeJob.mesh
+      ? "reference image for 3D mesh"
+      : activeJob?.mesh
+        ? "3D mesh"
+        : activeJob?.medium.toLowerCase();
   const results = history.filter((s) => s.medium === medium && s.seed !== undefined && !s.pending);
   const duplicate = results.some(
     (s) => s.seed === Number(seed) && (s.override ?? s.effective) === effective,
@@ -424,7 +536,7 @@ function DeskView() {
         }
         const finished = history.map((s) => {
           if (s !== activeJob) return s;
-          if (s.mesh)
+          if (!s.pending && s.mesh)
             return { ...s, mesh: status.error ? undefined : { ...s.mesh, pending: false } };
           return { ...s, pending: false };
         });
@@ -432,7 +544,9 @@ function DeskView() {
           !persist({
             ...desk,
             history:
-              status.error && !activeJob?.mesh ? history.filter((s) => s !== activeJob) : finished,
+              status.error && activeJob?.pending
+                ? history.filter((s) => s !== activeJob)
+                : finished,
           })
         ) {
           pause(true);
@@ -452,7 +566,7 @@ function DeskView() {
       clearTimeout(timer);
     };
   }, [desk, paused]);
-  async function generate(source?: Entry) {
+  async function generate(source?: Entry, meshSeed?: number) {
     start(true);
     report("");
     try {
@@ -461,23 +575,43 @@ function DeskView() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           source
-            ? { medium: "Mesh", source: source.id }
-            : { medium, effective, seed: Number(seed) },
+            ? { medium: "Mesh", source: source.id, meshSeed }
+            : { medium, effective, seed: Number(seed), buildMesh: visual && buildMesh },
         ),
       });
-      const { id, error } = await response.json();
+      const { id, meshId, error } = await response.json();
       if (!response.ok) throw Error(error);
       if (source) {
         persist({
           ...desk,
-          history: history.map((s) => (s === source ? { ...s, mesh: { id, pending: true } } : s)),
+          history: history.map((s) =>
+            s === source
+              ? {
+                  ...s,
+                  variants: [
+                    ...(s.mesh ? [{ id: s.mesh.id, seed: s.mesh.seed ?? s.seed! }] : []),
+                    ...(s.variants ?? []),
+                  ],
+                  mesh: { id, pending: true, seed: meshSeed },
+                }
+              : s,
+          ),
         });
         return;
       }
       if (
         persist({
           ...desk,
-          history: [{ ...resolved, id, seed: Number(seed), pending: true }, ...history],
+          history: [
+            {
+              ...resolved,
+              id,
+              seed: Number(seed),
+              pending: true,
+              mesh: meshId ? { id: meshId, pending: true, seed: Number(seed) } : undefined,
+            },
+            ...history,
+          ],
         })
       ) {
         revise(undefined);
@@ -500,7 +634,17 @@ function DeskView() {
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-4 text-sm sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-        <h1 className="text-xl font-semibold">Generate</h1>
+        <div>
+          <h1 className="text-xl font-semibold">Generate</h1>
+          {__DRAFTS__.length > 0 && (
+            <a
+              className="text-muted-foreground underline underline-offset-4"
+              href="/generate/examples"
+            >
+              Explore 3D examples
+            </a>
+          )}
+        </div>
         <div className="flex flex-wrap gap-2">
           {layers.map((layer) => {
             const group = library[layer];
@@ -545,10 +689,8 @@ function DeskView() {
       <Tabs
         value={medium}
         onValueChange={(value) => {
-          select(value as Medium);
-          showMore(false);
-          revise(undefined);
-          omit([]);
+          window.history.pushState(null, "", `/generate/${String(value).toLowerCase()}`);
+          switchMedium(value as Medium);
         }}
       >
         <TabsList>
@@ -559,6 +701,24 @@ function DeskView() {
           ))}
         </TabsList>
       </Tabs>
+      {visual && (
+        <section className="space-y-2">
+          <Tabs
+            value={buildMesh ? "mesh" : "image"}
+            onValueChange={(v) => setBuildMesh(v === "mesh")}
+          >
+            <TabsList>
+              <TabsTrigger value="mesh">3D mesh</TabsTrigger>
+              <TabsTrigger value="image">Reference image only</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <p className="text-muted-foreground">
+            {buildMesh
+              ? "Draw a reference, then reconstruct and texture a 3D mesh automatically. Both results are kept."
+              : "Review the image first. You can build one or more meshes from it later."}
+          </p>
+        </section>
+      )}
       <div className="grid gap-2">
         <label htmlFor="request" className="font-medium">
           Your request
@@ -649,7 +809,9 @@ function DeskView() {
                 ? "Generate sound"
                 : medium === "Motion"
                   ? "Generate motion"
-                  : "Generate image"}
+                  : buildMesh
+                    ? "Generate 3D mesh"
+                    : "Generate image"}
         </Button>
         <label className="grid gap-1 text-xs text-muted-foreground">
           Seed
@@ -665,7 +827,9 @@ function DeskView() {
             ? "Stable Audio · 4 seconds"
             : medium === "Motion"
               ? "Kimodo · 3 seconds · Body motion only, no finger controls"
-              : "FLUX.2 · Generate an image, then build a 3D draft"}
+              : buildMesh
+                ? "FLUX.2 → TRELLIS.2 → PBR textures"
+                : "FLUX.2 · Reference image"}
         </span>
       </div>
       {activeJob && !paused && (
@@ -676,7 +840,9 @@ function DeskView() {
       )}
       {!activeJob && duplicate && (
         <p className="text-muted-foreground">
-          Already generated with this wording and seed. Change the direction or{" "}
+          {visual
+            ? "Use the mesh controls below to rebuild this reference. For a new image, change the request or"
+            : "Already generated with this wording and seed. Change the direction or"}{" "}
           <Button
             size="sm"
             variant="outline"
@@ -689,13 +855,10 @@ function DeskView() {
       {__SENTRIES__ && medium === "Character" && results.length === 0 && (
         <section className="space-y-2 border-t pt-4">
           <h2 className="font-medium">Example · Same request, different personas</h2>
-          <a href="/sentries.png" target="_blank" rel="noreferrer">
-            <img
-              src="/sentries.png"
-              className="w-full rounded-lg"
-              alt="Breakwater sentry, seed 83. The Veteran in worn kit beside The Recruit in clean gear."
-            />
-          </a>
+          <ImagePreview
+            src="/sentries.png"
+            alt="Breakwater sentry, seed 83. The Veteran in worn kit beside The Recruit in clean gear."
+          />
         </section>
       )}
       {results.length > 0 && (
@@ -704,18 +867,15 @@ function DeskView() {
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             {results.slice(0, more ? results.length : 2).map((s) => (
               <article key={s.id} className="space-y-2 wrap-anywhere">
-                <Output entry={s} />
-                {(s.medium === "Character" || s.medium === "Prop") &&
-                  (!s.mesh || s.mesh.pending) && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={starting || !!activeJob}
-                      onClick={() => generate(s)}
-                    >
-                      {s.mesh ? "Building 3D draft…" : "Build 3D draft"}
-                    </Button>
-                  )}
+                <Output key={s.mesh?.id} entry={s} />
+                {visual && (
+                  <MeshBuilder
+                    key={`build-${s.mesh?.id}`}
+                    entry={s}
+                    disabled={starting || !!activeJob}
+                    build={(seed) => generate(s, seed)}
+                  />
+                )}
                 <p className="text-muted-foreground">
                   Seed {s.seed} ·{" "}
                   {s.layers.map((l) => `${l.name} (rev. ${l.revision})`).join(" + ") ||
@@ -778,11 +938,6 @@ function DeskView() {
             </Button>
           )}
         </section>
-      )}
-      {__DRAFTS__.length > 0 && (
-        <a className="block underline underline-offset-4" href="/drafts">
-          Explore example 3D drafts
-        </a>
       )}
       {history.some((s) => s.seed === undefined) && (
         <details>
@@ -923,9 +1078,9 @@ function Recruit() {
         <span>{frame === undefined ? "Playing" : `Frame ${frame}`}</span>
       </div>
       <p className="text-muted-foreground">
-        Rig test · Original motion keys. Finger deformation and boot alignment are still rough.
+        Rig test · Original motion keys, planted boots. Finger deformation is still rough.
       </p>
-      <a className="underline" href="/drafts">
+      <a className="underline" href="/generate/examples">
         View rest pose and spyglass
       </a>
     </main>
@@ -941,19 +1096,45 @@ function Examples() {
           <article className="space-y-3" key={id}>
             <h2 className="font-medium">{title}</h2>
             <Output entry={{ id, medium, raw: title }} example={mesh} />
+            {medium === "Character" && (
+              <a className="block underline" href="/generate/examples/recruit">
+                Watch the Recruit perform
+              </a>
+            )}
+            <a className="block underline" href={`/generate/${medium.toLowerCase()}`}>
+              Generate a {medium.toLowerCase()}
+            </a>
           </article>
         ))}
       </div>
-      <a href="/" className="block underline underline-offset-4">
-        Generate your own
-      </a>
     </main>
   );
 }
-const examples = location.pathname === "/drafts";
-document.title = examples ? "Reference to 3D" : "Generate";
+const examples = location.pathname === "/generate/examples";
+const recruit = location.pathname === "/generate/examples/recruit";
+document.title = recruit ? "Recruit · Gestures" : examples ? "3D examples" : "Generate";
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider themes={themeOptions} storageKey="motion-preview">
-    {location.pathname === "/recruit" ? <Recruit /> : examples ? <Examples /> : <DeskView />}
+    {(recruit || examples) && (
+      <nav
+        aria-label="Generate navigation"
+        className="mx-auto flex max-w-4xl items-center gap-2 px-4 pt-4 text-sm text-muted-foreground sm:px-6"
+      >
+        <a className="hover:underline" href="/generate/character">
+          Generate
+        </a>
+        <span>/</span>
+        <a className="hover:underline" href="/generate/examples">
+          3D examples
+        </a>
+        {recruit && (
+          <>
+            {" "}
+            / <span className="text-foreground">Recruit gestures</span>
+          </>
+        )}
+      </nav>
+    )}
+    {recruit ? <Recruit /> : examples ? <Examples /> : <DeskView />}
   </ThemeProvider>,
 );

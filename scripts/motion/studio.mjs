@@ -13,14 +13,17 @@ const types = new Map([
 let running;
 let directing = false;
 
-export function workerRequest({ medium, effective, seed, source }) {
+export function workerRequest({ medium, effective, seed, source, meshSeed, buildMesh }) {
   if (medium === "Mesh") {
     if (
       typeof source !== "string" ||
       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(source)
     )
       throw Error("Choose a generated image");
-    return { medium, source };
+    if (meshSeed === undefined) return { medium, source };
+    if (!Number.isInteger(meshSeed) || meshSeed < 0 || meshSeed >= 2 ** 32)
+      throw Error("Invalid mesh seed");
+    return { medium, source, meshSeed };
   }
   if (
     !["Prop", "Character", "Sound", "Motion"].includes(medium) ||
@@ -33,7 +36,9 @@ export function workerRequest({ medium, effective, seed, source }) {
   const error = directionError({ medium, raw: effective, effective });
   if (error) throw Error(error);
   const wrap = brief[medium.toLowerCase()];
-  return { medium, prompt: wrap ? wrap(effective, "Grounded game art") : effective, seed };
+  const job = { medium, prompt: wrap ? wrap(effective, "Grounded game art") : effective, seed };
+  if (buildMesh === true && (medium === "Prop" || medium === "Character")) job.buildMesh = true;
+  return job;
 }
 
 async function run(dir, job) {
@@ -61,6 +66,14 @@ async function run(dir, job) {
   } finally {
     await log.close();
   }
+}
+
+async function startJob(id, job, created) {
+  const dir = `${root}/${id}`;
+  await mkdir(dir, { recursive: true });
+  await writeFile(`${dir}/request.json`, JSON.stringify(job), { flag: "wx" });
+  created?.();
+  await run(dir, job);
 }
 
 export async function studio(req, res) {
@@ -104,17 +117,18 @@ export async function studio(req, res) {
       return json({ error: error.message }, 400);
     }
     if (running) return json({ error: "Another local generation is running." }, 409);
-    const id = randomUUID(),
-      dir = `${root}/${id}`;
+    const id = randomUUID();
+    const meshId = job.buildMesh ? randomUUID() : undefined;
     running = id;
     try {
-      await mkdir(dir, { recursive: true });
-      await writeFile(`${dir}/request.json`, JSON.stringify(job), { flag: "wx" });
-      json({ id }, 202);
-      await run(dir, job);
+      await startJob(id, job, () => json({ id, meshId }, 202));
+      if (meshId) {
+        running = meshId;
+        await startJob(meshId, { medium: "Mesh", source: id });
+      }
     } catch (error) {
       if (!res.headersSent) throw error;
-      await writeFile(`${dir}/failed`, error.message);
+      await writeFile(`${root}/${running}/failed`, error.message);
     } finally {
       running = undefined;
     }

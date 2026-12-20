@@ -38,7 +38,7 @@ def fit():
     return OUT / 'clips/Motion01.glb'
 
 
-def mesh(source):
+def mesh(source, mesh_seed=None):
     parent = OUT.parent / str(UUID(source))
     original = json.loads((parent / 'request.json').read_text())
     if original['medium'] not in ('Prop', 'Character') or (parent / 'ready').read_text() != 'png':
@@ -49,7 +49,9 @@ def mesh(source):
     if sha256(image).hexdigest() != info['sha256'] or info['prompt'] != original['prompt']:
         raise ValueError('Reference no longer matches the drawing receipt')
     (OUT / 'reference.png').write_bytes(image)
-    (OUT / 'origin.json').write_text(json.dumps(dict(source=source, sha256=info['sha256'], seed=original['seed'])))
+    seed = original['seed'] if mesh_seed is None else mesh_seed
+    (OUT / 'origin.json').write_text(json.dumps(dict(source=source, sha256=info['sha256'],
+                                                   seed=original['seed'], meshSeed=seed)))
     # make.py selects the installed TRELLIS cache via HF_HOME, not the audio hub.
     del os.environ['HF_HUB_CACHE']
     make = HERE.parents[1] / 'mesh/make.py'
@@ -57,7 +59,7 @@ def mesh(source):
     command('python3', make, 'cutout', OUT / 'reference.png', OUT / 'cutout.png')
     generate.check_gpu(18432)
     command('python3', make, 'mesh', original['medium'].lower(), OUT / 'cutout.png', OUT / 'draft',
-            '--quality', 'draft', '--seed', str(original['seed']))
+            '--quality', 'draft', '--seed', str(seed))
     return bake(OUT, original['medium'])
 
 
@@ -81,7 +83,7 @@ def run(job):
                       HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1',
                       PYTHONDONTWRITEBYTECODE='1', MESH_MODELS=str(TOOLS))
     if job['medium'] == 'Mesh':
-        return mesh(job['source'])
+        return mesh(job['source'], job.get('meshSeed'))
     medium, prompt, seed = job['medium'], job['prompt'], job['seed']
     if medium == 'Motion':
         command(TOOLS / 'kimodo/.venv/bin/python', '-B', __file__, 'motion', data=json.dumps(job))
