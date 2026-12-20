@@ -11,6 +11,7 @@ const types = new Map([
   ["glb", "model/gltf-binary"],
 ]);
 let running;
+let directing = false;
 
 export function workerRequest({ medium, effective, seed, source }) {
   if (medium === "Mesh") {
@@ -66,7 +67,7 @@ export async function studio(req, res) {
   function json(value, status = 200) {
     res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
   }
-  if (req.method === "POST" && req.url === "/generate") {
+  if (req.method === "POST" && ["/generate", "/suggest"].includes(req.url)) {
     if (
       req.headers.origin !== `http://${req.headers.host}` ||
       req.headers["content-type"] !== "application/json"
@@ -77,6 +78,24 @@ export async function studio(req, res) {
     for await (const part of req) {
       body += part;
       if (body.length > 16000) return json({ error: "Request too long" }, 413);
+    }
+    if (req.url === "/suggest") {
+      if (directing) return json({ error: "A direction request is already running." }, 409);
+      directing = true;
+      try {
+        const { suggest } = await import("./director/ask.mjs");
+        return json(await suggest(JSON.parse(body)));
+      } catch {
+        return json(
+          {
+            error:
+              "No usable suggestion. Check CLI sign-in, usage limits and the wording. Nothing was applied.",
+          },
+          422,
+        );
+      } finally {
+        directing = false;
+      }
     }
     let job;
     try {

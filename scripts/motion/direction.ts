@@ -110,4 +110,7 @@ export function resolveDirection(library: Library, medium: Medium, raw: string, 
       : [raw.trim(), ...cues].join("\n");
   return { medium, raw, layers, effective, resolver: "medium-note-1" };
 }
-export type Snapshot = ReturnType<typeof resolveDirection> & { override?: string };
+export type Snapshot = ReturnType<typeof resolveDirection> & {
+  override?: string;
+  suggestion?: { agent: string; effective: string; use: Layer[] };
+};

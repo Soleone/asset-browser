@@ -33,6 +33,7 @@ import {
   type Snapshot,
 } from "./direction.ts";
 import { directionError } from "./adapters.ts";
+import { directorPrompt } from "./director/prompt.ts";
 import "./index.css";
 
 declare const __SENTRIES__: boolean;
@@ -290,6 +291,72 @@ function Editor({
   );
 }
 
+function Suggestion({ snapshot, apply }: { snapshot: Snapshot; apply: (s: Snapshot) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [proposal, setProposal] = useState<{ agent: string; effective: string; use: Layer[] }>();
+  const confirmedPrompt = directorPrompt(snapshot);
+  async function ask(agent: string) {
+    setBusy(true);
+    setMessage("");
+    setProposal(undefined);
+    try {
+      const response = await fetch("/suggest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent, snapshot, confirmedPrompt }),
+      });
+      const result = await response.json();
+      if (result.error || result.hold) setMessage(result.error ?? result.hold);
+      else setProposal({ ...result, agent });
+    } catch {
+      setMessage("Lost contact with the director. Nothing was applied.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="space-y-3">
+      <summary className="cursor-pointer font-medium">Suggest with Pi or Claude</summary>
+      <p className="text-muted-foreground">
+        Sends the text below through your installed CLI to its configured provider. Account limits
+        or charges may apply. No files or images attached.
+      </p>
+      <pre className="whitespace-pre-wrap wrap-anywhere rounded-md bg-muted p-3 text-xs">
+        {confirmedPrompt}
+      </pre>
+      <div className="flex flex-wrap gap-2">
+        {["pi", "claude"].map((agent) => (
+          <Button key={agent} variant="outline" disabled={busy} onClick={() => ask(agent)}>
+            Send to {agent === "pi" ? "Pi" : "Claude"}
+          </Button>
+        ))}
+      </div>
+      <p role="status">{busy ? "Waiting for a suggestion…" : message}</p>
+      {proposal && (
+        <div className="space-y-2">
+          <p className="text-muted-foreground">
+            {proposal.agent === "pi" ? "Pi" : "Claude"} ·{" "}
+            {proposal.use.join(" + ") || "Request only"}
+          </p>
+          <p className="whitespace-pre-wrap wrap-anywhere">{proposal.effective}</p>
+          <Button
+            variant="outline"
+            onClick={() =>
+              apply({ ...snapshot, override: proposal.effective, suggestion: proposal })
+            }
+          >
+            Use once
+          </Button>{" "}
+          <Button variant="ghost" onClick={() => setProposal(undefined)}>
+            Discard
+          </Button>
+        </div>
+      )}
+    </details>
+  );
+}
+
 function DeskView() {
   const [desk, update] = useState(load);
   const { library, history } = desk;
@@ -472,7 +539,7 @@ function DeskView() {
         </div>
       </header>
       <p className="text-muted-foreground">
-        Local generation · Results stay on this machine. Nothing is added to a project.
+        Assets generate locally. Optional Pi or Claude suggestions send text to your provider.
       </p>
       {error && <p role="alert">{error}</p>}
       <Tabs
@@ -540,6 +607,9 @@ function DeskView() {
             )
           );
         })}
+        {override === undefined && resolved.layers.length > 0 && resolved.raw.trim() && (
+          <Suggestion key={JSON.stringify(resolved)} snapshot={resolved} apply={revise} />
+        )}
         <label className="grid gap-2">
           Effective request
           <Textarea
