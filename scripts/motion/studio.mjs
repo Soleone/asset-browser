@@ -1,7 +1,8 @@
+import { rig } from "./rig.mjs";
 import { spawn } from "node:child_process";
 import { codexPainter } from "../../src/labelers.js";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { localModels, withModels } from "./models.mjs";
 import { brief } from "../../src/openai-images.js";
 import { directionError, subscriptionPrompt } from "./adapters.ts";
@@ -71,6 +72,19 @@ export async function subscriptionImage(
   await writeFile(`${dir}/ready`, "png", { flag: "wx" });
 }
 
+// Publish the static GLB first. Even an interrupted fit must leave a usable mesh.
+export async function finishMesh(dir, medium, fit = rig) {
+  await writeFile(`${dir}/ready`, "glb");
+  if (medium !== "Character") return;
+  try {
+    const receipt = await fit(dir);
+    await writeFile(`${dir}/rig.tmp`, JSON.stringify(receipt), { flag: "wx" });
+    await rename(`${dir}/rig.tmp`, `${dir}/rig.json`);
+  } catch (error) {
+    await writeFile(`${dir}/rig-error.log`, [error.stack, error.stdout, error.stderr].join("\n"));
+  }
+}
+
 async function run(dir, job) {
   if (job.imageModel === "openai") return subscriptionImage(dir, job);
   const log = await open(`${dir}/worker.log`, "wx");
@@ -87,12 +101,12 @@ async function run(dir, job) {
     });
     if (code !== 0)
       throw Error("Local generation failed. Check GPU availability and the worker log.");
-    const file =
-      job.medium === "Motion" || job.medium === "Mesh"
-        ? "glb"
-        : job.medium === "Sound"
-          ? "wav"
-          : "png";
+    if (job.medium === "Mesh") {
+      const parent = JSON.parse(await readFile(`${root}/${job.source}/request.json`, "utf8"));
+      await finishMesh(dir, parent.medium);
+      return;
+    }
+    const file = job.medium === "Motion" ? "glb" : job.medium === "Sound" ? "wav" : "png";
     await writeFile(`${dir}/ready`, file);
   } finally {
     await log.close();
@@ -177,15 +191,27 @@ export async function studio(req, res) {
     }
     return;
   }
-  const match = /^\/results\/([a-f0-9-]{36})(\/asset)?$/.exec(req.url);
+  const match = /^\/results\/([a-f0-9-]{36})(\/asset|\/rig)?$/.exec(req.url);
   if (req.method !== "GET" || !match) return res.writeHead(404).end();
   const dir = `${root}/${match[1]}`;
   if (running === match[1] && !match[2]) return json({ ready: false });
   try {
     const ext = await readFile(`${dir}/ready`, "utf8");
     if (!types.has(ext)) throw Error("Unexpected file type");
-    if (!match[2]) return json({ ready: true });
-    const bytes = await readFile(`${dir}/asset.${ext}`);
+    const animated = match[2] === "/rig";
+    if (!match[2] || animated) {
+      const rigged =
+        ext === "glb" &&
+        (await readFile(`${dir}/rig.json`, "utf8")
+          .then(() => true)
+          .catch((error) => {
+            if (error.code === "ENOENT") return false;
+            throw error;
+          }));
+      if (!match[2]) return json({ ready: true, rigged });
+      if (!rigged) return res.writeHead(404).end();
+    }
+    const bytes = await readFile(`${dir}/${animated ? "rig" : "asset"}.${ext}`);
     return res
       .writeHead(200, { "Content-Type": types.get(ext), "Content-Length": bytes.length })
       .end(bytes);

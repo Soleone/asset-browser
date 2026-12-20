@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, useGLTF } from "@react-three/drei";
 import { AnimationMixer, Box3, Vector3, type Group } from "three";
@@ -53,8 +54,8 @@ type Entry = Snapshot & {
   seed?: number;
   pending?: boolean;
   imageModel?: string;
-  mesh?: { id: string; pending: boolean; seed?: number; model?: string };
-  variants?: { id: string; seed: number; model?: string }[];
+  mesh?: { id: string; pending: boolean; seed?: number; model?: string; rigged?: boolean };
+  variants?: { id: string; seed: number; model?: string; rigged?: boolean }[];
 };
 type Desk = { library: Library; history: Entry[] };
 
@@ -65,7 +66,9 @@ type Playback = {
   onFrame?: (frame: number) => void;
 };
 function Model({ url, clip, frame, hand, onFrame }: { url: string } & Playback) {
-  const { scene, animations } = useGLTF(url, false, true);
+  const { scene: source, animations } = useGLTF(url, false, true);
+  // Two result cards can show the same Manny clip at different frames.
+  const scene = useMemo(() => clone(source), [source]);
   const pivot = useRef<Group>(null);
   const view = useMemo(() => {
     const mixer = new AnimationMixer(scene);
@@ -158,6 +161,7 @@ function Output({
   example?: string;
 }) {
   const [picture, showPicture] = useState(false);
+  const [stationary, showStatic] = useState(false);
   const url = `/results/${entry.id}/asset`;
   const [choice, pick] = useState("");
   if (entry.medium === "Sound") return <audio className="w-full" controls src={url} />;
@@ -172,6 +176,8 @@ function Output({
     <>
       {image ? (
         <ImagePreview src={url} alt={entry.raw} />
+      ) : selected?.rigged && !stationary ? (
+        <Gestures key={selected.id} url={`/results/${selected.id}/rig`} />
       ) : (
         <Inspect key={mesh ?? url} prop={entry.medium === "Prop"} url={mesh ?? url} />
       )}
@@ -180,6 +186,11 @@ function Output({
           <Button size="sm" variant="outline" onClick={() => showPicture(!picture)}>
             {picture ? "Show 3D" : "Show reference"}
           </Button>
+          {selected?.rigged && !picture && (
+            <Button size="sm" variant="outline" onClick={() => showStatic(!stationary)}>
+              {stationary ? "Play gestures" : "Static mesh"}
+            </Button>
+          )}
           {selected && variants.length === 1 && (
             <span className="text-xs text-muted-foreground">
               {modelName(selected.model ?? "trellis2")} · Seed {selected.seed ?? entry.seed}
@@ -192,6 +203,7 @@ function Output({
               value={selected.id}
               onChange={(e) => {
                 pick(e.target.value);
+                showStatic(false);
                 showPicture(false);
               }}
             >
@@ -203,6 +215,12 @@ function Output({
             </select>
           )}
         </div>
+      )}
+      {entry.medium === "Character" && selected?.rigged === false && (
+        <p className="text-sm text-muted-foreground">
+          Static mesh kept. Full Manny fitting didn’t finish. Try another mesh seed or a
+          front-facing character with separated arms and legs.
+        </p>
       )}
     </>
   );
@@ -593,7 +611,9 @@ function DeskView() {
     activeJob?.pending && activeJob.mesh
       ? "reference image for 3D mesh"
       : activeJob?.mesh
-        ? "3D mesh"
+        ? activeJob.medium === "Character"
+          ? "3D mesh and gesture rig"
+          : "3D mesh"
         : activeJob?.medium.toLowerCase();
   const results = history.filter((s) => s.medium === medium && s.seed !== undefined && !s.pending);
   const online = visual && imageModel === "openai";
@@ -626,7 +646,10 @@ function DeskView() {
         const finished = history.map((s) => {
           if (s !== activeJob) return s;
           if (!s.pending && s.mesh)
-            return { ...s, mesh: status.error ? undefined : { ...s.mesh, pending: false } };
+            return {
+              ...s,
+              mesh: status.error ? undefined : { ...s.mesh, pending: false, rigged: status.rigged },
+            };
           return { ...s, pending: false };
         });
         if (
@@ -686,9 +709,7 @@ function DeskView() {
               ? {
                   ...s,
                   variants: [
-                    ...(s.mesh
-                      ? [{ id: s.mesh.id, seed: s.mesh.seed ?? s.seed!, model: s.mesh.model }]
-                      : []),
+                    ...(s.mesh ? [{ ...s.mesh, seed: s.mesh.seed ?? s.seed! }] : []),
                     ...(s.variants ?? []),
                   ],
                   mesh: { id, pending: true, seed: meshSeed, model: meshModel },
@@ -817,7 +838,9 @@ function DeskView() {
           </Tabs>
           <p className="text-muted-foreground">
             {buildMesh
-              ? "Draw a reference, then reconstruct and texture a 3D mesh automatically. Both results are kept."
+              ? medium === "Character"
+                ? "Draw a reference, build the textured mesh, then fit full Manny for gesture playback. Best with a front-facing humanoid, arms away from the body and feet apart. The static mesh is kept."
+                : "Draw a reference, then reconstruct and texture a 3D mesh automatically. Both results are kept."
               : "Review the image first. You can build one or more meshes from it later."}
           </p>
         </section>
@@ -1183,7 +1206,7 @@ function DeskView() {
     </main>
   );
 }
-function Recruit() {
+function Gestures({ url }: { url?: string }) {
   const slider = useRef<HTMLInputElement>(null);
   const [action, choose] = useState("N");
   const [take, switchTake] = useState(1);
@@ -1191,9 +1214,15 @@ function Recruit() {
   const [hand, focus] = useState(false);
   const [manny, compare] = useState(false);
   return (
-    <main className="mx-auto max-w-3xl space-y-4 p-4 text-sm sm:p-6">
+    <section
+      className={url ? "space-y-3 text-sm" : "mx-auto max-w-3xl space-y-4 p-4 text-sm sm:p-6"}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">Gesture comparison</h1>
+        {url ? (
+          <h3 className="font-medium">Gesture preview</h3>
+        ) : (
+          <h1 className="text-xl font-semibold">Gesture comparison</h1>
+        )}
         <Tabs
           value={manny ? "manny" : "recruit"}
           onValueChange={(v) => {
@@ -1202,7 +1231,7 @@ function Recruit() {
           }}
         >
           <TabsList>
-            <TabsTrigger value="recruit">Recruit</TabsTrigger>
+            <TabsTrigger value="recruit">{url ? "Character" : "Recruit"}</TabsTrigger>
             <TabsTrigger value="manny">Original Manny</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -1222,7 +1251,7 @@ function Recruit() {
         </Tabs>
       </div>
       <Inspect
-        url={manny ? `/manny-${action}${take}.glb` : "/recruit.glb"}
+        url={manny ? `/manny-${action}${take}.glb` : (url ?? "/recruit.glb")}
         clip={manny ? undefined : action + take}
         hand={hand}
         frame={frame}
@@ -1254,13 +1283,17 @@ function Recruit() {
         <span>{frame === undefined ? "Playing" : `Frame ${frame}`}</span>
       </div>
       <p className="text-muted-foreground">
-        Switch characters to compare the same frame. The Recruit’s finger deformation is still
-        rough.
+        Switch characters to compare the same frame.{" "}
+        {url
+          ? "Experimental stationary fit. Check hands, joints and boots before reuse."
+          : "The Recruit’s finger deformation is still rough."}
       </p>
-      <a className="underline" href="/generate/examples">
-        View rest pose and spyglass
-      </a>
-    </main>
+      {!url && (
+        <a className="underline" href="/generate/examples">
+          View rest pose and spyglass
+        </a>
+      )}
+    </section>
   );
 }
 function Examples() {
@@ -1312,6 +1345,6 @@ createRoot(document.getElementById("root")!).render(
         )}
       </nav>
     )}
-    {recruit ? <Recruit /> : examples ? <Examples /> : <DeskView />}
+    {recruit ? <Gestures /> : examples ? <Examples /> : <DeskView />}
   </ThemeProvider>,
 );

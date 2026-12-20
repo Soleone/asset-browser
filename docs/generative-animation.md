@@ -171,6 +171,10 @@ On UE 5.9's legacy FBX path, two transitions produced exactly two AnimSequences 
 
 Methods: [export](../scripts/motion/delivery.py) · [Unreal verification](../scripts/motion/ue_playback.py)
 
+### Automatic stationary gesture previews
+
+M88 runs `scripts/motion/bind.py` and `rig.mjs` after a private Character bake. The fitter uses only the pinned weight transfer portion of `mesh/rig.py`, never the Simple skeleton finish. The output carries the baked material and full Manny's original hierarchy, inverse binds and four sets of animation channels. The static mesh remains a separate file. Proportion, limb coverage, boot and normalized weight checks reject some unsuitable inputs, but cannot detect every bad fit. The generated Recruit and a 9% wider copy passed; the spyglass negative control failed. That tests sensitivity to proportions, not generalization to independent characters. The stationary stance correction must not be assumed valid for locomotion.
+
 ### Recruit: transferring a gesture is not just transferring its keys
 
 The private [full Manny trial](http://127.0.0.1:4382/recruit) plays both takes of point → stop and beckon. M83 preserves all 161 joints, inverse binds and animation channels. A fitted donor pose supplies weights; invert each vertex's blended transformation to put the Recruit in Manny rest space rather than rebinding the skeleton. Weld before smoothing weights or UV seams can pull apart. The recovered fitted pose is within 0.001 mm, yet the pointing digit stretches and the boots do not plant cleanly. Inspect the **moving surface**, including the sides of the fingers. This is one private trial, not a game-ready character or a general auto-rig.
