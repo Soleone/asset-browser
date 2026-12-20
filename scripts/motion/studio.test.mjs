@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import { brief } from "../../src/openai-images.js";
+import { studio, workerRequest } from "./studio.mjs";
+import { requests, resolveDirection, samples } from "./direction.ts";
+
+test("desk.generate: only the reviewed words, medium and seed reach the local worker", () => {
+  for (const medium of Object.keys(requests)) {
+    const snapshot = resolveDirection(samples, medium, requests[medium], []);
+    const effective = "  Révise le geste.  ";
+    const wrap = brief[medium.toLowerCase()];
+    assert.deepEqual(
+      workerRequest({ ...snapshot, effective, seed: 0, library: samples, path: "/irrelevant" }),
+      { medium, seed: 0, prompt: wrap ? wrap(effective, "Grounded game art") : effective },
+    );
+  }
+});
+
+test("desk.generate: invalid directions, foreign origins and arbitrary paths cannot launch a worker or fetch files", async () => {
+  const valid = { medium: "Motion", effective: "Step back", seed: 83 };
+  const host = "127.0.0.1:4382";
+  async function status(body, origin = `http://${host}`, url = "/generate") {
+    const req = Object.assign(Readable.from([JSON.stringify(body)]), {
+      method: body ? "POST" : "GET",
+      url,
+      headers: { origin, host, "content-type": "application/json" },
+    });
+    let code;
+    await studio(req, {
+      writeHead(status) {
+        code = status;
+        return this;
+      },
+      end() {},
+    });
+    return code;
+  }
+  assert.equal(await status(valid, "http://localhost:4382"), 403);
+  for (const patch of [
+    { medium: "Provider" },
+    { effective: "Step. Turn." },
+    { effective: "\t" },
+    { seed: -1 },
+    { seed: 2 ** 32 },
+    { seed: "83" },
+  ])
+    assert.equal(await status({ ...valid, ...patch }), 400);
+  for (const path of [
+    "/results/../../file",
+    "/results/abc/asset",
+    "/results/00000000-0000-0000-0000-000000000000/worker.log",
+  ])
+    assert.equal(await status(null, undefined, path), 404);
+});

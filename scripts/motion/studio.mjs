@@ -1,0 +1,111 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { brief } from "../../src/openai-images.js";
+import { directionError } from "./adapters.ts";
+
+const root = "/mnt/d/Supplydrop/Motion/runs/M80/assets";
+const types = new Map([
+  ["png", "image/png"],
+  ["wav", "audio/wav"],
+  ["glb", "model/gltf-binary"],
+]);
+let running;
+
+export function workerRequest({ medium, effective, seed }) {
+  if (
+    !["Prop", "Character", "Sound", "Motion"].includes(medium) ||
+    typeof effective !== "string" ||
+    !Number.isInteger(seed) ||
+    seed < 0 ||
+    seed >= 2 ** 32
+  )
+    throw Error("Invalid generation request");
+  const error = directionError({ medium, raw: effective, effective });
+  if (error) throw Error(error);
+  const wrap = brief[medium.toLowerCase()];
+  return { medium, prompt: wrap ? wrap(effective, "Grounded game art") : effective, seed };
+}
+
+async function run(dir, job) {
+  const log = await open(`${dir}/worker.log`, "wx");
+  try {
+    const child = spawn("python3", ["-B", `${import.meta.dirname}/desk.py`], {
+      cwd: dir,
+      stdio: ["pipe", log.fd, log.fd],
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(JSON.stringify(job));
+    const code = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    if (code !== 0)
+      throw Error("Local generation failed. Check GPU availability and the worker log.");
+    const file = job.medium === "Motion" ? "glb" : job.medium === "Sound" ? "wav" : "png";
+    await writeFile(`${dir}/ready`, file);
+  } finally {
+    await log.close();
+  }
+}
+
+export async function studio(req, res) {
+  function json(value, status = 200) {
+    res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+  }
+  if (req.method === "POST" && req.url === "/generate") {
+    if (
+      req.headers.origin !== `http://${req.headers.host}` ||
+      req.headers["content-type"] !== "application/json"
+    )
+      return res.writeHead(403).end();
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const part of req) {
+      body += part;
+      if (body.length > 16000) return json({ error: "Request too long" }, 413);
+    }
+    let job;
+    try {
+      job = workerRequest(JSON.parse(body));
+    } catch (error) {
+      return json({ error: error.message }, 400);
+    }
+    if (running) return json({ error: "Another local generation is running." }, 409);
+    const id = randomUUID(),
+      dir = `${root}/${id}`;
+    running = id;
+    try {
+      await mkdir(dir, { recursive: true });
+      await writeFile(`${dir}/request.json`, JSON.stringify(job), { flag: "wx" });
+      json({ id }, 202);
+      await run(dir, job);
+    } catch (error) {
+      if (!res.headersSent) throw error;
+      await writeFile(`${dir}/failed`, error.message);
+    } finally {
+      running = undefined;
+    }
+    return;
+  }
+  const match = /^\/results\/([a-f0-9-]{36})(\/asset)?$/.exec(req.url);
+  if (req.method !== "GET" || !match) return res.writeHead(404).end();
+  const dir = `${root}/${match[1]}`;
+  if (running === match[1] && !match[2]) return json({ ready: false });
+  try {
+    const ext = await readFile(`${dir}/ready`, "utf8");
+    if (!types.has(ext)) throw Error("Unexpected file type");
+    if (!match[2]) return json({ ready: true });
+    const bytes = await readFile(`${dir}/asset.${ext}`);
+    return res
+      .writeHead(200, { "Content-Type": types.get(ext), "Content-Length": bytes.length })
+      .end(bytes);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  if (match[2]) return res.writeHead(404).end();
+  const failure = await readFile(`${dir}/failed`, "utf8").catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  return json({ error: failure || "This job was interrupted or its files are unavailable." });
+}

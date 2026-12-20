@@ -31,6 +31,16 @@ async function verified(path, hash) {
   return bytes;
 }
 const context = review === "M31" || review === "M32";
+const studio = review === "M32" && (await import("./studio.mjs")).studio;
+if (studio) {
+  const sample = await verified(
+    "M80/sentries.png",
+    "fda065c93b335ea51efa471d2979bbe887077f51b5eaa2cf44c09db074024c9d",
+  ).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (sample) files.set("/sentries.png", sample);
+}
 if (!context)
   await verified(
     "M12/clips/Proof/Content/Characters/Mannequins/Meshes/SK_Mannequin.uasset",
@@ -86,6 +96,7 @@ const bundle = await build({
   publicDir: false,
   logLevel: "error",
   define: {
+    __SENTRIES__: JSON.stringify(files.has("/sentries.png")),
     __SERIES__: JSON.stringify(series),
     __TARGET__: JSON.stringify(target),
     __WORKSPACE__: JSON.stringify(workspace),
@@ -115,6 +126,7 @@ for (const item of bundle.output)
 files.set("/", files.get("/index.html"));
 files.set("/favicon.svg", await readFile("public/favicon.svg"));
 const types = {
+  png: "image/png",
   js: "text/javascript",
   css: "text/css",
   svg: "image/svg+xml",
@@ -133,6 +145,7 @@ createServer(async (req, res) => {
     res.setHeader("Content-Type", types[req.url.split(".").pop()] ?? "text/html");
     return res.end(files.get(req.url));
   }
+  if (studio) return studio(req, res).catch(fail);
   if (comparison) return res.writeHead(404).end();
   if (motion && req.method === "GET") return motion(req, res).catch(fail);
   function fail(error) {

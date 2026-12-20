@@ -1,4 +1,8 @@
-import { useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
+import { OrbitControls, useGLTF } from "@react-three/drei";
+import { AnimationMixer } from "three";
+import { dress } from "@/viewers/ModelView";
 import { createRoot } from "react-dom/client";
 import { FilterSelect } from "@/FilterSelect";
 import { Button } from "@/components/ui/button";
@@ -31,10 +35,50 @@ import {
 import { directionError } from "./adapters.ts";
 import "./index.css";
 
+declare const __SENTRIES__: boolean;
 const media = Object.keys(requests) as Medium[];
 const layers: Layer[] = ["Project", "Persona"];
 const storageKey = "creativeDesk";
-type Desk = { library: Library; history: (Snapshot & { id: string })[] };
+type Entry = Snapshot & { id: string; seed?: number; pending?: boolean };
+type Desk = { library: Library; history: Entry[] };
+
+function Take({ url }: { url: string }) {
+  const { scene, animations } = useGLTF(url, false, true);
+  const player = useMemo(() => {
+    dress(scene, {});
+    scene.traverse((node) => {
+      node.frustumCulled = false;
+    });
+    const mixer = new AnimationMixer(scene);
+    mixer.clipAction(animations[0]).play();
+    return mixer;
+  }, [scene, animations]);
+  useFrame((_, delta) => player.update(delta));
+  return <primitive object={scene} />;
+}
+
+function Output({ entry }: { entry: Entry }) {
+  const url = `/results/${entry.id}/asset`;
+  if (entry.medium === "Sound") return <audio className="w-full" controls src={url} />;
+  if (entry.medium !== "Motion")
+    return (
+      <a href={url} target="_blank" rel="noreferrer">
+        <img className="w-full rounded-lg" alt={entry.raw} src={url} loading="lazy" />
+      </a>
+    );
+  return (
+    <div className="h-80 rounded-lg bg-muted">
+      <Canvas camera={{ position: [1.6, 1.3, 3.6], fov: 36 }}>
+        <hemisphereLight intensity={2} />
+        <directionalLight position={[2, 4, 3]} intensity={2} />
+        <Suspense fallback={null}>
+          <Take url={url} />
+        </Suspense>
+        <OrbitControls target={[0, 1, 0]} />
+      </Canvas>
+    </div>
+  );
+}
 function load(): Desk {
   const saved = localStorage.getItem(storageKey);
   return saved ? JSON.parse(saved) : { library: samples, history: [] };
@@ -168,8 +212,11 @@ function DeskView() {
   const { library, history } = desk;
   const [error, report] = useState("");
   const [editor, edit] = useState<{ layer: Layer; draft: Brief }>();
-  const [medium, select] = useState<Medium>("Prop");
-  const [prompts, change] = useState(requests);
+  const [medium, select] = useState<Medium>("Character");
+  const [prompts, change] = useState({
+    ...requests,
+    Motion: "Take two steps forward and look over the right shoulder",
+  });
   const [excluded, omit] = useState<Layer[]>([]);
   // Promoting a past preference must not rebase a one-off edit already in progress.
   const [pending, revise] = useState<Snapshot>();
@@ -199,6 +246,80 @@ function DeskView() {
     update(next);
     report("");
     return true;
+  }
+  const [starting, start] = useState(false);
+  const [seed, setSeed] = useState("83");
+  const activeJob = history.find((s) => s.pending);
+  const results = history.filter((s) => s.medium === medium && s.seed !== undefined && !s.pending);
+  const duplicate = results.some(
+    (s) => s.seed === Number(seed) && (s.override ?? s.effective) === effective,
+  );
+  const [more, showMore] = useState(false);
+  const [paused, pause] = useState(false);
+  useEffect(() => {
+    if (!activeJob || paused) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const response = await fetch(`/results/${activeJob!.id}`);
+        if (!response.ok) throw Error("Status unavailable");
+        const status = await response.json();
+        if (stopped) return;
+        if (!status.ready && !status.error) {
+          timer = setTimeout(check, 2000);
+          return;
+        }
+        const finished = history.map((s) => (s === activeJob ? { ...s, pending: false } : s));
+        if (
+          !persist({
+            ...desk,
+            history: status.error ? history.filter((s) => s !== activeJob) : finished,
+          })
+        ) {
+          pause(true);
+          return;
+        }
+        if (status.error) report(`${status.error} Job ${activeJob!.id}`);
+      } catch {
+        if (!stopped) {
+          pause(true);
+          report("Lost contact with the local generator. Reload to reconnect.");
+        }
+      }
+    }
+    check();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [desk, paused]);
+  async function generate() {
+    start(true);
+    report("");
+    try {
+      const response = await fetch("/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ medium, effective, seed: Number(seed) }),
+      });
+      const { id, error } = await response.json();
+      if (!response.ok) throw Error(error);
+      if (
+        persist({
+          ...desk,
+          history: [{ ...resolved, id, seed: Number(seed), pending: true }, ...history],
+        })
+      ) {
+        revise(undefined);
+        omit([]);
+        showMore(false);
+      }
+    } catch (e) {
+      report((e as Error).message);
+    } finally {
+      start(false);
+    }
   }
   function setGroup(layer: Layer, group: Library[Layer]) {
     if (persist({ ...desk, library: { ...library, [layer]: group } })) {
@@ -249,14 +370,14 @@ function DeskView() {
         </div>
       </header>
       <p className="text-muted-foreground">
-        Local preview · Manage briefs in the menus above. Saved directions stay in this browser. No
-        assets are generated.
+        Local generation · Results stay on this machine. Nothing is added to a project.
       </p>
       {error && <p role="alert">{error}</p>}
       <Tabs
         value={medium}
         onValueChange={(value) => {
           select(value as Medium);
+          showMore(false);
           revise(undefined);
           omit([]);
         }}
@@ -325,8 +446,8 @@ function DeskView() {
           />
         </label>
         <p className="text-muted-foreground">
-          This preview joins notes as written. Changing the request, medium or selection resets
-          one-off edits. Saved preferences apply to the next request.
+          Notes are combined as written. Edits apply once. Changing the request, medium or selection
+          resets them.
         </p>
         {override !== undefined && (
           <div className="space-y-2">
@@ -339,82 +460,154 @@ function DeskView() {
         )}
       </details>
       {invalid && <p role="alert">{invalid} Expand Creative direction to review the wording.</p>}
-      <Button
-        disabled={Boolean(invalid)}
-        onClick={() => {
-          if (
-            persist({
-              ...desk,
-              history: [{ id: crypto.randomUUID(), ...resolved }, ...history],
-            })
-          ) {
-            revise(undefined);
-            omit([]);
+      <div className="flex flex-wrap items-end gap-3">
+        <Button
+          disabled={
+            Boolean(invalid || starting || activeJob || duplicate) ||
+            !/^\d{1,10}$/.test(seed) ||
+            Number(seed) >= 2 ** 32
           }
-        }}
-      >
-        Save direction
-      </Button>
-      {history.length > 0 && (
-        <section className="space-y-4 border-t pt-4">
-          <h2 className="font-medium">Saved directions ({history.length})</h2>
-          {history.map((s, i) => (
-            <article key={s.id} className="space-y-2 wrap-anywhere">
-              <p className="text-muted-foreground">
-                {s.medium} ·{" "}
-                {s.layers.map((l) => `${l.name} (rev. ${l.revision})`).join(" + ") ||
-                  "Request only"}
-              </p>
-              <p className="whitespace-pre-wrap">{s.override ?? s.effective}</p>
-              {s.override !== undefined && (
-                <div className="flex flex-wrap gap-2">
-                  {s.layers.map(({ layer, id }) => {
-                    const record = selected(library[layer]);
-                    if (!record || record.id !== id) return null;
-                    return (
-                      <Button
-                        key={layer}
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          propose({
-                            source: s.id,
-                            layer,
-                            record,
-                            medium: s.medium,
-                            text: record.cues[s.medium] || record.general,
-                          })
-                        }
-                      >
-                        Update {record.name}…
-                      </Button>
-                    );
-                  })}
-                </div>
-              )}
-              <details>
-                <summary className="cursor-pointer text-muted-foreground">
-                  Original request and notes
-                </summary>
-                <p>{s.raw}</p>
-                {s.override !== undefined && <p>Before the edit: {s.effective}</p>}
-                {s.layers.map((l) => (
-                  <p key={l.layer}>
-                    {l.name}: {l.text}
-                  </p>
-                ))}
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    persist({ ...desk, history: history.filter((_, index) => index !== i) })
-                  }
-                >
-                  Remove saved direction
-                </Button>
-              </details>
-            </article>
-          ))}
+          onClick={generate}
+        >
+          {starting
+            ? "Starting…"
+            : activeJob
+              ? `Generating ${activeJob.medium.toLowerCase()}…`
+              : medium === "Sound"
+                ? "Generate sound"
+                : medium === "Motion"
+                  ? "Generate motion"
+                  : "Generate image"}
+        </Button>
+        <label className="grid gap-1 text-xs text-muted-foreground">
+          Seed
+          <Input
+            className="w-28"
+            inputMode="numeric"
+            value={seed}
+            onChange={(e) => setSeed(e.target.value)}
+          />
+        </label>
+        <span className="pb-2 text-xs text-muted-foreground">
+          {medium === "Sound"
+            ? "Stable Audio · 4 seconds"
+            : medium === "Motion"
+              ? "Kimodo · 3 seconds · Body motion only, no finger controls"
+              : "FLUX.2 · Reference image, not a mesh"}
+        </span>
+      </div>
+      {activeJob && !paused && (
+        <p role="status">
+          Generating {activeJob.medium.toLowerCase()} locally. Loading can take several minutes. You
+          can prepare your next request or reload this page.
+        </p>
+      )}
+      {!activeJob && duplicate && (
+        <p className="text-muted-foreground">
+          Already generated with this wording and seed. Change the direction or{" "}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setSeed(String((Number(seed) + 1) % 2 ** 32))}
+          >
+            Try seed {(Number(seed) + 1) % 2 ** 32}
+          </Button>
+        </p>
+      )}
+      {__SENTRIES__ && medium === "Character" && results.length === 0 && (
+        <section className="space-y-2 border-t pt-4">
+          <h2 className="font-medium">Example · Same request, different personas</h2>
+          <a href="/sentries.png" target="_blank" rel="noreferrer">
+            <img
+              src="/sentries.png"
+              className="w-full rounded-lg"
+              alt="Breakwater sentry, seed 83. The Veteran in worn kit beside The Recruit in clean gear."
+            />
+          </a>
         </section>
+      )}
+      {results.length > 0 && (
+        <section className="space-y-4 border-t pt-4">
+          <h2 className="font-medium">{medium} results · newest first</h2>
+          <div className="grid gap-5 sm:grid-cols-2">
+            {results.slice(0, more ? results.length : 2).map((s) => (
+              <article key={s.id} className="space-y-2 wrap-anywhere">
+                <Output entry={s} />
+                <p className="text-muted-foreground">
+                  Seed {s.seed} ·{" "}
+                  {s.layers.map((l) => `${l.name} (rev. ${l.revision})`).join(" + ") ||
+                    "Request only"}
+                </p>
+                <p className="whitespace-pre-wrap">{s.override ?? s.effective}</p>
+                {s.override !== undefined && (
+                  <div className="flex flex-wrap gap-2">
+                    {s.layers.map(({ layer, id }) => {
+                      const record = selected(library[layer]);
+                      if (!record || record.id !== id) return null;
+                      return (
+                        <Button
+                          key={layer}
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            propose({
+                              source: s.id,
+                              layer,
+                              record,
+                              medium: s.medium,
+                              text: record.cues[s.medium] || record.general,
+                            })
+                          }
+                        >
+                          Update {record.name}…
+                        </Button>
+                      );
+                    })}
+                  </div>
+                )}
+                <details>
+                  <summary className="cursor-pointer text-muted-foreground">
+                    Original request and notes
+                  </summary>
+                  <p>{s.raw}</p>
+                  {s.override !== undefined && <p>Before the edit: {s.effective}</p>}
+                  {s.layers.map((l) => (
+                    <p key={l.layer}>
+                      {l.name}: {l.text}
+                    </p>
+                  ))}
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      persist({ ...desk, history: history.filter((item) => item.id !== s.id) })
+                    }
+                  >
+                    Hide from this browser (keep files)
+                  </Button>
+                </details>
+              </article>
+            ))}
+          </div>
+          {results.length > 2 && (
+            <Button variant="outline" onClick={() => showMore(!more)}>
+              {more ? "Show latest two" : `Show all ${results.length}`}
+            </Button>
+          )}
+        </section>
+      )}
+      {history.some((s) => s.seed === undefined) && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">
+            Earlier text-only directions
+          </summary>
+          {history
+            .filter((s) => s.seed === undefined)
+            .map((s) => (
+              <p key={s.id} className="mt-3 whitespace-pre-wrap wrap-anywhere">
+                {s.medium} · {s.override ?? s.effective}
+              </p>
+            ))}
+        </details>
       )}
       {preference && (
         <Dialog

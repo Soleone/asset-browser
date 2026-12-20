@@ -1,0 +1,78 @@
+"""Run one isolated local desk request. No catalog, provider or pack access."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import generate
+
+HERE = Path(__file__).resolve().parent
+TOOLS = Path.home() / '.local/share/asset-gen'
+OUT = Path.cwd()
+
+
+def command(*args, data=None):
+    result = subprocess.run(args, input=data or '', text=True, stdout=subprocess.PIPE, check=True)
+    print(result.stdout, flush=True)
+    return result.stdout
+
+
+def motion(prompt, seed):
+    recipe = generate.request(['--target', 'SKM_Manny', '--local-evaluation', '--duration', '3',
+                               '--seed', str(seed), '--', prompt])
+    os.environ.update(TEXT_ENCODER_MODE='local', TEXT_ENCODER_DEVICE='cpu', TEXT_ENCODER='llm2vec', CHECKPOINT_DIR='')
+    if generate.run(OUT, recipe):
+        raise RuntimeError(json.loads((OUT / 'job.json').read_text())['error'])
+
+
+def fit():
+    base = [TOOLS / 'blender', '-b', '-t', '4', '--factory-startup', '--disable-autoexec']
+    script = ['--python-exit-code', '1', '-P']
+    command(*base, *script, HERE / 'manny.py', '--', '--job', OUT, OUT / 'fit')
+    command(*base, OUT / 'fit/manny.blend', *script, HERE / 'delivery.py', '--', '--stock', '--job', OUT / 'clips')
+    return OUT / 'clips/Motion01.glb'
+
+
+def run(job):
+    medium, prompt, seed = job['medium'], job['prompt'], job['seed']
+    cache = OUT.parent / 'cache'
+    os.environ.update(HOME=str(OUT), TMPDIR=str(OUT), XDG_CACHE_HOME=str(cache), CUDA_CACHE_PATH=str(cache / 'cuda'),
+                      TORCH_HOME=str(cache / 'torch'), HF_HOME=str(cache / 'hf'), HF_HUB_CACHE=str(generate.HUB),
+                      HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1',
+                      PYTHONDONTWRITEBYTECODE='1', MESH_MODELS=str(TOOLS))
+    if medium == 'Motion':
+        command(TOOLS / 'kimodo/.venv/bin/python', '-B', __file__, 'motion', data=json.dumps(job))
+        return fit()
+    generate.check_gpu()
+    if medium == 'Sound':
+        wav = OUT / 'asset.wav'
+        request = {'prompt': prompt, 'duration': 4, 'seed': seed, 'out': str(wav)}
+        response = command(generate.HUB.parents[1] / 'generate/.venv/bin/python', HERE.parents[1] / 'audio/generate.py',
+                           data=json.dumps(request) + '\n')
+        answer = json.loads(response.splitlines()[-1])
+        if answer.get('file') != str(wav):
+            raise RuntimeError(answer.get('error', 'Missing audio'))
+        return wav
+    if medium not in ('Prop', 'Character'):
+        raise ValueError('Unknown medium')
+    response = command('python3', HERE.parents[1] / 'mesh/make.py', 'images', medium.lower(), OUT, prompt,
+                       '--takes', '1', '--seed', str(seed))
+    return Path(json.loads(response.splitlines()[-1])['images'][0])
+
+
+if __name__ == '__main__':
+    job = json.load(sys.stdin)
+    if sys.argv[1:] == ['motion']:
+        motion(job['prompt'], job['seed'])
+    else:
+        if OUT.parent != generate.ROOT / 'runs/M80/assets' or not os.path.ismount('/mnt/d') or shutil.disk_usage(OUT).free < 55 * 2**30:
+            raise RuntimeError('Need isolated scratch space and 55 GiB free on D:')
+        with (generate.ROOT / 'runs/M16/generation.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            file = run(job)
+            if not file.stat().st_size:
+                raise RuntimeError('Empty output')
+            file.replace(OUT / ('asset' + file.suffix))

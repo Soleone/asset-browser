@@ -49,13 +49,15 @@ For example, imagine the same sentry’s sheathed knife at a coastal fortress an
 
 **What actually changes the motion?** An acting note such as “lift the hand higher” is still text. It does not change a wrist key. The offline comparison now lists the fixed action, assumed hand and stance, optional posture and text-only cue separately. Selecting a different world does not silently edit animation curves.
 
-### Projects and Personas (planned)
+### Projects and Personas (private local generation)
 
-[Open the local direction editor](http://127.0.0.1:4382/). Create or edit briefs from the header menus. Save a prop direction, switch from Breakwater to Relay and compare the wording. The Veteran stays selected. Try Sound or Motion for the same character. Expand **Creative direction** to exclude either layer or edit the wording for one request. A medium-specific note replaces that brief’s general text; this is a simple rule, not AI interpretation.
+[Open Generate](http://127.0.0.1:4382/). [Compare two sentries](http://127.0.0.1:4382/sentries.png) made from the same request, world, pose reference and seed. Only the persona cue changed. Try **Generate image** with another persona or world. Switching projects keeps your persona. The two most recent results for that medium appear together. Change the seed for another variation, or keep it fixed to compare notes.
 
-To try a correction, edit **Effective request** and compare it with **Before your edit**. **Save direction** keeps the exception for that request only. To reuse a habit, choose **Update The Veteran…** on that saved direction and write just the habit, for example “keeping elbows low”. Confirming changes that persona’s Motion note across projects, not its Sound or Prop notes. You can update the project instead for a world-specific preference.
+Prop and Character draw reference images, not meshes. Sound makes a four-second WAV. Motion makes a three-second body animation on full Manny, not a procedural hand gesture. Models run locally, one job at a time. Loading can take several minutes. Expand **Creative direction** to exclude either layer or edit the wording for one request. A medium-specific note replaces that brief’s general text; this is a simple rule, not AI interpretation.
 
-Saved directions keep the original wording and applied revisions even after a persona changes or is deleted. Data stays in this browser on this address. Clearing site storage removes it. These creative projects aren’t connected to real Unreal destinations. The [original disposable demo](http://127.0.0.1:4381/) and live generators are unchanged.
+To try a correction, edit **Effective request** and compare it with **Before your edit**. **Generate** uses the exception for that request only. To reuse a habit, choose **Update The Veteran…** on that result and write just the habit, for example “keeping elbows low”. Confirming changes that persona’s Motion note across projects, not its Sound or Prop notes. You can update the project instead for a world-specific preference.
+
+Browser history keeps the original wording and applied revisions even after a persona changes or is deleted. Older text-only saves remain separate. Clearing site storage removes the library and history, not the worker requests, logs or results on D: under `Supplydrop/Motion/runs/M80/assets`. No catalog, pack or Unreal destination is changed.
 
 - **Project:** add an optional world brief to the current project. Its technical settings and the destination for Add to stay separate from creative direction.
 - **Persona:** choose a reusable character from a global list, or None. A performance profile is the movement part of a persona, alongside optional appearance, voice and equipment notes.
