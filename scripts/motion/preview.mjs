@@ -56,8 +56,8 @@ if (studio) {
     files.set(
       "/recruit.glb",
       await verified(
-        "M83/welded/recruit.glb",
-        "6309f0627377138c75eab4c249862f4d7cfcc3ddca52055934dcd2dd778356d1",
+        "M85/planted/recruit.glb",
+        "51c86ed4432b383b827281d02018587f68751ca683b805567b9154ad774ea368",
       ),
     );
   } catch (error) {
