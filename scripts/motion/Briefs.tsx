@@ -1028,9 +1028,24 @@ function Recruit() {
   const [take, switchTake] = useState(1);
   const [frame, seek] = useState<number>();
   const [hand, focus] = useState(false);
+  const [manny, compare] = useState(false);
   return (
     <main className="mx-auto max-w-3xl space-y-4 p-4 text-sm sm:p-6">
-      <h1 className="text-xl font-semibold">The Recruit · Full Manny</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">Gesture comparison</h1>
+        <Tabs
+          value={manny ? "manny" : "recruit"}
+          onValueChange={(v) => {
+            if (frame === undefined) seek(Number(slider.current?.value));
+            compare(v === "manny");
+          }}
+        >
+          <TabsList>
+            <TabsTrigger value="recruit">Recruit</TabsTrigger>
+            <TabsTrigger value="manny">Original Manny</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Tabs value={action} onValueChange={(v) => choose(String(v))}>
           <TabsList>
@@ -1046,8 +1061,8 @@ function Recruit() {
         </Tabs>
       </div>
       <Inspect
-        url="/recruit.glb"
-        clip={action + take}
+        url={manny ? `/manny-${action}${take}.glb` : "/recruit.glb"}
+        clip={manny ? undefined : action + take}
         hand={hand}
         frame={frame}
         onFrame={(value) => {
@@ -1078,7 +1093,8 @@ function Recruit() {
         <span>{frame === undefined ? "Playing" : `Frame ${frame}`}</span>
       </div>
       <p className="text-muted-foreground">
-        Rig test · Original motion keys, planted boots. Finger deformation is still rough.
+        Switch characters to compare the same frame. The Recruit’s finger deformation is still
+        rough.
       </p>
       <a className="underline" href="/generate/examples">
         View rest pose and spyglass

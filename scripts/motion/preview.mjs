@@ -53,11 +53,18 @@ if (studio) {
       files.set(url, surface);
       drafts.push({ ...item, mesh: url });
     }
+    for (const [id, folder, hash] of [
+      ["N1", "M27/grounded", "e73fd4ddba55175a178eab0737932b320d58cf29abf31a11e93e81b77220c86c"],
+      ["N2", "M27/grounded", "242a2ae76df6146b4c66d50d0f7f4189bc71c69c0618a77e0fa9d6fd67a76cef"],
+      ["Q1", "M28/profile", "6be22e5b258ff040868acc2dc88b14691120c8a9434fc43e3b6f0a71c49dacc1"],
+      ["Q2", "M28/profile", "7d85f9a35a5b120935e7a002dfd39fd79dfaa08c9c26ca92564794030756fc2f"],
+    ])
+      files.set(`/manny-${id}.glb`, await verified(`${folder}/clips/Motion0${id[1]}.glb`, hash));
     files.set(
       "/recruit.glb",
       await verified(
-        "M85/planted/recruit.glb",
-        "51c86ed4432b383b827281d02018587f68751ca683b805567b9154ad774ea368",
+        "M86/stance/recruit.glb",
+        "68936d6794b3123f594135f1cb11582537e959eaa43c90bd19abe8e34855d4d8",
       ),
     );
   } catch (error) {
