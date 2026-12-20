@@ -58,7 +58,20 @@ def mesh(source):
     generate.check_gpu(18432)
     command('python3', make, 'mesh', original['medium'].lower(), OUT / 'cutout.png', OUT / 'draft',
             '--quality', 'draft', '--seed', str(original['seed']))
-    return OUT / 'draft.glb'
+    return bake(OUT, original['medium'])
+
+
+def bake(source, medium):
+    # Preview units only. Never guess the prop's real dimensions for delivery.
+    character = medium == 'Character'
+    measure = ['--height', '1.8', '--reference', source / 'cutout.png'] if character else ['--size', '1']
+    tris = '30000' if character else '5000'
+    generate.check_gpu()
+    command(TOOLS / 'blender', '-b', '-t', '4', '--factory-startup', '--disable-autoexec',
+            '--python-exit-code', '1', '-P', HERE.parents[1] / 'mesh/cleanup.py', '--',
+            source / 'draft.ply', OUT / 'surface', *measure, '--tris', tris, '--occlusion',
+            '--texture', '4096' if character else '2048', '--low-resolution', '512' if character else '192')
+    return OUT / 'surface' / f'draft_{tris}.glb'
 
 
 def run(job):

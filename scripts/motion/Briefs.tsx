@@ -1,8 +1,8 @@
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Bounds, OrbitControls, useGLTF } from "@react-three/drei";
-import { AnimationMixer } from "three";
-import { dress } from "@/viewers/ModelView";
+import { OrbitControls, useGLTF } from "@react-three/drei";
+import { AnimationMixer, Box3, Vector3, type Group } from "three";
+import { Studio } from "@/viewers/ModelView";
 import { createRoot } from "react-dom/client";
 import { FilterSelect } from "@/FilterSelect";
 import { Button } from "@/components/ui/button";
@@ -53,31 +53,74 @@ type Entry = Snapshot & {
 };
 type Desk = { library: Library; history: Entry[] };
 
-function Take({ url }: { url: string }) {
+function Model({ url }: { url: string }) {
   const { scene, animations } = useGLTF(url, false, true);
-  const player = useMemo(() => {
-    dress(scene, {});
-    scene.traverse((node) => {
-      node.frustumCulled = false;
-    });
+  const pivot = useRef<Group>(null);
+  const view = useMemo(() => {
     const mixer = new AnimationMixer(scene);
-    mixer.clipAction(animations[0]).play();
-    return mixer;
+    if (animations.length) {
+      mixer.clipAction(animations[0]).reset().play();
+      mixer.setTime(0);
+      scene.traverse((node) => {
+        node.frustumCulled = false;
+      });
+    }
+    scene.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(scene, true);
+    const center = box.getCenter(new Vector3());
+    const size = box.getSize(new Vector3());
+    const pelvis = animations.length ? scene.getObjectByName("pelvis") : undefined;
+    return {
+      mixer,
+      pelvis,
+      center,
+      scale: 2 / Math.max(size.x, size.y, size.z),
+      point: new Vector3(),
+    };
   }, [scene, animations]);
-  useFrame((_, delta) => player.update(delta));
-  return <primitive object={scene} />;
+  useFrame((_, delta) => {
+    if (!view.pelvis || !pivot.current) return;
+    view.mixer.update(delta);
+    // Follow travel in the viewer only. The clip retains its root motion.
+    const p = view.pelvis.getWorldPosition(view.point);
+    pivot.current.position.x -= p.x;
+    pivot.current.position.z -= p.z;
+  });
+  return (
+    <group ref={pivot} scale={view.scale}>
+      <group position={[-view.center.x, -view.center.y, -view.center.z]}>
+        <primitive object={scene} />
+      </group>
+    </group>
+  );
 }
 
-function Surface({ id }: { id: string }) {
-  const { scene } = useGLTF(`/results/${id}/asset`, false, true);
-  return <primitive object={scene} />;
+function Inspect({ url, prop = false }: { url: string; prop?: boolean }) {
+  return (
+    <div className="h-96 overflow-hidden rounded-lg bg-muted">
+      <Canvas camera={{ position: prop ? [3.1, 1.3, 1.9] : [0, 0.22, 3.8], fov: 36 }}>
+        <Studio />
+        <Suspense fallback={null}>
+          <Model url={url} />
+        </Suspense>
+        <OrbitControls makeDefault enablePan={false} minDistance={0.35} maxDistance={9} />
+      </Canvas>
+    </div>
+  );
 }
 
-function Output({ entry }: { entry: Pick<Entry, "medium" | "id" | "raw" | "mesh"> }) {
+function Output({
+  entry,
+  example,
+}: {
+  entry: Pick<Entry, "medium" | "id" | "raw" | "mesh">;
+  example?: string;
+}) {
   const [picture, showPicture] = useState(false);
   const url = `/results/${entry.id}/asset`;
   if (entry.medium === "Sound") return <audio className="w-full" controls src={url} />;
-  const mesh = entry.mesh && !entry.mesh.pending ? entry.mesh.id : undefined;
+  const mesh =
+    example ?? (entry.mesh && !entry.mesh.pending ? `/results/${entry.mesh.id}/asset` : undefined);
   const image = entry.medium !== "Motion" && (!mesh || picture);
   return (
     <>
@@ -86,22 +129,7 @@ function Output({ entry }: { entry: Pick<Entry, "medium" | "id" | "raw" | "mesh"
           <img className="w-full rounded-lg" alt={entry.raw} src={url} loading="lazy" />
         </a>
       ) : (
-        <div className="h-80 rounded-lg bg-muted">
-          <Canvas camera={{ position: [1.6, 1.3, 3.6], fov: 36 }}>
-            <hemisphereLight intensity={2} />
-            <directionalLight position={[2, 4, 3]} intensity={2} />
-            <Suspense fallback={null}>
-              {mesh ? (
-                <Bounds fit clip observe margin={1.15}>
-                  <Surface id={mesh} />
-                </Bounds>
-              ) : (
-                <Take url={url} />
-              )}
-            </Suspense>
-            {mesh ? <OrbitControls makeDefault /> : <OrbitControls target={[0, 1, 0]} />}
-          </Canvas>
-        </div>
+        <Inspect prop={entry.medium === "Prop"} url={mesh ?? url} />
       )}
       {mesh && (
         <div className="flex flex-wrap items-center gap-2">
@@ -109,7 +137,7 @@ function Output({ entry }: { entry: Pick<Entry, "medium" | "id" | "raw" | "mesh"
             {picture ? "Show 3D" : "Show reference"}
           </Button>
           <span className="text-muted-foreground">
-            {picture ? "Original image" : "Static draft · Drag to orbit"}
+            {picture ? "Original image" : "Drag to orbit · Scroll to zoom"}
           </span>
         </div>
       )}
@@ -756,13 +784,13 @@ function Examples() {
     <main className="mx-auto max-w-4xl space-y-6 p-4 text-sm sm:p-6">
       <h1 className="text-xl font-semibold">From reference to 3D</h1>
       <p className="text-muted-foreground">
-        FLUX.2 images reconstructed with TRELLIS.2 · Seed 83 · Drag to rotate, scroll to zoom.
+        TRELLIS.2 · Baked PBR materials · Seed 83
       </p>
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         {__DRAFTS__.map(({ id, mesh, title, medium }) => (
           <article className="space-y-3" key={id}>
             <h2 className="font-medium">{title}</h2>
-            <Output entry={{ id, medium, raw: title, mesh: { id: mesh, pending: false } }} />
+            <Output entry={{ id, medium, raw: title }} example={mesh} />
           </article>
         ))}
       </div>

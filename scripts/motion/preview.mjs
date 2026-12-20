@@ -39,9 +39,19 @@ if (studio) {
       "M81/examples.json",
       "3a6a3ec3f42698cf42c516655bcba97436950b83a61c8d375dc20d3c7b15dad0",
     );
+    const surfaces = {
+      Prop: ["draft_5000", "c7806da1062691c951a325adb6ea1b8bb6670a40b0113e8b576669c8f283190c"],
+      Character: [
+        "draft_30000",
+        "8df658fcebae7c0f9c2f6b290a0ab8bf6eb3616068d0924b34ac2569bca2e314",
+      ],
+    };
     for (const item of JSON.parse(examples)) {
-      await readFile(`${runs}/M80/assets/${item.mesh}/ready`);
-      drafts.push(item);
+      const [name, hash] = surfaces[item.medium];
+      const surface = await verified(`M82/${item.medium}/surface/${name}.glb`, hash);
+      const url = `/${item.medium}.glb`;
+      files.set(url, surface);
+      drafts.push({ ...item, mesh: url });
     }
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
