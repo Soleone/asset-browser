@@ -53,7 +53,13 @@ type Entry = Snapshot & {
 };
 type Desk = { library: Library; history: Entry[] };
 
-function Model({ url }: { url: string }) {
+type Playback = {
+  clip?: string;
+  frame?: number;
+  hand?: boolean;
+  onFrame?: (frame: number) => void;
+};
+function Model({ url, clip, frame, hand, onFrame }: { url: string } & Playback) {
   const { scene, animations } = useGLTF(url, false, true);
   const pivot = useRef<Group>(null);
   const view = useMemo(() => {
@@ -65,29 +71,41 @@ function Model({ url }: { url: string }) {
         node.frustumCulled = false;
       });
     }
+    // Measure before mounting, never through the viewer's own zoom or focus transform.
     scene.updateMatrixWorld(true);
     const box = new Box3().setFromObject(scene, true);
     const center = box.getCenter(new Vector3());
     const size = box.getSize(new Vector3());
-    const pelvis = animations.length ? scene.getObjectByName("pelvis") : undefined;
     return {
       mixer,
-      pelvis,
       center,
       scale: 2 / Math.max(size.x, size.y, size.z),
       point: new Vector3(),
     };
   }, [scene, animations]);
+  const anchor = animations.length ? scene.getObjectByName(hand ? "hand_r" : "pelvis") : undefined;
+  useEffect(() => {
+    if (!clip) return;
+    const selected = animations.find((a) => a.name === clip);
+    if (!selected) return;
+    view.mixer.stopAllAction();
+    view.mixer.clipAction(selected).reset().play();
+    view.mixer.setTime(0);
+  }, [view, animations, clip]);
   useFrame((_, delta) => {
-    if (!view.pelvis || !pivot.current) return;
-    view.mixer.update(delta);
+    if (!anchor || !pivot.current) return;
+    if (frame === undefined) {
+      view.mixer.update(delta);
+      onFrame?.(Math.round((view.mixer.time * 30) % 89));
+    } else view.mixer.setTime(Math.min(frame / 30, 89 / 30 - 0.00001));
     // Follow travel in the viewer only. The clip retains its root motion.
-    const p = view.pelvis.getWorldPosition(view.point);
+    const p = anchor.getWorldPosition(view.point);
+    pivot.current.position.y = hand ? pivot.current.position.y - p.y : 0;
     pivot.current.position.x -= p.x;
     pivot.current.position.z -= p.z;
   });
   return (
-    <group ref={pivot} scale={view.scale}>
+    <group ref={pivot} scale={hand ? 6 : view.scale}>
       <group position={[-view.center.x, -view.center.y, -view.center.z]}>
         <primitive object={scene} />
       </group>
@@ -95,13 +113,13 @@ function Model({ url }: { url: string }) {
   );
 }
 
-function Inspect({ url, prop = false }: { url: string; prop?: boolean }) {
+function Inspect({ url, prop = false, ...playback }: { url: string; prop?: boolean } & Playback) {
   return (
     <div className="h-96 overflow-hidden rounded-lg bg-muted">
       <Canvas camera={{ position: prop ? [3.1, 1.3, 1.9] : [0, 0.22, 3.8], fov: 36 }}>
         <Studio />
         <Suspense fallback={null}>
-          <Model url={url} />
+          <Model url={url} {...playback} />
         </Suspense>
         <OrbitControls makeDefault enablePan={false} minDistance={0.35} maxDistance={9} />
       </Canvas>
@@ -779,13 +797,75 @@ function DeskView() {
     </main>
   );
 }
+function Recruit() {
+  const slider = useRef<HTMLInputElement>(null);
+  const [action, choose] = useState("N");
+  const [take, switchTake] = useState(1);
+  const [frame, seek] = useState<number>();
+  const [hand, focus] = useState(false);
+  return (
+    <main className="mx-auto max-w-3xl space-y-4 p-4 text-sm sm:p-6">
+      <h1 className="text-xl font-semibold">The Recruit · Full Manny</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Tabs value={action} onValueChange={(v) => choose(String(v))}>
+          <TabsList>
+            <TabsTrigger value="N">Point → Stop</TabsTrigger>
+            <TabsTrigger value="Q">Beckon</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <Tabs value={String(take)} onValueChange={(v) => switchTake(Number(v))}>
+          <TabsList>
+            <TabsTrigger value="1">Take 1</TabsTrigger>
+            <TabsTrigger value="2">Take 2</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+      <Inspect
+        url="/recruit.glb"
+        clip={action + take}
+        hand={hand}
+        frame={frame}
+        onFrame={(value) => {
+          if (slider.current) slider.current.value = String(value);
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" size="sm" onClick={() => focus(!hand)}>
+          {hand ? "Full body" : "Inspect hand"}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => seek(frame === undefined ? Number(slider.current?.value) : undefined)}
+        >
+          {frame === undefined ? "Pause" : "Play"}
+        </Button>
+        <input
+          aria-label="Frame"
+          className="min-w-24 flex-1"
+          type="range"
+          min={0}
+          max={89}
+          ref={slider}
+          defaultValue={0}
+          onInput={(e) => seek(Number(e.currentTarget.value))}
+        />
+        <span>{frame === undefined ? "Playing" : `Frame ${frame}`}</span>
+      </div>
+      <p className="text-muted-foreground">
+        Rig test · Original motion keys. Finger deformation and boot alignment are still rough.
+      </p>
+      <a className="underline" href="/drafts">
+        View rest pose and spyglass
+      </a>
+    </main>
+  );
+}
 function Examples() {
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-4 text-sm sm:p-6">
       <h1 className="text-xl font-semibold">From reference to 3D</h1>
-      <p className="text-muted-foreground">
-        TRELLIS.2 · Baked PBR materials · Seed 83
-      </p>
+      <p className="text-muted-foreground">TRELLIS.2 · Baked PBR materials · Seed 83</p>
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         {__DRAFTS__.map(({ id, mesh, title, medium }) => (
           <article className="space-y-3" key={id}>
@@ -804,6 +884,6 @@ const examples = location.pathname === "/drafts";
 document.title = examples ? "Reference to 3D" : "Generate";
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider themes={themeOptions} storageKey="motion-preview">
-    {examples ? <Examples /> : <DeskView />}
+    {location.pathname === "/recruit" ? <Recruit /> : examples ? <Examples /> : <DeskView />}
   </ThemeProvider>,
 );

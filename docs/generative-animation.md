@@ -171,6 +171,10 @@ On UE 5.9's legacy FBX path, two transitions produced exactly two AnimSequences 
 
 Methods: [export](../scripts/motion/delivery.py) · [Unreal verification](../scripts/motion/ue_playback.py)
 
+### Recruit: transferring a gesture is not just transferring its keys
+
+The private [full Manny trial](http://127.0.0.1:4382/recruit) plays both takes of point → stop and beckon. M83 preserves all 161 joints, inverse binds and animation channels. A fitted donor pose supplies weights; invert each vertex's blended transformation to put the Recruit in Manny rest space rather than rebinding the skeleton. Weld before smoothing weights or UV seams can pull apart. The recovered fitted pose is within 0.001 mm, yet the pointing digit stretches and the boots do not plant cleanly. Inspect the **moving surface**, including the sides of the fingers. This is one private trial, not a game-ready character or a general auto-rig.
+
 ## What to keep with each experiment
 
 Record the source and permissions, model and dependency revisions, prompt and seed, frame rate, units, skeleton and bind identity, contact labels, correction settings, export options and import target. Keep an unmodified source, a known-good control, a deliberately broken control when practical, and an example that failed. Distinguish a repeat evaluation from a fresh generation.

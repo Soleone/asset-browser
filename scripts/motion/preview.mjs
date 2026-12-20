@@ -53,6 +53,13 @@ if (studio) {
       files.set(url, surface);
       drafts.push({ ...item, mesh: url });
     }
+    files.set(
+      "/recruit.glb",
+      await verified(
+        "M83/welded/recruit.glb",
+        "6309f0627377138c75eab4c249862f4d7cfcc3ddca52055934dcd2dd778356d1",
+      ),
+    );
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
@@ -149,6 +156,7 @@ for (const item of bundle.output)
   files.set("/" + item.fileName, item.type === "chunk" ? item.code : item.source);
 files.set("/", files.get("/index.html"));
 if (drafts.length) files.set("/drafts", files.get("/index.html"));
+if (files.has("/recruit.glb")) files.set("/recruit", files.get("/index.html"));
 files.set("/favicon.svg", await readFile("public/favicon.svg"));
 const types = {
   png: "image/png",
