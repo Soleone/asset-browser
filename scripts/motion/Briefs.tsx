@@ -52,8 +52,9 @@ type Entry = Snapshot & {
   id: string;
   seed?: number;
   pending?: boolean;
-  mesh?: { id: string; pending: boolean; seed?: number };
-  variants?: { id: string; seed: number }[];
+  imageModel?: string;
+  mesh?: { id: string; pending: boolean; seed?: number; model?: string };
+  variants?: { id: string; seed: number; model?: string }[];
 };
 type Desk = { library: Library; history: Entry[] };
 
@@ -179,6 +180,11 @@ function Output({
           <Button size="sm" variant="outline" onClick={() => showPicture(!picture)}>
             {picture ? "Show 3D" : "Show reference"}
           </Button>
+          {selected && variants.length === 1 && (
+            <span className="text-xs text-muted-foreground">
+              {modelName(selected.model ?? "trellis2")} · Seed {selected.seed ?? entry.seed}
+            </span>
+          )}
           {variants.length > 1 && (
             <select
               aria-label="Mesh version"
@@ -191,7 +197,7 @@ function Output({
             >
               {variants.map((v) => (
                 <option key={v.id} value={v.id}>
-                  Mesh · Seed {v.seed ?? entry.seed}
+                  {modelName(v.model ?? "trellis2")} · Seed {v.seed ?? entry.seed}
                 </option>
               ))}
             </select>
@@ -395,25 +401,58 @@ function Suggestion({ snapshot, apply }: { snapshot: Snapshot; apply: (s: Snapsh
   );
 }
 
+type Choice = { value: string; label: string; note: string };
+const modelName = (id: string) =>
+  ({ flux2: "FLUX.2 klein", hidream: "HiDream-O1", trellis2: "TRELLIS.2", pixal3d: "Pixal3D" })[
+    id
+  ] ?? id;
+function ModelChoice({
+  label,
+  items,
+  value,
+  change,
+}: {
+  label: string;
+  items: Choice[];
+  value: string;
+  change: (v: string) => void;
+}) {
+  return (
+    <div className="grid gap-1 text-xs text-muted-foreground">
+      <span>{label}</span>
+      {items.length ? (
+        <FilterSelect label={label} items={items} value={value} onChange={change} />
+      ) : (
+        <span>No active local model</span>
+      )}
+    </div>
+  );
+}
 function MeshBuilder({
   entry,
+  models,
+  model,
+  change,
   disabled,
   build,
 }: {
   entry: Entry;
   disabled: boolean;
   build: (seed: number) => void;
+  models: Choice[];
+  model: string;
+  change: (v: string) => void;
 }) {
-  const used = [
-    ...(entry.variants ?? []).map((v) => v.seed),
-    ...(entry.mesh ? [entry.mesh.seed ?? entry.seed!] : []),
-  ];
+  const used = [...(entry.variants ?? []), ...(entry.mesh ? [entry.mesh] : [])]
+    .filter((v) => (v.model ?? "trellis2") === model)
+    .map((v) => v.seed ?? entry.seed!);
   let next = entry.seed!;
   while (used.includes(next)) next = (next + 1) % 2 ** 32;
   const [value, set] = useState(String(next));
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
+        <ModelChoice label="Mesh model" items={models} value={model} change={change} />
         <label className="grid gap-1 text-xs text-muted-foreground">
           Mesh seed
           <Input
@@ -426,6 +465,7 @@ function MeshBuilder({
         <Button
           disabled={
             disabled ||
+            !model ||
             !/^\d{1,10}$/.test(value) ||
             Number(value) >= 2 ** 32 ||
             used.includes(Number(value))
@@ -434,13 +474,13 @@ function MeshBuilder({
         >
           {entry.mesh?.pending
             ? "Building mesh…"
-            : used.length
+            : entry.mesh || entry.variants?.length
               ? "Build another mesh"
               : "Build 3D mesh"}
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Change the mesh seed for a different reconstruction of this image.
+        Change the model or seed to rebuild from this same image.
       </p>
     </div>
   );
@@ -455,6 +495,43 @@ function DeskView() {
   const [medium, select] = useState<Medium>(routeMedium() ?? activeJob?.medium ?? "Character");
   const visual = medium === "Character" || medium === "Prop";
   const [buildMesh, setBuildMesh] = useState(true);
+  const [models, setModels] = useState<{ image: Choice[]; mesh: Choice[] }>();
+  const [modelError, setModelError] = useState(false);
+  const [image, pickImage] = useState(() => localStorage.getItem("motion.image"));
+  const [mesh, pickMesh] = useState(() => localStorage.getItem("motion.mesh"));
+  useEffect(() => {
+    let controller: AbortController;
+    async function refresh() {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      try {
+        const res = await fetch("/models", { signal });
+        if (!res.ok) throw Error();
+        setModels(await res.json());
+        setModelError(false);
+      } catch {
+        if (!signal.aborted) {
+          setModels(undefined);
+          setModelError(true);
+        }
+      }
+    }
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  const imageModel =
+    models?.image.find((m) => m.value === image)?.value ?? models?.image[0]?.value ?? "";
+  const meshModel =
+    models?.mesh.find((m) => m.value === mesh)?.value ?? models?.mesh[0]?.value ?? "";
+  function changeMesh(v: string) {
+    pickMesh(v);
+    localStorage.setItem("motion.mesh", v);
+  }
   function switchMedium(next: Medium) {
     select(next);
     showMore(false);
@@ -516,7 +593,10 @@ function DeskView() {
         : activeJob?.medium.toLowerCase();
   const results = history.filter((s) => s.medium === medium && s.seed !== undefined && !s.pending);
   const duplicate = results.some(
-    (s) => s.seed === Number(seed) && (s.override ?? s.effective) === effective,
+    (s) =>
+      (!visual || (s.imageModel ?? "flux2") === imageModel) &&
+      s.seed === Number(seed) &&
+      (s.override ?? s.effective) === effective,
   );
   const [more, showMore] = useState(!!activeJob && results.indexOf(activeJob) >= 2);
   const [paused, pause] = useState(false);
@@ -575,8 +655,15 @@ function DeskView() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           source
-            ? { medium: "Mesh", source: source.id, meshSeed }
-            : { medium, effective, seed: Number(seed), buildMesh: visual && buildMesh },
+            ? { medium: "Mesh", source: source.id, meshSeed, meshModel }
+            : {
+                medium,
+                effective,
+                seed: Number(seed),
+                buildMesh: visual && buildMesh,
+                imageModel: visual ? imageModel : undefined,
+                meshModel: visual && buildMesh ? meshModel : undefined,
+              },
         ),
       });
       const { id, meshId, error } = await response.json();
@@ -589,10 +676,12 @@ function DeskView() {
               ? {
                   ...s,
                   variants: [
-                    ...(s.mesh ? [{ id: s.mesh.id, seed: s.mesh.seed ?? s.seed! }] : []),
+                    ...(s.mesh
+                      ? [{ id: s.mesh.id, seed: s.mesh.seed ?? s.seed!, model: s.mesh.model }]
+                      : []),
                     ...(s.variants ?? []),
                   ],
-                  mesh: { id, pending: true, seed: meshSeed },
+                  mesh: { id, pending: true, seed: meshSeed, model: meshModel },
                 }
               : s,
           ),
@@ -608,7 +697,10 @@ function DeskView() {
               id,
               seed: Number(seed),
               pending: true,
-              mesh: meshId ? { id: meshId, pending: true, seed: Number(seed) } : undefined,
+              imageModel: visual ? imageModel : undefined,
+              mesh: meshId
+                ? { id: meshId, pending: true, seed: Number(seed), model: meshModel }
+                : undefined,
             },
             ...history,
           ],
@@ -719,6 +811,45 @@ function DeskView() {
           </p>
         </section>
       )}
+      {visual ? (
+        models ? (
+          <section className="space-y-2">
+            <div className="flex flex-wrap gap-4">
+              <ModelChoice
+                label="Image model"
+                items={models.image}
+                value={imageModel}
+                change={(v) => {
+                  pickImage(v);
+                  localStorage.setItem("motion.image", v);
+                }}
+              />
+              {buildMesh && (
+                <ModelChoice
+                  label="Mesh model"
+                  items={models.mesh}
+                  value={meshModel}
+                  change={changeMesh}
+                />
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Active local models from Settings. Online and gated models aren’t offered here.
+            </p>
+          </section>
+        ) : (
+          <p>
+            {modelError
+              ? "Cannot read model settings. Close the catalog and refresh."
+              : "Checking local models…"}
+          </p>
+        )
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {medium} model · {medium === "Motion" ? "Kimodo SOMA RP v1.2" : "Stable Audio 3 Medium"} ·
+          Only supported model
+        </p>
+      )}
       <div className="grid gap-2">
         <label htmlFor="request" className="font-medium">
           Your request
@@ -796,6 +927,7 @@ function DeskView() {
         <Button
           disabled={
             Boolean(invalid || starting || activeJob || duplicate) ||
+            (visual && (!imageModel || (buildMesh && !meshModel))) ||
             !/^\d{1,10}$/.test(seed) ||
             Number(seed) >= 2 ** 32
           }
@@ -828,8 +960,8 @@ function DeskView() {
             : medium === "Motion"
               ? "Kimodo · 3 seconds · Body motion only, no finger controls"
               : buildMesh
-                ? "FLUX.2 → TRELLIS.2 → PBR textures"
-                : "FLUX.2 · Reference image"}
+                ? "Reference → 3D mesh → PBR textures"
+                : "Reference image"}
         </span>
       </div>
       {activeJob && !paused && (
@@ -870,14 +1002,17 @@ function DeskView() {
                 <Output key={s.mesh?.id} entry={s} />
                 {visual && (
                   <MeshBuilder
-                    key={`build-${s.mesh?.id}`}
+                    key={`build-${s.mesh?.id}-${meshModel}`}
+                    models={models?.mesh ?? []}
+                    model={meshModel}
+                    change={changeMesh}
                     entry={s}
                     disabled={starting || !!activeJob}
                     build={(seed) => generate(s, seed)}
                   />
                 )}
                 <p className="text-muted-foreground">
-                  Seed {s.seed} ·{" "}
+                  {visual && `${modelName(s.imageModel ?? "flux2")} · `}Seed {s.seed} ·{" "}
                   {s.layers.map((l) => `${l.name} (rev. ${l.revision})`).join(" + ") ||
                     "Request only"}
                 </p>

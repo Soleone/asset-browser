@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { localModels, withModels } from "./models.mjs";
 import { brief } from "../../src/openai-images.js";
 import { directionError } from "./adapters.ts";
 
@@ -73,12 +74,21 @@ async function startJob(id, job, created) {
   await mkdir(dir, { recursive: true });
   await writeFile(`${dir}/request.json`, JSON.stringify(job), { flag: "wx" });
   created?.();
+  if (job.medium === "Mesh") withModels(job, job);
   await run(dir, job);
 }
 
 export async function studio(req, res) {
   function json(value, status = 200) {
     res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+  }
+  if (req.method === "GET" && req.url === "/models") {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      return json(localModels());
+    } catch {
+      return json({ error: "Cannot read local model settings." }, 503);
+    }
   }
   if (req.method === "POST" && ["/generate", "/suggest"].includes(req.url)) {
     if (
@@ -112,7 +122,9 @@ export async function studio(req, res) {
     }
     let job;
     try {
-      job = workerRequest(JSON.parse(body));
+      const request = JSON.parse(body);
+      job = workerRequest(request);
+      if (["Prop", "Character", "Mesh"].includes(job.medium)) withModels(job, request);
     } catch (error) {
       return json({ error: error.message }, 400);
     }
@@ -124,7 +136,7 @@ export async function studio(req, res) {
       await startJob(id, job, () => json({ id, meshId }, 202));
       if (meshId) {
         running = meshId;
-        await startJob(meshId, { medium: "Mesh", source: id });
+        await startJob(meshId, { medium: "Mesh", source: id, meshModel: job.meshModel });
       }
     } catch (error) {
       if (!res.headersSent) throw error;

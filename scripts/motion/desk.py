@@ -38,7 +38,7 @@ def fit():
     return OUT / 'clips/Motion01.glb'
 
 
-def mesh(source, mesh_seed=None):
+def mesh(source, model, mesh_seed=None):
     parent = OUT.parent / str(UUID(source))
     original = json.loads((parent / 'request.json').read_text())
     if original['medium'] not in ('Prop', 'Character') or (parent / 'ready').read_text() != 'png':
@@ -51,7 +51,7 @@ def mesh(source, mesh_seed=None):
     (OUT / 'reference.png').write_bytes(image)
     seed = original['seed'] if mesh_seed is None else mesh_seed
     (OUT / 'origin.json').write_text(json.dumps(dict(source=source, sha256=info['sha256'],
-                                                   seed=original['seed'], meshSeed=seed)))
+                                                   seed=original['seed'], meshSeed=seed, meshModel=model)))
     # make.py selects the installed TRELLIS cache via HF_HOME, not the audio hub.
     del os.environ['HF_HUB_CACHE']
     make = HERE.parents[1] / 'mesh/make.py'
@@ -59,7 +59,7 @@ def mesh(source, mesh_seed=None):
     command('python3', make, 'cutout', OUT / 'reference.png', OUT / 'cutout.png')
     generate.check_gpu(18432)
     command('python3', make, 'mesh', original['medium'].lower(), OUT / 'cutout.png', OUT / 'draft',
-            '--quality', 'draft', '--seed', str(seed))
+            '--quality', 'draft', '--seed', str(seed), '--model', model)
     return bake(OUT, original['medium'])
 
 
@@ -83,12 +83,12 @@ def run(job):
                       HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1',
                       PYTHONDONTWRITEBYTECODE='1', MESH_MODELS=str(TOOLS))
     if job['medium'] == 'Mesh':
-        return mesh(job['source'], job.get('meshSeed'))
+        return mesh(job['source'], job['meshModel'], job.get('meshSeed'))
     medium, prompt, seed = job['medium'], job['prompt'], job['seed']
     if medium == 'Motion':
         command(TOOLS / 'kimodo/.venv/bin/python', '-B', __file__, 'motion', data=json.dumps(job))
         return fit()
-    generate.check_gpu()
+    generate.check_gpu(20480 if job.get('imageModel') == 'hidream' else 6144)
     if medium == 'Sound':
         wav = OUT / 'asset.wav'
         request = {'prompt': prompt, 'duration': 4, 'seed': seed, 'out': str(wav)}
@@ -101,7 +101,7 @@ def run(job):
     if medium not in ('Prop', 'Character'):
         raise ValueError('Unknown medium')
     response = command('python3', HERE.parents[1] / 'mesh/make.py', 'images', medium.lower(), OUT, prompt,
-                       '--takes', '1', '--seed', str(seed))
+                       '--takes', '1', '--seed', str(seed), '--model', job['imageModel'])
     return Path(json.loads(response.splitlines()[-1])['images'][0])
 
 
