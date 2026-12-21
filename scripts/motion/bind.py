@@ -42,7 +42,70 @@ code = source.read_bytes()
 if hashlib.sha256(code).hexdigest() != '5a6ee1e5346d365f7bd2d48711cf73776a25081b673c4c813ca9ea436c332390':
     raise ValueError('Review changes to donor fitting before use')
 text = code.decode()
-exec(compile(text[text.index('def bounds'):text.index('# Generated hands')], str(source), 'exec'))
+exec(compile(text[text.index('def bounds'):text.index('transfer_weights()\n\n# Generated hands')], str(source), 'exec'))
+
+
+def lay_over(moving, fixed):
+    """The turn, size and shift that best lay one hand's surface points over another's, and the distance left."""
+    best = np.inf,
+    for axis in ('X', 'Y', 'Z'):
+        for degrees in (-40, -20, 0, 20, 40):
+            turn = np.array(Matrix.Rotation(math.radians(degrees), 3, axis))
+            size, shift = 1, np.zeros(3)
+            for _ in range(40):
+                apart = (((size * moving @ turn.T + shift)[:, None] - fixed[None]) ** 2).sum(2)
+                error = (np.sqrt(apart.min(0)).mean() + np.sqrt(apart.min(1)).mean()) / 2
+                if error < best[0]:
+                    best = error, turn, size, shift
+                source = np.vstack([moving, moving[apart.argmin(0)]])
+                target = np.vstack([fixed[apart.argmin(1)], fixed])
+                a, b = source - source.mean(0), target - target.mean(0)
+                u, _, v = np.linalg.svd(b.T @ a)
+                turn = u @ np.diag([1, 1, np.linalg.det(u @ v)]) @ v
+                size = np.clip((b * (a @ turn.T)).sum() / (a ** 2).sum(), .75, 1.25)
+                shift = target.mean(0) - size * turn @ source.mean(0)
+    return best
+
+
+def transfer_with_hands():
+    """The donor fit aims a hand by its centre only, so a rolled or offset hand can give every finger to the pinky.
+    Lay the whole donor hand over the character's to copy weights, then put it back on its wrist.
+    Returns each side's wrist offset."""
+    offsets, attached = {}, {}
+    for side in ('l', 'r'):
+        names = segment(f'hand_{side}', None)
+        bone = armature.pose.bones[f'hand_{side}']
+        wrist = armature.matrix_world @ bone.head
+        posed = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+        donor = np.array([(body.matrix_world @ v.co - wrist)[:] for v in posed.vertices])[np.isin(body_dominant, names)]
+        hand = char_points[np.isin(char_dominant, names)] - np.array(wrist)
+        apart, turn, size, shift = lay_over(donor[::max(1, len(donor) // 600)], hand[::max(1, len(hand) // 600)])
+        turn = Matrix(turn.tolist()).to_4x4()
+        stats[f'hand_{side}'] = {'turn_deg': round(math.degrees(turn.to_quaternion().angle)), 'size': round(float(size), 2),
+                                 'shift_mm': round(1000 * float(np.linalg.norm(shift))), 'apart_mm': round(1000 * apart, 1)}
+        to_wrist = Matrix.Translation(-wrist) @ armature.matrix_world @ bone.matrix
+        to_armature = armature.matrix_world.inverted() @ Matrix.Translation(wrist)
+        offsets[side], attached[bone] = shift, to_armature @ turn @ to_wrist
+        bone.matrix = to_armature @ Matrix.Translation(shift.tolist()) @ turn @ Matrix.Scale(size, 4) @ to_wrist
+        bpy.context.view_layer.update()
+    transfer_weights()
+    for bone, pose in attached.items():
+        bone.matrix = pose
+    bpy.context.view_layer.update()
+    return offsets
+
+
+def seat_hands(offsets):
+    """Fingers bend around Manny's joints, so move each hand onto Manny's wrist and spread the offset along the
+    forearm. Animations set the bone lengths anyway. Bones never shift or resize; the hand keeps its own size."""
+    for side, shift in offsets.items():
+        elbow, wrist = (np.array((armature.matrix_world @ armature.pose.bones[f'{bone}_{side}'].head)[:])
+                        for bone in ('lowerarm', 'hand'))
+        forearm = wrist + shift - elbow
+        along = np.clip((char_points - elbow) @ forearm / (forearm @ forearm), 0, 1)
+        char_points[:] -= (along * arm_weights(character, side))[:, None] * shift
+    character.data.vertices.foreach_set('co', char_points.astype(np.float32).ravel())
+    character.data.update()
 
 
 def detour(points, mesh, wrist):
@@ -82,7 +145,7 @@ def detour(points, mesh, wrist):
     return np.where(np.isfinite(extra), extra, 0)
 
 
-def keep_clothing_off_arms(slack=.08):
+def keep_clothing_off_arms(hand_offsets, slack=.08):
     """Beside a bulky jacket Manny's slim arm is nearer than Manny's side, so nearest-surface weights pin the jacket
     to the arm. The way from the hand to the jacket leads round the armpit: where that detour is much longer than at
     the matched donor point, copy from the nearest donor surface with a similar detour or without arm weight."""
@@ -98,7 +161,7 @@ def keep_clothing_off_arms(slack=.08):
         arm = np.array([donor_arm[list(f)].max() for f in faces])
         limit = np.array([donor_detour[list(f)].mean() for f in faces]) + slack
         points = [v.co for v in character.data.vertices]
-        extra = detour(points, character.data, wrist)
+        extra = detour(points, character.data, wrist + Vector(hand_offsets[side]))
         for index in np.flatnonzero(arm_weights(character, side)):
             point, _, face, distance = tree.find_nearest(points[index])
             if extra[index] <= limit[face]:
@@ -118,7 +181,9 @@ def keep_clothing_off_arms(slack=.08):
     stats['clothing_vertices'] = moved
 
 
-keep_clothing_off_arms()
+hand_offsets = transfer_with_hands()
+keep_clothing_off_arms(hand_offsets)
+seat_hands(hand_offsets)
 
 if not (.72 < stats['span_ratio'] < 1.32 and .5 < stats['depth_ratio'] < 1.8):
     raise ValueError('Expected upright humanoid proportions')

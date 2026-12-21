@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NodeIO } from "@gltf-transform/core";
 import { finishMesh } from "./studio.mjs";
 import { rig } from "./rig.mjs";
 import { hasIndexWeights } from "./coverage.ts";
@@ -76,5 +77,19 @@ test(
       ["N1", "N2", "Q1", "Q2"],
     );
     assert.ok(JSON.parse(await readFile(`${dir}/fit.json`)).fit_error_mm < 0.01);
+    const places = async (name) => {
+      const root = (await new NodeIO().read(`${dir}/${name}.glb`)).getRoot();
+      const position = root.listMeshes()[0].listPrimitives()[0].getAttribute("POSITION");
+      const rounded = Array.from({ length: position.getCount() }, (_, i) =>
+        position
+          .getElement(i, [])
+          .map((x) => Math.round(x * 1e5))
+          .join(),
+      );
+      return new Set(rounded).size;
+    };
+    // Vertices split along a hard edge must stay together, or the surface tears.
+    const torn = (await places("rig")) - (await places("asset"));
+    assert.ok(torn < 100, `${torn} torn vertices`);
   },
 );
