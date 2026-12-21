@@ -236,7 +236,10 @@ def bake_textures(low, size):
     bpy.context.view_layer.objects.active = low
     bake = bpy.context.scene.render.bake
     bake.use_selected_to_active = True
-    bake.cage_extrusion = 0.02 * max(stats["size_m"])  # less leaves black specks on flat things
+    # Refitted meshes sit within ~1 grid cell of the high-poly; a 2% cage (3.6 cm on a 1.8 m character)
+    # shoots across collars and necks and bakes inverted normal patches.
+    refitted = stats.get(f"lod{low.name.rsplit('_', 1)[-1]}_refit", False)
+    bake.cage_extrusion = (0.005 if refitted else 0.02) * max(stats["size_m"])
     bake.margin = 16  # wide enough that lower mips of small charts do not pull in the black background
 
     def bake_map(kind, bake_type):
