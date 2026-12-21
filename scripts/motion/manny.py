@@ -17,6 +17,22 @@ if job:
     sys.path.insert(0, str(Path(__file__).parent))
     from generate import ROOT, TARGET, validate
 
+    legacy_job = False
+    wrist_limit = 60.0
+    wrist_explicit = False
+    if '--legacy' in args:
+        args.remove('--legacy')
+        legacy_job = True
+        wrist_limit = 18.0
+        wrist_explicit = True
+    if '--wrist-limit' in args:
+        idx = args.index('--wrist-limit')
+        raw_limit = args[idx + 1]
+        del args[idx:idx + 2]
+        wrist_limit = None if raw_limit.lower() in ('none', 'off', '0') else float(raw_limit)
+        wrist_explicit = True
+        if wrist_limit is not None and wrist_limit <= 0:
+            raise ValueError('Expected positive --wrist-limit in degrees, or none')
     if diagnose:
         review = Path(args.pop())
     if stage in ('poses', 'targeted'):
@@ -113,14 +129,16 @@ def retarget(file, clearance, forward=0, *, limit_wrist=job):
                 if forward:
                     lift = delta['spine_03'] @ Vector((1, 0, 0))
                     delta[bone.name] = Quaternion(lift, np.radians(-forward)) @ delta[bone.name]
-            # For unarmed locomotion, limit wrist flexion without discarding palm roll.
-            if limit_wrist and bone.name.startswith('hand_'):
+            # Limit wrist flexion without discarding palm roll.
+            # Boolean True keeps the legacy 18 deg clamp used by M12-M19 replays.
+            max_wrist = 18.0 if limit_wrist is True else (limit_wrist or None)
+            if max_wrist is not None and bone.name.startswith('hand_'):
                 wrist = rest(rig, bone.name)
                 forearm = parent @ (wrist - rest(rig, bone.parent.name))
                 palm = delta[bone.name] @ (rest(rig, 'middle_01_' + bone.name[-1]) - wrist)
                 align = palm.rotation_difference(forearm)
-                if align.angle > np.radians(18):
-                    delta[bone.name] = Quaternion(align.axis, align.angle - np.radians(18)) @ delta[bone.name]
+                if align.angle > np.radians(max_wrist):
+                    delta[bone.name] = Quaternion(align.axis, align.angle - np.radians(max_wrist)) @ delta[bone.name]
             bind = bone.matrix_local.to_quaternion()
             local[bone.name] = bind.inverted() @ parent.inverted() @ delta[bone.name] @ bind
         root = Vector((*xy, 0))
@@ -293,30 +311,50 @@ elif stage:
         evidence.update(plan=plan, trial=trial)
     (out / 'evidence.json').write_text(json.dumps(evidence, allow_nan=False))
 elif job:
+    from grounding import clamp_hands_to_floor, ground_feet, hand_vertex_indices, region_vertex_indices
+    foot_idx = None if legacy_job else region_vertex_indices(mesh, ('foot_', 'ball_'))
+    hand_idx = None if legacy_job else {sd: hand_vertex_indices(mesh, sd) for sd in ('l', 'r')}
     for index, stem in enumerate(stems, 1):
         name = f'Motion{index:02}'
-        # Keep the least altered collision-free action. Never replace a better take with a worse repair.
+        # Keep the least altered collision-free action. Try the anatomical wrist limit first;
+        # fall back to 18 deg only if overlaps remain (unless explicitly overridden or --legacy).
+        limits = [wrist_limit] if wrist_explicit else [wrist_limit, 18.0]
         best = None
-        for clearance, forward in [(5, 0), (14, 0), (5, 24), (5, 36)]:
-            poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), clearance, forward)
-            bake(name, poses)
-            action = rig.animation_data.action
-            report = evaluate(name, len(poses), contacts)
-            if best and len(report['hand_overlap_frames']) >= len(metrics[name]['hand_overlap_frames']):
-                bpy.data.actions.remove(action)
-                continue
-            if best:
-                bpy.data.actions.remove(best)
-            best = action
-            best.name = name
-            metrics[name] = report | {
-                'source': stem, 'job': source.name, 'scale': scale, 'clearance_deg': clearance,
-                'forward_deg': forward, 'wrist_limit_deg': 18, 'loop_verified': False,
-            }
-            if not report['hand_overlap_frames']:
+        for current_limit in limits:
+            for clearance, forward in [(5, 0), (14, 0), (5, 24), (5, 36)]:
+                poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), clearance, forward, limit_wrist=current_limit)
+                bake(name, poses)
+                action = rig.animation_data.action
+                report = evaluate(name, len(poses), contacts)
+                if best and len(report['hand_overlap_frames']) >= len(metrics[name]['hand_overlap_frames']):
+                    bpy.data.actions.remove(action)
+                    continue
+                if best:
+                    bpy.data.actions.remove(best)
+                best = action
+                best.name = name
+                metrics[name] = report | {
+                    'source': stem, 'job': source.name, 'scale': scale, 'clearance_deg': clearance,
+                    'forward_deg': forward, 'wrist_limit_deg': current_limit, 'loop_verified': False,
+                }
+                if not report['hand_overlap_frames']:
+                    break
+            if not metrics[name]['hand_overlap_frames']:
                 break
         rig.animation_data.action = best
         rig.animation_data.action_slot = best.slots[0]
+        if not legacy_job:
+            lifted_feet = ground_feet(rig, mesh, 1, len(poses), foot_indices=foot_idx)
+            lifted_hands = clamp_hands_to_floor(rig, mesh, 1, len(poses), hand_indices=hand_idx)
+            if lifted_feet or lifted_hands['l'] or lifted_hands['r']:
+                report = evaluate(name, len(poses), contacts)
+                metrics[name].update(report)
+            metrics[name]['floor_lifted_frames'] = len(lifted_feet)
+            metrics[name]['floor_max_lift_mm'] = round(max((dz for _, dz in lifted_feet), default=0.0) * 1000, 3)
+            metrics[name]['hand_floor_lifted_frames'] = {sd: len(v) for sd, v in lifted_hands.items()}
+            metrics[name]['hand_floor_max_lift_mm'] = {
+                sd: round(max((dz for _, dz, _ in v), default=0.0) * 1000, 3) for sd, v in lifted_hands.items()
+            }
 
 for seed in (() if job else (17, 41)):
     takes = {}
