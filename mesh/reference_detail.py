@@ -48,7 +48,7 @@ def detect_hair_cap(luma_head, sil_head):
         comp = labels == lbl
         if (comp & rim).any() and comp.sum() >= 60:
             hair |= comp
-    return cv2.dilate(hair.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    return cv2.dilate(hair.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
 
 
 def align(image, positions, charts, texture):
@@ -87,7 +87,7 @@ def align(image, positions, charts, texture):
     if (mask & silhouette).sum() < 0.8 * (mask | silhouette).sum():
         return None
 
-    # A few pixels of drift can put eyes on brows. Register the head silhouette first.
+    # Register the outer head silhouette first.
     search = cv2.copyMakeBorder(mask[:HEAD], 8, 8, 8, 8, cv2.BORDER_CONSTANT)
     match = cv2.matchTemplate(search, silhouette[:HEAD], cv2.TM_CCORR_NORMED)
     _, score, _, (dx, dy) = cv2.minMaxLoc(match)
@@ -102,15 +102,10 @@ def align(image, positions, charts, texture):
     hair_baked = detect_hair_cap(baked_luma[:HEAD], silhouette[:HEAD])
     hair_ref = detect_hair_cap(ref_luma[:HEAD], mask[:HEAD])
 
-    # Estimate the neck/chin boundary from the narrowest silhouette row below the face.
-    widths = silhouette[:HEAD + 20].sum(axis=1)
-    neck_band = widths[125:HEAD + 15]
-    chin_row = 125 + int(np.argmin(neck_band)) if len(neck_band) and neck_band.min() > 0 else HEAD - 10
-
-    # Refine head offset using interior facial luminance (excluding hair cap) so pitched heads
-    # align projected eyes and lips onto the mesh's actual eye sockets and mouth.
+    # Refine head offset using interior facial luminance above the neck (v < 140), excluding the hair cap,
+    # so pitched heads align projected eyes and lips onto the mesh's actual eye sockets and mouth.
     interior = (cv2.erode(silhouette[:HEAD], np.ones((9, 9), np.uint8)) > 0) & (~hair_baked)
-    interior[min(HEAD, chin_row):, :] = False
+    interior[140:, :] = False
     ys, xs = np.where(interior)
     feat_dx, feat_dy = sdx, sdy
     if len(ys) >= 200:
@@ -152,7 +147,7 @@ def align(image, positions, charts, texture):
     broad_baked = masked_blur(baked, silhouette.astype(np.float32), 10)
     edge = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
     field = np.dstack([rgb - broad_ref, broad_ref, edge, hair_ref_full])
-    return field, broad_baked, hair_full, cv2.erode(depth, np.ones((3, 3), np.uint8)), feat_dx, feat_dy, chin_row
+    return field, broad_baked, hair_full, cv2.erode(depth, np.ones((3, 3), np.uint8)), feat_dx, feat_dy
 
 
 def bilinear(field, u, v):
@@ -171,7 +166,7 @@ def recover_detail(mesh, image, texture):
     aligned = align(image, positions, charts, texture)
     if aligned is None:
         return False
-    field, broad_baked, hair_full, depth, dx, dy, chin_row = aligned
+    field, broad_baked, hair_full, depth, dx, dy = aligned
     facing = -mesh["normals"][:, :, 1]
     painted = np.zeros((size, size), np.uint8)
     delta = np.zeros_like(texture, dtype=np.float32)
@@ -188,24 +183,30 @@ def recover_detail(mesh, image, texture):
         nearest = depth[np.rint(v).astype(int).clip(0, 1023), np.rint(u).astype(int).clip(0, 1023)]
         # Fade at steep angles, occlusions, the cutout edge and the waist.
         weight = np.clip((weights @ front) / 0.45, 0, 1) * np.clip((nearest - y + 7) / 6, 0, 1)
-        face_shift = np.clip((chin_row + 2 - v) / 12.0, 0, 1)
-        head = np.clip((HEAD + 60 - v) / 60, 0, 1)
+        # Keep face_shift = 1.0 across the entire face and chin (v <= 140), fading only across the neck/collar
+        # (v in 140..165) so vertical shifts never warp or split the mouth.
+        face_shift = np.clip((HEAD + 5 - v) / 25.0, 0, 1)
+        head = np.clip((HEAD + 60 - v) / 60.0, 0, 1)
         values = bilinear(field, u + dx * face_shift, v + dy * face_shift)
         weight *= np.clip((values[:, 6] - 1) / 5, 0, 1) * np.clip((WAIST - v) / 80, 0, 1)
 
-        # Suppress projection across hair-cap / skin boundaries so bangs never get a forehead stripe.
         bb = bilinear(broad_baked, u, v)
         hb = bilinear(hair_full[:, :, None], u, v)[:, 0]
         hr = values[:, 7]
-        hair_mismatch = np.abs(hb - hr)
         ref_luma = 0.299 * values[:, 3] + 0.587 * values[:, 4] + 0.114 * values[:, 5]
         bak_luma = 0.299 * bb[:, 0] + 0.587 * bb[:, 1] + 0.114 * bb[:, 2]
-        broad_mismatch = np.clip((np.abs(ref_luma - bak_luma) - 65.0) / 35.0, 0, 1)
-        weight *= np.clip(1.0 - np.maximum(hair_mismatch, broad_mismatch), 0, 1)
+        # Protect baked hair cap from forehead skin (eliminating the hairline band) and stop shifted
+        # reference hair from painting dark blotches onto exposed skin without carving a temple notch.
+        weight *= np.clip(1.0 - hb, 0, 1)
+        ref_raw = values[:, :3] + values[:, 3:6]
+        ref_raw_luma = 0.299 * ref_raw[:, 0] + 0.587 * ref_raw[:, 1] + 0.114 * ref_raw[:, 2]
+        hair_onto_skin = (hr > 0.5) & (bak_luma > 90.0) & (ref_raw_luma < 75.0)
+        weight *= np.where(hair_onto_skin, 0.0, 1.0)
+        weight *= np.clip((85.0 - np.abs(ref_luma - bak_luma)) / 30.0, 0, 1)
 
         # On the face, replace smeared/shifted baked detail via frequency separation (broad_baked + photo detail)
-        # instead of adding photo detail over old eyes/lips. Keep torso broad albedo untouched.
-        broad_mix = 0.22 + 0.58 * face_shift[:, None]
+        # instead of adding sharp features over old eyes/mouths. Keep torso broad albedo untouched.
+        broad_mix = 0.22 + 0.63 * face_shift[:, None]
         target_face = bb + broad_mix * (values[:, 3:6] - bb) + (0.65 + 0.35 * head[:, None]) * values[:, :3]
         target_torso = texture[j, i] + 0.22 * (values[:, 3:6] - texture[j, i]) + 0.65 * values[:, :3]
         target = face_shift[:, None] * target_face + (1.0 - face_shift[:, None]) * target_torso
