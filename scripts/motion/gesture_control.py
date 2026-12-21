@@ -20,10 +20,12 @@ def elbow_offset(direction, pole, a, b, distance):
     return direction * x + outward * math.sqrt(a*a - x*x)
 
 
-def quiet_turn(bones, poses, strength):
+def quiet_turn(bones, poses, strength, axis='world'):
     """Reduce shoulder-line yaw relative to frame zero, keeping the head facing as before."""
     if not 0 <= strength <= 1:
         raise ValueError('Expected turn reduction between zero and one')
+    if axis not in ('world', 'local'):
+        raise ValueError('Expected quietTurnAxis to be world or local')
     chain = ['spine_01', 'spine_02', 'spine_03', 'neck_01']
     for index, (_, _, rotations) in enumerate(poses):
         world = {}
@@ -49,7 +51,8 @@ def quiet_turn(bones, poses, strength):
         parent = world['pelvis']
         for key, fraction in zip(chain, (1/3, 2/3, 1, 0)):
             bind = bones[key].matrix_local.to_quaternion()
-            goal = Quaternion(UP, correction * fraction) @ world[key]
+            turn = Quaternion(UP, correction * fraction)
+            goal = world[key] @ turn if axis == 'local' else turn @ world[key]
             rotations[key] = bind.inverted() @ parent.inverted() @ goal @ bind
             parent = goal
 
@@ -166,7 +169,7 @@ def apply(rig, poses, plan, trial, targeted):
     lower = rest('hand') - rest('lowerarm')
     pole = direction.cross(UP) * sign * plan.get('elbowOut', 1) - UP * 1.8
     if targeted and 'quietTurn' in plan:
-        quiet_turn(bones, poses, plan['quietTurn'])
+        quiet_turn(bones, poses, plan['quietTurn'], plan.get('quietTurnAxis', 'world'))
     # Shoulder-relative forward reach and drop, both in fractions of arm length.
     path = plan.get('wrist', [(.945, 0)] * len(keys))
     if len(path) != len(keys):
