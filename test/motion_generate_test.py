@@ -4,6 +4,7 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -79,10 +80,13 @@ class MotionJob(unittest.TestCase):
             ok = 'seed=84' in Path(stem).with_suffix('.bvh').read_text()
             return {'ok': ok, 'issues': [] if ok else ['chest_height: too low'], 'metrics': {}}
 
+        # The real module needs numpy, which plain test runs don't have.
+        take_gate = SimpleNamespace(score_take_file=fake_score)
+
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
                 patch.object(motion, 'check_files', return_value={}), patch.object(motion, 'check_gpu'), \
                 patch.object(motion, 'require_cuda'), patch.object(motion, 'generate', side_effect=fake_gen), \
-                patch('scripts.motion.take_gate.score_take_file', side_effect=fake_score):
+                patch.dict(sys.modules, {'scripts.motion.take_gate': take_gate}):
             recipe = motion.request(self.args + ['--retries', '1'])
             code = motion.run(Path(tmp), recipe)
             job = json.loads((Path(tmp) / 'job.json').read_text())
@@ -97,7 +101,7 @@ class MotionJob(unittest.TestCase):
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
                 patch.object(motion, 'check_files', return_value={}), patch.object(motion, 'check_gpu'), \
                 patch.object(motion, 'require_cuda'), patch.object(motion, 'generate', side_effect=fake_gen) as gen, \
-                patch('scripts.motion.take_gate.score_take_file', side_effect=fake_score):
+                patch.dict(sys.modules, {'scripts.motion.take_gate': take_gate}):
             code = motion.run(Path(tmp), motion.request(self.args + ['--retries', '0']))
             job = json.loads((Path(tmp) / 'job.json').read_text())
             self.assertEqual(code, 0)
