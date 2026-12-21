@@ -95,7 +95,10 @@ With --tag, --ai-tag, --skeleton, --min-animations or --with-animation, the word
 --server <port> uses the catalog already open in a local serve process and reuses its warmed model for search.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
 files, conflicts and blockers, and changes nothing. --apply downloads each pack with the stage worker, copies
-the files into the project's Content without overwriting, and keeps the staged files only for pinned Fab packs.
+the files into the project's Content without overwriting. Each copied pack's "kept" is where the whole staged Fab pack
+stays for reuse, under <scratch>/fetch-cache. The project needs none of it. An unpinned copy is deleted after 24 idle hours;
+a pinned one stays. Unpinning does not delete it. To free the space now, run packs remove <pack-id> for each copied pack:
+it deletes only that kept copy and leaves the catalog, the pin, the project's files and Fab's own download cache alone.
 Use fetch, not import, to add to a game project.
 An asset-browser.json beside the .uproject with {"packsFolder": "/Game/Packs"} puts every pack under that folder
 (/Game/DarkRuins/SM_Wall arrives as /Game/Packs/DarkRuins/SM_Wall): the scratch editor moves the packages before they are copied.
