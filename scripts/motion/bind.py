@@ -41,7 +41,9 @@ source = Path(__file__).resolve().parents[2] / 'mesh/rig.py'
 code = source.read_bytes()
 if hashlib.sha256(code).hexdigest() != '5a6ee1e5346d365f7bd2d48711cf73776a25081b673c4c813ca9ea436c332390':
     raise ValueError('Review changes to donor fitting before use')
-text = code.decode()
+# Leave the donor's thighs alone: a coat counts as thigh here, so aiming at it folds the leg. The character is drawn
+# over Manny's stance and the shins still follow it.
+text = code.decode().replace('("thigh", "calf"), ', '')
 exec(compile(text[text.index('def bounds'):text.index('transfer_weights()\n\n# Generated hands')], str(source), 'exec'))
 
 
