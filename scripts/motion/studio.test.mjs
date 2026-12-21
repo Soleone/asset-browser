@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { brief } from "../../src/openai-images.js";
-import { studio, workerRequest } from "./studio.mjs";
+import { reviewedDirection, studio, workerRequest } from "./studio.mjs";
 import { requests, resolveDirection, samples } from "./direction.ts";
 
 test("desk.generate: only the reviewed words, medium and seed reach the local worker", () => {
@@ -15,6 +15,34 @@ test("desk.generate: only the reviewed words, medium and seed reach the local wo
       { medium, seed: 0, prompt: wrap ? wrap(effective, "Grounded game art") : effective },
     );
   }
+});
+
+test("desk.generate: the record keeps the reviewed wording and its sources, and refuses any other", () => {
+  const direction = resolveDirection(samples, "Character", "A sentry", ["Persona"]);
+  const { effective } = direction;
+  const job = workerRequest({ medium: "Character", effective, seed: 83 });
+  assert.deepEqual(reviewedDirection(job, { direction, effective }), {
+    medium: "Character",
+    raw: "A sentry",
+    effective,
+    resolver: "medium-note-1",
+    overridden: false,
+    layers: [{ layer: "Project", id: "fort", revision: 1 }],
+  });
+  const override = "A sentry in grey";
+  const edited = reviewedDirection(job, {
+    direction: { ...direction, override },
+    effective: override,
+  });
+  assert.deepEqual([edited.effective, edited.overridden], [override, true]);
+
+  assert.throws(() => reviewedDirection(job, { effective }), /Reload the page/);
+  assert.throws(() => reviewedDirection(job, { direction, effective: "Other" }), /Review it again/);
+  assert.throws(
+    () => reviewedDirection({ ...job, medium: "Prop" }, { direction, effective }),
+    /Review it again/,
+  );
+  assert.equal(reviewedDirection({ medium: "Mesh" }, {}), undefined);
 });
 
 test("desk.mesh: only explicit image requests can chain a reconstruction", () => {

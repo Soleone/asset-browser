@@ -2,10 +2,10 @@ import { rig } from "./rig.mjs";
 import { spawn } from "node:child_process";
 import { codexPainter } from "../../src/labelers.js";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { localModels, withModels } from "./models.mjs";
 import { brief } from "../../src/openai-images.js";
-import { directionError, subscriptionPrompt } from "./adapters.ts";
+import { approved, directionError, subscriptionPrompt } from "./adapters.ts";
 
 const root = "/mnt/d/Supplydrop/Motion/runs/M80/assets";
 const types = new Map([
@@ -113,13 +113,30 @@ async function run(dir, job) {
   }
 }
 
-async function startJob(id, job, created) {
+// The reviewed wording and its sources, checked against what the worker will receive.
+export function reviewedDirection(job, { direction, effective }) {
+  if (job.medium === "Mesh") return;
+  if (!direction) throw Error("Reload the page, then review the direction again.");
+  const reviewed = approved(direction);
+  if (reviewed.medium !== job.medium || reviewed.effective !== effective)
+    throw Error("The direction changed. Review it again.");
+  return reviewed;
+}
+
+async function startJob(id, job, created, direction) {
   const dir = `${root}/${id}`;
   await mkdir(dir, { recursive: true });
   await writeFile(`${dir}/request.json`, JSON.stringify(job), { flag: "wx" });
+  if (direction)
+    await writeFile(`${dir}/direction.json`, JSON.stringify(direction), { flag: "wx" });
   created?.();
   if (job.medium === "Mesh") withModels(job, job);
   await run(dir, job);
+  const ext = await readFile(`${dir}/ready`, "utf8");
+  const sha256 = createHash("sha256")
+    .update(await readFile(`${dir}/asset.${ext}`))
+    .digest("hex");
+  await writeFile(`${dir}/result.json`, JSON.stringify({ sha256 }), { flag: "wx" });
 }
 
 export async function studio(req, res) {
@@ -164,12 +181,13 @@ export async function studio(req, res) {
         directing = false;
       }
     }
-    let job;
+    let job, direction;
     try {
       const request = JSON.parse(body);
       job = workerRequest(request);
       if (["Prop", "Character", "Mesh"].includes(job.medium)) withModels(job, request);
       if (job.imageModel === "openai") confirmImage(job, request);
+      direction = reviewedDirection(job, request);
     } catch (error) {
       return json({ error: error.message }, 400);
     }
@@ -178,7 +196,7 @@ export async function studio(req, res) {
     const meshId = job.buildMesh ? randomUUID() : undefined;
     running = id;
     try {
-      await startJob(id, job, () => json({ id, meshId }, 202));
+      await startJob(id, job, () => json({ id, meshId }, 202), direction);
       if (meshId) {
         running = meshId;
         await startJob(meshId, { medium: "Mesh", source: id, meshModel: job.meshModel });
@@ -190,6 +208,14 @@ export async function studio(req, res) {
       running = undefined;
     }
     return;
+  }
+  if (req.method === "GET" && req.url === "/results") {
+    const jobs = [];
+    for (const id of await readdir(root)) {
+      const request = await readFile(`${root}/${id}/request.json`, "utf8").catch(() => undefined);
+      if (request) jobs.push({ id, ...JSON.parse(request) });
+    }
+    return json(jobs);
   }
   const match = /^\/results\/([a-f0-9-]{36})(\/asset|\/rig)?$/.exec(req.url);
   if (req.method !== "GET" || !match) return res.writeHead(404).end();

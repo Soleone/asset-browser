@@ -708,6 +708,7 @@ function DeskView() {
             ? { medium: "Mesh", source: source.id, meshSeed, meshModel }
             : {
                 medium,
+                direction: resolved,
                 effective,
                 seed: jobSeed,
                 buildMesh: visual && buildMesh,
