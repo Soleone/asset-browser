@@ -1,0 +1,5 @@
+# Supplydrop Motion handoffs
+
+Only for assigned Motion roadmap work, including recovery after compaction: use the `continuity` skill if available. The local plan root is `${DATA:-$HOME/data}/plans/supplydrop-motion`. Read `PROJECT.md` and only the assigned `streams/<slug>/PLAN.md` and `STATE.md` before acting. If the stream is unclear, see `INDEX.md` and confirm the assignment. If files are missing, ask for the handoff rather than guessing permissions.
+
+Verify checkout, current limits and ownership before writes. Preserve historical evidence. Checkpoint decisions, verification, failures and next step in the assigned STATE before stopping. Don't resume other plans, expired schedules or personal trackers. For web work also read `web/AGENTS.md`.
