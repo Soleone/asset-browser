@@ -181,6 +181,15 @@ M89 generated a [Courier](http://127.0.0.1:4382/generate/examples/courier) and a
 
 The Courier has no nonzero weight on any right index phalanx. The corresponding channel keys cannot drive that finger. The Dockworker has weights on all three but the fingers still bunch up. An edge of the vest changed length by 176 mm across the four takes, peaking at Beckon take 2 frame 56. One endpoint receives 32% from a right forearm twist bone while the other follows only the trunk. Treat edge-length range as a diagnostic, not a quality score. Keep these initial fits as controls for spatial weight isolation and hand registration work. Do not compensate by changing the accepted animation.
 
+**What fixed clothing, tested on eight characters.** Nearest-surface weights fail where clothing is wider than the mannequin. Four general rules fixed most of it, without per-character patches:
+
+- **Coats stay on the body.** The mannequin's slim arm is nearer to a puffy coat than its side is, so the coat was pinned to the arm. Compare distances over the surface instead: cloth moves to the body only if it lies nearer to the body than to the outside of the arm. Edges growing by over 2 cm fell from 2,887 to 916 on a parka and from 972 to 619 on the Dockworker's vest.
+- **Weld before smoothing.** Vertices split along hard edges otherwise get different weights, and the surface tears open.
+- **Lay the whole hand over the character's hand** before copying finger weights. Aiming at its centre can give every finger to the pinky.
+- **Leave the thighs alone.** A wide coat counts as thigh, so aiming at it folded the mannequin's leg by up to 71°.
+
+Test on a robe, armor and a coat together. Measuring only from the hand fixed the parka but tore the robe's sleeves. Ignoring the upper arm left the knight's shoulder plates behind when the arm lifted, and the stretch count barely moved, so look at posed pictures too. Weights cannot separate a sleeve the mesh model fused to the coat, or add missing fingers. More triangles (30k to 120k) didn't restore face or ear detail that the reconstruction had already lost.
+
 ### Recruit: transferring a gesture is not just transferring its keys
 
 The private [full Manny trial](http://127.0.0.1:4382/recruit) plays both takes of point → stop and beckon. M83 preserves all 161 joints, inverse binds and animation channels. A fitted donor pose supplies weights; invert each vertex's blended transformation to put the Recruit in Manny rest space rather than rebinding the skeleton. Weld before smoothing weights or UV seams can pull apart. The recovered fitted pose is within 0.001 mm, yet the pointing digit stretches and the boots do not plant cleanly. Inspect the **moving surface**, including the sides of the fingers. This is one private trial, not a game-ready character or a general auto-rig.

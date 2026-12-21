@@ -14,6 +14,8 @@
    and forearm offsets over 2 cm, then prefers successful reference alignment. It counts edges growing by over
    2 cm in either pose and breaks near ties (within 10%) by open edges. These are heuristics, not a cloth or
    animation simulation. Check `candidates` in the published `.glb.json` for per-take measurements.
+   Bulky coats stay on the body when an arm lifts, while wide sleeves and shoulder plates follow the arm.
+   `clothing_vertices` in the rig JSON counts what was moved off the arms. A sleeve the mesh model fused to the coat still stretches.
 
 A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over the retained picture, the retained cutout lends its outline, and TRELLIS.2's texture stage paints the retained surface. Its shape encoder reads that surface in, so the mesh itself never changes.
 
