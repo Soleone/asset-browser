@@ -127,7 +127,11 @@ def trim_mh_head_apron(mh_head, min_z):
     bm = bmesh.new()
     bm.from_mesh(mh_head.data)
     mw = mh_head.matrix_world
-    to_del = [v for v in bm.verts if (mw @ v.co).z < min_z]
+    to_del = []
+    for v in bm.verts:
+        w = mw @ v.co
+        if w.z < min_z or (w.z < min_z + 0.045 and math.hypot(w.x, w.y) > 0.088):
+            to_del.append(v)
     bmesh.ops.delete(bm, geom=to_del, context="VERTS")
     bm.to_mesh(mh_head.data)
     bm.free()
@@ -248,6 +252,155 @@ def measure_stretch(character, body_arm):
     return round(float(growth.max()) * 1000, 1), int((growth > 0.02).sum())
 
 
+def build_pbr_material(name, base_path=None, normal_path=None, roughness=0.5, alpha_mode=None, base_color=None, alpha=1.0):
+    """Build a clean Principled BSDF material compatible with Blender, glTF/three.js, and UE FBX."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Alpha"].default_value = alpha
+    if base_color is not None:
+        bsdf.inputs["Base Color"].default_value = (*base_color, 1.0)
+    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    if base_path and base_path.exists():
+        tex = nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.load(str(base_path), check_existing=True)
+        links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        if alpha_mode:
+            links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
+
+    if normal_path and normal_path.exists():
+        ntex = nodes.new("ShaderNodeTexImage")
+        ntex.image = bpy.data.images.load(str(normal_path), check_existing=True)
+        ntex.image.colorspace_settings.name = "Non-Color"
+        nmap = nodes.new("ShaderNodeNormalMap")
+        nmap.inputs["Strength"].default_value = 0.8
+        links.new(ntex.outputs["Color"], nmap.inputs["Color"])
+        links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+
+    if alpha_mode:
+        if hasattr(mat, "blend_method"):
+            mat.blend_method = alpha_mode
+        if hasattr(mat, "surface_render_method"):
+            mat.surface_render_method = "DITHERED" if alpha_mode == "HASHED" else "BLENDED"
+    return mat
+
+
+def apply_metahuman_materials(mh_head, mh_body, maps_dir):
+    """Wire MetaHuman DCC textures when present next to head.fbx/body.fbx."""
+    if not maps_dir.is_dir():
+        return False
+
+    head_mat = build_pbr_material("MH_Head", maps_dir / "Head_Basecolor.png", maps_dir / "Head_Normal.png", roughness=0.48)
+    body_mat = build_pbr_material("MH_Body", maps_dir / "Body_Basecolor.png", maps_dir / "Body_Normal.png", roughness=0.52)
+    eyes_mat = build_pbr_material("MH_Eyes", maps_dir / "Eyes_Color.png", maps_dir / "Eyes_Normal.png", roughness=0.12)
+    teeth_mat = build_pbr_material("MH_Teeth", maps_dir / "Teeth_Color.png", maps_dir / "Teeth_Normal.png", roughness=0.25)
+    lash_mat = build_pbr_material("MH_Eyelashes", maps_dir / "Eyelashes_Color.png", roughness=0.6, alpha_mode="HASHED")
+    clear_mat = build_pbr_material("MH_Clear", roughness=0.1, alpha_mode="BLEND", base_color=(1.0, 1.0, 1.0), alpha=0.0)
+
+    for i, slot in enumerate(mh_head.data.materials):
+        sname = (slot.name if slot else "").lower()
+        if "eyeshell" in sname or "eyeedge" in sname or "saliva" in sname or "cartilage" in sname:
+            mh_head.data.materials[i] = clear_mat
+        elif "eyelash" in sname:
+            mh_head.data.materials[i] = lash_mat
+        elif "eye" in sname:
+            mh_head.data.materials[i] = eyes_mat
+        elif "teeth" in sname:
+            mh_head.data.materials[i] = teeth_mat
+        else:
+            mh_head.data.materials[i] = head_mat
+
+    if mh_body.data.materials:
+        for i in range(len(mh_body.data.materials)):
+            mh_body.data.materials[i] = body_mat
+    else:
+        mh_body.data.materials.append(body_mat)
+    return True
+
+
+def attach_groom_cards(fbx_path, rgba_path, name, mh_head, head_arm, body_arm, mode):
+    """Import optional hair/eyebrow cards FBX, align to the MetaHuman head, and skin to the head bone."""
+    if not fbx_path.exists():
+        return None
+    before = set(bpy.context.scene.objects)
+    bpy.ops.import_scene.fbx(filepath=str(fbx_path))
+    meshes = [o for o in bpy.context.scene.objects if o not in before and o.type == "MESH"]
+    for o in list(bpy.context.scene.objects):
+        if o not in before and o not in meshes:
+            bpy.data.objects.remove(o, do_unlink=True)
+    if not meshes:
+        return None
+    obj = meshes[0]
+    obj.name = name
+
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+    head_low, head_high = world_bounds([mh_head])
+    brow_bone = head_arm.data.bones.get("FACIAL_C_Forehead") or head_arm.data.bones.get("head")
+    brow_pos = head_arm.matrix_world @ brow_bone.head_local
+
+    if mode == "hair":
+        low, high = world_bounds([obj])
+        mid = 0.5 * (low + high)
+        obj.data.transform(
+            Matrix.Translation(Vector(mid))
+            @ Matrix.Diagonal((1.03, 1.03, 1.03, 1.0))
+            @ Matrix.Translation(Vector(-mid))
+        )
+        obj.data.update()
+        low, high = world_bounds([obj])
+        cx = 0.5 * float(low[0] + high[0])
+        dz = (float(head_high[2]) + 0.018) - float(high[2])
+        dy = (float(brow_pos.y) + 0.008) - float(low[1])
+    else:
+        low, high = world_bounds([obj])
+        cx = 0.5 * float(low[0] + high[0])
+        target_z = float(brow_pos.z) - 0.004
+        dz = target_z - 0.5 * float(low[2] + high[2])
+        # Measure the actual brow ridge skin surface (-Y) on mh_head so eyebrows never sit behind the skin
+        hpts = np.array([(mh_head.matrix_world @ v.co)[:] for v in mh_head.data.vertices])
+        mask = (np.abs(hpts[:, 0]) > 0.02) & (np.abs(hpts[:, 0]) < 0.05) & (np.abs(hpts[:, 2] - target_z) < 0.012)
+        brow_surface_y = float(hpts[mask, 1].min()) if mask.any() else float(brow_pos.y) - 0.01
+        dy = (brow_surface_y - 0.003) - float(low[1])
+
+    obj.data.transform(Matrix.Translation(Vector((-cx, dy, dz))))
+    obj.data.update()
+
+    # Keep only LightMapUV when present so glTF TEXCOORD_0 always maps to the CardsAtlas texture
+    if "LightMapUV" in obj.data.uv_layers:
+        for uv in list(obj.data.uv_layers):
+            if uv.name != "LightMapUV":
+                obj.data.uv_layers.remove(uv)
+    if obj.data.uv_layers:
+        obj.data.uv_layers.active_index = 0
+        obj.data.uv_layers[0].active_render = True
+
+    mat = build_pbr_material(f"MH_{name}", rgba_path if rgba_path.exists() else None, roughness=0.55,
+                             alpha_mode="HASHED" if rgba_path.exists() else None, base_color=(0.09, 0.06, 0.04))
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
+
+    world = obj.matrix_world.copy()
+    obj.parent = body_arm
+    obj.matrix_parent_inverse = body_arm.matrix_world.inverted()
+    obj.matrix_world = world
+    vg = obj.vertex_groups.new(name="head")
+    vg.add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
+    mod = obj.modifiers.new("Armature", "ARMATURE")
+    mod.object = body_arm
+    return obj
+
+
 def main():
     mode, mh_head_path, mh_body_path, char_path, out_dir = parse_args()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -259,12 +412,24 @@ def main():
     head_arm, mh_head, _ = import_fbx(mh_head_path)
     character = import_character(char_path)
 
+    maps_dir = mh_head_path.parent / "maps"
+    textured = apply_metahuman_materials(mh_head, mh_body, maps_dir)
+
     fit_stats = fit_character_to_metahuman(character, mh_body, mh_head)
     neck_z = (body_arm.matrix_world @ body_arm.data.bones["neck_01"].head_local).z
     axes = forearm_axes(body_arm)
 
     cut_character_head_and_hands(character, neck_z, axes)
     visible_meshes = [mh_head, character]
+
+    hair_obj = attach_groom_cards(mh_head_path.parent / "hair.fbx", maps_dir / "Hair_RGBA.png",
+                                  "MH_Hair", mh_head, head_arm, body_arm, "hair")
+    brows_obj = attach_groom_cards(mh_head_path.parent / "eyebrows.fbx", maps_dir / "Eyebrows_RGBA.png",
+                                   "MH_Eyebrows", mh_head, head_arm, body_arm, "eyebrows")
+    if hair_obj:
+        visible_meshes.append(hair_obj)
+    if brows_obj:
+        visible_meshes.append(brows_obj)
 
     if mode == "metahuman-splice":
         trim_mh_head_apron(mh_head, min_z=neck_z - 0.025)
@@ -294,6 +459,8 @@ def main():
         add_leaf_bones=False,
         bake_anim=False,
         mesh_smooth_type="FACE",
+        path_mode="COPY",
+        embed_textures=True,
     )
     # Keep all 858 facial morph targets in the UE FBX; omit morphs from the browser preview GLB (~8 MB vs ~420 MB).
     bpy.ops.export_scene.gltf(
@@ -309,6 +476,9 @@ def main():
         "character": str(char_path),
         "assembly": mode,
         "skeleton": "metahuman_base_skel",
+        "textured": textured,
+        "hair": bool(hair_obj),
+        "eyebrows": bool(brows_obj),
         "tris": total_tris,
         "garment_verts": len(character.data.vertices),
         "mh_head_verts": len(mh_head.data.vertices),
