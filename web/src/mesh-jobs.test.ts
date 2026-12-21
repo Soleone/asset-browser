@@ -51,3 +51,27 @@ test("generate.time: the estimate is the middle time of takes by the same model 
   expect(usualSeconds(drafts, "mesh", { model: "trellis2", quality: "standard" })).toBe(70);
   expect(usualSeconds([], "mesh", { model: "trellis2", quality: "standard" })).toBeUndefined();
 });
+
+test("generate.human-assembly: character drafts carry freeform, metahuman-splice, or metahuman-base assembly", () => {
+  const char = draft({
+    kind: "character",
+    settings: {
+      imageModel: "openai",
+      takes: 2,
+      meshModel: "trellis2",
+      quality: "standard",
+      triangles: 30000,
+      assembly: "metahuman-splice",
+    },
+    takes: {
+      image: [],
+      cutout: [],
+      mesh: [],
+      finish: [{ id: "f1", assembly: "metahuman-splice" }],
+    },
+    pick: { image: "1", cutout: "2", mesh: "3", finish: "f1" },
+  });
+  expect(char.settings.assembly).toBe("metahuman-splice");
+  expect(char.takes.finish[0].assembly).toBe("metahuman-splice");
+  expect(draftState(char, [])).toBe("waiting");
+});

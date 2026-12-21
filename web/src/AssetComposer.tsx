@@ -3,6 +3,7 @@ import { useState } from "react";
 import {
   type Draft,
   type GenerationModel,
+  type HumanAssembly,
   type MeshKind,
   type MeshSnapshot,
   createDraft,
@@ -15,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
+import { Segments } from "@/Segments";
 import { SizeField } from "@/SizeField";
 import { IconButton } from "@/Tip";
 
@@ -43,6 +45,9 @@ export function AssetComposer({
   const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
   const [meshModel, setMeshModel] = useState(localStorage.getItem("meshModel") ?? "trellis2");
   const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
+  const [assembly, setAssembly] = useState<HumanAssembly>(
+    () => (localStorage.getItem("humanAssembly") as HumanAssembly | null) ?? "freeform",
+  );
   const [size, setSize] = useState<number | null>(null);
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
@@ -61,6 +66,7 @@ export function AssetComposer({
         ...quality,
         meshModel: builder.id,
         auto,
+        ...(kind === "character" && { assembly }),
         ...(kind === "prop" && { size }),
         ...(picture
           ? { imageData: picture.data }
@@ -181,6 +187,22 @@ export function AssetComposer({
           }
           onChange={setQuality}
         />
+
+        {kind === "character" && (
+          <Segments
+            label="Human assembly"
+            items={[
+              { value: "freeform", label: "Freeform" },
+              { value: "metahuman-splice", label: "MH Splice" },
+              { value: "metahuman-base", label: "MH Base" },
+            ]}
+            value={assembly}
+            onChange={(next) => {
+              setAssembly(next);
+              localStorage.setItem("humanAssembly", next);
+            }}
+          />
+        )}
 
         {kind === "prop" && <SizeField value={size} onChange={setSize} />}
 

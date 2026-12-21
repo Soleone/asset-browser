@@ -163,6 +163,7 @@ export const discardGeneration = (id: string) =>
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
 export type MeshKind = "prop" | "character";
 export type MeshQuality = "draft" | "standard";
+export type HumanAssembly = "freeform" | "metahuman-splice" | "metahuman-base";
 export type ModelState = "off" | "loading" | "ready" | "unloading";
 type MeshInput = {
   kind: MeshKind;
@@ -208,6 +209,7 @@ export type DraftTake = {
   sizeCm?: number[];
   glow?: Required<Glow> | null;
   underside?: string;
+  assembly?: HumanAssembly;
   /** The main colors of a game mesh, most common first. */
   palette?: string[];
   seconds?: number;
@@ -229,6 +231,8 @@ type DraftSettings = {
   glow?: Glow | null;
   /** What a prop looks like from below, to paint it; without it, it keeps the mesh model's guess. */
   underside?: string;
+  /** How a character's head, hands and body are assembled. */
+  assembly?: HumanAssembly;
 };
 /** An asset on its way to a pack, with every take of every step. */
 /** The mesh a skin was made for. Its master holds all looks of a mesh together. */

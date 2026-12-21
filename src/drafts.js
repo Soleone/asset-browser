@@ -16,6 +16,7 @@ const seeds = [42, 1, 2, 3, 4, 5];
 const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
 const glowStrength = [0.1, 100];
+const humanAssemblies = ['freeform', 'metahuman-splice', 'metahuman-base'];
 
 const oneOf = (name, value, allowed) => {
   if (!allowed.includes(value)) throw new Error(`Choose ${name}: ${allowed.join(' or ')}`);
@@ -36,7 +37,8 @@ function checked(draft) {
   oneOf('a quality', settings.quality, ['draft', 'standard']);
   const [least, limit] = triangleLimits[kind];
   if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
-  const { glow, underside } = settings;
+  const { glow, underside, assembly } = settings;
+  if (assembly && (kind !== 'character' || !humanAssemblies.includes(assembly))) throw new Error(`Choose a character assembly: ${humanAssemblies.join(', ')}`);
   if (underside && (kind !== 'prop' || typeof underside !== 'string' || underside.length > 300)) throw new Error('Describe the underside of a prop in up to 300 characters');
   if (glow && (!Number.isFinite(glow.strength) || glow.strength < glowStrength[0] || glow.strength > glowStrength[1])) throw new Error(`Choose a glow strength from ${glowStrength.join(' to ')}`);
   if (glow?.colors && !(Array.isArray(glow.colors) && glow.colors.length && glow.colors.length <= 10 && glow.colors.every(color => /^#[a-f0-9]{6}$/.test(color)))) throw new Error('Choose 1 to 10 glowing colors, like #40e0d0');
@@ -46,12 +48,12 @@ function checked(draft) {
 const sameGlow = (asked, made) => !asked === !made && (!asked || (asked.strength === made.strength
   && (!asked.colors || [...asked.colors].sort().join() === [...made.colors].sort().join())));
 
-function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside }) {
+function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
   return checked({ ...draft, ...given({ prompt, style, size }),
-    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside,
+    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }
 
@@ -147,23 +149,27 @@ export function draftStore(root) {
     },
     async finish(draft, dir, { run, estimateSize }) {
       const mesh = picked(draft, 'mesh');
-      const { triangles, glow, underside } = draft.settings;
+      const { triangles, glow, underside, assembly } = draft.settings;
+      const mode = draft.kind === 'character' ? (assembly || 'freeform') : undefined;
       let size = draft.kind === 'prop' ? draft.size : undefined;
       if (draft.kind === 'prop' && !size) {
         size = await estimateSize(draft, join(dir, picked(draft, 'image').picture));
         save({ ...get(draft.id), size });
       }
-      const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.size === size && sameGlow(glow, take.glow) && (take.underside || '') === (underside || ''));
+      const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.size === size
+        && sameGlow(glow, take.glow) && (take.underside || '') === (underside || '')
+        && (draft.kind !== 'character' || (take.assembly || 'freeform') === mode));
       if (done) return [done];
       const id = randomUUID();
       const started = Date.now();
       const [built] = await run(['finish', draft.kind, join(dir, 'finish', id), join(dir, 'mesh', mesh.id),
         join(dir, picked(draft, 'image').picture), join(dir, picked(draft, 'cutout').picture),
         ...(size ? ['--size', size] : []), '--triangles', triangles, ...(underside ? [`--underside=${underside}`] : []),
+        ...(mode && mode !== 'freeform' ? ['--assembly', mode] : []),
         ...(glow ? ['--glow', glow.strength, ...(glow.colors ? ['--glow-colors', ...glow.colors] : [])] : [])]);
       const inside = file => relative(dir, file).replaceAll('\\', '/');
       const files = Object.fromEntries(['glb', 'fbx', 'preview', 'stats', 'rig', 'master'].flatMap(key => built[key] ? [[key, inside(built[key])]] : []));
-      return [{ id, from: mesh.id, triangles, size, sizeCm: built.delivery.sizeCm, underside: underside || undefined, glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
+      return [{ id, from: mesh.id, triangles, size, sizeCm: built.delivery.sizeCm, underside: underside || undefined, ...(mode && { assembly: mode }), glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
         files, warnings: built.delivery.warnings, built: { ...built, ...files, image: undefined } }];
     },
   };

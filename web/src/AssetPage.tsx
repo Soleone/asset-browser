@@ -110,6 +110,8 @@ export function AssetPage({
     (form.triangles !== current?.triangles ||
       (form.size ?? null) !== (current.size ?? null) ||
       (form.underside ?? "") !== (current.underside ?? "") ||
+      (draft.kind === "character" &&
+        (form.assembly ?? "freeform") !== (current?.assembly ?? "freeform")) ||
       !sameGlow(form.glow, current.glow));
   const seconds =
     step === "mesh"
@@ -451,6 +453,18 @@ export function AssetPage({
                     {limits[0].toLocaleString()} to {limits[1].toLocaleString()}
                   </span>
                 </label>
+                {draft.kind === "character" && (
+                  <Segments
+                    label="Human assembly"
+                    items={[
+                      { value: "freeform", label: "Freeform" },
+                      { value: "metahuman-splice", label: "MH Splice" },
+                      { value: "metahuman-base", label: "MH Base" },
+                    ]}
+                    value={form.assembly ?? "freeform"}
+                    onChange={(assembly) => change({ assembly })}
+                  />
+                )}
                 {draft.kind === "prop" && (
                   <SizeField
                     value={form.size}

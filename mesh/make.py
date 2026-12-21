@@ -42,6 +42,19 @@ BLENDER = MODELS / "blender"
 # setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
 POSE = MODELS / "mannequin/pose.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
+HUMAN_ASSEMBLIES = ("freeform", "metahuman-splice", "metahuman-base")
+
+
+def metahuman_base_paths():
+    root = Path(os.environ.get("METAHUMAN_BASE", MODELS / "metahuman"))
+    head = root / "head.fbx" if (root / "head.fbx").exists() else next(iter(sorted(root.glob("*_Head.fbx"))), None)
+    body = root / "body.fbx" if (root / "body.fbx").exists() else next(iter(sorted(root.glob("*_Body.fbx"))), None)
+    if not head or not body:
+        raise ValueError(
+            f"MetaHuman base FBX files not found in {root}. Export clean Head and Body FBX (head.fbx and body.fbx) "
+            "or set METAHUMAN_BASE."
+        )
+    return head, body
 
 # Props keep thin walls solid on a coarse grid and need few triangles; characters need a fine grid, 30k triangles and
 # 4K textures for faces to survive up close. Character height is rescaled to the mannequin when rigging.
@@ -240,8 +253,10 @@ def paint_underside(mesh, look):
     run(*tool, "paint", mesh, folder / "painted-0.png")
 
 
-def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside):
-    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow)
+def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly="freeform"):
+    if assembly != "freeform" and kind != "character":
+        raise ValueError("MetaHuman assembly only applies to characters")
+    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow, assembly=assembly)
     check_triangles(kind, settings["tris"])
     measure = real_size(kind, size)
     if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
@@ -323,9 +338,14 @@ def clean(kind, out, take, cutout, measure, settings, of):
     edges = stats[f"lod{tris}_open_edges"]
     if kind == "prop":
         return {"open_edges": edges, "height": stats["height_m"]}
-    step(f"Rigging and checking {of}")
+    assembly = settings.get("assembly", "freeform")
+    step(f"Assembling {of}" if assembly != "freeform" else f"Rigging and checking {of}")
     try:
-        blender("rig.py", MANNEQUIN, folder / f"{take}_{tris}.fbx", out / "rig")
+        if assembly != "freeform":
+            mh_head, mh_body = metahuman_base_paths()
+            blender("human_assemble.py", assembly, mh_head, mh_body, folder / f"{take}_{tris}.fbx", out / "rig")
+        else:
+            blender("rig.py", MANNEQUIN, folder / f"{take}_{tris}.fbx", out / "rig")
     except subprocess.CalledProcessError:
         # A malformed candidate (e.g. a missing arm) must not discard the other rigs.
         print(f"Skipping {take}: rigging failed", file=sys.stderr)
@@ -374,6 +394,10 @@ def deliver(kind, out, candidates, cutout, settings, route):
         result["reference_detail"] = picked["reference_detail"]
         result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")
         result["rig"] = str(out / "rig" / f"{pick}.json")
+        assembled_glb = out / "rig" / f"{pick}_assembled.glb"
+        if assembled_glb.exists():
+            result["glb"] = str(assembled_glb)
+        result["delivery"]["assembly"] = settings.get("assembly", "freeform")
     return result
 
 
@@ -410,7 +434,8 @@ def execute(argv):
         build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles)
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
-                    {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside)
+                    {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
+                    args.assembly)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -479,6 +504,7 @@ p.add_argument("--triangles", type=int)
 p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
+p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)
 p.add_argument("body", type=Path)
