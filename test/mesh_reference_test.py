@@ -66,6 +66,14 @@ class ReferenceDetailTest(unittest.TestCase):
         self.assertLess(tex[38, 200].mean(), 70)
         self.assertGreater(tex[33, 200].mean(), 130)
 
+    def test_recovers_faces_on_dark_heads(self):
+        # Dark skin or a helmet must not count as hair, which blocks the projection.
+        self.texture[:] = 45
+        self.ref[:, 128:385, :3] = 45
+        self.ref[45:60, 180:300, 0] = 200
+        self.assertTrue(recover_detail(self.mesh, Image.fromarray(self.ref), self.texture))
+        self.assertGreater(self.texture[13, 24, 0], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

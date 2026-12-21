@@ -48,6 +48,10 @@ def detect_hair_cap(luma_head, sil_head):
         comp = labels == lbl
         if (comp & rim).any() and comp.sum() >= 60:
             hair |= comp
+    # Without clearly brighter skin next to it, this is dark skin or a helmet rather than hair.
+    skin = sil & ~hair
+    if not hair.any() or not skin.any() or np.median(luma_head[skin]) < np.median(luma_head[hair]) + 40:
+        return np.zeros_like(sil)
     return cv2.dilate(hair.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
 
 
