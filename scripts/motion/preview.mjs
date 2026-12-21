@@ -51,7 +51,11 @@ if (studio) {
       const surface = await verified(`M82/${item.medium}/surface/${name}.glb`, hash);
       const url = `/${item.medium}.glb`;
       files.set(url, surface);
-      drafts.push({ ...item, mesh: url });
+      drafts.push({
+        ...item,
+        mesh: url,
+        ...(item.medium === "Character" ? { actor: "Recruit", rig: "/recruit.glb" } : {}),
+      });
     }
     const { gestures } = await import("./rig.mjs");
     for (const [id, folder, hash] of gestures)
@@ -65,6 +69,29 @@ if (studio) {
     );
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
+  }
+  const actors = await verified(
+    "M89/actors-2.json",
+    "e300f1aa5ef2d9d889c842d325ff0fd5fecd7ea57b1adc43e4ebb4e4af8e7304",
+  ).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  for (const { actor, id, meshId, image, surface, animation } of actors ? JSON.parse(actors) : []) {
+    try {
+      await verified(`M80/assets/${id}/asset.png`, image);
+      await verified(`M80/assets/${meshId}/asset.glb`, surface);
+      await verified(`M80/assets/${meshId}/rig.glb`, animation);
+      drafts.push({
+        id,
+        actor,
+        title: `The ${actor}`,
+        medium: "Character",
+        mesh: `/results/${meshId}/asset`,
+        rig: `/results/${meshId}/rig`,
+      });
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
   }
   const sample = await verified(
     "M80/sentries.png",
@@ -145,7 +172,7 @@ const bundle = await build({
           return `${web}/src/MotionImagePreview.tsx`;
         if (
           review === "M32" &&
-          ["./direction.ts", "./adapters.ts", "./director/prompt.ts"].includes(id)
+          ["./direction.ts", "./adapters.ts", "./coverage.ts", "./director/prompt.ts"].includes(id)
         )
           return resolve(import.meta.dirname, id);
         if (id === "./MotionReview") return `${web}/src/MotionReview.tsx`;
@@ -169,7 +196,9 @@ if (studio) {
   for (const page of ["character", "prop", "motion", "sound"])
     files.set(`/generate/${page}`, files.get("/index.html"));
   if (drafts.length) files.set("/generate/examples", files.get("/index.html"));
-  if (files.has("/recruit.glb")) files.set("/generate/examples/recruit", files.get("/index.html"));
+  for (const { actor, rig } of drafts)
+    if (actor && rig)
+      files.set(`/generate/examples/${actor.toLowerCase()}`, files.get("/index.html"));
 }
 files.set("/favicon.svg", await readFile("public/favicon.svg"));
 const types = {

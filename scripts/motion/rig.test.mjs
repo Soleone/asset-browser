@@ -5,6 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { finishMesh } from "./studio.mjs";
 import { rig } from "./rig.mjs";
+import { hasIndexWeights } from "./coverage.ts";
+
+test("desk.rig: distinguish a disconnected pointing finger from a weak connection", () => {
+  const names = ["hand_r", "index_metacarpal_r", "index_01_l", "index_02_r"];
+  const data = [3, 3, 3, 0, 1, 2, 3, 0.5, 0.3, 0.2, 0];
+  const attr = (offset) => ({ count: 1, getComponent: (_, slot) => data[offset + slot] });
+  assert.equal(hasIndexWeights(names, attr(3), attr(7)), false);
+  data[10] = 0.01;
+  assert.equal(hasIndexWeights(names, attr(3), attr(7)), true);
+});
 
 async function workspace(t) {
   const dir = await mkdtemp(join(tmpdir(), "desk-rig-"));

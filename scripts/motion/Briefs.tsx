@@ -2,7 +2,8 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, useGLTF } from "@react-three/drei";
-import { AnimationMixer, Box3, Vector3, type Group } from "three";
+import { AnimationMixer, Box3, Vector3, type Group, type SkinnedMesh } from "three";
+import { hasIndexWeights } from "./coverage.ts";
 import { Studio } from "@/viewers/ModelView";
 import { createRoot } from "react-dom/client";
 import { FilterSelect } from "@/FilterSelect";
@@ -43,6 +44,8 @@ declare const __SENTRIES__: boolean;
 declare const __DRAFTS__: {
   id: string;
   mesh: string;
+  actor?: string;
+  rig?: string;
   title: string;
   medium: "Character" | "Prop";
 }[];
@@ -64,12 +67,27 @@ type Playback = {
   frame?: number;
   hand?: boolean;
   onFrame?: (frame: number) => void;
+  onMissingIndex?: (url: string) => void;
 };
-function Model({ url, clip, frame, hand, onFrame }: { url: string } & Playback) {
+function Model({ url, clip, frame, hand, onFrame, onMissingIndex }: { url: string } & Playback) {
   const { scene: source, animations } = useGLTF(url, false, true);
   // Two result cards can show the same Manny clip at different frames.
   const scene = useMemo(() => clone(source), [source]);
   const pivot = useRef<Group>(null);
+  useEffect(() => {
+    if (!onMissingIndex || !clip) return;
+    const mesh = scene.getObjectByProperty("isSkinnedMesh", true) as SkinnedMesh | undefined;
+    if (!mesh) return;
+    const { skinIndex, skinWeight } = mesh.geometry.attributes;
+    if (
+      !hasIndexWeights(
+        mesh.skeleton.bones.map((bone) => bone.name),
+        skinIndex,
+        skinWeight,
+      )
+    )
+      onMissingIndex(url);
+  }, [scene, url, clip, onMissingIndex]);
   const view = useMemo(() => {
     const mixer = new AnimationMixer(scene);
     if (animations.length) {
@@ -1206,13 +1224,23 @@ function DeskView() {
     </main>
   );
 }
+const actors = __DRAFTS__.flatMap(({ actor, rig }) =>
+  actor && rig ? [{ label: actor, value: rig }] : [],
+);
+const currentActor = actors.find(
+  ({ label }) => location.pathname === `/generate/examples/${label.toLowerCase()}`,
+);
+
 function Gestures({ url }: { url?: string }) {
   const slider = useRef<HTMLInputElement>(null);
   const [action, choose] = useState("N");
   const [take, switchTake] = useState(1);
   const [frame, seek] = useState<number>();
   const [hand, focus] = useState(false);
-  const [manny, compare] = useState(false);
+  const [actor, compare] = useState(url ?? currentActor?.value ?? "/recruit.glb");
+  const manny = actor === "manny";
+  const [missingIndex, markMissingIndex] = useState<string>();
+  const options = url ? [{ label: "Character", value: url }] : actors;
   return (
     <section
       className={url ? "space-y-3 text-sm" : "mx-auto max-w-3xl space-y-4 p-4 text-sm sm:p-6"}
@@ -1224,14 +1252,19 @@ function Gestures({ url }: { url?: string }) {
           <h1 className="text-xl font-semibold">Gesture comparison</h1>
         )}
         <Tabs
-          value={manny ? "manny" : "recruit"}
+          className="max-w-full"
+          value={actor}
           onValueChange={(v) => {
             if (frame === undefined) seek(Number(slider.current?.value));
-            compare(v === "manny");
+            compare(String(v));
           }}
         >
-          <TabsList>
-            <TabsTrigger value="recruit">{url ? "Character" : "Recruit"}</TabsTrigger>
+          <TabsList className="h-auto flex-wrap">
+            {options.map(({ label, value }) => (
+              <TabsTrigger key={value} value={value}>
+                {label}
+              </TabsTrigger>
+            ))}
             <TabsTrigger value="manny">Original Manny</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -1251,8 +1284,9 @@ function Gestures({ url }: { url?: string }) {
         </Tabs>
       </div>
       <Inspect
-        url={manny ? `/manny-${action}${take}.glb` : (url ?? "/recruit.glb")}
+        url={manny ? `/manny-${action}${take}.glb` : actor}
         clip={manny ? undefined : action + take}
+        onMissingIndex={markMissingIndex}
         hand={hand}
         frame={frame}
         onFrame={(value) => {
@@ -1283,14 +1317,20 @@ function Gestures({ url }: { url?: string }) {
         <span>{frame === undefined ? "Playing" : `Frame ${frame}`}</span>
       </div>
       <p className="text-muted-foreground">
+        {missingIndex === actor && (
+          <strong className="block text-foreground">
+            The right index finger isn’t connected to its bones. This mesh can’t point
+            independently.
+          </strong>
+        )}
         Switch characters to compare the same frame.{" "}
         {url
           ? "Experimental stationary fit. Check hands, joints and boots before reuse."
-          : "The Recruit’s finger deformation is still rough."}
+          : "Each character uses the same animation. Inspect the hands and shoulders for stretching."}
       </p>
       {!url && (
         <a className="underline" href="/generate/examples">
-          View rest pose and spyglass
+          View reference images and static meshes
         </a>
       )}
     </section>
@@ -1302,13 +1342,13 @@ function Examples() {
       <h1 className="text-xl font-semibold">From reference to 3D</h1>
       <p className="text-muted-foreground">TRELLIS.2 · Baked PBR materials · Seed 83</p>
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-        {__DRAFTS__.map(({ id, mesh, title, medium }) => (
+        {__DRAFTS__.map(({ id, mesh, title, medium, actor, rig }) => (
           <article className="space-y-3" key={id}>
             <h2 className="font-medium">{title}</h2>
             <Output entry={{ id, medium, raw: title }} example={mesh} />
-            {medium === "Character" && (
-              <a className="block underline" href="/generate/examples/recruit">
-                Watch the Recruit perform
+            {actor && rig && (
+              <a className="block underline" href={`/generate/examples/${actor.toLowerCase()}`}>
+                Watch the {actor} perform
               </a>
             )}
             <a className="block underline" href={`/generate/${medium.toLowerCase()}`}>
@@ -1321,11 +1361,10 @@ function Examples() {
   );
 }
 const examples = location.pathname === "/generate/examples";
-const recruit = location.pathname === "/generate/examples/recruit";
-document.title = recruit ? "Recruit · Gestures" : examples ? "3D examples" : "Generate";
+document.title = currentActor ? "Gesture comparison" : examples ? "3D examples" : "Generate";
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider themes={themeOptions} storageKey="motion-preview">
-    {(recruit || examples) && (
+    {(currentActor || examples) && (
       <nav
         aria-label="Generate navigation"
         className="mx-auto flex max-w-4xl items-center gap-2 px-4 pt-4 text-sm text-muted-foreground sm:px-6"
@@ -1337,14 +1376,14 @@ createRoot(document.getElementById("root")!).render(
         <a className="hover:underline" href="/generate/examples">
           3D examples
         </a>
-        {recruit && (
+        {currentActor && (
           <>
             {" "}
-            / <span className="text-foreground">Recruit gestures</span>
+            / <span className="text-foreground">Gestures</span>
           </>
         )}
       </nav>
     )}
-    {recruit ? <Gestures /> : examples ? <Examples /> : <DeskView />}
+    {currentActor ? <Gestures /> : examples ? <Examples /> : <DeskView />}
   </ThemeProvider>,
 );
