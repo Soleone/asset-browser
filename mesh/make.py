@@ -42,7 +42,7 @@ BLENDER = MODELS / "blender"
 # setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
 POSE = MODELS / "mannequin/pose.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
-HUMAN_ASSEMBLIES = ("freeform", "metahuman-splice", "metahuman-base")
+HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment", "metahuman-splice", "metahuman-base")
 
 
 def metahuman_base_paths():

@@ -1,12 +1,14 @@
 """Assemble a generated human character with a clean MetaHuman head and skeleton.
 
 usage: blender -b --python human_assemble.py -- <mode> <mh_head.fbx> <mh_body.fbx> <character.fbx|glb> <out_dir>
-mode is metahuman-splice (Path 1: splice MetaHuman head + hands onto generated clothed body) or
-metahuman-base (Path 2: full MetaHuman body + head with generated clothing shell and inner-body culling).
+mode is metahuman-splice (splice MetaHuman head + hands onto generated clothed body),
+metahuman-base (full MetaHuman body + head with generated clothing shell and inner-body culling), or
+metahuman-garment (Lane 1: standalone UE MetaHuman wardrobe SkeletalMesh + unpacked PBR textures on metahuman_base_skel).
 Writes <out_dir>/<name>_rigged.fbx, <out_dir>/<name>_assembled.glb, and <out_dir>/<name>.json.
 """
 import json
 import math
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -17,7 +19,7 @@ import numpy as np
 from mathutils import Euler, Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-MODES = ("metahuman-splice", "metahuman-base")
+MODES = ("metahuman-splice", "metahuman-base", "metahuman-garment")
 HAND_BONE_KEYS = ("hand_", "thumb_", "index_", "middle_", "ring_", "pinky_", "metacarpal", "wrist")
 
 
@@ -121,6 +123,154 @@ def cut_character_head_and_hands(character, neck_z, axes):
     bm.to_mesh(character.data)
     bm.free()
     character.data.update()
+
+
+def push_garment_outside_body(bm, mw, mh_body, clearance_m=0.010):
+    """Push any garment vertex inside or within clearance_m of mh_body outward along the body normal."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bvh = BVHTree.FromObject(mh_body, depsgraph)
+    body_mw = mh_body.matrix_world
+    body_inv = body_mw.inverted()
+    body_nmat = body_mw.to_3x3()
+
+    moved = set()
+    for v in bm.verts:
+        w = v.co
+        loc, normal, _, dist = bvh.find_nearest(body_inv @ w, 0.12)
+        if loc is None:
+            continue
+        hit_w = body_mw @ loc
+        n_w = (body_nmat @ normal).normalized()
+        signed_dist = (w - hit_w).dot(n_w)
+        if signed_dist < clearance_m:
+            v.co = hit_w + n_w * clearance_m
+            moved.add(v)
+
+    # Light Laplacian smooth on pushed vertices so transitions stay natural
+    for _ in range(2):
+        updates = {}
+        for v in moved:
+            nbrs = [e.other_vert(v).co for e in v.link_edges]
+            if nbrs:
+                avg = sum(nbrs, Vector((0.0, 0.0, 0.0))) / len(nbrs)
+                updates[v] = v.co.lerp(avg, 0.35)
+        for v, co in updates.items():
+            v.co = co
+
+
+def carve_standalone_garment(character, mh_body, body_arm, neck_z, collar_offset=0.005, inflate_m=0.005):
+    """Planar-bisect head and hands, drop floating shards, and push garment cleanly outside mh_body."""
+    bm = bmesh.new()
+    bm.from_mesh(character.data)
+    mw = character.matrix_world
+    bm.transform(mw)
+
+    bmesh.ops.bisect_plane(
+        bm,
+        geom=bm.verts[:] + bm.edges[:] + bm.faces[:],
+        plane_co=(0.0, 0.0, neck_z + collar_offset),
+        plane_no=(0.0, 0.0, 1.0),
+        clear_outer=True,
+    )
+
+    for b_low, b_hand in (("lowerarm_l", "hand_l"), ("lowerarm_r", "hand_r")):
+        p_low = body_arm.matrix_world @ body_arm.data.bones[b_low].head_local
+        p_hand = body_arm.matrix_world @ body_arm.data.bones[b_hand].head_local
+        axis = (p_hand - p_low).normalized()
+        cut_pt = p_hand - axis * 0.025
+        sign = 1.0 if b_hand.endswith("_l") else -1.0
+        side_faces = [f for f in bm.faces if f.calc_center_median().x * sign > 0.25]
+        if side_faces:
+            side_verts = list({v for f in side_faces for v in f.verts})
+            side_edges = list({e for f in side_faces for e in f.edges})
+            bmesh.ops.bisect_plane(
+                bm,
+                geom=side_verts + side_edges + side_faces,
+                plane_co=cut_pt,
+                plane_no=axis,
+                clear_outer=True,
+            )
+
+    bm.verts.ensure_lookup_table()
+    visited = set()
+    islands = []
+    for v in bm.verts:
+        if v in visited:
+            continue
+        stack, comp = [v], []
+        visited.add(v)
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for e in cur.link_edges:
+                ov = e.other_vert(cur)
+                if ov not in visited:
+                    visited.add(ov)
+                    stack.append(ov)
+        islands.append(comp)
+    islands.sort(key=len, reverse=True)
+    for isl in islands[1:]:
+        if len(isl) < 200:
+            bmesh.ops.delete(bm, geom=isl, context="VERTS")
+
+    bm.normal_update()
+    for v in bm.verts:
+        v.co += v.normal * inflate_m
+    push_garment_outside_body(bm, mw, mh_body, clearance_m=0.010)
+
+    bm.transform(mw.inverted())
+    bm.to_mesh(character.data)
+    bm.free()
+    character.data.update()
+
+
+def export_garment_textures(character, char_path, out_dir):
+    """Copy or unpack PBR texture maps so UE 5.9 can wire a real material without FBX texture loss."""
+    tex_dir = out_dir / "textures"
+    tex_dir.mkdir(parents=True, exist_ok=True)
+    maps = {}
+    stem = char_path.stem
+    suffixes = {
+        "base_color": ("BaseColor", "basecolor", "albedo", "diffuse"),
+        "normal": ("Normal", "normal"),
+        "roughness": ("Roughness", "roughness"),
+        "metallic": ("Metallic", "metallic"),
+        "ao": ("AmbientOcclusion", "ao"),
+    }
+    for key, names in suffixes.items():
+        for tag in names:
+            cand = char_path.parent / f"T_{stem}_{tag}.png"
+            if cand.exists():
+                dst = tex_dir / f"{key}.png"
+                shutil.copy2(cand, dst)
+                maps[key] = str(dst)
+                break
+
+    if not maps:
+        for mat in character.data.materials:
+            if not mat or not mat.use_nodes:
+                continue
+            for node in mat.node_tree.nodes:
+                if node.type != "TEX_IMAGE" or not node.image:
+                    continue
+                img = node.image
+                low = img.name.lower()
+                if "normal" in low:
+                    key = "normal"
+                elif "rough" in low or "metallic" in low or "orm" in low:
+                    key = "roughness"
+                elif "ao" in low or "occl" in low:
+                    key = "ao"
+                else:
+                    key = "base_color"
+                if key in maps:
+                    continue
+                dst = tex_dir / f"{key}.png"
+                img.filepath_raw = str(dst)
+                img.file_format = "PNG"
+                img.save()
+                maps[key] = str(dst)
+    return maps
 
 
 def trim_mh_head_apron(mh_head, min_z):
@@ -419,35 +569,66 @@ def main():
     neck_z = (body_arm.matrix_world @ body_arm.data.bones["neck_01"].head_local).z
     axes = forearm_axes(body_arm)
 
-    cut_character_head_and_hands(character, neck_z, axes)
-    visible_meshes = [mh_head, character]
-
-    hair_obj = attach_groom_cards(mh_head_path.parent / "hair.fbx", maps_dir / "Hair_RGBA.png",
-                                  "MH_Hair", mh_head, head_arm, body_arm, "hair")
-    brows_obj = attach_groom_cards(mh_head_path.parent / "eyebrows.fbx", maps_dir / "Eyebrows_RGBA.png",
-                                   "MH_Eyebrows", mh_head, head_arm, body_arm, "eyebrows")
-    if hair_obj:
-        visible_meshes.append(hair_obj)
-    if brows_obj:
-        visible_meshes.append(brows_obj)
-
-    if mode == "metahuman-splice":
-        trim_mh_head_apron(mh_head, min_z=neck_z - 0.025)
+    garment_textures = {}
+    hands_fbx = None
+    if mode == "metahuman-garment":
+        carve_standalone_garment(character, mh_body, body_arm, neck_z)
         mh_hands = isolate_mh_hands(mh_body, body_arm, axes)
         transfer_mh_weights(character, mh_body, body_arm)
-        bpy.data.objects.remove(mh_body, do_unlink=True)
-        visible_meshes.append(mh_hands)
-        mh_body_verts = len(mh_hands.data.vertices)
+        garment_textures = export_garment_textures(character, char_path, out_dir)
+        for obj in (mh_head, head_arm, mh_body):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        # Export isolated MetaHuman hands on metahuman_base_skel so UE can hide occluded body under full outfits
+        hands_fbx = out_dir / f"{name}_hands.fbx"
+        bpy.ops.object.select_all(action="DESELECT")
+        body_arm.select_set(True)
+        mh_hands.select_set(True)
+        bpy.context.view_layer.objects.active = body_arm
+        bpy.ops.export_scene.fbx(
+            filepath=str(hands_fbx),
+            use_selection=True,
+            object_types={"ARMATURE", "MESH"},
+            add_leaf_bones=False,
+            bake_anim=False,
+            mesh_smooth_type="FACE",
+        )
+        bpy.data.objects.remove(mh_hands, do_unlink=True)
+        visible_meshes = [character]
+        hair_obj = None
+        brows_obj = None
+        mh_body_verts = 0
+        head_morphs = 0
     else:
-        disp = character.modifiers.new("GarmentOffset", "DISPLACE")
-        disp.strength = 0.004
-        disp.mid_level = 0.0
-        bpy.context.view_layer.objects.active = character
-        bpy.ops.object.modifier_apply(modifier=disp.name)
-        transfer_mh_weights(character, mh_body, body_arm)
-        cull_occluded_body(mh_body, character, neck_z, axes)
-        visible_meshes.append(mh_body)
-        mh_body_verts = len(mh_body.data.vertices)
+        cut_character_head_and_hands(character, neck_z, axes)
+        visible_meshes = [mh_head, character]
+
+        hair_obj = attach_groom_cards(mh_head_path.parent / "hair.fbx", maps_dir / "Hair_RGBA.png",
+                                      "MH_Hair", mh_head, head_arm, body_arm, "hair")
+        brows_obj = attach_groom_cards(mh_head_path.parent / "eyebrows.fbx", maps_dir / "Eyebrows_RGBA.png",
+                                       "MH_Eyebrows", mh_head, head_arm, body_arm, "eyebrows")
+        if hair_obj:
+            visible_meshes.append(hair_obj)
+        if brows_obj:
+            visible_meshes.append(brows_obj)
+
+        if mode == "metahuman-splice":
+            trim_mh_head_apron(mh_head, min_z=neck_z - 0.025)
+            mh_hands = isolate_mh_hands(mh_body, body_arm, axes)
+            transfer_mh_weights(character, mh_body, body_arm)
+            bpy.data.objects.remove(mh_body, do_unlink=True)
+            visible_meshes.append(mh_hands)
+            mh_body_verts = len(mh_hands.data.vertices)
+        else:
+            disp = character.modifiers.new("GarmentOffset", "DISPLACE")
+            disp.strength = 0.004
+            disp.mid_level = 0.0
+            bpy.context.view_layer.objects.active = character
+            bpy.ops.object.modifier_apply(modifier=disp.name)
+            transfer_mh_weights(character, mh_body, body_arm)
+            cull_occluded_body(mh_body, character, neck_z, axes)
+            visible_meshes.append(mh_body)
+            mh_body_verts = len(mh_body.data.vertices)
+        head_morphs = len(mh_head.data.shape_keys.key_blocks) - 1 if mh_head.data.shape_keys else 0
 
     max_stretch_mm, stretched_edges = measure_stretch(character, body_arm)
 
@@ -471,17 +652,18 @@ def main():
     )
 
     total_tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in visible_meshes)
-    head_morphs = len(mh_head.data.shape_keys.key_blocks) - 1 if mh_head.data.shape_keys else 0
     stats = {
         "character": str(char_path),
         "assembly": mode,
         "skeleton": "metahuman_base_skel",
-        "textured": textured,
+        "textured": bool(garment_textures) if mode == "metahuman-garment" else textured,
+        "textures": garment_textures,
+        **({"hands_fbx": str(hands_fbx)} if hands_fbx else {}),
         "hair": bool(hair_obj),
         "eyebrows": bool(brows_obj),
         "tris": total_tris,
         "garment_verts": len(character.data.vertices),
-        "mh_head_verts": len(mh_head.data.vertices),
+        "mh_head_verts": 0 if mode == "metahuman-garment" else len(mh_head.data.vertices),
         "mh_body_verts": mh_body_verts,
         "head_morph_targets": head_morphs,
         "span_ratio": fit_stats["span_ratio"],

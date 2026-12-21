@@ -10,17 +10,17 @@ function setup() {
   return { dir, store: draftStore(dir), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('character drafts accept freeform, metahuman-splice, and metahuman-base assemblies', () => {
+test('character drafts accept freeform, metahuman-garment, metahuman-splice, and metahuman-base assemblies', () => {
   const { store, cleanup } = setup();
   try {
-    const draft = store.create({ kind: 'character', prompt: 'A courier', assembly: 'metahuman-splice' });
-    assert.equal(draft.settings.assembly, 'metahuman-splice');
+    const draft = store.create({ kind: 'character', prompt: 'A courier', assembly: 'metahuman-garment' });
+    assert.equal(draft.settings.assembly, 'metahuman-garment');
 
     const updated = store.update(draft.id, { assembly: 'metahuman-base' });
     assert.equal(updated.settings.assembly, 'metahuman-base');
 
     assert.throws(() => store.update(draft.id, { assembly: 'invalid' }), /Choose a character assembly/);
-    assert.throws(() => store.create({ kind: 'prop', prompt: 'A crate', assembly: 'metahuman-splice' }), /Choose a character assembly/);
+    assert.throws(() => store.create({ kind: 'prop', prompt: 'A crate', assembly: 'metahuman-garment' }), /Choose a character assembly/);
   } finally {
     cleanup();
   }

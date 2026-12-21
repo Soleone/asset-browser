@@ -163,7 +163,11 @@ export const discardGeneration = (id: string) =>
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
 export type MeshKind = "prop" | "character";
 export type MeshQuality = "draft" | "standard";
-export type HumanAssembly = "freeform" | "metahuman-splice" | "metahuman-base";
+export type HumanAssembly =
+  | "freeform"
+  | "metahuman-garment"
+  | "metahuman-splice"
+  | "metahuman-base";
 export type ModelState = "off" | "loading" | "ready" | "unloading";
 type MeshInput = {
   kind: MeshKind;

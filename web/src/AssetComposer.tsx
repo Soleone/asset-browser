@@ -193,6 +193,7 @@ export function AssetComposer({
             label="Human assembly"
             items={[
               { value: "freeform", label: "Freeform" },
+              { value: "metahuman-garment", label: "MH Garment" },
               { value: "metahuman-splice", label: "MH Splice" },
               { value: "metahuman-base", label: "MH Base" },
             ]}

@@ -70,7 +70,7 @@ out.mkdir(parents=True)
         (self.root / 'take_30000.ply').write_bytes(b'take_30000.ply')
         archive = self.root / 'hero.master'
         retain(archive, self.root / 'take.ply', self.root / 'image.png', self.root / 'cutout.png',
-               'character', {**self.settings, 'tris': 30000, 'assembly': 'metahuman-splice'}, 1.8,
+               'character', {**self.settings, 'tris': 30000, 'assembly': 'metahuman-garment'}, 1.8,
                dict(seed=7, pipeline_type='1024_cascade', model='trellis2'))
         mh = self.root / 'metahuman'
         mh.mkdir()
@@ -89,7 +89,7 @@ if script == 'cleanup.py':
         lod30000_tris=29500, lod30000_refit=True, lod30000_s=2, height_m=1.8, size_m=[1, 1, 1.8], reference_detail=True)))
 else:
     assert script == 'human_assemble.py'
-    assert args[0] == 'metahuman-splice'
+    assert args[0] == 'metahuman-garment'
     out = Path(args[4])
     out.mkdir(parents=True, exist_ok=True)
     (out / 'winner.json').write_text(json.dumps(dict(
@@ -102,7 +102,7 @@ else:
                                           archive, '30000', 'grid'], text=True,
                                          env={**os.environ, 'MESH_MODELS': str(self.root), 'HF_HOME': str(self.root)})
         result = json.loads(output.splitlines()[-1])
-        self.assertEqual(result['delivery']['assembly'], 'metahuman-splice')
+        self.assertEqual(result['delivery']['assembly'], 'metahuman-garment')
         self.assertTrue(result['glb'].endswith('winner_assembled.glb'))
 
 

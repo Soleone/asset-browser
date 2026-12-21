@@ -16,7 +16,7 @@ const seeds = [42, 1, 2, 3, 4, 5];
 const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
 const glowStrength = [0.1, 100];
-const humanAssemblies = ['freeform', 'metahuman-splice', 'metahuman-base'];
+const humanAssemblies = ['freeform', 'metahuman-garment', 'metahuman-splice', 'metahuman-base'];
 
 const oneOf = (name, value, allowed) => {
   if (!allowed.includes(value)) throw new Error(`Choose ${name}: ${allowed.join(' or ')}`);
