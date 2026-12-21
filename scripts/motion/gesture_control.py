@@ -81,6 +81,32 @@ def limit_clavicle(bones, poses, side, max_deg):
         rotations[clav_key] = bind.inverted() @ new_rel @ bind
 
 
+def clear_off_hand(bones, poses, side, degrees):
+    """Swing the resting non-acting arm outward from the shoulder around the chest forward/back axis."""
+    if not 0 <= degrees <= 30:
+        raise ValueError('Expected offHandClear between 0 and 30 degrees')
+    if degrees == 0:
+        return
+    other = 'l' if side == 'r' else 'r'
+    upper_key = f'upperarm_{other}'
+    bind = bones[upper_key].matrix_local.to_quaternion()
+    angle = math.radians(-degrees if other == 'l' else degrees)
+    chain = [b for b in reversed(bones[upper_key].parent_recursive)]
+    for _, _, rotations in poses:
+        parent = Quaternion()
+        spine = Quaternion()
+        for bone in chain:
+            if bone.name in rotations:
+                b_bind = bone.matrix_local.to_quaternion()
+                parent = parent @ b_bind @ rotations[bone.name] @ b_bind.inverted()
+                if bone.name == 'spine_03':
+                    spine = parent.copy()
+        axis = spine @ Vector((0, 1, 0))
+        cur = parent @ bind @ rotations[upper_key] @ bind.inverted()
+        goal = Quaternion(axis, angle) @ cur
+        rotations[upper_key] = bind.inverted() @ parent.inverted() @ goal @ bind
+
+
 def planted_stance(bones, poses, width):
     """Stationary full Manny only. Keep the opening shoe angles and the animated spine in world space."""
     def rest(key):
@@ -240,5 +266,7 @@ def apply(rig, poses, plan, trial, targeted):
             shoulder = shoulders[end] if end == 1 else shoulders[end-1].slerp(shoulders[end], weight)
             goal = local('upperarm', parent, shoulder)
             rotations[key] = rotations[key].slerp(goal, weight if end == 1 else 1)
+    if targeted and 'offHandClear' in plan:
+        clear_off_hand(bones, poses, side, plan['offHandClear'])
     if targeted and 'stanceWidth' in plan:
         planted_stance(bones, poses, plan['stanceWidth'])
