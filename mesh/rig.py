@@ -5,13 +5,15 @@ character.fbx is a cleanup.py result (meters, feet at the origin, facing -Y like
 <out_dir>/<name>_rigged.fbx (armature + mesh, for import onto SK_Mannequin), <name>-poses.png (rest pose and a
 test pose from the front and side) and <name>.json.
 """
-import json, math, sys, time
+import heapq, json, math, sys, time
 from pathlib import Path
 
 import bmesh
 import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.interpolate import poly_3d_calc
 from mathutils.kdtree import KDTree
 
 mannequin_path, character_path, out = (Path(a) for a in sys.argv[sys.argv.index("--") + 1:])
@@ -125,6 +127,117 @@ def transfer_weights():
     bpy.ops.object.modifier_apply(modifier=transfer.name)
 
 
+def point_tree(points):
+    tree = KDTree(len(points))
+    for index, point in enumerate(points):
+        tree.insert(point, index)
+    tree.balance()
+    return tree
+
+
+def surface_links(points, mesh):
+    """Each vertex's neighbours over the surface, with their distances. Generated meshes are broken into shells, so
+    surfaces within 1 cm that face the same way count as joined."""
+    tree = point_tree(points)
+    normals = [v.normal.copy() for v in mesh.vertices]
+    links = [[(other, apart) for _, other, apart in tree.find_range(point, 0.01) if normal.dot(normals[other]) > 0]
+             for point, normal in zip(points, normals)]
+    for edge in mesh.edges:
+        a, b = edge.vertices
+        apart = (points[a] - points[b]).length
+        links[a].append((b, apart))
+        links[b].append((a, apart))
+    return links
+
+
+def surface_distance(links, starts):
+    """The shortest way over the surface from any start, per vertex."""
+    travelled = [math.inf] * len(links)
+    queue = [(0.0, int(index)) for index in starts]
+    for _, index in queue:
+        travelled[index] = 0.0
+    while queue:
+        so_far, index = heapq.heappop(queue)
+        if so_far > travelled[index]:
+            continue
+        for other, apart in links[index]:
+            if so_far + apart < travelled[other]:
+                travelled[other] = so_far + apart
+                heapq.heappush(queue, (so_far + apart, other))
+    return np.array(travelled)
+
+
+def detour(points, links, wrist):
+    """How much longer the way over the surface from the wrist is than the straight line, per vertex."""
+    away = np.linalg.norm(np.array(points) - np.array(wrist), axis=1)
+    starts = np.flatnonzero(away <= max(0.06, away.min()))
+    straight = point_tree([points[i] for i in starts])
+    extra = surface_distance(links, starts) - [straight.find(point)[2] for point in points]
+    return np.where(np.isfinite(extra), extra, 0)
+
+
+def outside_of_arm(points, mesh, joints):
+    """Vertices around the wrist and along the side of the arm that faces away from the body."""
+    surface = BVHTree.FromPolygons(points, [p.vertices[:] for p in mesh.polygons])
+    tree = point_tree(points)
+    found = {index for _, index, _ in tree.find_range(joints[-1], 0.06)}
+    for start, end in zip(joints, joints[1:]):
+        bone = end - start
+        outward = Vector((math.copysign(1, end.x), 0, 0))
+        outward = (outward - outward.project(bone)).normalized()
+        for step in np.linspace(0, 1, 20):
+            hit = surface.ray_cast(start + bone * step + outward, -outward, 1)[0]
+            if hit:
+                found.add(tree.find(hit)[1])
+    return found
+
+
+def keep_clothing_off_arms(hand_offsets=None, slack=0.08):
+    """Beside a bulky jacket the mannequin's slim arm is nearer than its side, so nearest-surface weights pin the
+    jacket to the arm. The way from the hand to the jacket leads round the armpit: where that detour is much longer
+    than at the matched mannequin point, copy from the nearest mannequin surface with a similar detour or without arm
+    weight. Wide sleeves and shoulder plates hang free of the hand too, so only move what lies nearer to the body than
+    to the outside of the arm, over the surface."""
+    posed = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    donor_points = [body.matrix_world @ v.co for v in posed.vertices]
+    faces = [p.vertices[:] for p in posed.polygons]
+    tree = BVHTree.FromPolygons(donor_points, faces)
+    donor_links = surface_links(donor_points, posed)
+    points = [v.co.copy() for v in character.data.vertices]
+    links = surface_links(points, character.data)
+    moved = 0
+    for side in ("l", "r"):
+        shoulder, elbow, wrist = (armature.matrix_world @ armature.pose.bones[f"{bone}_{side}"].head
+                                  for bone in ("upperarm", "lowerarm", "hand"))
+        donor_arm = arm_weights(body, side)
+        donor_detour = detour(donor_points, donor_links, wrist)
+        arm = np.array([donor_arm[list(f)].max() for f in faces])
+        limit = np.array([donor_detour[list(f)].mean() for f in faces]) + slack
+        if hand_offsets:
+            wrist = wrist + Vector(hand_offsets[side])
+        extra = detour(points, links, wrist)
+        weights = arm_weights(character, side)
+        to_arm = surface_distance(links, outside_of_arm(points, character.data, (shoulder, elbow, wrist)))
+        to_body = surface_distance(links, np.flatnonzero(weights == 0))
+        for index in np.flatnonzero(weights):
+            point, _, face, distance = tree.find_nearest(points[index])
+            if extra[index] <= limit[face] or to_arm[index] <= to_body[index]:
+                continue
+            fitting = []
+            while not fitting:
+                distance = distance * 1.25 + 0.002
+                fitting = [hit for hit in tree.find_nearest_range(points[index], distance)
+                           if arm[hit[2]] == 0 or extra[index] <= limit[hit[2]]]
+            point, _, face, _ = min(fitting, key=lambda hit: hit[3])
+            for group in character.vertex_groups:
+                group.remove([int(index)])
+            for corner, share in zip(faces[face], poly_3d_calc([donor_points[i] for i in faces[face]], point)):
+                for group in body.data.vertices[corner].groups:
+                    character.vertex_groups[group.group].add([int(index)], share * group.weight, "ADD")
+            moved += 1
+    stats["clothing_vertices"] = moved
+
+
 def smooth_weights(repeat):
     """Import keeps vertices split along hard edges. Smoothing each side alone tears the surface open in motion, so
     smooth a welded copy and give every split vertex the same weights."""
@@ -231,6 +344,7 @@ for bone, stop in LIMBS:
     bpy.context.view_layer.update()
 
 transfer_weights()
+keep_clothing_off_arms()
 
 # Generated hands are mitts without separate fingers, so the mannequin's finger weights tear them apart when an
 # animation curls the fingers around a grip. The whole hand follows the hand bone instead.

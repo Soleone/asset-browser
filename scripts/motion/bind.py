@@ -39,10 +39,10 @@ bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 # Simple before it and collapses digit groups after it. Neither is valid here.
 source = Path(__file__).resolve().parents[2] / 'mesh/rig.py'
 code = source.read_bytes()
-if hashlib.sha256(code).hexdigest() != '3fd2d830bf567553ef297aac4c027d84b5db5462577cbc3215ea30dc63fbe8fa':
+if hashlib.sha256(code).hexdigest() != '43b98ccaca074cbb40de39c4a20bd32c48f1e84c93873d67a189637db638ea60':
     raise ValueError('Review changes to donor fitting before use')
 text = code.decode()
-exec(compile(text[text.index('def bounds'):text.index('transfer_weights()\n\n# Generated hands')], str(source), 'exec'))
+exec(compile(text[text.index('def bounds'):text.index('transfer_weights()\nkeep_clothing_off_arms()\n')], str(source), 'exec'))
 
 
 def lay_over(moving, fixed):
@@ -106,79 +106,6 @@ def seat_hands(offsets):
         char_points[:] -= (along * arm_weights(character, side))[:, None] * shift
     character.data.vertices.foreach_set('co', char_points.astype(np.float32).ravel())
     character.data.update()
-
-
-def detour(points, mesh, wrist):
-    """How much longer the way over the surface from the wrist is than the straight line, per vertex. Generated
-    meshes are broken into shells, so surfaces within 1 cm that face the same way count as joined."""
-    tree = KDTree(len(points))
-    for index, point in enumerate(points):
-        tree.insert(point, index)
-    tree.balance()
-    joined = [[] for _ in points]
-    for edge in mesh.edges:
-        a, b = edge.vertices
-        joined[a].append(b)
-        joined[b].append(a)
-    starts = KDTree(len(points))
-    travelled = np.full(len(points), np.inf)
-    queue = []
-    for point, index, _ in tree.find_range(wrist, .06):
-        starts.insert(point, index)
-        travelled[index] = 0
-        queue.append((0., index))
-    if not queue:
-        raise ValueError('No surface around the wrist')
-    starts.balance()
-    while queue:
-        so_far, index = heapq.heappop(queue)
-        if so_far > travelled[index]:
-            continue
-        normal = mesh.vertices[index].normal
-        near = [i for _, i, _ in tree.find_range(points[index], .01) if normal.dot(mesh.vertices[i].normal) > 0]
-        for other in joined[index] + near:
-            distance = so_far + (points[index] - points[other]).length
-            if distance < travelled[other]:
-                travelled[other] = distance
-                heapq.heappush(queue, (distance, other))
-    extra = travelled - [starts.find(point)[2] for point in points]
-    return np.where(np.isfinite(extra), extra, 0)
-
-
-def keep_clothing_off_arms(hand_offsets, slack=.08):
-    """Beside a bulky jacket Manny's slim arm is nearer than Manny's side, so nearest-surface weights pin the jacket
-    to the arm. The way from the hand to the jacket leads round the armpit: where that detour is much longer than at
-    the matched donor point, copy from the nearest donor surface with a similar detour or without arm weight."""
-    posed = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
-    donor_points = [body.matrix_world @ v.co for v in posed.vertices]
-    faces = [p.vertices[:] for p in posed.polygons]
-    tree = BVHTree.FromPolygons(donor_points, faces)
-    moved = 0
-    for side in ('l', 'r'):
-        wrist = armature.matrix_world @ armature.pose.bones[f'hand_{side}'].head
-        donor_arm = arm_weights(body, side)
-        donor_detour = detour(donor_points, posed, wrist)
-        arm = np.array([donor_arm[list(f)].max() for f in faces])
-        limit = np.array([donor_detour[list(f)].mean() for f in faces]) + slack
-        points = [v.co for v in character.data.vertices]
-        extra = detour(points, character.data, wrist + Vector(hand_offsets[side]))
-        for index in np.flatnonzero(arm_weights(character, side)):
-            point, _, face, distance = tree.find_nearest(points[index])
-            if extra[index] <= limit[face]:
-                continue
-            fitting = []
-            while not fitting:
-                distance = distance * 1.25 + .002
-                fitting = [hit for hit in tree.find_nearest_range(points[index], distance)
-                           if arm[hit[2]] == 0 or extra[index] <= limit[hit[2]]]
-            point, _, face, _ = min(fitting, key=lambda hit: hit[3])
-            for group in character.vertex_groups:
-                group.remove([int(index)])
-            for corner, share in zip(faces[face], poly_3d_calc([donor_points[i] for i in faces[face]], point)):
-                for group in body.data.vertices[corner].groups:
-                    character.vertex_groups[group.group].add([int(index)], share * group.weight, 'ADD')
-            moved += 1
-    stats['clothing_vertices'] = moved
 
 
 hand_offsets = transfer_with_hands()
