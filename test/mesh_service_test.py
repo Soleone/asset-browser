@@ -114,6 +114,12 @@ class ServiceTest(unittest.TestCase):
 
     def test_errors_leave_the_service_running(self):
         self.assertIn('5000 to 75000', self.build('urn', '--triangles', 10)[-1]['end'])
+        image = self.root / 'urn.png'
+        image.write_text('x')
+        error = self.ask('mesh', 'prop', image, self.root / 'mesh/draft', '--seed', 42, '--model', 'pixal3d',
+                         '--quality', 'draft')[-1]['end']
+        self.assertIn('Pixal3D does not support draft', error)
+        self.assertFalse((self.root / 'loads').exists())
         self.assertIsNone(self.ask('load')[-1]['end'])
 
     def test_closing_stdin_ends_the_model_too(self):

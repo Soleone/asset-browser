@@ -13,8 +13,9 @@ from pixal3d.pipelines import rembg
 
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = ""  # inference asks for expandable segments, which break under WSL here
 rembg.BiRefNet = lambda model_name: None  # every input is already cut out
-# Pixal3D's own export turns its axes this way; TRELLIS.2 meshes already match.
-TURN = [[-1.0, 0, 0], [0, 0, 1], [0, 1, 0]]
+# Match Pixal3D's camera/grid rotation (inference.distance_from_fov) to Blender Z-up, -Y front, +X right.
+TURN = [[1.0, 0, 0], [0, 0, -1], [0, 1, 0]]
+SUPPORTED_TYPES = ("1024_cascade", "1536_cascade")
 moge = None
 
 
@@ -27,6 +28,8 @@ def load():
 
 
 def reconstruct(pipeline, image, seed, type):
+    if type not in SUPPORTED_TYPES:
+        raise ValueError(f"Pixal3D supports {', '.join(SUPPORTED_TYPES)}, not {type!r}")
     picture = pipeline.preprocess_image(Image.open(image))
     camera = Path(image).with_suffix(".camera.png")
     picture.save(camera)
