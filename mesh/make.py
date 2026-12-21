@@ -213,9 +213,12 @@ def build_skin(cutout, stem, seed, master):
 def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
     triangles = triangles or KINDS[kind]["tris"]
     check_triangles(kind, triangles)
+    pipeline_type = QUALITIES[quality]["type"]
+    if model == "pixal3d" and pipeline_type not in ("1024_cascade", "1536_cascade"):
+        raise ValueError(f"Pixal3D does not support {quality} quality ({pipeline_type}); use standard")
     mesh_model.load(model)
     step("Building the mesh")
-    mesh_model.ask(model, image=cutout, out=stem, seed=seed, type=QUALITIES[quality]["type"], lows=[triangles],
+    mesh_model.ask(model, image=cutout, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
                    low_resolution=KINDS[kind]["low_resolution"], kind=kind)
 
 

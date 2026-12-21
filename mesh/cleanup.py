@@ -101,11 +101,14 @@ if args.input.suffix == ".ply" and material_path.exists():
         attr = high.data.attributes.new(channel, "FLOAT", "POINT")
         attr.data.foreach_set("value", data.astype(np.float32) / 255)
 # Exporters split vertices at flat-shaded edges and UV seams; decimation needs them welded.
+# Generated high-poly meshes also have large patches of inward-wound faces, which otherwise bake inverted normals.
 bm = bmesh.new()
 bm.from_mesh(high.data)
 bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 bm.to_mesh(high.data)
 bm.free()
+high.data.shade_smooth()
 for o in list(bpy.context.scene.objects):
     if o is not high:
         bpy.data.objects.remove(o)
@@ -236,7 +239,9 @@ def bake_textures(low, size):
     bpy.context.view_layer.objects.active = low
     bake = bpy.context.scene.render.bake
     bake.use_selected_to_active = True
-    bake.cage_extrusion = 0.02 * max(stats["size_m"])  # less leaves black specks on flat things
+    # Refitted meshes sit within ~1 grid cell of the high-poly; a 1% cage avoids shooting across collars/necks.
+    refitted = stats.get(f"lod{low.name.rsplit('_', 1)[-1]}_refit", False)
+    bake.cage_extrusion = (0.01 if refitted else 0.02) * max(stats["size_m"])
     bake.margin = 16  # wide enough that lower mips of small charts do not pull in the black background
 
     def bake_map(kind, bake_type):
@@ -246,6 +251,15 @@ def bake_textures(low, size):
         tex.image = image
         nodes.active = tex
         bpy.ops.object.bake(type=bake_type, pass_filter={"COLOR"} if bake_type == "DIFFUSE" else set())
+        if kind == "Normal":
+            # Tangent-space normals with Z < 0.1 (blue < 0.55) are inverted backface/cross-wall ray hits; flatten them.
+            pixels = np.empty(len(image.pixels), np.float32)
+            image.pixels.foreach_get(pixels)
+            pixels = pixels.reshape(-1, 4)
+            bad = pixels[:, 2] < 0.55
+            if bad.any():
+                pixels[bad, :3] = (0.5, 0.5, 1.0)
+                image.pixels.foreach_set(pixels.ravel())
         store(image)
         if kind == "BaseColor" and args.reference:
             recover_detail(low, image)
