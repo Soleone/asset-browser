@@ -1,5 +1,9 @@
 # Browse
 
+| Rule            | When                                                       | Then                                                                                                                     |
+| --------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `browse.motion` | The motion build shows the exact supported full Manny mesh | Generate motion opens its local workspace in a separate tab. Other builds and unsupported assets do not show the action. |
+
 | Rule                     | When                                                                                                 | Then                                                                                                                                                                                                    |
 | ------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `browse.pack-source`     | The Packs menu is open                                                                               | All, Generated, Folders and Fab narrow the menu without changing checked packs or results. The generated root takes precedence over ordinary folders.                                                   |

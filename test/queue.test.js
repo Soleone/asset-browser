@@ -163,6 +163,8 @@ test('normal and mask maps are labeled from their Unreal settings, only color te
 test('recovers a completed export after interruption, evicts only scratch and searches retained labels', async t => {
   const unsupported = { ...listings[1], engineVersion: '', reason: 'Complete project' };
   const f = await fixture(t, [listings[0], unsupported]);
+  // Exercise interruption recovery without racing import and status to create the catalog.
+  openCatalog(f.db).close();
   const child = f.start(f.runArgs, { TEST_INTERRUPT: '1' });
   const exit = once(child, 'exit');
   t.after(() => child.kill());

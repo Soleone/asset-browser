@@ -32,7 +32,10 @@ test("browse.adding: the banner keeps copy success distinct from a rescan warnin
     state: "done",
     phases: [],
     progress: [],
-    result: { copied: [{ pack: "dinnerware", files: 9, kept: null }], warning: "Restart the editor" },
+    result: {
+      copied: [{ pack: "dinnerware", files: 9, kept: null }],
+      warning: "Restart the editor",
+    },
   };
   expect(fetchSummary(job)).toBe("Added to TestGame: 9 files copied (rescan warning)");
   expect(fetchSummary({ ...job, state: "stopped" })).toBe("Stopped adding to TestGame");

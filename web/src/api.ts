@@ -231,7 +231,7 @@ type DraftSettings = {
 };
 /** An asset on its way to a pack, with every take of every step. */
 /** The mesh a skin was made for. Its master holds all looks of a mesh together. */
-export type SkinOf = { master: string; name: string; prompt: string; pack: string };
+type SkinOf = { master: string; name: string; prompt: string; pack: string };
 export type Draft = {
   id: string;
   kind: MeshKind;

@@ -1,4 +1,9 @@
-import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group";
 
 /** The longest side of a prop. Typed in centimeters, kept in meters, and null to have it estimated. */
 export function SizeField({

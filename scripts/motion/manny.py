@@ -1,0 +1,340 @@
+"""Map Kimodo standard T-pose BVHs onto the full catalog Manny and sample the result."""
+import json
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
+
+args = sys.argv[sys.argv.index('--') + 1:]
+diagnose = args[0] == '--gesture'
+stage = args[0][2:] if args[0] in ('--neutral', '--poses', '--targeted') else None
+job = diagnose or stage is not None or args[0] == '--job'
+if job:
+    import hashlib
+    sys.path.insert(0, str(Path(__file__).parent))
+    from generate import ROOT, TARGET, validate
+
+    if diagnose:
+        review = Path(args.pop())
+    if stage in ('poses', 'targeted'):
+        from gesture_control import apply
+        trial = args.pop()
+        plan = json.loads(Path(args.pop()).read_text())
+    _, source, out = args
+    source, out = Path(source), Path(out)
+    folder = ROOT / 'runs/M07'
+    if hashlib.sha256((folder / 'walk.glb').read_bytes()).hexdigest() != '375409261c2c2429facce45ab0d78cc82ee765c5e1210a3efc033f5e4675c3c8':
+        raise ValueError('Unexpected Manny bind fixture')
+    recipe = json.loads((source / 'job.json').read_text())
+    count = recipe['takes']
+    stems = ['source'] if count == 1 else [f'source/source_{i:02}' for i in range(count)]
+    if not (recipe['status'] == 'completed' and recipe['id'] == source.name and recipe['local_evaluation'] is True
+            and recipe['target'] == 'SKM_Manny' and recipe['targetHashes'] == TARGET and recipe['fps'] == 30
+            and 1 <= count <= 4 and recipe['sources'] == stems and recipe['duration'] in range(2, 7)):
+        raise ValueError('Expected a completed full Manny job')
+    for stem in stems:
+        validate(source / stem, recipe['duration'] * 30)
+else:
+    folder, out = map(Path, args)
+out.mkdir()
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.fps = 30
+bpy.ops.import_scene.gltf(filepath=str(folder / 'walk.glb'))
+rig, = [o for o in scene.objects if o.type == 'ARMATURE']
+mesh, = [o for o in scene.objects if o.type == 'MESH' and o.find_armature() == rig]
+assert len(rig.data.bones) == 161
+mapping = {'pelvis': 'Hips', 'spine_01': 'Spine1', 'spine_02': 'Spine2', 'spine_03': 'Chest',
+           'neck_01': 'Neck1', 'neck_02': 'Neck2', 'head': 'Head'}
+children = {}
+for side, prefix in [('l', 'Left'), ('r', 'Right')]:
+    for chain in [(('clavicle', 'Shoulder'), ('upperarm', 'Arm'), ('lowerarm', 'ForeArm'), ('hand', 'Hand')),
+                  (('thigh', 'Leg'), ('calf', 'Shin'), ('foot', 'Foot'), ('ball', 'ToeBase'))]:
+        names = [f'{name}_{side}' for name, _ in chain]
+        children.update(zip(names, names[1:]))
+        for name, (_, joint) in zip(names, chain):
+            mapping[name] = prefix + joint
+
+
+def rest(armature, name):
+    return armature.data.bones[name].head_local
+
+
+def leg_length(armature, names):
+    return sum((rest(armature, a) - rest(armature, b)).length for a, b in zip(names, names[1:]))
+
+
+def palm_frame(armature, wrist, middle, index, pinky):
+    forward = (rest(armature, middle) - rest(armature, wrist)).normalized()
+    normal = forward.cross(rest(armature, index) - rest(armature, pinky)).normalized()
+    return Matrix((forward, normal.cross(forward), normal)).transposed().to_quaternion()
+
+
+def retarget(file, clearance, forward=0, *, limit_wrist=job):
+    bpy.ops.import_anim.bvh(filepath=str(file), axis_forward='-Z', axis_up='Y', global_scale=.01)
+    src = bpy.context.object
+    data = np.load(file.with_suffix('.npz'))
+    scale = leg_length(rig, ['thigh_l', 'calf_l', 'foot_l']) / leg_length(src, ['LeftLeg', 'LeftShin', 'LeftFoot'])
+    # Align each limb's rest direction before applying source world rotations.
+    correction = {}
+    for name, child in children.items():
+        a = rest(rig, child) - rest(rig, name)
+        b = rest(src, mapping[child]) - rest(src, mapping[name])
+        correction[name] = a.rotation_difference(b)
+    # The hand has no mapped child. Use knuckles to recover palm direction and roll.
+    for side, prefix in [('l', 'LeftHand'), ('r', 'RightHand')]:
+        target = palm_frame(rig, f'hand_{side}', f'middle_01_{side}', f'index_01_{side}', f'pinky_01_{side}')
+        source = palm_frame(src, prefix, prefix + 'Middle2', prefix + 'Index2', prefix + 'Pinky2')
+        correction[f'hand_{side}'] = source @ target.inverted()
+    travel = data['smooth_root_pos'][:, [0, 2]] * [scale, -scale]
+    travel -= travel[0].copy()
+    poses = []
+    for i, xy in enumerate(travel):
+        scene.frame_set(i + 1)
+        delta = {'root': Quaternion()}
+        local = {}
+        for bone in rig.data.bones:
+            if bone.name == 'root':
+                continue
+            parent = delta[bone.parent.name]
+            if bone.name not in mapping:
+                delta[bone.name] = parent
+                continue
+            joint = src.pose.bones[mapping[bone.name]]
+            rotation = joint.matrix.to_quaternion() @ joint.bone.matrix_local.to_quaternion().inverted()
+            delta[bone.name] = rotation @ correction.get(bone.name, Quaternion())
+            if clearance and bone.name.startswith(('upperarm_', 'lowerarm_', 'hand_')):
+                axis = delta['spine_03'] @ Vector((0, 1, 0))
+                angle = np.radians(-clearance if bone.name.endswith('_l') else clearance)
+                delta[bone.name] = Quaternion(axis, angle) @ delta[bone.name]
+                if forward:
+                    lift = delta['spine_03'] @ Vector((1, 0, 0))
+                    delta[bone.name] = Quaternion(lift, np.radians(-forward)) @ delta[bone.name]
+            # For unarmed locomotion, limit wrist flexion without discarding palm roll.
+            if limit_wrist and bone.name.startswith('hand_'):
+                wrist = rest(rig, bone.name)
+                forearm = parent @ (wrist - rest(rig, bone.parent.name))
+                palm = delta[bone.name] @ (rest(rig, 'middle_01_' + bone.name[-1]) - wrist)
+                align = palm.rotation_difference(forearm)
+                if align.angle > np.radians(18):
+                    delta[bone.name] = Quaternion(align.axis, align.angle - np.radians(18)) @ delta[bone.name]
+            bind = bone.matrix_local.to_quaternion()
+            local[bone.name] = bind.inverted() @ parent.inverted() @ delta[bone.name] @ bind
+        root = Vector((*xy, 0))
+        pelvis = src.pose.bones['Hips'].head * scale - root - rest(rig, 'pelvis')
+        # Transfer vertical displacement, not the source hip socket height.
+        pelvis.z = (src.pose.bones['Hips'].head.z - rest(src, 'Hips').z) * scale
+        poses.append((root, pelvis, local))
+    source_action = src.animation_data.action
+    bpy.data.objects.remove(src, do_unlink=True)
+    bpy.data.actions.remove(source_action)
+    return poses, data['foot_contacts'][:, [1, 4]], scale
+
+
+def transition(idle, walk, contacts):
+    # A mid-air crossfade can drive the support foot through the floor.
+    start = next(i for i in range(len(walk) - 9) if contacts[i:i + 10].all(axis=0).any())
+    walk = walk[start:]
+    result = idle[:30]
+    position = result[-1][0].copy()
+    for i, (root, hips, rotations) in enumerate(walk):
+        u = min(i / 9, 1)
+        weight = u ** 2 * (3 - 2 * u)
+        if i:
+            position = position + (root - walk[i - 1][0]) * weight
+        if i < 10:
+            _, old_hips, old = idle[30 + i]
+            hips = old_hips.lerp(hips, weight)
+            rotations = {k: old[k].slerp(q, weight) for k, q in rotations.items()}
+        result.append((position, hips, rotations))
+    return result, start
+
+
+def bake(name, poses):
+    action = bpy.data.actions.new(name)
+    rig.animation_data.action = action
+    previous = {}
+    for frame, (root, pelvis, rotations) in enumerate(poses, 1):
+        for key, shift in [('root', root), ('pelvis', pelvis)]:
+            bone = rig.pose.bones[key]
+            bone.location = bone.bone.matrix_local.to_quaternion().inverted() @ shift
+            bone.keyframe_insert('location', frame=frame)
+        for key, q in rotations.items():
+            bone = rig.pose.bones[key]
+            if key in previous and previous[key].dot(q) < 0:
+                q = -q
+            previous[key] = q
+            bone.rotation_quaternion = q
+            bone.keyframe_insert('rotation_quaternion', frame=frame)
+    action.use_fake_user = True
+
+
+def support_blend(side):
+    # Translate the character to pin the supporting toe during the crossfade.
+    # Carry the resulting horizontal offset through the rest of the take.
+    root = rig.pose.bones['root']
+    inverse = root.bone.matrix_local.to_quaternion().inverted()
+    hips = rig.pose.bones['pelvis']
+    local_up = hips.bone.matrix_local.to_quaternion().inverted() @ Vector((0, 0, 1))
+    frames = []
+    for frame in range(31, scene.frame_end + 1):
+        scene.frame_set(frame)
+        toe = rig.pose.bones[f'ball_{side}'].head.copy()
+        if frame == 31:
+            anchor = toe
+        if frame <= 40:
+            correction = anchor - toe
+            obj = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            correction.z = 0
+            lift = max(0, -min(v.co.z for v in obj.data.vertices))
+        else:
+            lift = 0
+        frames.append((frame, root.location + inverse @ correction, hips.location + local_up * lift))
+    for frame, location, pelvis in frames:
+        if frame <= 40:
+            hips.location = pelvis
+            hips.keyframe_insert('location', frame=frame)
+        root.location = location
+        root.keyframe_insert('location', frame=frame)
+
+
+def region_faces(prefixes):
+    # Only triangles fully assigned by dominant weight to the region.
+    groups = [mesh.vertex_groups[max(v.groups, key=lambda g: g.weight).group].name for v in mesh.data.vertices]
+    selected = [g.startswith(prefixes) for g in groups]
+    return [p.vertices[:] for p in mesh.data.polygons if all(selected[i] for i in p.vertices)]
+
+
+hand_faces = region_faces(('hand', 'index', 'middle', 'ring', 'thumb', 'pinky'))
+body_faces = region_faces(('pelvis', 'spine', 'thigh', 'calf'))
+assert hand_faces and body_faces
+
+
+def evaluate(name, count, contacts=None, side=None):
+    bones = rig.pose.bones
+    tracks, shoulders, surfaces = [], [], []
+    bends, intersections = [], []
+    for frame in range(count):
+        scene.frame_set(frame + (name != 'reference'))
+        tracks.append([bones[k].head[:] for k in ['root', 'ball_l', 'ball_r', 'hand_l', 'hand_r', 'head']])
+        shoulders.append([bones[k].matrix.to_quaternion()[:] for k in ['upperarm_l', 'upperarm_r']])
+        for suffix in ('l', 'r'):
+            elbow, wrist, knuckle = [bones[f'{part}_{suffix}'].head for part in ('lowerarm', 'hand', 'middle_01')]
+            bends.append(np.degrees((wrist - elbow).angle(knuckle - wrist)))
+        obj = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        verts = np.empty(len(obj.data.vertices) * 3, dtype=np.float32)
+        obj.data.vertices.foreach_get('co', verts)
+        verts = verts.reshape(-1, 3)
+        coords = verts.tolist()
+        hands = BVHTree.FromPolygons(coords, hand_faces, all_triangles=True)
+        body = BVHTree.FromPolygons(coords, body_faces, all_triangles=True)
+        if hands.overlap(body):
+            intersections.append(frame)
+        if job:
+            surfaces.append(verts[:, 2].min())
+        elif frame % 2 == 0:
+            surfaces.append(verts - np.array(bones['root'].head, dtype=np.float32))
+    surfaces = np.array(surfaces)
+    if not job:
+        np.save(out / f'{name}.npy', surfaces)
+    x, q = np.array(tracks), np.array(shoulders)
+    steps = abs((q[1:] * q[:-1]).sum(2))
+    relative = x - x[:, :1]
+    result = dict(surface_min_m=float(surfaces.min() if job else surfaces[:, :, 2].min()), travel_m=np.linalg.norm(x[-1, 0] - x[0, 0]),
+                  shoulder_step_deg=np.degrees(2 * np.arccos(np.clip(steps, 0, 1))).max(),
+                  seam_m=np.linalg.norm(relative[-1] - relative[0], axis=1).max(),
+                  hand_peak_m=x[:, 3:5, 2].max(), toe_min_m=x[:, 1:3, 2].min())
+    result.update(wrist_median_deg=np.median(bends), hand_overlap_frames=intersections)
+    if side:
+        support = x[30:40, 1 if side == 'l' else 2, :2]
+        result['blend_drift_mm'] = np.linalg.norm(support - support[0], axis=1).max() * 1000
+    if contacts is not None:
+        moving = np.linalg.norm(np.diff(x[:, 1:3, :2], axis=0), axis=2)
+        drift = moving[contacts[1:] & contacts[:-1]]
+        if drift.size:
+            result.update(contact_p95_mm=np.percentile(drift, 95) * 1000, contact_max_mm=drift.max() * 1000)
+        else:
+            result.update(contact_p95_mm=None, contact_max_mm=None)
+    return result
+
+
+metrics = {}
+if not job:
+    np.save(out / 'faces.npy', np.array([p.vertices[:] for p in mesh.data.polygons], dtype=np.int32))
+    metrics['reference'] = evaluate('reference', 83)
+rig.animation_data_clear()
+rig.animation_data_create()
+for bone in rig.pose.bones:
+    bone.rotation_mode = 'QUATERNION'
+    bone.location = (0, 0, 0)
+    bone.rotation_quaternion = Quaternion()
+    bone.scale = (1, 1, 1)
+if diagnose:
+    from gesture import compare
+    compare(source, review, out, rig, retarget, bake, evaluate)
+elif stage:
+    from gesture import native, sample
+    for index, stem in enumerate(stems, 1):
+        name = f'Motion{index:02}'
+        original, varying = native(source / stem)
+        np.savez(out / f'{name}-native.npz', **original)
+        poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), 0, limit_wrist=False)
+        if stage != 'neutral':
+            apply(rig, poses, plan, trial, stage == 'targeted')
+        bake(name, poses)
+        metrics[name] = evaluate(name, len(poses), contacts) | {'source': stem, 'job': source.name, 'scale': scale}
+        np.savez(out / f'{name}-{stage}.npz', **sample(rig, len(poses)))
+        metrics[name]['varying'] = varying
+    evidence = {'reports': metrics, 'stages': ['native', stage]}
+    if stage != 'neutral':
+        evidence.update(plan=plan, trial=trial)
+    (out / 'evidence.json').write_text(json.dumps(evidence, allow_nan=False))
+elif job:
+    for index, stem in enumerate(stems, 1):
+        name = f'Motion{index:02}'
+        # Keep the least altered collision-free action. Never replace a better take with a worse repair.
+        best = None
+        for clearance, forward in [(5, 0), (14, 0), (5, 24), (5, 36)]:
+            poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), clearance, forward)
+            bake(name, poses)
+            action = rig.animation_data.action
+            report = evaluate(name, len(poses), contacts)
+            if best and len(report['hand_overlap_frames']) >= len(metrics[name]['hand_overlap_frames']):
+                bpy.data.actions.remove(action)
+                continue
+            if best:
+                bpy.data.actions.remove(best)
+            best = action
+            best.name = name
+            metrics[name] = report | {
+                'source': stem, 'job': source.name, 'scale': scale, 'clearance_deg': clearance,
+                'forward_deg': forward, 'wrist_limit_deg': 18, 'loop_verified': False,
+            }
+            if not report['hand_overlap_frames']:
+                break
+        rig.animation_data.action = best
+        rig.animation_data.action_slot = best.slots[0]
+
+for seed in (() if job else (17, 41)):
+    takes = {}
+    for kind in ('idle', 'walk', 'swing'):
+        name = f'{kind}-{seed}'
+        poses, contacts, scale = retarget(folder / f'{name}.bvh', {'idle': 14, 'walk': 5, 'swing': 0}[kind])
+        takes[kind] = poses, contacts
+        bake(name, poses)
+        metrics[name] = evaluate(name, len(poses), contacts) | {'scale': scale}
+    name = f'transition-{seed}'
+    poses, start = transition(takes['idle'][0], *takes['walk'])
+    bake(name, poses)
+    scene.frame_end = len(poses)
+    side = 'l' if takes['walk'][1][start:start + 10, 0].all() else 'r'
+    support_blend(side)
+    metrics[name] = evaluate(name, len(poses), side=side) | {'walk_start': start, 'support': side}
+if not diagnose:
+    scene.frame_start, scene.frame_end = 1, len(poses)
+    scene.frame_set(1)
+    bpy.ops.wm.save_as_mainfile(filepath=str(out / 'manny.blend'))
+    (out / 'metrics.json').write_text(json.dumps(metrics, indent=2, allow_nan=False) + '\n')

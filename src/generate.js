@@ -40,6 +40,17 @@ function publishTake(directory, temporary, metadata) {
   }
 }
 
+function soundDirection(input, { medium, raw, effective, resolver, overridden, layers }) {
+  if (raw !== input.prompt) throw new Error('Direction belongs to a different request');
+  if (medium !== 'Sound' || typeof overridden !== 'boolean' || typeof resolver !== 'string' || !resolver
+    || !Array.isArray(layers) || new Set(layers.map(entry => entry?.layer)).size !== layers.length
+    || layers.some(entry => !['Project', 'Persona'].includes(entry?.layer) || typeof entry.id !== 'string' || !entry.id
+      || !Number.isSafeInteger(entry.revision) || entry.revision < 1)) throw new Error('Expected approved sound direction');
+  // Validate worker limits without replacing the reviewed text with a trimmed display name.
+  request({ ...input, prompt: effective });
+  return { medium, raw, effective, resolver, overridden, layers: layers.map(({ layer, id, revision }) => ({ layer, id, revision })) };
+}
+
 export function generationJobs(db, previews, packs, configuredPython) {
   const modelRoot = process.env.ASSET_BROWSER_AUDIO_MODELS;
   const fake = process.env.ASSET_BROWSER_GENERATE_WORKER;
@@ -137,7 +148,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
     return { pack, path, file, seed: metadata.seed, preview: `/previews/${basename(asset.media.find(entry => entry.role === 'audio').file)}` };
   }
 
-  async function run(job) {
+  async function run(job, direction) {
     const draft = drafts.get(job.id);
     const stopped = () => job.state === 'stopping' || closing.signal.aborted || draft?.discarded;
     try {
@@ -157,12 +168,13 @@ export function generationJobs(db, previews, packs, configuredPython) {
         const temporary = join(draft?.directory ?? directory, `.${id}.part`);
         try {
           const seed = job.seed === undefined ? undefined : job.seed + i;
-          const answer = await worker.ask(JSON.stringify({ prompt: job.prompt, duration: job.duration, seed, out: temporary }));
+          const answer = await worker.ask(JSON.stringify({ prompt: direction?.effective ?? job.prompt, duration: job.duration, seed, out: temporary }));
           if (answer.error) throw new Error(answer.error);
           if (answer.file !== temporary || !Number.isInteger(answer.seed) || answer.seed < 0 || answer.seed > maxSeed
             || (seed !== undefined && seed !== answer.seed)) throw new Error('Invalid response from the generation worker');
           if (closing.signal.aborted || draft?.discarded) break;
           const metadata = { prompt: job.prompt, seed: answer.seed, duration: job.duration, model, createdAt: new Date().toISOString() };
+          if (direction) metadata.direction = direction;
           if (draft) {
             const { convertMedia } = await import('./media.js');
             const { bytes } = await convertMedia('audio', temporary);
@@ -196,13 +208,15 @@ export function generationJobs(db, previews, packs, configuredPython) {
       if (loading || hasJobs()) throw new Error('Wait until model loading or generation finishes before unloading');
       await unload();
     },
-    enqueue(input, { draft = false, replace } = {}) {
+    enqueue(input, { draft = false, replace, direction } = {}) {
       closing.signal.throwIfAborted();
       const missing = setup();
       if (missing) throw new Error(missing);
       const active = [...recent.values()].filter(job => !job.endedAt).length;
       if (active >= 8) throw new Error('The generation queue is full');
       const spec = request(input);
+      // Trusted local adapter only. Keep the original prompt for naming and never broadcast notes.
+      const snapshot = direction && soundDirection(input, direction);
       const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] };
       if (draft) {
         drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'asset-browser-takes-')), takes: new Map() });
@@ -211,7 +225,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       recent.set(job.id, job);
       if (recent.size > 24) removeDraft([...recent.values()].find(job => job.endedAt).id);
       publish(job);
-      tail = tail.then(() => run(job));
+      tail = tail.then(() => run(job, snapshot));
       return job;
     },
     wait: () => tail,
