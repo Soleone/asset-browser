@@ -194,6 +194,15 @@ The original comparisons use Three’s four-weight skinning. `surface.mjs` is a 
 
 Use M27 commands with `runs/M28/base.json` and `profile.json` and separate destinations. `offer` opens the palm upward, `draw` curls the fingers and tips the palm inward. Check two curls, not the point/stop score. `node scripts/motion/preview.mjs --beckon` serves the matched pairs on 4380.
 
+### Acting controls (opt-in)
+
+Targeted plans accept two optional posture keys without changing legacy replays:
+
+- `quietTurnAxis`: `"world"` (default, matches M26–M28 replays) or `"local"` (twists around the spine’s own vertical axis so forward/backward torso pitch does not swing into lateral roll).
+- `clavicleMaxElev`: positive degrees; soft-caps upward clavicle elevation relative to rest via `limit * tanh(elev / limit)` before solving the reaching arm, leaving downward depression and protraction unchanged.
+
+Verified with `M16/9111b0db` (`quietTurnAxis: "local"`, `clavicleMaxElev: 14`), `M19/guard` locomotion parity, and fresh held-out `M16/adcb0a3c` (seed 211, `stop -> point`).
+
 ### Offline direction checks
 
 `node scripts/motion/director/evaluate.mjs` emits the M35 baseline for 26 authored examples. `cases.mjs` specifies required wording, exclusions, exact overrides and control eligibility. `evaluate.mjs` binds a test profile by ID and revision; no free-text note grants controls. This is a specification suite, not a recognition score. The M34 editor remains separate.
