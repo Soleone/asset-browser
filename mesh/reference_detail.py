@@ -117,6 +117,8 @@ def align(image, positions, charts, texture):
         if tpl.std() > 6.0:
             tpl_z = tpl - tpl.mean()
             tpl_norm = float(np.linalg.norm(tpl_z))
+            base_hair = hair_ref[(ys + sdy).clip(0, HEAD - 1), (xs + sdx).clip(0, 1023)].mean()
+            hair_limit = max(0.20, float(base_hair) + 0.12)
             best_corr, base_corr = -2.0, -2.0
             for oy in range(sdy - 16, sdy + 17):
                 yy = ys + oy
@@ -126,7 +128,7 @@ def align(image, positions, charts, texture):
                     xx = xs + ox
                     if xx.min() < 0 or xx.max() >= 1024:
                         continue
-                    if (mask[yy, xx] == 0).mean() > 0.10 or hair_ref[yy, xx].mean() > 0.20:
+                    if (mask[yy, xx] == 0).mean() > 0.10 or hair_ref[yy, xx].mean() > hair_limit:
                         continue
                     patch = ref_luma[yy, xx]
                     pz = patch - patch.mean()
@@ -151,7 +153,7 @@ def align(image, positions, charts, texture):
     broad_baked = masked_blur(baked, silhouette.astype(np.float32), 10)
     edge = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
     field = np.dstack([rgb - broad_ref, broad_ref, edge, hair_ref_full])
-    return field, broad_baked, hair_full, cv2.erode(depth, np.ones((3, 3), np.uint8)), feat_dx, feat_dy
+    return field, broad_baked, hair_full, cv2.erode(depth, np.ones((3, 3), np.uint8)), sdx, sdy, feat_dx, feat_dy
 
 
 def bilinear(field, u, v):
@@ -170,7 +172,9 @@ def recover_detail(mesh, image, texture):
     aligned = align(image, positions, charts, texture)
     if aligned is None:
         return False
-    field, broad_baked, hair_full, depth, dx, dy = aligned
+    field, broad_baked, hair_full, depth, sdx, sdy, dx, dy = aligned
+    shift_mag = float(np.hypot(dx - sdx, dy - sdy))
+    replace_strength = float(np.clip(shift_mag / 3.0, 0.0, 1.0))
     facing = -mesh["normals"][:, :, 1]
     painted = np.zeros((size, size), np.uint8)
     delta = np.zeros_like(texture, dtype=np.float32)
@@ -191,7 +195,7 @@ def recover_detail(mesh, image, texture):
         # (v in 140..165) so vertical shifts never warp or split the mouth.
         face_shift = np.clip((HEAD + 5 - v) / 25.0, 0, 1)
         head = np.clip((HEAD + 60 - v) / 60.0, 0, 1)
-        values = bilinear(field, u + dx * face_shift, v + dy * face_shift)
+        values = bilinear(field, u + sdx + (dx - sdx) * face_shift, v + sdy + (dy - sdy) * face_shift)
         weight *= np.clip((values[:, 6] - 1) / 5, 0, 1) * np.clip((WAIST - v) / 80, 0, 1)
 
         bb = bilinear(broad_baked, u, v)
@@ -199,21 +203,28 @@ def recover_detail(mesh, image, texture):
         hr = values[:, 7]
         ref_luma = 0.299 * values[:, 3] + 0.587 * values[:, 4] + 0.114 * values[:, 5]
         bak_luma = 0.299 * bb[:, 0] + 0.587 * bb[:, 1] + 0.114 * bb[:, 2]
-        # Protect baked hair cap from forehead skin (eliminating the hairline band) and stop shifted
-        # reference hair from painting dark blotches onto exposed skin without carving a temple notch.
+        # Protect baked hair cap from forehead skin (eliminating the hairline band) and stop feature-shifted
+        # reference hair from painting dark blotches onto exposed skin without erasing unshifted brows under a brim.
         weight *= np.clip(1.0 - hb, 0, 1)
-        ref_raw = values[:, :3] + values[:, 3:6]
-        ref_raw_luma = 0.299 * ref_raw[:, 0] + 0.587 * ref_raw[:, 1] + 0.114 * ref_raw[:, 2]
-        hair_onto_skin = (hr > 0.5) & (bak_luma > 90.0) & (ref_raw_luma < 75.0)
-        weight *= np.where(hair_onto_skin, 0.0, 1.0)
+        if shift_mag > 0:
+            hr_base = bilinear(field[:, :, 7:8], u + sdx, v + sdy)[:, 0]
+            ref_raw = values[:, :3] + values[:, 3:6]
+            ref_raw_luma = 0.299 * ref_raw[:, 0] + 0.587 * ref_raw[:, 1] + 0.114 * ref_raw[:, 2]
+            hair_onto_skin = (hr > 0.5) & (hr_base < 0.5) & (bak_luma > 90.0) & (ref_raw_luma < 75.0)
+            weight *= np.where(hair_onto_skin, 0.0, 1.0)
         weight *= np.clip((85.0 - np.abs(ref_luma - bak_luma)) / 30.0, 0, 1)
 
-        # On the face, replace smeared/shifted baked detail via frequency separation (broad_baked + photo detail)
-        # instead of adding sharp features over old eyes/mouths. Keep torso broad albedo untouched.
+        # Only use frequency-separated broad_baked replacement when feature alignment shifted the face;
+        # unshifted faces keep crisp baked collar/jaw boundaries without blurring across them.
+        replace = replace_strength * face_shift[:, None]
         broad_mix = 0.22 + 0.63 * face_shift[:, None]
         target_face = bb + broad_mix * (values[:, 3:6] - bb) + (0.65 + 0.35 * head[:, None]) * values[:, :3]
-        target_torso = texture[j, i] + 0.22 * (values[:, 3:6] - texture[j, i]) + 0.65 * values[:, :3]
-        target = face_shift[:, None] * target_face + (1.0 - face_shift[:, None]) * target_torso
+        target_keep = (
+            texture[j, i]
+            + (0.22 + 0.25 * head[:, None]) * (values[:, 3:6] - texture[j, i])
+            + (0.65 + 0.35 * head[:, None]) * values[:, :3]
+        )
+        target = replace * target_face + (1.0 - replace) * target_keep
         delta[j, i] = weight[:, None] * (target - texture[j, i])
 
     # Extend the change through xatlas padding without crossing into another chart.

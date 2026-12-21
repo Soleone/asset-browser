@@ -74,6 +74,31 @@ class ReferenceDetailTest(unittest.TestCase):
         self.assertTrue(recover_detail(self.mesh, Image.fromarray(self.ref), self.texture))
         self.assertGreater(self.texture[13, 24, 0], 100)
 
+    def test_preserves_unshifted_brows_under_brim_shadow_and_sharp_collar(self):
+        # A cap brim shadow connected to side hair in the reference must not erase unshifted dark brows,
+        # and an unshifted face must not smear skin color across the collar boundary.
+        front = np.array([[-0.25, 0, 0], [0.25, 0, 0], [0.25, 0, 1], [-0.25, 0, 1]])
+        uv = np.array([[0, 0], [1, 0], [1, 1], [0, 1]])
+        faces = [[0, 1, 2], [0, 2, 3]]
+        mesh = dict(height=1.0, positions=front[faces], normals=np.tile([0, -1, 0], (2, 3, 1)), uv=uv[faces])
+
+        ref = np.zeros((1024, 1024, 4), np.uint8)
+        ref[:, 256:768] = [180, 145, 125, 255]
+        ref[:52, 256:768, :3] = [90, 105, 70]  # olive cap
+        ref[52:68, 256:768, :3] = [30, 25, 20]  # dark brim shadow + eyebrows touching rim
+        ref[135:220, 256:768, :3] = [75, 90, 55]  # olive shirt collar
+
+        tex = np.full((512, 512, 3), [180, 145, 125], np.uint8)
+        tex[:26, :] = [90, 105, 70]
+        tex[26:34, :] = [120, 100, 90]  # blurry/lighter baked brow band
+        tex[68:110, :] = [75, 90, 55]
+
+        self.assertTrue(recover_detail(mesh, Image.fromarray(ref), tex))
+        # Dark brows/brim shadow (tex row 30 => screen row 60) must be projected, not blocked by hair_onto_skin.
+        self.assertLess(tex[30, 256].mean(), 65)
+        # Sharp green collar right below the chin (tex row 70 => screen row 140) stays green, not skin-smeared.
+        self.assertGreater(int(tex[70, 256, 1]) - int(tex[70, 256, 0]), 10)
+
 
 if __name__ == "__main__":
     unittest.main()
