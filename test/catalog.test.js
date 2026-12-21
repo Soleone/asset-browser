@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openCatalog, packs, scene, search, workRevision, links, mannequinClip } from '../src/catalog.js';
+import { openCatalog, packs, scene, search, workRevision, links } from '../src/catalog.js';
 import { redo } from '../src/steps.js';
 
 function catalog(t) {
@@ -41,7 +41,6 @@ test('preview.manny: rigged generated models discover playable clips on a known 
   assert.deepEqual(get('Undead').animations.map(a => a.name), ['Walk']);
   assert.equal(get('Undead').skeleton, null);
   assert.deepEqual(get('StaticPreview').animations, []);
-  assert.equal(mannequinClip(db, 'previews'), join('previews', 'walk.glb'));
   db.exec("INSERT INTO pack_preferences(pack,hidden) VALUES ('B',1)");
   assert.deepEqual(get('Undead').animations, []);
 });

@@ -660,12 +660,6 @@ const mannyClips = `a.kind = 'animation' AND a.media LIKE '%"animation"%' AND (a
   (SELECT pack, json_extract(source, '$.Skeleton') FROM assets WHERE kind = 'skeletal-mesh'
     AND lower(name) IN ('skm_manny', 'skm_manny_simple', 'skm_quinn', 'skm_quinn_simple'))`;
 
-export function mannequinClip(db, previewDir) {
-  const row = db.prepare(`SELECT a.media FROM assets a WHERE ${mannyClips} LIMIT 1`).get();
-  const file = row && JSON.parse(row.media).find(m => m.role === 'animation')?.file;
-  return file && join(previewDir, file);
-}
-
 // mesh is the skeletal mesh an animation plays on by default, its own pack's first.
 // Every look of a generated mesh, the original first. Empty when it has only one.
 function skins(db, pack, path) {

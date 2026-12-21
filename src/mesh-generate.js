@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { assetAt, mannequinClip } from './catalog.js';
-import { matchMannequin } from './mesh-preview.js';
+import { assetAt } from './catalog.js';
+import { useUnrealBones } from './mesh-preview.js';
 import { addMissingSizes, indexFolderMesh } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
@@ -247,21 +247,20 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     return windows ? execFileSync('wsl.exe', ['-e', 'cat', path], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }) : readFileSync(path);
   }
 
-  async function riggedPreview(job, work, fbx, clip) {
+  async function riggedPreview(job, work, fbx) {
     const copy = join(work, 'preview.fbx');
     copyFileSync(fbx, copy);
     await make(job, ['preview', copy]);
     const preview = join(work, 'preview.glb');
-    await matchMannequin(preview, clip);
+    await useUnrealBones(preview);
     return preview;
   }
 
   // asset says what was built and where it goes; built and files are what the mesh worker made of it.
   async function saveToPack(job, work, built, files, image, asset) {
-    const clip = asset.kind === 'character' && !fake && mannequinClip(db, previews);
     let rigged;
-    if (clip) {
-      try { rigged = await riggedPreview(job, work, files.fbx, clip); }
+    if (asset.kind === 'character' && !fake) {
+      try { rigged = await riggedPreview(job, work, files.fbx); }
       catch (error) {
         if (job.state === 'stopping') throw error;
         built.delivery.warnings.push(`Static preview only: ${error.message}`);
@@ -295,10 +294,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       if (job.state === 'stopping') throw new Error('Stopped');
       if (job.action === 'draft') return await runDraft(job, work);
       if (job.action === 'preview') {
-        const clip = mannequinClip(db, previews);
-        if (!meshModels || !clip) throw new Error('Set up Blender and index a UE5 Manny animation pack first');
+        if (!meshModels) throw new Error('Set up Blender first');
         const source = previewSource(db, packs, job);
-        const rigged = await riggedPreview(job, work, source.fbx, clip);
+        const rigged = await riggedPreview(job, work, source.fbx);
         if (job.state === 'stopping') throw new Error('Stopped');
         if (source.sha256 !== previewSource(db, packs, job).sha256) throw new Error('Character changed while preparing preview');
         saving = job;
