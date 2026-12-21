@@ -8,7 +8,7 @@ import numpy as np
 from mathutils import Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/motion'))
-from looping import close_loop, find_loop_window
+from looping import close_loop, find_loop_window, lock_blend_stance
 
 
 class LoopingTest(unittest.TestCase):
@@ -51,6 +51,39 @@ class LoopingTest(unittest.TestCase):
             self.assertAlmostEqual(abs(closed[-1][2][key].dot(closed[0][2][key])), 1.0, places=6)
         # Root keeps forward travel smoothly.
         self.assertGreater(closed[-1][0].y, 2.0)
+
+    def test_lock_blend_stance_pins_single_stance_foot(self):
+        import bpy
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        arm = bpy.data.armatures.new('Rig')
+        rig = bpy.data.objects.new('Rig', arm)
+        bpy.context.collection.objects.link(rig)
+        bpy.context.view_layer.objects.active = rig
+        bpy.ops.object.mode_set(mode='EDIT')
+        root = arm.edit_bones.new('root')
+        root.head, root.tail = (0, 0, 0), (0, 0.2, 0)
+        ball = arm.edit_bones.new('ball_r')
+        ball.head, ball.tail = (-0.1, 0, 0.02), (-0.1, -0.1, 0.02)
+        ball.parent = root
+        bpy.ops.object.mode_set(mode='OBJECT')
+        rig.animation_data_create()
+        rig.animation_data.action = bpy.data.actions.new('Test')
+        for f in range(1, 6):
+            rig.pose.bones['root'].location = (0, (f - 1) * 0.03, 0)
+            rig.pose.bones['root'].keyframe_insert('location', frame=f)
+            # Simulate a planted foot sliding +0.01 m/frame backward in Y relative to world.
+            rig.pose.bones['ball_r'].location = (0, (f - 1) * 0.02, 0)
+            rig.pose.bones['ball_r'].keyframe_insert('location', frame=f)
+        contacts = np.array([[False, False], [False, True], [False, True], [False, True], [False, True]])
+        shift = lock_blend_stance(rig, contacts, blend_frames=4)
+        self.assertAlmostEqual(shift, 0.03, places=4)
+        bpy.context.scene.frame_set(2)
+        anchor = rig.pose.bones['ball_r'].head.copy()
+        for f in (3, 4, 5):
+            bpy.context.scene.frame_set(f)
+            cur = rig.pose.bones['ball_r'].head
+            self.assertAlmostEqual(cur.x, anchor.x, places=5)
+            self.assertAlmostEqual(cur.y, anchor.y, places=5)
 
 
 if __name__ == '__main__':

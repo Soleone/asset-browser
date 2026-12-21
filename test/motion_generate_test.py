@@ -68,3 +68,39 @@ class MotionJob(unittest.TestCase):
             self.assertEqual(motion.run(Path(tmp), motion.request(self.args)), 1)
             generate.assert_not_called()
             self.assertEqual(json.loads((Path(tmp) / 'job.json').read_text())['error'], 'missing weights')
+
+    def test_quality_gate_auto_retries_and_keeps_better_seed(self):
+        def fake_gen(folder, recipe):
+            for ext in ('.npz', '.bvh'):
+                (Path(folder) / f'source{ext}').write_text(f"seed={recipe['seed']}")
+            return ['source']
+
+        def fake_score(stem, prompt):
+            ok = 'seed=84' in Path(stem).with_suffix('.bvh').read_text()
+            return {'ok': ok, 'issues': [] if ok else ['chest_height: too low'], 'metrics': {}}
+
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
+                patch.object(motion, 'check_files', return_value={}), patch.object(motion, 'check_gpu'), \
+                patch.object(motion, 'require_cuda'), patch.object(motion, 'generate', side_effect=fake_gen), \
+                patch('scripts.motion.take_gate.score_take_file', side_effect=fake_score):
+            recipe = motion.request(self.args + ['--retries', '1'])
+            code = motion.run(Path(tmp), recipe)
+            job = json.loads((Path(tmp) / 'job.json').read_text())
+            self.assertEqual(code, 0)
+            self.assertTrue(job['quality_gate']['ok'])
+            self.assertEqual(job['seed'], 84)
+            self.assertEqual(job['original_seed'], 83)
+            self.assertEqual(job['attempts'], [{'seed': 83, 'ok': False}, {'seed': 84, 'ok': True}])
+            self.assertEqual((Path(tmp) / 'source.bvh').read_text(), 'seed=84')
+            self.assertFalse((Path(tmp) / '_retry_1').exists())
+
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
+                patch.object(motion, 'check_files', return_value={}), patch.object(motion, 'check_gpu'), \
+                patch.object(motion, 'require_cuda'), patch.object(motion, 'generate', side_effect=fake_gen) as gen, \
+                patch('scripts.motion.take_gate.score_take_file', side_effect=fake_score):
+            code = motion.run(Path(tmp), motion.request(self.args + ['--retries', '0']))
+            job = json.loads((Path(tmp) / 'job.json').read_text())
+            self.assertEqual(code, 0)
+            self.assertEqual(gen.call_count, 1)
+            self.assertFalse(job['quality_gate']['ok'])
+            self.assertNotIn('attempts', job)

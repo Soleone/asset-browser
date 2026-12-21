@@ -372,11 +372,29 @@ elif job:
                 coll_res = None
                 if not legacy_job:
                     # Ground feet first so leg IK never pushes a thigh into a swinging hand,
+                    # then lock stance foot horizontally during loop blend,
                     # then resolve hand-body/head overlaps, then clamp hands above the floor.
                     lifted_feet = ground_feet(rig, mesh, 1, len(poses), foot_indices=foot_idx)
+                    if loop_meta is not None:
+                        from looping import lock_blend_stance
+                        loop_meta['blend_root_shift_mm'] = round(
+                            lock_blend_stance(rig, contacts, loop_meta['blend_frames']) * 1000, 3
+                        )
                     coll_res = resolve_hand_collisions(
                         rig, mesh, 1, len(poses), collision_faces, hand_side_faces
                     )
+                    if any(not cleared for side_v in coll_res.values() for _, _, cleared in side_v):
+                        coll_res2 = resolve_hand_collisions(
+                            rig, mesh, 1, len(poses), collision_faces, hand_side_faces, max_deg=16.0
+                        )
+                        for sd in ('l', 'r'):
+                            merged = {f: [deg, cl] for f, deg, cl in coll_res[sd]}
+                            for f, deg, cl in coll_res2[sd]:
+                                if f in merged:
+                                    merged[f] = [round(merged[f][0] + deg, 2), cl]
+                                else:
+                                    merged[f] = [deg, cl]
+                            coll_res[sd] = [(f, d, c) for f, (d, c) in sorted(merged.items())]
                     lifted_hands = clamp_hands_to_floor(rig, mesh, 1, len(poses), hand_indices=hand_idx)
                 report = evaluate(name, len(poses), contacts)
                 ov_count = len(report['hand_overlap_frames']) + len(report.get('head_overlap_frames', []))

@@ -28,6 +28,8 @@ def request(args):
                         help='Confirm permission to use this target and model locally')
     parser.add_argument('--duration', type=int, choices=range(2, 7), default=4)
     parser.add_argument('--takes', type=int, choices=range(1, 5), default=1)
+    parser.add_argument('--retries', type=int, choices=range(0, 4), default=1,
+                        help='Max automatic re-seed attempts when quality_gate flags a bad take')
     parser.add_argument('--seed', type=int, required=True)
     parser.add_argument('prompt')
     options = parser.parse_args(args)
@@ -132,6 +134,41 @@ def generate(folder, recipe):
     return [str(stem.relative_to(folder)) for stem in stems]
 
 
+def _score_sources(folder, sources, prompt):
+    if not all((folder / rel).with_suffix('.npz').exists() and (folder / rel).with_suffix('.bvh').exists() for rel in sources):
+        return None
+    try:
+        from .take_gate import score_take_file
+    except ImportError:
+        from take_gate import score_take_file
+    quality = {rel: score_take_file(folder / rel, prompt) for rel in sources}
+    return {'ok': all(r['ok'] for r in quality.values()), 'takes': quality}
+
+
+def _gate_rank(gate):
+    return (
+        sum(1 for r in gate['takes'].values() if r['ok']),
+        -sum(len(r['issues']) for r in gate['takes'].values()),
+    )
+
+
+def _replace_source_outputs(src_folder, dst_folder, sources):
+    dst_root = dst_folder / 'source'
+    if dst_root.is_dir():
+        shutil.rmtree(dst_root)
+    for rel in sources:
+        for ext in ('.npz', '.bvh', '.mp4'):
+            old = (dst_folder / rel).with_suffix(ext)
+            if old.exists():
+                old.unlink()
+    src_root = src_folder / 'source'
+    if src_root.is_dir():
+        shutil.move(str(src_root), str(dst_root))
+    else:
+        for p in src_folder.glob('source.*'):
+            shutil.move(str(p), str(dst_folder / p.name))
+
+
 def run(folder, recipe):
     def save(status, **fields):
         data = recipe | {'id': folder.name, 'status': status} | fields
@@ -146,15 +183,38 @@ def run(folder, recipe):
         check_gpu()
         require_cuda()
         save('generating')
+        original_seed = recipe['seed']
         sources = generate(folder, recipe)
         extra = {}
-        if all((folder / rel).with_suffix('.npz').exists() and (folder / rel).with_suffix('.bvh').exists() for rel in sources):
-            try:
-                from .take_gate import score_take_file
-            except ImportError:
-                from take_gate import score_take_file
-            quality = {rel: score_take_file(folder / rel, recipe['prompt']) for rel in sources}
-            extra['quality_gate'] = {'ok': all(r['ok'] for r in quality.values()), 'takes': quality}
+        gate = _score_sources(folder, sources, recipe['prompt'])
+        if gate is not None:
+            best_gate = gate
+            best_seed = original_seed
+            attempts = [{'seed': original_seed, 'ok': gate['ok']}]
+            retries = recipe.get('retries', 0)
+            if not gate['ok'] and retries > 0:
+                for n in range(1, retries + 1):
+                    retry_seed = (original_seed + n) % 2**32
+                    retry_dir = folder / f'_retry_{n}'
+                    retry_dir.mkdir(exist_ok=True)
+                    try:
+                        retry_sources = generate(retry_dir, recipe | {'seed': retry_seed})
+                        retry_gate = _score_sources(retry_dir, retry_sources, recipe['prompt'])
+                        attempts.append({'seed': retry_seed, 'ok': bool(retry_gate and retry_gate['ok'])})
+                        if retry_gate is not None and _gate_rank(retry_gate) > _gate_rank(best_gate):
+                            _replace_source_outputs(retry_dir, folder, sources)
+                            sources = retry_sources
+                            best_gate = retry_gate
+                            best_seed = retry_seed
+                    finally:
+                        shutil.rmtree(retry_dir, ignore_errors=True)
+                    if best_gate['ok']:
+                        break
+                extra['attempts'] = attempts
+                if best_seed != original_seed:
+                    extra['original_seed'] = original_seed
+                    recipe['seed'] = best_seed
+            extra['quality_gate'] = best_gate
     except KeyboardInterrupt:
         save('cancelled')
         return 130

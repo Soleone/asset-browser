@@ -124,3 +124,50 @@ def close_loop(poses, contacts, start, end, blend_frames=None):
     final_root = closed[-1][0]
     closed[-1] = (final_root, target_pelvis.copy(), {k: q.copy() for k, q in target_rots.items()})
     return closed, t_contacts, blend_frames
+
+
+def lock_blend_stance(rig, contacts, blend_frames):
+    """Pin single-foot stance horizontally via root.xy during the loop wrap blend.
+
+    Preserves exact relative seam pose (only root travel shifts).
+    Returns max horizontal shift applied in meters.
+    """
+    import bpy
+    n_frames = len(contacts)
+    if n_frames < 2 or blend_frames <= 0:
+        return 0.0
+    blend_start = max(0, n_frames - 1 - blend_frames)
+    root = rig.pose.bones['root']
+    root_inv = root.bone.matrix_local.to_quaternion().inverted()
+    scene = bpy.context.scene
+
+    offset = root.head * 0.0
+    active_side = None
+    anchor = None
+    updates = []
+    max_shift = 0.0
+    for i in range(blend_start, n_frames):
+        frame = i + 1
+        scene.frame_set(frame)
+        c_l, c_r = bool(contacts[i, 0]), bool(contacts[i, 1])
+        if c_l != c_r:
+            side = 'l' if c_l else 'r'
+            toe = rig.pose.bones[f'ball_{side}'].head.copy() + offset
+            if side != active_side:
+                active_side = side
+                anchor = toe
+            else:
+                delta = anchor - toe
+                delta.z = 0.0
+                offset = offset + delta
+                max_shift = max(max_shift, offset.length)
+        else:
+            active_side = None
+            anchor = None
+        if offset.length > 1e-6:
+            updates.append((frame, root.location + root_inv @ offset))
+
+    for frame, location in updates:
+        root.location = location
+        root.keyframe_insert('location', frame=frame)
+    return float(max_shift)
