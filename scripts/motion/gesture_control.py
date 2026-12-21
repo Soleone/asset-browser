@@ -57,6 +57,30 @@ def quiet_turn(bones, poses, strength, axis='world'):
             parent = goal
 
 
+def limit_clavicle(bones, poses, side, max_deg):
+    """Soft-cap excessive upward clavicle elevation relative to rest, keeping depression and protraction."""
+    if max_deg <= 0:
+        raise ValueError('Expected positive clavicleMaxElev in degrees')
+    clav_key = f'clavicle_{side}'
+    upper_key = f'upperarm_{side}'
+    bind = bones[clav_key].matrix_local.to_quaternion()
+    rest_vec = bones[upper_key].head_local - bones[clav_key].head_local
+    rest_elev = math.atan2(rest_vec.z, math.hypot(rest_vec.x, rest_vec.y))
+    limit = math.radians(max_deg)
+    for _, _, rotations in poses:
+        rel = bind @ rotations[clav_key] @ bind.inverted()
+        cur = rel @ rest_vec
+        horiz = math.hypot(cur.x, cur.y)
+        elev = math.atan2(cur.z, horiz) - rest_elev
+        if elev <= 0:
+            continue
+        target_elev = rest_elev + limit * math.tanh(elev / limit)
+        scale = math.cos(target_elev) * cur.length / max(horiz, 1e-6)
+        goal = Vector((cur.x * scale, cur.y * scale, math.sin(target_elev) * cur.length))
+        new_rel = cur.rotation_difference(goal) @ rel
+        rotations[clav_key] = bind.inverted() @ new_rel @ bind
+
+
 def planted_stance(bones, poses, width):
     """Stationary full Manny only. Keep the opening shoe angles and the animated spine in world space."""
     def rest(key):
@@ -170,6 +194,8 @@ def apply(rig, poses, plan, trial, targeted):
     pole = direction.cross(UP) * sign * plan.get('elbowOut', 1) - UP * 1.8
     if targeted and 'quietTurn' in plan:
         quiet_turn(bones, poses, plan['quietTurn'], plan.get('quietTurnAxis', 'world'))
+    if targeted and 'clavicleMaxElev' in plan:
+        limit_clavicle(bones, poses, side, plan['clavicleMaxElev'])
     # Shoulder-relative forward reach and drop, both in fractions of arm length.
     path = plan.get('wrist', [(.945, 0)] * len(keys))
     if len(path) != len(keys):
