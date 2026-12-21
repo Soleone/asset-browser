@@ -1,6 +1,6 @@
 // Offline contract exercise. No network, generator, project access or execution token.
 import { createHash } from "node:crypto";
-import { mannyModel } from "../../../web/src/motion.ts";
+import { mannyModel } from "./manny.mjs";
 import { approved } from "../adapters.ts";
 import { authoredGesture } from "./gestures.mjs";
 

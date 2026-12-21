@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mannyModel } from "../../../web/src/motion.ts";
+import { mannyModel } from "./manny.mjs";
 import { inputFor } from "./evaluate.mjs";
 import { briefFor, preview, inspectRecipe } from "./review.mjs";
 

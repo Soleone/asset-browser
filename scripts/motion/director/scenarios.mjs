@@ -2,7 +2,7 @@
 import { resolveDirection, samples } from "../direction.ts";
 import { approved, meshInput } from "../adapters.ts";
 import { briefFor, preview } from "./review.mjs";
-import { mannyModel } from "../../../web/src/motion.ts";
+import { mannyModel } from "./manny.mjs";
 
 const knife = "One sheathed utility knife, no wearer.";
 const draw = "One close recording of the knife being drawn.";

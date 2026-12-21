@@ -1,11 +1,10 @@
-// Local M14 experiment. Build Browse with a private entry in memory, never touch dist or the catalog.
+// The private comparison pages and desk. Builds Browse with a private entry in memory, never touches dist or the catalog.
 import { createHash } from "node:crypto";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
-const workspace = process.argv.includes("--workspace");
 const reviews = [
   ["--compare", "M24", 4376, ["ABCDEF", "GHI"]],
   ["--direction", "M25", 4377, ["BKJ"]],
@@ -17,11 +16,9 @@ const reviews = [
 ];
 const [comparison, review, reviewPort, series = []] =
   reviews.find(([flag]) => process.argv.includes(flag)) ?? [];
-if (workspace && comparison) throw Error("Choose one preview mode");
-const motion = workspace && (await import("./workspace.mjs")).motion;
+if (!comparison) throw Error(`Choose a page: ${reviews.map(([flag]) => flag).join(", ")}`);
 const web = resolve(import.meta.dirname, "../../web");
 const runs = "/mnt/d/Supplydrop/Motion/runs";
-const output = `${runs}/M14/exports`;
 const target = "777b2aa0a679b5d326814440204787ff0ba56b4ad9477a407b24d689155b050c";
 const files = new Map();
 async function verified(path, hash) {
@@ -106,7 +103,6 @@ if (!context)
     "M12/clips/Proof/Content/Characters/Mannequins/Meshes/SK_Mannequin.uasset",
     target,
   );
-const takes = new Map();
 if (series.length) {
   const key = JSON.parse(await readFile(`${runs}/${review}/key.json`, "utf8"));
   for (const letter of series.join("")) {
@@ -118,22 +114,7 @@ if (series.length) {
       files.set(`/${id}.glb`, await verified(path, hash));
     }
   }
-} else if (!workspace && !context)
-  for (const [id, preview, animation] of [
-    [
-      "17",
-      "867df47701f9d0e816c09174dbe4fdd599891be079026c7c17c5c2889bd56d56",
-      "4bca88f98f6bd96821c8a4ee78bcde7897848769f38bceb9a6adfa40c79ba799",
-    ],
-    [
-      "41",
-      "27d2c3db038aed59dcfd45b052ed1ec5903387023758dab2075b88835282283e",
-      "2ea5b6be8588a0a09cdeb27bc1010725e472420782332fb8aa61529a100375a0",
-    ],
-  ]) {
-    files.set(`/Take${id}.glb`, await verified(`M07/cm/Take${id}.glb`, preview));
-    takes.set(id, await verified(`M12/clips/Take${id}.fbx`, animation));
-  }
+}
 process.chdir(web);
 const { build } = await import(createRequire(`${web}/package.json`).resolve("vite"));
 const entry = await readFile(
@@ -142,11 +123,7 @@ const entry = await readFile(
       ? review === "M32"
         ? "Briefs.tsx"
         : "Context.tsx"
-      : comparison
-        ? "Compare.tsx"
-        : workspace
-          ? "Workspace.tsx"
-          : "Preview.tsx",
+      : "Compare.tsx",
     import.meta.url,
   ),
   "utf8",
@@ -160,7 +137,6 @@ const bundle = await build({
     __DRAFTS__: JSON.stringify(drafts),
     __SERIES__: JSON.stringify(series),
     __TARGET__: JSON.stringify(target),
-    __WORKSPACE__: JSON.stringify(workspace),
   },
   build: { write: false },
   plugins: [
@@ -175,14 +151,11 @@ const bundle = await build({
           ["./direction.ts", "./adapters.ts", "./coverage.ts", "./director/prompt.ts"].includes(id)
         )
           return resolve(import.meta.dirname, id);
-        if (id === "./MotionReview") return `${web}/src/MotionReview.tsx`;
       },
       async load(id) {
         if (id === `${web}/src/main.tsx`) return entry;
         if (id === `${web}/src/MotionImagePreview.tsx`)
           return readFile(new URL("ImagePreview.tsx", import.meta.url), "utf8");
-        if (workspace && id === `${web}/src/MotionReview.tsx`)
-          return readFile(new URL("Preview.tsx", import.meta.url), "utf8");
         if (id === `${web}/src/index.css`)
           return `${await readFile(id, "utf8")}\n@source "../../scripts/motion/*.tsx";`;
       },
@@ -209,14 +182,12 @@ const types = {
   woff2: "font/woff2",
   glb: "model/gltf-binary",
 };
-const port = reviewPort ?? (workspace ? 4375 : 4374);
-const host = `127.0.0.1:${port}`;
+const host = `127.0.0.1:${reviewPort}`;
 createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   res.setHeader("X-Frame-Options", "DENY");
   if (req.headers.host !== host) return res.writeHead(403).end();
-  if (workspace && req.url.startsWith("/?")) req.url = "/";
   if (studio && req.method === "GET") {
     const destination = new Map([
       ["/drafts", "/generate/examples"],
@@ -230,28 +201,9 @@ createServer(async (req, res) => {
     return res.end(files.get(req.url));
   }
   if (studio) return studio(req, res).catch(fail);
-  if (comparison) return res.writeHead(404).end();
-  if (motion && req.method === "GET") return motion(req, res).catch(fail);
+  res.writeHead(404).end();
   function fail(error) {
     console.error(error);
     res.writeHead(500).end();
   }
-  const id = /^\/export\/(17|41)$/.exec(req.url)?.[1];
-  if ((!motion && !id) || req.method !== "POST") return res.writeHead(404).end();
-  if (
-    req.headers.origin !== `http://${host}` ||
-    req.headers["x-target"] !== target ||
-    req.headers["x-rights"] !== "local-evaluation"
-  )
-    return res.writeHead(403).end();
-  if (motion) return motion(req, res).catch(fail);
-  const name = `Take${id}-${Date.now()}.fbx`;
-  try {
-    await mkdir(output, { recursive: true });
-    await writeFile(`${output}/${name}`, takes.get(id), { flag: "wx" });
-    res.end(name);
-  } catch (error) {
-    console.error(error);
-    res.writeHead(500).end();
-  }
-}).listen(port, "127.0.0.1", () => console.log(`http://${host}/`));
+}).listen(reviewPort, "127.0.0.1", () => console.log(`http://${host}/`));
