@@ -57,6 +57,43 @@ def quiet_turn(bones, poses, strength, axis='world'):
             parent = goal
 
 
+def damp_roll(bones, poses, strength, chain=('spine_01', 'spine_02', 'spine_03', 'neck_01', 'head')):
+    """Reduce world lateral roll around forward/back Y on spine, neck, and head."""
+    if not 0 <= strength <= 1:
+        raise ValueError('Expected rollDamp between zero and one')
+    if strength == 0:
+        return
+    forward = Vector((0, 1, 0))
+    chains = {key: [b for b in reversed(bones[key].parent_recursive)] for key in chain}
+    def world_delta(key, rotations):
+        parent = Quaternion()
+        for bone in chains[key]:
+            if bone.name in rotations:
+                b_bind = bone.matrix_local.to_quaternion()
+                parent = parent @ b_bind @ rotations[bone.name] @ b_bind.inverted()
+        bind = bones[key].matrix_local.to_quaternion()
+        return parent, bind, parent @ bind @ rotations[key] @ bind.inverted()
+
+    for _, _, rotations in poses:
+        # Target each bone's damped fraction of its ORIGINAL world roll, so
+        # damping a parent never amplifies an oppositely-rolled child (S-curve).
+        target_rolls = {}
+        for key in chain:
+            if key not in rotations:
+                continue
+            _, _, orig = world_delta(key, rotations)
+            orig_up = orig @ UP
+            target_rolls[key] = (1.0 - strength) * math.atan2(orig_up.x, orig_up.z)
+        for key in chain:
+            if key not in target_rolls:
+                continue
+            parent, bind, cur = world_delta(key, rotations)
+            up = cur @ UP
+            theta = math.atan2(up.x, up.z)
+            goal = Quaternion(forward, target_rolls[key] - theta) @ cur
+            rotations[key] = bind.inverted() @ parent.inverted() @ goal @ bind
+
+
 def limit_clavicle(bones, poses, side, max_deg):
     """Soft-cap excessive upward clavicle elevation relative to rest, keeping depression and protraction."""
     if max_deg <= 0:
@@ -220,6 +257,8 @@ def apply(rig, poses, plan, trial, targeted):
     pole = direction.cross(UP) * sign * plan.get('elbowOut', 1) - UP * 1.8
     if targeted and 'quietTurn' in plan:
         quiet_turn(bones, poses, plan['quietTurn'], plan.get('quietTurnAxis', 'world'))
+    if targeted and 'rollDamp' in plan:
+        damp_roll(bones, poses, plan['rollDamp'])
     if targeted and 'clavicleMaxElev' in plan:
         limit_clavicle(bones, poses, side, plan['clavicleMaxElev'])
     # Shoulder-relative forward reach and drop, both in fractions of arm length.

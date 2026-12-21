@@ -201,8 +201,9 @@ Targeted plans accept three optional posture keys without changing legacy replay
 - `quietTurnAxis`: `"world"` (default, matches M26–M28 replays) or `"local"` (twists around the spine’s own vertical axis so forward/backward torso pitch does not swing into lateral roll).
 - `clavicleMaxElev`: positive degrees; soft-caps upward clavicle elevation relative to rest via `limit * tanh(elev / limit)` before solving the reaching arm, leaving downward depression and protraction unchanged. Use for chest-height conversational gestures, not overhead reaches (`M16/b0209c6b` waves reach `+30°..+39°`).
 - `offHandClear`: `0–30` degrees; swings the resting non-acting `upperarm` outward around `spine_03` forward/back axis (`8°` clears thigh/holster overlaps across tested `N`/`Q`/`ho137`/`s211` takes).
+- `rollDamp`: `0–1`; scales each bone’s original world lateral roll on `spine_01..03`, `neck_01`, and `head` toward upright around world `Y` before solving the reaching arm, preserving forward/back pitch and preventing parent damping from amplifying S-curves (`0.75` tames `N1`, `ho137 T2`, and `M16/af808333` while keeping `N2`’s forward lean).
 
-Verified with `M16/9111b0db`, `M16/952244c6`, `M19/guard` locomotion parity, fresh held-out `M16/adcb0a3c` (seed 211, `stop -> point`), and `blender -b --factory-startup --python-exit-code 1 -P test/motion_gesture_control_test.py`.
+Verified with `M16/9111b0db`, `M16/952244c6`, `M19/guard` locomotion parity, fresh held-out `M16/adcb0a3c` (seed 211, `stop -> point`), `M16/af808333` (`point -> stop`, 90/90 -> 5/90 overlaps), and `blender -b --factory-startup --python-exit-code 1 -P test/motion_gesture_control_test.py`.
 
 ### Offline direction checks
 

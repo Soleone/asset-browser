@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/motion'))
-from gesture_control import UP, clear_off_hand, limit_clavicle, quiet_turn
+from gesture_control import UP, clear_off_hand, damp_roll, limit_clavicle, quiet_turn
 
 
 def make_bone(name, head, parent=None, rot=None):
@@ -80,6 +80,61 @@ class GestureControlTest(unittest.TestCase):
         self.assertGreater(abs(roll_w), 12.0, f'world axis must reproduce legacy pitch-to-roll coupling, got {roll_w:.2f}')
         self.assertAlmostEqual(roll_l, 0.0, places=3)
         self.assertAlmostEqual(pitch_l, 20.0, places=3)
+
+    def test_damp_roll_reduces_lateral_tilt_preserves_pitch_and_validates(self):
+        bones = make_rig_bones()
+        head = make_bone('head', (0, 0, 1.6), bones['neck_01'])
+        head.parent_recursive = [bones['neck_01'], *bones['neck_01'].parent_recursive]
+        bones['head'] = head
+
+        def make_poses():
+            rots = {k: Quaternion() for k in bones}
+            rots['spine_01'] = Euler((math.radians(10), math.radians(12), 0), 'XYZ').to_quaternion()
+            rots['spine_02'] = Euler((0, math.radians(-6), 0), 'XYZ').to_quaternion()
+            rots['head'] = Euler((math.radians(5), math.radians(-14), 0), 'XYZ').to_quaternion()
+            return [(Vector(), Vector(), rots)]
+
+        def world_up(rots, key):
+            q = Quaternion()
+            for b in reversed(bones[key].parent_recursive):
+                q = q @ rots[b.name]
+            return (q @ rots[key]) @ UP
+
+        before_rots = make_poses()[0][2]
+        before_sp1 = world_up(before_rots, 'spine_01')
+        before_hd = world_up(before_rots, 'head')
+
+        zero_poses = make_poses()
+        damp_roll(bones, zero_poses, 0.0)
+        self.assertLess((world_up(zero_poses[0][2], 'head') - before_hd).length, 1e-6)
+
+        half_poses = make_poses()
+        damp_roll(bones, half_poses, 0.5)
+        half_sp1 = world_up(half_poses[0][2], 'spine_01')
+        half_hd = world_up(half_poses[0][2], 'head')
+        self.assertAlmostEqual(half_sp1.y, before_sp1.y, places=5)
+        self.assertAlmostEqual(
+            math.atan2(half_sp1.x, half_sp1.z),
+            0.5 * math.atan2(before_sp1.x, before_sp1.z),
+            places=4,
+        )
+        self.assertAlmostEqual(half_hd.y, before_hd.y, places=5)
+        self.assertAlmostEqual(
+            math.atan2(half_hd.x, half_hd.z),
+            0.5 * math.atan2(before_hd.x, before_hd.z),
+            places=4,
+        )
+
+        full_poses = make_poses()
+        damp_roll(bones, full_poses, 1.0)
+        for key in ('spine_01', 'spine_02', 'spine_03', 'neck_01', 'head'):
+            u = world_up(full_poses[0][2], key)
+            self.assertAlmostEqual(u.x, 0.0, places=5)
+
+        with self.assertRaises(ValueError):
+            damp_roll(bones, make_poses(), -0.1)
+        with self.assertRaises(ValueError):
+            damp_roll(bones, make_poses(), 1.1)
 
     def test_quiet_turn_validation_and_zero_strength(self):
         bones = make_rig_bones()
