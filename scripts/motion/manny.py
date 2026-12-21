@@ -228,13 +228,15 @@ def region_faces(prefixes):
 
 hand_faces = region_faces(('hand', 'index', 'middle', 'ring', 'thumb', 'pinky'))
 body_faces = region_faces(('pelvis', 'spine', 'thigh', 'calf'))
-assert hand_faces and body_faces
+head_faces = region_faces(('neck', 'head'))
+assert hand_faces and body_faces and head_faces
 
 
 def evaluate(name, count, contacts=None, side=None):
     bones = rig.pose.bones
     tracks, shoulders, surfaces = [], [], []
-    bends, intersections = [], []
+    bends, intersections, head_intersections = [], [], []
+    check_head = job and not legacy_job
     for frame in range(count):
         scene.frame_set(frame + (name != 'reference'))
         tracks.append([bones[k].head[:] for k in ['root', 'ball_l', 'ball_r', 'hand_l', 'hand_r', 'head']])
@@ -251,6 +253,8 @@ def evaluate(name, count, contacts=None, side=None):
         body = BVHTree.FromPolygons(coords, body_faces, all_triangles=True)
         if hands.overlap(body):
             intersections.append(frame)
+        if check_head and hands.overlap(BVHTree.FromPolygons(coords, head_faces, all_triangles=True)):
+            head_intersections.append(frame)
         if job:
             surfaces.append(verts[:, 2].min())
         elif frame % 2 == 0:
@@ -266,6 +270,8 @@ def evaluate(name, count, contacts=None, side=None):
                   seam_m=np.linalg.norm(relative[-1] - relative[0], axis=1).max(),
                   hand_peak_m=x[:, 3:5, 2].max(), toe_min_m=x[:, 1:3, 2].min())
     result.update(wrist_median_deg=np.median(bends), hand_overlap_frames=intersections)
+    if check_head:
+        result['head_overlap_frames'] = head_intersections
     if side:
         support = x[30:40, 1 if side == 'l' else 2, :2]
         result['blend_drift_mm'] = np.linalg.norm(support - support[0], axis=1).max() * 1000
@@ -311,49 +317,89 @@ elif stage:
         evidence.update(plan=plan, trial=trial)
     (out / 'evidence.json').write_text(json.dumps(evidence, allow_nan=False))
 elif job:
-    from grounding import clamp_hands_to_floor, ground_feet, hand_vertex_indices, region_vertex_indices
-    foot_idx = None if legacy_job else region_vertex_indices(mesh, ('foot_', 'ball_'))
-    hand_idx = None if legacy_job else {sd: hand_vertex_indices(mesh, sd) for sd in ('l', 'r')}
+    from grounding import (
+        clamp_hands_to_floor,
+        dominant_group_names,
+        ground_feet,
+        hand_vertex_indices,
+        region_faces as dom_region_faces,
+        region_vertex_indices,
+        resolve_hand_collisions,
+    )
+    dom_names = None if legacy_job else dominant_group_names(mesh)
+    foot_idx = None if legacy_job else {
+        sd: region_vertex_indices(mesh, (f'foot_{sd}', f'ball_{sd}'), dom_names=dom_names) for sd in ('l', 'r')
+    }
+    hand_idx = None if legacy_job else {sd: hand_vertex_indices(mesh, sd, dom_names=dom_names) for sd in ('l', 'r')}
+    hand_side_faces = None if legacy_job else {
+        sd: dom_region_faces(mesh, ('hand', 'index', 'middle', 'ring', 'thumb', 'pinky'), suffix=f'_{sd}', dom_names=dom_names)
+        for sd in ('l', 'r')
+    }
+    collision_faces = None if legacy_job else (body_faces + head_faces)
     for index, stem in enumerate(stems, 1):
         name = f'Motion{index:02}'
-        # Keep the least altered collision-free action. Try the anatomical wrist limit first;
-        # fall back to 18 deg only if overlaps remain (unless explicitly overridden or --legacy).
+        # Keep the least altered collision-free action. Non-legacy mode starts from minimal
+        # clearance=5, resolves torso/head/neck overlaps per frame via outward shoulder swing,
+        # and falls back to 18 deg wrist clamp only if overlaps remain.
         limits = [wrist_limit] if wrist_explicit else [wrist_limit, 18.0]
+        ladder = [(5, 0), (14, 0), (5, 24), (5, 36)] if legacy_job else [(5, 0)]
         best = None
+        best_coll_res = None
         for current_limit in limits:
-            for clearance, forward in [(5, 0), (14, 0), (5, 24), (5, 36)]:
+            for clearance, forward in ladder:
                 poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), clearance, forward, limit_wrist=current_limit)
                 bake(name, poses)
                 action = rig.animation_data.action
+                lifted_feet = None
+                lifted_hands = None
+                coll_res = None
+                if not legacy_job:
+                    # Ground feet first so leg IK never pushes a thigh into a swinging hand,
+                    # then resolve hand-body/head overlaps, then clamp hands above the floor.
+                    lifted_feet = ground_feet(rig, mesh, 1, len(poses), foot_indices=foot_idx)
+                    coll_res = resolve_hand_collisions(
+                        rig, mesh, 1, len(poses), collision_faces, hand_side_faces
+                    )
+                    lifted_hands = clamp_hands_to_floor(rig, mesh, 1, len(poses), hand_indices=hand_idx)
                 report = evaluate(name, len(poses), contacts)
-                if best and len(report['hand_overlap_frames']) >= len(metrics[name]['hand_overlap_frames']):
+                ov_count = len(report['hand_overlap_frames']) + len(report.get('head_overlap_frames', []))
+                best_ov_count = (
+                    len(metrics[name]['hand_overlap_frames']) + len(metrics[name].get('head_overlap_frames', []))
+                    if best else None
+                )
+                if best and ov_count >= best_ov_count:
                     bpy.data.actions.remove(action)
                     continue
                 if best:
                     bpy.data.actions.remove(best)
                 best = action
                 best.name = name
+                best_coll_res = (coll_res, lifted_feet, lifted_hands)
                 metrics[name] = report | {
                     'source': stem, 'job': source.name, 'scale': scale, 'clearance_deg': clearance,
                     'forward_deg': forward, 'wrist_limit_deg': current_limit, 'loop_verified': False,
                 }
-                if not report['hand_overlap_frames']:
+                if ov_count == 0:
                     break
-            if not metrics[name]['hand_overlap_frames']:
+            if (len(metrics[name]['hand_overlap_frames']) + len(metrics[name].get('head_overlap_frames', []))) == 0:
                 break
         rig.animation_data.action = best
         rig.animation_data.action_slot = best.slots[0]
         if not legacy_job:
-            lifted_feet = ground_feet(rig, mesh, 1, len(poses), foot_indices=foot_idx)
-            lifted_hands = clamp_hands_to_floor(rig, mesh, 1, len(poses), hand_indices=hand_idx)
-            if lifted_feet or lifted_hands['l'] or lifted_hands['r']:
-                report = evaluate(name, len(poses), contacts)
-                metrics[name].update(report)
-            metrics[name]['floor_lifted_frames'] = len(lifted_feet)
-            metrics[name]['floor_max_lift_mm'] = round(max((dz for _, dz in lifted_feet), default=0.0) * 1000, 3)
+            coll_res, lifted_feet, lifted_hands = best_coll_res
+            metrics[name]['floor_lifted_frames'] = len(lifted_feet['pelvis'])
+            metrics[name]['floor_max_lift_mm'] = round(max((dz for _, dz in lifted_feet['pelvis']), default=0.0) * 1000, 3)
+            metrics[name]['leg_floor_lifted_frames'] = {sd: len(lifted_feet[sd]) for sd in ('l', 'r')}
+            metrics[name]['leg_floor_max_lift_mm'] = {
+                sd: round(max((dz for _, dz, _ in lifted_feet[sd]), default=0.0) * 1000, 3) for sd in ('l', 'r')
+            }
             metrics[name]['hand_floor_lifted_frames'] = {sd: len(v) for sd, v in lifted_hands.items()}
             metrics[name]['hand_floor_max_lift_mm'] = {
                 sd: round(max((dz for _, dz, _ in v), default=0.0) * 1000, 3) for sd, v in lifted_hands.items()
+            }
+            metrics[name]['collision_swing_frames'] = {sd: len(v) for sd, v in (coll_res or {'l': [], 'r': []}).items()}
+            metrics[name]['collision_max_swing_deg'] = {
+                sd: round(max((deg for _, deg, _ in v), default=0.0), 2) for sd, v in (coll_res or {'l': [], 'r': []}).items()
             }
 
 for seed in (() if job else (17, 41)):
