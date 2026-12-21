@@ -8,9 +8,11 @@ test pose from the front and side) and <name>.json.
 import json, math, sys, time
 from pathlib import Path
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
+from mathutils.kdtree import KDTree
 
 mannequin_path, character_path, out = (Path(a) for a in sys.argv[sys.argv.index("--") + 1:])
 out.mkdir(parents=True, exist_ok=True)
@@ -123,6 +125,35 @@ def transfer_weights():
     bpy.ops.object.modifier_apply(modifier=transfer.name)
 
 
+def smooth_weights(repeat):
+    """Import keeps vertices split along hard edges. Smoothing each side alone tears the surface open in motion, so
+    smooth a welded copy and give every split vertex the same weights."""
+    welded = character.copy()
+    welded.data = character.data.copy()
+    bpy.context.collection.objects.link(welded)
+    shape = bmesh.new()
+    shape.from_mesh(welded.data)
+    bmesh.ops.remove_doubles(shape, verts=shape.verts, dist=1e-5)
+    shape.to_mesh(welded.data)
+    shape.free()
+    bpy.context.view_layer.objects.active = welded
+    bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+    bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.8, repeat=repeat)
+    bpy.ops.object.vertex_group_clean(group_select_mode="ALL", limit=0.01, keep_single=True)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    tree = KDTree(len(welded.data.vertices))
+    for vertex in welded.data.vertices:
+        tree.insert(vertex.co, vertex.index)
+    tree.balance()
+    for group in character.vertex_groups:
+        group.remove(range(len(character.data.vertices)))
+    for vertex in character.data.vertices:
+        for group in welded.data.vertices[tree.find(vertex.co)[1]].groups:
+            character.vertex_groups[group.group].add([vertex.index], group.weight, "REPLACE")
+    bpy.data.objects.remove(welded)
+    bpy.context.view_layer.objects.active = character
+
+
 # First pass: weights from the arm-stretched mannequin, enough to tell which part of the character is which limb.
 transfer_weights()
 
@@ -181,6 +212,10 @@ body_dominant, char_dominant = dominant_groups(body), dominant_groups(character)
 char_points = np.array([v.co[:] for v in character.data.vertices])
 stats["pose_fit_deg"] = {}
 for bone, stop in LIMBS:
+    if bone.startswith("thigh"):
+        # A coat counts as thigh here, so aiming at it folds the leg. Characters are drawn over the mannequin's stance,
+        # and the calves still follow it.
+        continue
     names = segment(bone, stop)
     mesh = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
     posed_body = np.array([(body.matrix_world @ v.co)[:] for v in mesh.vertices])
@@ -212,9 +247,8 @@ for side in ("l", "r"):
 
 # Adjacent vertices on loose clothing can pick opposite legs from the nearest surface. Blend along
 # mesh edges, never across the gap between two limbs. Limit influences before measuring and exporting.
+smooth_weights(repeat=8)
 bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
-bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.8, repeat=8)
-bpy.ops.object.vertex_group_clean(group_select_mode="ALL", limit=0.01, keep_single=True)
 bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=8)
 bpy.ops.object.vertex_group_normalize_all(lock_active=False)
 bpy.ops.object.mode_set(mode="OBJECT")

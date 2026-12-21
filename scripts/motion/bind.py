@@ -39,11 +39,9 @@ bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 # Simple before it and collapses digit groups after it. Neither is valid here.
 source = Path(__file__).resolve().parents[2] / 'mesh/rig.py'
 code = source.read_bytes()
-if hashlib.sha256(code).hexdigest() != '5a6ee1e5346d365f7bd2d48711cf73776a25081b673c4c813ca9ea436c332390':
+if hashlib.sha256(code).hexdigest() != '3fd2d830bf567553ef297aac4c027d84b5db5462577cbc3215ea30dc63fbe8fa':
     raise ValueError('Review changes to donor fitting before use')
-# Leave the donor's thighs alone: a coat counts as thigh here, so aiming at it folds the leg. The character is drawn
-# over Manny's stance and the shins still follow it.
-text = code.decode().replace('("thigh", "calf"), ', '')
+text = code.decode()
 exec(compile(text[text.index('def bounds'):text.index('transfer_weights()\n\n# Generated hands')], str(source), 'exec'))
 
 
@@ -198,35 +196,6 @@ for side in ('l', 'r'):
             raise ValueError(f'Missing {limb} on {side}')
 
 
-def smooth_weights():
-    """Import keeps vertices split along hard edges. Smoothing each side alone tears the surface open in motion, so
-    smooth a welded copy and give every split vertex the same weights."""
-    welded = character.copy()
-    welded.data = character.data.copy()
-    bpy.context.collection.objects.link(welded)
-    shape = bmesh.new()
-    shape.from_mesh(welded.data)
-    bmesh.ops.remove_doubles(shape, verts=shape.verts, dist=.00001)
-    shape.to_mesh(welded.data)
-    shape.free()
-    bpy.context.view_layer.objects.active = welded
-    bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
-    bpy.ops.object.vertex_group_smooth(group_select_mode='ALL', factor=.8, repeat=6)
-    bpy.ops.object.vertex_group_clean(group_select_mode='ALL', limit=.01, keep_single=True)
-    bpy.ops.object.mode_set(mode='OBJECT')
-    tree = KDTree(len(welded.data.vertices))
-    for vertex in welded.data.vertices:
-        tree.insert(vertex.co, vertex.index)
-    tree.balance()
-    for group in character.vertex_groups:
-        group.remove(range(len(character.data.vertices)))
-    for vertex in character.data.vertices:
-        for group in welded.data.vertices[tree.find(vertex.co)[1]].groups:
-            character.vertex_groups[group.group].add([vertex.index], group.weight, 'REPLACE')
-    bpy.data.objects.remove(welded)
-    bpy.context.view_layer.objects.active = character
-
-
 def normalize():
     bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
     bpy.ops.object.vertex_group_limit_total(group_select_mode='ALL', limit=4)
@@ -259,7 +228,7 @@ def apply_rest():
     character.data.update()
 
 
-smooth_weights()
+smooth_weights(repeat=6)
 normalize()
 rest = inverse_skin(range(len(char_points)), char_points)
 apply_rest()
