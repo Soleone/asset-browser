@@ -376,6 +376,11 @@ export function generatedSound(asset: Asset): GeneratedSound | null {
   return { prompt: meta.prompt, duration: meta.duration, seed: meta.seed };
 }
 
+export const generatedMotion = (asset: Asset) =>
+  asset.kind === "animation"
+    ? ((asset.metadata.generated as { prompt: string; seed: number } | undefined) ?? null)
+    : null;
+
 /** What is saved with a generated mesh about how it was made. */
 export type GeneratedMesh = {
   kind: MeshKind;

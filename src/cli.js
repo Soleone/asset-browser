@@ -13,6 +13,7 @@ import { addFolder, folders, removeFolder } from './folders.js';
 import { customPacks } from './custom-packs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
+import { saveMotion } from './motion.js';
 import { collection } from './collection.js';
 import { draftCommand } from './draft-cli.js';
 import { reference } from './mesh-reference.js';
@@ -52,6 +53,7 @@ const help = `Usage:
   asset-browser master export <pack> <file.glb> --triangles n [--route grid|direct] [--db path | --server port]
   asset-browser generate --status | --stop <job-id> [--server port]
   asset-browser generated delete <pack> <path> [--db path | --server port]
+  asset-browser generated motion <motion.glb> --pack <name> --prompt text --seed n [--db path | --server port]   save a generated motion to a pack
   asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
   asset-browser packs set <pack-id> <favorite|hidden|keep> <true|false> [--db path | --server port]
   asset-browser packs remove <pack-id> [--scratch path] [--db path | --server port]
@@ -294,7 +296,7 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
-    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'images', 'size', 'quality', 'triangles', 'no-master']], ['generated', ['server']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'images', 'size', 'quality', 'triangles', 'no-master']], ['generated', ['server', 'pack', 'prompt', 'seed']],
     ['master', ['triangles', 'route', 'server']], ['models', ['server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
@@ -320,7 +322,8 @@ async function main([command, ...args]) {
       || (positionals[0] === 'export' ? !values.triangles : values.triangles !== undefined || values.route !== undefined)
     : command === 'models' ? positionals.length > 0 && !(positionals.length === 1 && ['list', 'folder'].includes(positionals[0]))
       && !(positionals.length === 2 && (['on', 'off', 'install', 'cancel', 'move'].includes(positionals[0]) || (['load', 'unload'].includes(positionals[0]) && ['sound', 'mesh'].includes(positionals[1]))))
-    : command === 'generated' ? positionals.length !== 3 || positionals[0] !== 'delete'
+    : command === 'generated' ? (positionals[0] === 'motion' ? positionals.length !== 2 || !values.pack || !values.prompt || !values.seed
+      : positionals.length !== 3 || positionals[0] !== 'delete')
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
     : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
@@ -341,7 +344,9 @@ async function main([command, ...args]) {
   const generationInput = command === 'generate' && !generationStatus && !meshInput && { pack, prompt: positionals[0],
     duration: values.duration === undefined ? 3 : Number(values.duration),
     takes: integer(values.takes, 1, 'takes', 1, 4), seed: integer(values.seed, undefined, 'seed', 0, 2 ** 32 - 1) };
-  const generatedAsset = command === 'generated' && { pack: positionals[1], path: positionals[2] };
+  const motion = command === 'generated' && positionals[0] === 'motion' && { pack, prompt: values.prompt,
+    seed: integer(values.seed, null, 'seed', 0, 2 ** 32 - 1), data: readFileSync(positionals[1]).toString('base64') };
+  const generatedAsset = command === 'generated' && !motion && { pack: positionals[1], path: positionals[2] };
   const packChange = command === 'packs' && positionals[0] === 'set'
     ? { pack: positionals[1], key: positionals[2], value: positionals[3] === 'true' } : null;
   const packRemoval = command === 'packs' && positionals[0] === 'remove' ? { pack: positionals[1] } : null;
@@ -432,7 +437,7 @@ async function main([command, ...args]) {
   const includeMannequin = values['include-mannequin'];
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
-    if (generationInput || generatedAsset || meshInput) {
+    if (generationInput || generatedAsset || meshInput || motion) {
       if ((meshInput?.action || meshInput?.retain === false) && !(await serverJson(port, 'meshes')).masters) throw new Error('Restart with a master-aware server or use --db');
       // A WSL image path may be private to the client, not visible to the Windows server.
       if (meshInput?.image) {
@@ -442,7 +447,7 @@ async function main([command, ...args]) {
         delete meshInput.image;
       }
       const result = meshInput ? await meshOnServer(port, meshInput) : generationInput ? await generateOnServer(port, generationInput)
-        : await serverJson(port, 'generated/delete', generatedAsset);
+        : motion ? await serverJson(port, 'generated/motion', motion) : await serverJson(port, 'generated/delete', generatedAsset);
       if (result.error) process.exitCode = 1;
       console.log(JSON.stringify(result, null, 2));
       return;
@@ -525,6 +530,7 @@ async function main([command, ...args]) {
     let result;
     if (packAction) result = packAction === 'create' ? { pack: sounds.create(positionals[1]) } : { packs: sounds.list() };
     if (generatedAsset) result = sounds.delete(generatedAsset);
+    if (motion) result = await saveMotion(db, previews, sounds, motion);
     if (meshInput) {
       const meshes = meshJobs(db, previews, sounds, config);
       let job;

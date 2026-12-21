@@ -22,6 +22,7 @@ import {
   assetCopyPath,
   assetKey,
   generatedMesh,
+  generatedMotion,
   generatedSound,
   masterLimits,
   canAddToProject,
@@ -134,6 +135,7 @@ export function AssetDetail({
   const motion = asset && motionLink(import.meta.env.MODE, asset);
   const limits = !SHOWCASE && asset ? masterLimits(asset) : null;
   const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
+  const recipe = generated ?? (!SHOWCASE && asset ? generatedMotion(asset) : null);
   const made = !SHOWCASE && asset ? generatedMesh(asset) : null;
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const measure = fact("Length") ?? fact("Size");
@@ -270,18 +272,18 @@ export function AssetDetail({
                     {...limits}
                   />
                 )}
-                {generated && (
+                {recipe && (
                   <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
                     <h3 className="text-xs font-medium text-muted-foreground">Generation prompt</h3>
-                    <p className="wrap-anywhere whitespace-pre-wrap">{generated.prompt}</p>
-                    <p className="text-xs text-muted-foreground tabular-nums">
-                      Seed {generated.seed}
-                    </p>
-                    <div>
-                      <Button variant="outline" size="sm" onClick={() => onGenerate(asset)}>
-                        Generate more like this
-                      </Button>
-                    </div>
+                    <p className="wrap-anywhere whitespace-pre-wrap">{recipe.prompt}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">Seed {recipe.seed}</p>
+                    {generated && (
+                      <div>
+                        <Button variant="outline" size="sm" onClick={() => onGenerate(asset)}>
+                          Generate more like this
+                        </Button>
+                      </div>
+                    )}
                   </section>
                 )}
                 {!SHOWCASE && (

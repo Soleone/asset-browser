@@ -20,12 +20,12 @@ function request({ pack, prompt, duration = 3, takes = 1, seed }) {
   return { pack, prompt: prompt.trim(), duration, takes, seed };
 }
 
-// Publish the WAV last so a scanner never sees it without its metadata. A hard link reserves the final name
+// Publish the take last so a scanner never sees it without its metadata. A hard link reserves the final name
 // without overwriting an existing file, even when two processes generate the same take.
-function publishTake(directory, temporary, metadata) {
-  const slug = metadata.prompt.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 5).join('-').slice(0, 60) || 'sound';
+export function publishTake(directory, temporary, metadata, extension = '.wav') {
+  const slug = metadata.prompt.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 5).join('-').slice(0, 60) || metadata.kind || 'sound';
   for (let copy = 1; ; copy++) {
-    const file = join(directory, `${slug}_${metadata.seed}${copy === 1 ? '' : `-${copy}`}.wav`);
+    const file = join(directory, `${slug}_${metadata.seed}${copy === 1 ? '' : `-${copy}`}${extension}`);
     if (existsSync(file)) continue;
     const sidecar = `${file}.json`;
     try { writeFileSync(sidecar, JSON.stringify(metadata, null, 2) + '\n', { flag: 'wx' }); }

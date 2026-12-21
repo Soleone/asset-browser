@@ -17,7 +17,7 @@ function isMeshPicture(directory, name) {
   // Unreal extracts the FBX's embedded maps beside the original when it imports it.
   if (!/\.fbm$/i.test(directory) || !/\.png$/i.test(name)) return false;
   const mesh = directory.slice(0, -4) + '.glb';
-  return existsSync(mesh) && Boolean(generatedMesh(mesh));
+  return existsSync(mesh) && Boolean(generatedModel(mesh));
 }
 // Each subfolder of a source is a pack, as in a folder of downloaded packs; files beside them form a pack of the source.
 const LOOSE = '';
@@ -72,23 +72,28 @@ async function probe(kind, file) {
   return Number.isFinite(parseFloat(stdout)) ? { durationSeconds: Math.round(parseFloat(stdout) * 10) / 10 } : {};
 }
 
-function generatedMesh(file) {
+function generatedModel(file) {
   try {
     const meta = JSON.parse(readFileSync(`${file}.json`, 'utf8'));
-    if (typeof meta?.prompt === 'string' && ['prop', 'character'].includes(meta.kind)) return meta;
+    if (typeof meta?.prompt === 'string' && ['prop', 'character', 'motion'].includes(meta.kind)) return meta;
   } catch (error) {
     if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
   }
 }
 
-// A GLB keeps its own materials; a generated one has its Blender render beside it as the picture, and a character is
-// a skeletal mesh.
-async function convertMesh(previewDir, file, stamp, rigged) {
+// A generated motion is a skeleton and its clip. Any other GLB is a mesh, which keeps its own materials; a generated one
+// has its Blender render beside it as the picture, and a character is a skeletal mesh.
+async function convertGlb(previewDir, file, stamp, rigged) {
   const { convertMedia } = await import('./media.js');
+  const generated = generatedModel(file);
+  if (generated?.kind === 'motion') {
+    const { extension, bytes } = await convertMedia('animation', file);
+    return { kind: 'animation', source: JSON.stringify({ file, stamp, generated }), previews: '[]', previewKey: '',
+      media: [{ role: 'animation', file: store(previewDir, bytes, extension), bytes: bytes.length }] };
+  }
   const { extension, bytes } = await convertMedia('model', rigged ?? file, { keepMaterials: true });
   const picture = file.replace(/\.glb$/i, '-preview.png');
   const previews = existsSync(picture) ? [store(previewDir, (await convertMedia('texture', picture)).bytes, '.webp')] : [];
-  const generated = generatedMesh(file);
   return { kind: generated?.kind === 'character' ? 'skeletal-mesh' : 'static-mesh',
     source: JSON.stringify({ sizeCm: meshSizeCm(file), file, stamp, embeddedMaterials: true, generated, previewRig: rigged ? 'manny' : undefined }), previews: JSON.stringify(previews),
     previewKey: previews.join(':'), media: [{ role: 'model', file: store(previewDir, bytes, extension), bytes: bytes.length }] };
@@ -96,7 +101,7 @@ async function convertMesh(previewDir, file, stamp, rigged) {
 
 // Makes an asset from a file: Opus audio, a 1024 px WebP that is also its picture, or a model.
 async function convert(previewDir, kind, file, stamp) {
-  if (kind === 'static-mesh') return convertMesh(previewDir, file, stamp);
+  if (kind === 'static-mesh') return convertGlb(previewDir, file, stamp);
   const { convertMedia } = await import('./media.js');
   const role = kind === 'sound' ? 'audio' : 'texture';
   const { extension, bytes } = await convertMedia(role, file);
@@ -127,11 +132,11 @@ export function addMissingSizes(db) {
   }
 }
 
-export async function indexFolderMesh(db, previewDir, pack, file, rigged) {
+export async function indexFolderGlb(db, previewDir, pack, file, rigged) {
   const { size, mtimeMs } = statSync(file);
   const path = basename(file);
   saveAssets(db, pack, [{ path, name: basename(path, extname(path)),
-    ...await convertMesh(previewDir, file, `${size}:${Math.round(mtimeMs)}`, rigged) }], { prune: false });
+    ...await convertGlb(previewDir, file, `${size}:${Math.round(mtimeMs)}`, rigged) }], { prune: false });
 }
 
 export async function indexFolderSound(db, previewDir, pack, file) {

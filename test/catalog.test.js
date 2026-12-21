@@ -36,13 +36,14 @@ test('preview.manny: rigged generated models discover playable clips on a known 
   add('Walk', { kind: 'animation', pack: 'B', source, media });
   add('Missing', { kind: 'animation', pack: 'B', source });
   add('OtherRig', { kind: 'animation', pack: 'B', source: { Skeleton: 'Creature' }, media });
+  add('Generated', { kind: 'animation', pack: 'C', source: { generated: { kind: 'motion' } }, media });
   add('Unverified', { kind: 'animation', pack: 'C', source, media });
   const get = name => links(db, 'A', `/Game/${name}.${name}`, 'previews');
-  assert.deepEqual(get('Undead').animations.map(a => a.name), ['Walk']);
+  assert.deepEqual(get('Undead').animations.map(a => a.name), ['Generated', 'Walk']);
   assert.equal(get('Undead').skeleton, null);
   assert.deepEqual(get('StaticPreview').animations, []);
   db.exec("INSERT INTO pack_preferences(pack,hidden) VALUES ('B',1)");
-  assert.deepEqual(get('Undead').animations, []);
+  assert.deepEqual(get('Undead').animations.map(a => a.name), ['Generated']);
 });
 
 test('a slot without preview media does not override the model material', t => {

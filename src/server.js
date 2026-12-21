@@ -11,6 +11,7 @@ import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
 import { customPacks } from './custom-packs.js';
+import { saveMotion } from './motion.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { editorLock } from './queue.js';
@@ -290,6 +291,11 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (generation && req.method === 'POST' && url.pathname === '/api/generate/stop') {
     generation.stop((await readJson(req)).id);
     return sendJson(res, 200, { stopping: true });
+  }
+  if (sounds && req.method === 'POST' && url.pathname === '/api/generated/motion') {
+    const input = await readJson(req);
+    if (importing?.busy()) throw new Error('Stop the import before saving a motion');
+    return sendJson(res, 200, await saveMotion(db, previewDir, sounds, input));
   }
   if (sounds && req.method === 'POST' && ['/api/custom-packs/delete-sound', '/api/generated/delete'].includes(url.pathname)) {
     const input = await readJson(req);

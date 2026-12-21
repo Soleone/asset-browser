@@ -656,9 +656,10 @@ export function assetAt(db, pack, path, previewDir) {
 
 // Packages that are not catalog assets (skeletons, material functions) come back as { path, name } only.
 // Prefer positive evidence from a stock UE5 mesh in the same pack over a skeleton filename alone.
-const mannyClips = `a.kind = 'animation' AND a.media LIKE '%"animation"%' AND (a.pack, json_extract(a.source, '$.Skeleton')) IN
-  (SELECT pack, json_extract(source, '$.Skeleton') FROM assets WHERE kind = 'skeletal-mesh'
-    AND lower(name) IN ('skm_manny', 'skm_manny_simple', 'skm_quinn', 'skm_quinn_simple'))`;
+// A generated motion is always made on Manny.
+const mannyClips = `a.kind = 'animation' AND a.media LIKE '%"animation"%' AND (json_extract(a.source, '$.generated.kind') = 'motion'
+  OR (a.pack, json_extract(a.source, '$.Skeleton')) IN (SELECT pack, json_extract(source, '$.Skeleton') FROM assets
+    WHERE kind = 'skeletal-mesh' AND lower(name) IN ('skm_manny', 'skm_manny_simple', 'skm_quinn', 'skm_quinn_simple')))`;
 
 // mesh is the skeletal mesh an animation plays on by default, its own pack's first.
 // Every look of a generated mesh, the original first. Empty when it has only one.
@@ -767,8 +768,8 @@ function byDefault(db, meshes) {
 
 // What the viewer draws: the model or animation, and for each material slot its baked material ("material"), or else
 // its textures by map, inherited from parent materials. An animation plays on a mesh from its pack that shares its
-// skeleton, or on a candidate mesh (given as "pack\npath") from any pack that has its bones: the chosen one when it is
-// either, else the first.
+// skeleton, a generated motion on the mannequin, and either on a candidate mesh (given as "pack\npath") from any pack
+// that has its bones: the chosen one when it is one of these, else the first.
 export function scene(db, pack, path, previewDir, { mesh: chosen = null, candidates = [] } = {}) {
   const get = db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, ${media} AS media, a.previews FROM assets a WHERE a.pack = ? AND a.path = ?`);
   const file = (row, role) => {
@@ -790,8 +791,9 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
   const asset = get.get(pack, path);
   if (!asset) throw new Error(`No asset ${path} in pack ${pack}`);
   const animation = asset.kind === 'animation' ? file(asset, 'animation') : null;
-  const { Skeleton } = JSON.parse(asset.source);
-  const own = !animation || !Skeleton ? [] : byDefault(db, db.prepare(`SELECT pack, path, name, source, media FROM assets
+  const { Skeleton, generated } = JSON.parse(asset.source);
+  const own = animation && generated ? [mannequinRow(db)].filter(Boolean)
+    : !animation || !Skeleton ? [] : byDefault(db, db.prepare(`SELECT pack, path, name, source, media FROM assets
     WHERE pack = ? AND kind = 'skeletal-mesh' AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%'`)
     .all(pack, Skeleton));
   const key = row => `${row.pack}\n${row.path}`;
@@ -820,10 +822,12 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
 
 // The figure the viewer stands next to a model for scale: Epic's mannequin from any pack, Manny before Quinn, the full
 // mesh before its variants (SKM_Manny before SKM_Manny_Simple).
-export function mannequin(db, previewDir) {
-  const row = db.prepare(`SELECT media FROM assets WHERE kind = 'skeletal-mesh' AND media LIKE '%"model"%'
+const mannequinRow = db => db.prepare(`SELECT pack, path, name, source, media FROM assets WHERE kind = 'skeletal-mesh' AND media LIKE '%"model"%'
     AND (name LIKE '%manny%' OR name LIKE '%quinn%' OR name LIKE '%mannequin%')
     ORDER BY name NOT LIKE '%manny%', length(name), name LIMIT 1`).get();
+
+export function mannequin(db, previewDir) {
+  const row = mannequinRow(db);
   const model = row && JSON.parse(row.media).find(m => m.role === 'model');
   return model ? join(previewDir, model.file) : null;
 }

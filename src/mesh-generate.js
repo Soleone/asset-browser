@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { assetAt } from './catalog.js';
 import { useUnrealBones } from './mesh-preview.js';
-import { addMissingSizes, indexFolderMesh } from './folders.js';
+import { addMissingSizes, indexFolderGlb } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
 import { nativePath } from './windows.js';
 import { brief, drawWithOpenAI, skinBrief } from './openai-images.js';
@@ -277,7 +277,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     saving = job;
     job.progress = 'Saving to pack';
     const discard = asset.retain && saveMaster(packs.masterRoot, files, metadata);
-    const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderMesh(db, previews, pack, file, rigged))
+    const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderGlb(db, previews, pack, file, rigged))
       .catch(error => { if (discard) discard(); throw error; });
     const path = basename(glb);
     return [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: assetAt(db, pack, path, previews).kind, master: metadata.master, warnings: metadata.delivery?.warnings }];
@@ -300,7 +300,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         if (job.state === 'stopping') throw new Error('Stopped');
         if (source.sha256 !== previewSource(db, packs, job).sha256) throw new Error('Character changed while preparing preview');
         saving = job;
-        await indexFolderMesh(db, previews, job.pack, source.file, rigged);
+        await indexFolderGlb(db, previews, job.pack, source.file, rigged);
         job.results = [{ pack: job.pack, path: job.path, previewRig: 'manny' }];
         return;
       }
