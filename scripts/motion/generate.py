@@ -11,6 +11,7 @@ import subprocess
 import sys
 import uuid
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / 'motion'))
 ROOT = Path('/mnt/d/Supplydrop/Motion')
 HUB = Path('/mnt/d/workspace/asset-browser-live/audio-models/hf/hub')
 MODEL = 'Kimodo-SOMA-RP-v1.2'
@@ -137,10 +138,7 @@ def generate(folder, recipe):
 def _score_sources(folder, sources, prompt):
     if not all((folder / rel).with_suffix('.npz').exists() and (folder / rel).with_suffix('.bvh').exists() for rel in sources):
         return None
-    try:
-        from .take_gate import score_take_file
-    except ImportError:
-        from take_gate import score_take_file
+    from take_gate import score_take_file
     quality = {rel: score_take_file(folder / rel, prompt) for rel in sources}
     return {'ok': all(r['ok'] for r in quality.values()), 'takes': quality}
 

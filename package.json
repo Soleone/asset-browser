@@ -15,6 +15,8 @@
     "mesh/*.py",
     "mesh/setup.sh",
     "mesh/README.md",
+    "motion/*.py",
+    "motion/README.md",
     "unreal",
     "web/dist"
   ],

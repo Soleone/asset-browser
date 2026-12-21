@@ -188,7 +188,9 @@ In **Packs**, choose **Generated**, **Folders** or **Fab** to narrow the menu wi
 
 New character builds use the rigged FBX for their catalog preview and keep the pose the character was fitted in. For an older retained character, select **Prepare animation preview** or run `asset-browser master preview <pack> <file.glb> --server 4318`. This requires the WSL Blender setup and a verified FBX. It refreshes the catalog model only; the original GLB, FBX and Unreal assets stay unchanged.
 
-To save a generated motion, choose a custom pack and give its GLB, description and seed:
+To animate a character, open the **Motion** tab on the Generate page. Describe one motion in one sentence, choose how long it is and how many takes you want. The takes play side by side on Manny; save the ones you like to a custom pack. Each says so when it clearly misses the description. Takes stay in the list until you delete them. This needs Kimodo, see [motion/README.md](../motion/README.md).
+
+To save a motion made elsewhere, choose a custom pack and give its GLB, description and seed:
 
 ```sh
 asset-browser generated motion ./take.glb --pack "Guard" --prompt "Take two steps forward and look over the right shoulder" --seed 83

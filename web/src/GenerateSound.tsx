@@ -30,7 +30,7 @@ export function GenerateSound({
   onChange,
 }: {
   initial: Partial<GenerationInput>;
-  /** Meshes are using the GPU. */
+  /** Meshes or motions are using the GPU. */
   waiting: boolean;
   onBrowse: (pack: string, kind: string) => void;
   onChange: () => void;
@@ -240,7 +240,7 @@ export function GenerateSound({
           )}
           <p role="status" className="text-sm text-muted-foreground">
             {waiting
-              ? "Available once the mesh jobs are done."
+              ? "Available once the other jobs are done."
               : submitting
                 ? "Starting…"
                 : connected

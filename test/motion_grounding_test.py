@@ -7,7 +7,7 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/motion'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'motion'))
 from grounding import (
     clamp_hands_to_floor,
     evaluated_world_verts,

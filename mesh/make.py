@@ -7,6 +7,7 @@ usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] 
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
                                      [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"]
        python3 make.py build <kind> <out> <image> [--size m] [--quality standard] [--takes n] [--triangles n]
+       python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] --seed n
        python3 make.py serve
 kind is prop or character. Props need --size, the real length of their longest side in meters. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
 Python env, so this file needs only the standard library. Progress goes to stdout as "step: ..." lines and each result
@@ -15,11 +16,13 @@ open edges and the pick. Characters also report pose and reference checks for ea
 serve keeps the mesh model loaded between jobs: it takes the arguments of one command per stdin line, as a JSON array,
 and ends each with a JSON line holding "end" (null, or the error). ["load"] only loads the model. "model: loading
 <name>", "model: ready <name>" and "model: off" lines follow its state. Closing stdin stops everything, even mid-job.
+motion writes takes of an animation for UE5 Manny, whose mesh it needs, with the scripts in ../motion.
 cutout, mesh and finish are build's steps one at a time, for a pipeline that stops between them.
 --skin-of takes the retained inputs of a finished asset: images paints over its picture, cutout keeps its outline and
 mesh keeps its shape, with new colors and materials.
 """
 import argparse, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
@@ -374,6 +377,22 @@ def deliver(kind, out, candidates, cutout, settings, route):
     return result
 
 
+def motion(out, body, prompt, duration, takes, seed):
+    mesh_model.close()  # the text encoder needs its system memory
+    scripts = HERE.parent / "motion"
+    out.mkdir(parents=True)
+    # It prints its own steps, unlike the other stages.
+    subprocess.run([MODELS / "kimodo/.venv/bin/python", scripts / "generate.py", out, f"--prompt={prompt}", "--duration", str(duration),
+                    "--takes", str(takes), "--seed", str(seed)], check=True, stdin=subprocess.DEVNULL)
+    step("Putting it on Manny")
+    stems = [out / str(index) for index in range(takes)]
+    with ThreadPoolExecutor(takes) as pool:
+        list(pool.map(lambda stem: run(BLENDER, "-b", "-t", 4, "--factory-startup", "--python-exit-code", 1, "--python",
+                                       scripts / "fit.py", "--", stem, body), stems))
+    for stem in stems:
+        print(json.dumps({**json.loads(stem.with_suffix(".json").read_text()), "glb": f"{stem}.glb"}), flush=True)
+
+
 def finish(out, name, result):
     (out / f"{name}.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result), flush=True)
@@ -399,6 +418,8 @@ def execute(argv):
         replay(args.kind, args.out, args.archive, args.target, args.route)
     elif args.step == "build":
         build(args.kind, args.out, args.image, args.size, args.quality, args.takes, args.triangles, args.retain)
+    elif args.step == "motion":
+        motion(args.out, args.body, args.prompt, args.duration, args.takes, args.seed)
     elif args.step == "load":
         mesh_model.load()
 
@@ -458,6 +479,13 @@ p.add_argument("--triangles", type=int)
 p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
+p = sub.add_parser("motion")
+p.add_argument("out", type=Path)
+p.add_argument("body", type=Path)
+p.add_argument("--prompt", required=True)
+p.add_argument("--duration", type=int, default=4)
+p.add_argument("--takes", type=int, default=3)
+p.add_argument("--seed", type=int, required=True)
 sub.add_parser("load")
 sub.add_parser("serve")
 p = sub.add_parser("build")

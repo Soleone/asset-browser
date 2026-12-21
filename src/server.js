@@ -258,6 +258,17 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
       return sendJson(res, 200, { draft: await meshes.draft(input) });
     }
   }
+  if (meshes && req.method === 'POST' && url.pathname === '/api/motions') {
+    const input = await readJson(req);
+    if (importing?.busy()) throw new Error('Stop the import before making or saving a motion');
+    return sendJson(res, 200, { motion: await meshes.motion(input) });
+  }
+  const motionTake = url.pathname.match(/^\/api\/motions\/([\w-]+)\/([\w-]+)$/);
+  if (meshes && req.method === 'GET' && motionTake) {
+    const file = meshes.motionFile(motionTake[1], motionTake[2]);
+    res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'max-age=31536000, immutable' });
+    return createReadStream(file).on('error', () => res.end()).pipe(res);
+  }
   const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene)$/);
   if (meshes && req.method === 'GET' && draftFile) {
     const file = meshes.draftFile(...draftFile.slice(1));

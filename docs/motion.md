@@ -2,24 +2,18 @@
 
 Motion is an experimental part of Supplydrop. The goal is to let you start with a character, describe what it should do, judge the movement **on that character**, and take the result into a game without replacing your rig.
 
-**Available in the opt-in local workspace:** prompt-to-motion generation, fitting to full Unreal Manny, take comparison, saved reviews and animation-only FBX export. The standard app and public demo do not start the worker. A general animation library and creature fitting are still planned.
+**In the app:** the Motion tab on the Generate page makes takes from a description, plays them on Manny and saves them to a pack. From there they play on your generated characters in Browse. Adding them to an Unreal project isn't supported yet. Setup is in [motion/README.md](../motion/README.md).
 
 For the reasoning behind the workflow, see [Generative animation field notes](generative-animation.md). For experiment commands, see [Motion scripts](../scripts/motion/README.md).
 
 ## Generate your own motion
 
-**Start with unarmed locomotion, not hand acting.** The workspace accepts text like “point, then signal stop” but treats it as one movement. It does not animate individual fingers on Manny, and its walking corrections can straighten an intentionally bent wrist. In four saved takes the original motion already lacked the finger change, so turning off walking corrections alone would not fix it. See [what failed](generative-animation.md#point-then-stop).
+**Start with walking and whole-body movement, not hand acting.** Text like “point, then signal stop” is treated as one movement, and fingers don't move. See [what failed](generative-animation.md#point-then-stop).
 
-On the configured WSL machine run `node scripts/motion/preview.mjs --workspace` from the repo root. Open [Motion on port 4375](http://127.0.0.1:4375/). This private evaluation build reads two character entries from the local catalog without writing to it. It needs the existing model cache, Blender, Kimodo environment, licensed Manny fixtures, web dependencies and D: workspace described in the [script guide](../scripts/motion/README.md). Nothing downloads automatically.
-
-1. Choose **Generate motion** on full `SKM_Manny`. The Simple rig is shown but unsupported. Alternatively, in Browse started with `vp dev --mode motion` from `web/`, open the exact full Manny asset and choose **Generate motion**. The separate workspace server must already be running.
-2. Describe one unarmed movement in a single sentence, for example *A tired traveler walks forward slowly with loose arms and a slight stoop.* Choose 2–6 whole seconds, 1–4 takes and a seed. Keep the batch size as well as the seed to replay a recipe. Confirm local evaluation rights and submit.
-3. Watch the stages: local checks, generation, fitting and contact checks, then previews and FBX. A cold start can take several minutes. **Cancel generation** stops the job. If the GPU is occupied by another compute workload or game, retry later. Normal browser playback is fine.
-4. Compare the takes. Switching keeps the same percentage, not necessarily the same footfall. Orbit to inspect hands, play in Travel to spot sliding and try Stationary to inspect posture. The report flags estimated floor depth, hand intersections and arm corrections. Negative floor height means part of the sampled body went below the ground. A low collision count is not visual approval.
-5. **Keep take** makes that draft eligible for export. **Discard take** hides a draft from review; source files remain on disk. Kept takes cannot be discarded here. Use **All takes** to reopen recent jobs after a restart. The list is local to this workspace, not a catalog import.
-6. Check the intended skeleton and confirm permission for the export. **Export Take … as FBX** writes a new file under `D:\Supplydrop\Motion\runs\M18\exports`. This always includes root travel. No Unreal project is opened or changed. See [Unreal checks](#check-the-result-in-unreal) below.
-
-The seed 92 traveler was generated through the workspace. The seed 83 guard was generated with the same worker from the command line and added for comparison. These are review examples, not guaranteed prompt matches. A four-second, 30 Hz batch has 120 samples: the last key is at 3.97 s.
+1. Open **Generate**, then **Motion**. Describe one movement in a single sentence, for example *A tired traveler walks forward slowly with loose arms and a slight stoop.*
+2. Choose 2 to 6 seconds and 1 to 4 takes. The model takes one to two minutes to load, then about 10 seconds a take, and up to a minute to put them on Manny. **Stop** ends the job.
+3. Compare the takes, which play side by side. Drag to look at hands and feet. A note under a take says when it clearly misses the description or a hand sinks into the body. No note doesn't mean it looks good.
+4. **Save** the ones you like to a pack, and **Open in Browse** to see one there. On a generated character, find it under **Mannequin previews**.
 
 ## Compare gesture experiments
 
@@ -81,40 +75,11 @@ A profile describes how a character usually moves, independently of a particular
 
 Keep the action and its requirements separate from the profile and the temporary emotion. A note such as “keep the elbow closer” should change just the current take first. Compare with the previous version, revert, or explicitly promote the preference to a new shared profile revision. Existing takes should retain their original settings. The current comparisons are precomputed; there is no profile inventory or live editor yet.
 
-## Try the earlier fixed comparison
-
-This is a developer preview, not a public demo. It requires the existing web dependencies and locally licensed test files. A fresh checkout alone will **not** run it. No models, characters or animations are included in the repository.
-
-From the repository root on the configured WSL machine:
-
-```sh
-node scripts/motion/preview.mjs
-```
-
-Open [the local preview](http://127.0.0.1:4374/). Stop the server with Ctrl+C. It builds the viewer in memory without changing the installed app, catalog or Unreal project.
-
-1. **Play Take 17.** Watch the shift from a tired idle into the first step. The clip stops at the end. Replay starts from the beginning.
-2. **Pause near the first step and switch to Take 41.** The slider keeps the same percentage of each clip, not the same frame or a guaranteed matching footfall. At 65%, for example, you see 3.12 s versus 3.23 s. Drag to orbit and check the hands from the side.
-3. **Compare Travel and Stationary.** Travel follows Manny as the ground passes underneath. Stationary cancels horizontal travel in the viewer, which makes posture easier to compare. Use Travel to judge whether a planted foot slides. Neither mode changes the file.
-4. **Check the target.** The default is the local full `SKM_Manny` test character on `SK_Mannequin`. Under **Check another skeleton**, select your `SK_Mannequin.uasset`. The browser compares the file's hash locally. It does not open your project or apply the animation to a different mesh.
-5. **Export only the take you want.** Confirm you have permission for local evaluation. Choose **Export Take 17 as FBX** or **Export Take 41 as FBX**. Each click writes a new timestamped file under `D:\Supplydrop\Motion\runs\M14\exports`. The confirmation shows the filename.
-
-The result is a **one-shot transition with root travel**, not a looping walk or an in-place animation. Take 17 lasts 4.80 s and ends about 7.32 m forward; Take 41 lasts 4.97 s and ends about 5.14 m forward, measured in the tested actor orientation. Choose for stride and travel as well as appearance.
-
-### Check the result in Unreal
+## Check an exported motion in Unreal
 
 Use a disposable project first. The verified path is Unreal Engine 5.9's legacy FBX importer and the full stock skeleton above. Select the existing skeleton, import animation only, and leave mesh, material and texture import off. Expect **one AnimSequence per file**. If Unreal proposes creating a new skeleton or mesh, cancel and check the target and importer.
 
 Save, reopen and inspect the transition on Manny. Check the first supporting foot, the direction of travel and the final position. The test stored root translation with extraction and force lock off. Enabling root motion for a game is a separate decision. We tested pose extraction, not how a gameplay controller moves the character.
-
-### If something is unavailable
-
-| Symptom | What to check |
-| --- | --- |
-| Server stops before opening | The launcher verifies the exact `M07/cm` preview GLBs, `M12/clips` FBXs and `M12/clips/Proof` skeleton under `/mnt/d/Supplydrop/Motion/runs`. Missing or changed files stop startup. Do not substitute the earlier M12 exports. |
-| Unsupported skeleton | A different revision can have the same name. Only identical bytes pass today. **Use verified target** returns to the test fixture; it does not certify your file. |
-| Export disabled | Wait for both takes to load, check the target and review the rights statement. If you lack permission, do not export. |
-| Export failed | Check the local server and D: write access. The file is written on the server machine, not to browser Downloads. |
 
 ## Where the workflow is going
 

@@ -55,6 +55,7 @@ export function customPacks(db, catalog, configured) {
     },
     masterRoot: `${root}.masters`,
     draftRoot: `${root}.drafts`,
+    motionRoot: `${root}.motions`,
     registeredRoot: listed,
     registerExisting: () => { if (existsSync(root)) register(); },
     create(name) {

@@ -24,8 +24,30 @@ async function scene() {
   return new NodeIO().writeBinary(doc);
 }
 
+async function motion(out, options) {
+  if (options.includes('--prompt=wait')) { console.log('step: Waiting'); await new Promise(() => {}); }
+  if (options.includes('--prompt=fail')) throw new Error('Fake motion failure');
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const [root, ...bones] = ['root', 'pelvis', 'spine_05', 'head', 'hand_l', 'hand_r', 'ball_l', 'ball_r'].map(name => doc.createNode(name));
+  const skin = doc.createSkin().addJoint(root);
+  for (const bone of bones) { skin.addJoint(bone); root.addChild(bone); }
+  doc.createScene().addChild(root).addChild(doc.createNode('Body').setSkin(skin));
+  const sampler = doc.createAnimationSampler().setInput(doc.createAccessor().setArray(new Float32Array([0, 1])).setBuffer(buffer))
+    .setOutput(doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 0, 0, 1])).setBuffer(buffer));
+  doc.createAnimation('0').addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(root).setTargetPath('translation').setSampler(sampler));
+  mkdirSync(out, { recursive: true });
+  const option = name => Number(options[options.indexOf(name) + 1]);
+  for (let i = 0; i < option('--takes'); i++) {
+    const glb = join(out, `${i}.glb`);
+    writeFileSync(glb, await new NodeIO().writeBinary(doc));
+    console.log(JSON.stringify({ seed: option('--seed') + i, warnings: i ? ['Barely moves.'] : [], glb }));
+  }
+}
+
 async function execute([step, kind, out, ...rest]) {
   if (step === 'load') return load();
+  if (step === 'motion') return motion(kind, rest);
   if (step === 'cutout') {
     console.log('step: Cutting out the reference');
     mkdirSync(dirname(out), { recursive: true });

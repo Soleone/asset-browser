@@ -135,7 +135,8 @@ export function App() {
     !SHOWCASE && params.get("view") === "generate" ? { tab: lastGenerateTab() } : null,
   );
   const meshes = useMeshJobs(!SHOWCASE);
-  const meshesRunning = meshes.state?.jobs.filter(activeMesh).length ?? 0;
+  const meshesRunning =
+    meshes.state?.jobs.filter((job) => activeMesh(job) || (job.motion && !job.endedAt)).length ?? 0;
   const [tagging, setTagging] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const hoverSound = useRef<HTMLAudioElement | null>(null);

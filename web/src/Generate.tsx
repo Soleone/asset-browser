@@ -2,11 +2,12 @@ import { useState } from "react";
 import type { Asset, GenerationInput, MeshKind } from "@/api";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GenerateMesh } from "@/GenerateMesh";
+import { GenerateMotion } from "@/GenerateMotion";
 import { GenerateSound } from "@/GenerateSound";
 import type { useMeshJobs } from "@/mesh-jobs";
 
 export type GenerateStart = {
-  tab: "prop" | "character" | "sound";
+  tab: "prop" | "character" | "motion" | "sound";
   sound?: Partial<GenerationInput>;
   /** An asset in progress to open right away. */
   asset?: string;
@@ -27,7 +28,7 @@ export function Generate({
   onChange: () => void;
 }) {
   const [tab, setTab] = useState(start.tab);
-  const [kind, setKind] = useState<MeshKind>(start.tab === "sound" ? "prop" : start.tab);
+  const [kind, setKind] = useState<MeshKind>(start.tab === "character" ? "character" : "prop");
   // Opening the sound tab loads its model, so it starts on the first visit. Both stay mounted to keep their forms.
   const [soundOpened, setSoundOpened] = useState(start.tab === "sound");
   const [asset, setAsset] = useState<string | null>(start.asset ?? null);
@@ -35,7 +36,7 @@ export function Generate({
     localStorage.setItem("generateTab", next);
     setTab(next);
     if (next === "sound") setSoundOpened(true);
-    else setKind(next);
+    if (next === "prop" || next === "character") setKind(next);
   };
   return (
     <main className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
@@ -43,6 +44,7 @@ export function Generate({
         <TabsList aria-label="What to generate" className={asset ? "hidden" : "mb-4"}>
           <TabsTrigger value="prop">Prop</TabsTrigger>
           <TabsTrigger value="character">Character</TabsTrigger>
+          <TabsTrigger value="motion">Motion</TabsTrigger>
           <TabsTrigger value="sound">Sound</TabsTrigger>
         </TabsList>
         <TabsContent value={kind} keepMounted>
@@ -52,6 +54,14 @@ export function Generate({
             onAsset={setAsset}
             meshes={meshes}
             onOpen={onOpen}
+          />
+        </TabsContent>
+        <TabsContent value="motion" keepMounted>
+          <GenerateMotion
+            meshes={meshes}
+            visible={tab === "motion"}
+            onOpen={onOpen}
+            onChange={onChange}
           />
         </TabsContent>
         <TabsContent value="sound" keepMounted>

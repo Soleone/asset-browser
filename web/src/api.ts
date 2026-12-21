@@ -187,6 +187,7 @@ export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
   MeshInput & {
     action?: string;
     draft?: string;
+    motion?: string;
     step?: DraftStep | "save";
     startedAt?: number;
     results: MeshResult[];
@@ -297,12 +298,39 @@ export const deleteDraft = (id: string) => draftAction({ action: "delete", id })
 export const takeUrl = (draft: string, take: string, file: "picture" | "scene") =>
   `/api/drafts/${draft}/${take}/${file}`;
 
+export type MotionTake = {
+  id: string;
+  seed: number;
+  /** What looks wrong with it, in a sentence each. */
+  warnings: string[];
+  saved?: { pack: string; path: string };
+};
+/** A described motion with every take made of it, until it is deleted. */
+export type Motion = {
+  id: string;
+  prompt: string;
+  duration: number;
+  createdAt: number;
+  takes: MotionTake[];
+  error?: string;
+};
+const motionAction = (body: Record<string, unknown>) =>
+  api<{ motion: Motion }>("/api/motions", body);
+export const createMotion = (input: { prompt: string; duration: number; takes: number }) =>
+  motionAction({ action: "new", ...input });
+export const moreMotionTakes = (id: string) => motionAction({ action: "run", id });
+export const saveMotionTake = (id: string, take: string, pack: string) =>
+  motionAction({ action: "save", id, take, pack });
+export const deleteMotion = (id: string) => motionAction({ action: "delete", id });
+export const motionTakeUrl = (motion: string, take: string) => `/api/motions/${motion}/${take}`;
+
 export type MeshSnapshot = {
   jobs: MeshJob[];
   drafts: Draft[];
+  motions: Motion[];
   /** What a new asset's style starts as. */
   style: string;
-  models: { image: GenerationModel[]; mesh: GenerationModel[] };
+  models: Record<"image" | "mesh" | "motion", GenerationModel[]>;
   /** Moving the downloaded models to another folder. */
   move: { progress?: string; error?: string };
   setup: string | null;

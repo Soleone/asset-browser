@@ -10,6 +10,7 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import { assetAt, openCatalog, scene } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
 import { scanFolders } from '../src/folders.js';
+import { meshJobs } from '../src/mesh-generate.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
@@ -66,4 +67,57 @@ test('preview.motion: a saved motion is an animation without its preview body, a
   await motion(take, ['root', 'tail']);
   await assert.rejects(save('--prompt', 'Wag', '--seed', '1'), /UE5 mannequin skeleton/);
   assert.equal(readdirSync(join(directory, 'generated', 'Guard')).length, 2);
+});
+
+test('generate.motion: takes stay to pick from, also after a restart, and saved ones outlive the motion', async t => {
+  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  const directory = folder(t);
+  const file = join(directory, 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => db.close());
+  const packs = customPacks(db, file);
+  const { pack } = packs.create('Guard');
+  const previews = `${file}.previews`;
+  const open = () => { const meshes = meshJobs(db, previews, packs, {}); t.after(() => meshes.shutdown()); return meshes; };
+  const meshes = open();
+  await assert.rejects(meshes.motion({ action: 'new', prompt: 'Walk. Then run', duration: 4 }), /single sentence/);
+  await assert.rejects(meshes.motion({ action: 'new', prompt: 'Walk', duration: 9 }), /2 to 6/);
+
+  const { id } = await meshes.motion({ action: 'new', prompt: 'Walk slowly.', duration: 4, takes: 2 });
+  await assert.rejects(meshes.motion({ action: 'run', id }), /until its takes are done/);
+  await meshes.wait();
+  await meshes.motion({ action: 'run', id, takes: 1 });
+  await meshes.wait();
+  const reopened = open();
+  const [{ prompt, takes }] = reopened.drafts().motions;
+  assert.equal(prompt, 'Walk slowly');
+  assert.deepEqual(takes.map(({ seed }) => seed - takes[0].seed), [0, 1, 2], 'every take has its own seed');
+  assert.deepEqual(takes.map(({ warnings }) => warnings.length), [0, 1, 0]);
+
+  const { takes: [saved] } = await reopened.motion({ action: 'save', id, take: takes[0].id, pack });
+  assert.equal(assetAt(db, pack, saved.saved.path, previews).metadata.generated.seed, takes[0].seed);
+  await assert.rejects(reopened.motion({ action: 'save', id, take: takes[0].id, pack }), /already in a pack/);
+  await reopened.motion({ action: 'delete', id });
+  assert.deepEqual(reopened.drafts().motions, []);
+  assert.equal(assetAt(db, pack, saved.saved.path, previews).kind, 'animation');
+});
+
+test('generate.motion: a failed or stopped motion stays and can go on', async t => {
+  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  const directory = folder(t);
+  const file = join(directory, 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => db.close());
+  const meshes = meshJobs(db, `${file}.previews`, customPacks(db, file), {});
+  t.after(() => meshes.shutdown());
+  await meshes.motion({ action: 'new', prompt: 'fail', duration: 2 });
+  await meshes.wait();
+  assert.match(meshes.drafts().motions[0].error, /Fake motion failure/);
+  const { id } = await meshes.motion({ action: 'new', prompt: 'wait', duration: 2 });
+  while (meshes.list().jobs[0].progress !== 'Waiting') await new Promise(done => setTimeout(done, 20));
+  await assert.rejects(meshes.motion({ action: 'delete', id }), /Stop it first/);
+  meshes.stop(meshes.list().jobs[0].id);
+  await meshes.wait();
+  assert.equal(meshes.list().jobs[0].state, 'stopped');
+  assert.equal(meshes.drafts().motions.find(motion => motion.id === id).error, undefined);
 });

@@ -21,7 +21,10 @@ export const meshModels = {
   pixal3d: { label: 'Pixal3D', folder: 'pixal3d', gigabytes: 27, license: 'MIT', url: 'https://huggingface.co/TencentARC/Pixal3D',
     note: 'Follows the image more closely. Better on flat and intricate shapes, worse on open frames.' },
 };
-const groups = { image: imageModels, mesh: meshModels };
+const motionModels = {
+  kimodo: { label: 'Kimodo', folder: 'kimodo', license: 'NVIDIA Open Model License', url: 'https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2', note: 'Makes people move, from a description.' },
+};
+const groups = { image: imageModels, mesh: meshModels, motion: motionModels };
 
 // Only WSL can read the models folder, so Windows asks it.
 function installedFolders(root) {

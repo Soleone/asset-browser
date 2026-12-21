@@ -1,11 +1,11 @@
-"""Unit tests for scripts/motion/take_gate.py."""
+"""Unit tests for motion/take_gate.py."""
 import sys
 import unittest
 from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/motion'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'motion'))
 from take_gate import evaluate_take
 
 JOINTS = ['Hips', 'Chest', 'Head', 'LeftArm', 'RightArm', 'LeftHand', 'RightHand']

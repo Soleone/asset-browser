@@ -86,7 +86,7 @@ class MotionJob(unittest.TestCase):
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
                 patch.object(motion, 'check_files', return_value={}), patch.object(motion, 'check_gpu'), \
                 patch.object(motion, 'require_cuda'), patch.object(motion, 'generate', side_effect=fake_gen), \
-                patch.dict(sys.modules, {'scripts.motion.take_gate': take_gate}):
+                patch.dict(sys.modules, {'take_gate': take_gate}):
             recipe = motion.request(self.args + ['--retries', '1'])
             code = motion.run(Path(tmp), recipe)
             job = json.loads((Path(tmp) / 'job.json').read_text())
@@ -101,7 +101,7 @@ class MotionJob(unittest.TestCase):
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), \
                 patch.object(motion, 'check_files', return_value={}), patch.object(motion, 'check_gpu'), \
                 patch.object(motion, 'require_cuda'), patch.object(motion, 'generate', side_effect=fake_gen) as gen, \
-                patch.dict(sys.modules, {'scripts.motion.take_gate': take_gate}):
+                patch.dict(sys.modules, {'take_gate': take_gate}):
             code = motion.run(Path(tmp), motion.request(self.args + ['--retries', '0']))
             job = json.loads((Path(tmp) / 'job.json').read_text())
             self.assertEqual(code, 0)

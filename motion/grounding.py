@@ -43,6 +43,17 @@ def region_faces(mesh, prefixes, suffix=None, dom_names=None):
     return [p.vertices[:] for p in mesh.data.polygons if all(selected[i] for i in p.vertices)]
 
 
+def compact(faces):
+    """The vertices faces use, and the faces counted among those: a tree built from only these is many times faster."""
+    used, inverse = np.unique(np.array([list(face) for face in faces], dtype=np.int32), return_inverse=True)
+    return used, inverse.reshape(-1, 3).tolist()
+
+
+def tree(verts, part):
+    used, faces = part
+    return BVHTree.FromPolygons(verts[used].tolist(), faces, all_triangles=True)
+
+
 def evaluated_world_verts(mesh):
     """Evaluate deformed mesh vertices in world space as an (N, 3) float32 numpy array."""
     deps = bpy.context.evaluated_depsgraph_get()
@@ -304,9 +315,11 @@ def resolve_hand_collisions(
     max_deg=48.0,
     step_deg=2.0,
     decay_deg=1.5,
+    partial=True,
 ):
     """Swing colliding upperarm(s) outward away from torso/head/neck overlap smoothly per frame.
 
+    With partial off, a hand that max_deg doesn't clear stays where it was acted.
     Returns dict {'l': [(frame, deg, cleared)], 'r': [...]}.
     """
     scene = bpy.context.scene
@@ -315,18 +328,16 @@ def resolve_hand_collisions(
     axes = {'l': [None] * n_frames, 'r': [None] * n_frames}
     cleared_map = {'l': {}, 'r': {}}
 
-    def _side_overlap(coords, hfaces, t_body):
-        return BVHTree.FromPolygons(coords, hfaces, all_triangles=True).overlap(t_body)
+    body = compact(body_faces)
+    hands = {side: compact(faces) for side, faces in hand_faces_by_side.items()}
 
     # Pass 1: measure minimal outward swing angle + axis per colliding frame.
     for i, frame in enumerate(range(frame_start, frame_end + 1)):
         scene.frame_set(frame)
         verts = evaluated_world_verts(mesh)
-        coords = verts.tolist()
-        t_body = BVHTree.FromPolygons(coords, body_faces, all_triangles=True)
+        t_body = tree(verts, body)
         for side in ('l', 'r'):
-            hfaces = hand_faces_by_side[side]
-            ov = _side_overlap(coords, hfaces, t_body)
+            ov = tree(verts, hands[side]).overlap(t_body)
             if not ov:
                 continue
             mw = rig.matrix_world
@@ -367,15 +378,14 @@ def resolve_hand_collisions(
             # Save original upperarm local rotation and search smallest clear swing angle.
             # t_body is unchanged because only upperarm_{side} rotates.
             orig_q = ua.rotation_quaternion.copy()
-            best_deg = max_deg
+            best_deg = max_deg if partial else 0.0
             cleared = False
             deg = step_deg
             while deg <= max_deg + 1e-6:
                 ua.rotation_quaternion = orig_q
                 bpy.context.view_layer.update()
                 _apply_upperarm_swing(rig, side, axis, math.radians(deg))
-                test_coords = evaluated_world_verts(mesh).tolist()
-                if not _side_overlap(test_coords, hfaces, t_body):
+                if not tree(evaluated_world_verts(mesh), hands[side]).overlap(t_body):
                     best_deg = deg
                     cleared = True
                     break

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -17,6 +17,7 @@ import { imageModels, modelLibrary } from './generation-models.js';
 import { asker, parseVision } from './labelers.js';
 import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
 import { meshSizeCm } from './mesh-size.js';
+import { clipOnly, motionStore, publishMotion, writeManny } from './motion.js';
 
 const kinds = ['prop', 'character'];
 export const qualities = ['draft', 'standard'];
@@ -95,6 +96,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let loadedModel = 'trellis2';
   const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
+  const motions = motionStore(packs.motionRoot);
   addMissingSizes(db);
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
@@ -241,6 +243,17 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     drafts.note(draft.id, { saved: [...draft.saved, { pack: job.results[0].pack, path: job.results[0].path, take: finish.id }] });
   }
 
+  async function runMotion(job, work) {
+    const { prompt, duration } = motions.get(job.motion);
+    motions.note(job.motion, { error: undefined });
+    const body = join(work, 'manny.glb');
+    if (!fake) await writeManny(db, previews, body);
+    await sounds?.unload();
+    if (job.state === 'stopping') throw new Error('Stopped');
+    const made = await make(job, ['motion', join(work, 'takes'), body, `--prompt=${prompt}`, '--duration', duration, '--takes', job.takes, '--seed', job.seed]);
+    for (const { glb, seed, warnings } of made) motions.add(job.motion, { clip: await clipOnly(readFileSync(nativePath(glb))), seed, warnings });
+  }
+
   // Only WSL can read the mesh models folder, so Windows asks it for the picture.
   function mannequinPose() {
     const path = `${meshModels}/mannequin/pose.png`;
@@ -293,6 +306,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       // One GPU job at a time: the sound model leaves the card before a mesh job starts.
       if (job.state === 'stopping') throw new Error('Stopped');
       if (job.action === 'draft') return await runDraft(job, work);
+      if (job.action === 'motion') return await runMotion(job, work);
       if (job.action === 'preview') {
         if (!meshModels) throw new Error('Set up Blender first');
         const source = previewSource(db, packs, job);
@@ -344,12 +358,13 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     } catch (error) {
       if (job.state !== 'stopping') job.error = error.message;
       if (job.draft && job.error) drafts.note(job.draft, { error: { step: job.step, message: job.error } });
+      if (job.motion && job.error) motions.note(job.motion, { error: job.error });
     } finally {
       // Image takes stay for the caller to pick from; everything else was copied out.
       if (job.results.some(result => result.image)) rmSync(join(work, 'build'), { recursive: true, force: true });
       else if (work) rmSync(work, { recursive: true, force: true });
       job.state = job.state === 'stopping' ? 'stopped' : job.error ? 'failed' : 'done';
-      job.progress = { done: job.pack ? 'Saved to pack' : job.draft ? 'Done' : 'Pick an image and build it', stopped: 'Stopped', failed: 'Generation failed' }[job.state];
+      job.progress = { done: job.pack ? 'Saved to pack' : job.draft || job.motion ? 'Done' : 'Pick an image and build it', stopped: 'Stopped', failed: 'Generation failed' }[job.state];
       job.endedAt = Date.now();
       saving = undefined;
       current = undefined;
@@ -426,11 +441,41 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     throw new Error('Choose what to do: new, run, pick, review, set, save or delete');
   }
 
+  // Everything the page can do with a described motion.
+  async function motion({ action, id, take, takes = 3, pack, ...input }) {
+    const working = [...recent.values()].some(job => job.motion === id && !job.endedAt);
+    if (action === 'new' || action === 'run') {
+      const missing = setup() ?? (fake || models.list().motion[0].installed ? null : 'Set up Kimodo to make motion (see motion/README.md)');
+      if (missing) throw new Error(missing);
+      if (sounds?.busy()) throw new Error('Wait for sound generation to finish before making a motion');
+      if (working) throw new Error('Wait until its takes are done');
+      if (!Number.isInteger(takes) || takes < 1 || takes > 4) throw new Error('Choose 1 to 4 takes');
+      const made = action === 'new' ? motions.create(input) : motions.get(id);
+      const seed = made.takes.length ? made.takes.at(-1).seed + 1 : randomInt(2 ** 31);
+      enqueue({ id: randomUUID(), action: 'motion', motion: made.id, prompt: made.prompt, takes, seed, state: 'queued', progress: 'Queued', results: [] });
+      return made;
+    }
+    if (action === 'save') {
+      const { prompt, duration } = motions.get(id);
+      const { seed, saved } = motions.take(id, take);
+      if (saved) throw new Error('That take is already in a pack');
+      return motions.saved(id, take, await publishMotion(db, previews, packs, { clip: readFileSync(motions.file(id, take)), pack, prompt, duration, seed }));
+    }
+    if (action === 'delete') {
+      if (working) throw new Error('Stop it first');
+      motions.remove(id);
+      return { deleted: true };
+    }
+    throw new Error('Choose what to do: new, run, save or delete');
+  }
+
   return {
     draft,
+    motion,
+    motionFile: motions.file,
     draftFile: drafts.file,
     draftOf: drafts.savedAs,
-    drafts: () => ({ drafts: drafts.list(), style: drafts.lastStyle(), models: models.list(), move: models.move() }),
+    drafts: () => ({ drafts: drafts.list(), motions: motions.list(), style: drafts.lastStyle(), models: models.list(), move: models.move() }),
     modelFiles: models.files,
     async changeModel(action, id) {
       if (action === 'move') {
