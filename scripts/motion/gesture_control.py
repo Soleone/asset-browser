@@ -189,6 +189,37 @@ def planted_stance(bones, poses, width):
             set_delta(foot, shin.inverted() @ shoes[side])
 
 
+DEFAULT_CONTROLS = {
+    'quietTurnAxis': 'local',
+    'rollDamp': 0.75,
+    'clavicleMaxElev': 14,
+    'offHandClear': 8,
+}
+
+
+def resolve_controls(plan, path):
+    """Resolve posture controls: good defaults by default, or legacy M26-M28 parity via profile='legacy'."""
+    profile = plan.get('profile', 'default')
+    if profile not in ('default', 'legacy'):
+        raise ValueError('Expected profile to be default or legacy')
+    if profile == 'legacy':
+        return {
+            'quietTurnAxis': plan.get('quietTurnAxis', 'world'),
+            'rollDamp': plan.get('rollDamp', 0),
+            'clavicleMaxElev': plan.get('clavicleMaxElev'),
+            'offHandClear': plan.get('offHandClear', 0),
+        }
+    # Cap clavicle shrug only when authored wrist targets stay at or below shoulder height (drop >= 0).
+    chest_height = all(drop >= 0 for _, drop in path[1:])
+    default_clav = DEFAULT_CONTROLS['clavicleMaxElev'] if chest_height else None
+    return {
+        'quietTurnAxis': plan.get('quietTurnAxis', DEFAULT_CONTROLS['quietTurnAxis']),
+        'rollDamp': plan.get('rollDamp', DEFAULT_CONTROLS['rollDamp']),
+        'clavicleMaxElev': plan['clavicleMaxElev'] if 'clavicleMaxElev' in plan else default_clav,
+        'offHandClear': plan.get('offHandClear', DEFAULT_CONTROLS['offHandClear']),
+    }
+
+
 def apply(rig, poses, plan, trial, targeted):
     keys = plan['keys']
     side, labels = plan[trial]['side'], plan[trial]['poses']
@@ -255,16 +286,17 @@ def apply(rig, poses, plan, trial, targeted):
     upper = rest('lowerarm') - rest('upperarm')
     lower = rest('hand') - rest('lowerarm')
     pole = direction.cross(UP) * sign * plan.get('elbowOut', 1) - UP * 1.8
-    if targeted and 'quietTurn' in plan:
-        quiet_turn(bones, poses, plan['quietTurn'], plan.get('quietTurnAxis', 'world'))
-    if targeted and 'rollDamp' in plan:
-        damp_roll(bones, poses, plan['rollDamp'])
-    if targeted and 'clavicleMaxElev' in plan:
-        limit_clavicle(bones, poses, side, plan['clavicleMaxElev'])
     # Shoulder-relative forward reach and drop, both in fractions of arm length.
     path = plan.get('wrist', [(.945, 0)] * len(keys))
     if len(path) != len(keys):
         raise ValueError('Expected one wrist offset per pose key')
+    controls = resolve_controls(plan, path)
+    if targeted and 'quietTurn' in plan:
+        quiet_turn(bones, poses, plan['quietTurn'], controls['quietTurnAxis'])
+    if targeted and controls['rollDamp']:
+        damp_roll(bones, poses, controls['rollDamp'])
+    if targeted and controls['clavicleMaxElev'] is not None:
+        limit_clavicle(bones, poses, side, controls['clavicleMaxElev'])
     targets = [None]
     shoulders = [None]
     for label, (reach, drop) in zip(labels[1:], path[1:]):
@@ -305,7 +337,7 @@ def apply(rig, poses, plan, trial, targeted):
             shoulder = shoulders[end] if end == 1 else shoulders[end-1].slerp(shoulders[end], weight)
             goal = local('upperarm', parent, shoulder)
             rotations[key] = rotations[key].slerp(goal, weight if end == 1 else 1)
-    if targeted and 'offHandClear' in plan:
-        clear_off_hand(bones, poses, side, plan['offHandClear'])
+    if targeted and controls['offHandClear']:
+        clear_off_hand(bones, poses, side, controls['offHandClear'])
     if targeted and 'stanceWidth' in plan:
         planted_stance(bones, poses, plan['stanceWidth'])

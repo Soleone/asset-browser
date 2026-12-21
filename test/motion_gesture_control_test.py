@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/motion'))
-from gesture_control import UP, clear_off_hand, damp_roll, limit_clavicle, quiet_turn
+from gesture_control import UP, clear_off_hand, damp_roll, limit_clavicle, quiet_turn, resolve_controls
 
 
 def make_bone(name, head, parent=None, rot=None):
@@ -198,6 +198,44 @@ class GestureControlTest(unittest.TestCase):
             clear_off_hand(bones, poses0, 'r', 35.0)
         with self.assertRaises(ValueError):
             clear_off_hand(bones, poses0, 'r', -1.0)
+
+    def test_resolve_controls_defaults_overhead_gate_overrides_and_legacy(self):
+        chest_path = [(0.8, -0.2), (0.8, 0.13), (0.65, 0.06)]
+        overhead_path = [(0.8, 0.1), (0.7, 0.05), (0.4, -0.45)]
+
+        self.assertEqual(resolve_controls({}, chest_path), {
+            'quietTurnAxis': 'local',
+            'rollDamp': 0.75,
+            'clavicleMaxElev': 14,
+            'offHandClear': 8,
+        })
+        self.assertEqual(resolve_controls({}, overhead_path), {
+            'quietTurnAxis': 'local',
+            'rollDamp': 0.75,
+            'clavicleMaxElev': None,
+            'offHandClear': 8,
+        })
+        self.assertEqual(resolve_controls({'profile': 'legacy'}, chest_path), {
+            'quietTurnAxis': 'world',
+            'rollDamp': 0,
+            'clavicleMaxElev': None,
+            'offHandClear': 0,
+        })
+        self.assertEqual(resolve_controls({
+            'quietTurnAxis': 'world',
+            'rollDamp': 0,
+            'clavicleMaxElev': None,
+            'offHandClear': 0,
+        }, chest_path), {
+            'quietTurnAxis': 'world',
+            'rollDamp': 0,
+            'clavicleMaxElev': None,
+            'offHandClear': 0,
+        })
+        self.assertEqual(resolve_controls({'profile': 'legacy', 'rollDamp': 0.5}, chest_path)['rollDamp'], 0.5)
+        self.assertEqual(resolve_controls({'clavicleMaxElev': 18}, overhead_path)['clavicleMaxElev'], 18)
+        with self.assertRaises(ValueError):
+            resolve_controls({'profile': 'unknown'}, chest_path)
 
 
 if __name__ == '__main__':

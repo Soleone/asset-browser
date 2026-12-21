@@ -194,16 +194,17 @@ The original comparisons use Three’s four-weight skinning. `surface.mjs` is a 
 
 Use M27 commands with `runs/M28/base.json` and `profile.json` and separate destinations. `offer` opens the palm upward, `draw` curls the fingers and tips the palm inward. Check two curls, not the point/stop score. `node scripts/motion/preview.mjs --beckon` serves the matched pairs on 4380.
 
-### Acting controls (opt-in)
+### Acting controls (default profile & legacy opt-out)
 
-Targeted plans accept three optional posture keys without changing legacy replays:
+Targeted plans use `profile: "default"` automatically via `resolve_controls(plan, path)` in `gesture_control.py`, applying the reviewed posture fixes without extra configuration. Pass `profile: "legacy"` to replay historical M26–M28 plans bit-identically (`"world"`, no roll damping, no clavicle cap, no off-hand clearance). Individual keys still override the resolved profile:
 
-- `quietTurnAxis`: `"world"` (default, matches M26–M28 replays) or `"local"` (twists around the spine’s own vertical axis so forward/backward torso pitch does not swing into lateral roll).
-- `clavicleMaxElev`: positive degrees; soft-caps upward clavicle elevation relative to rest via `limit * tanh(elev / limit)` before solving the reaching arm, leaving downward depression and protraction unchanged. Use for chest-height conversational gestures, not overhead reaches (`M16/b0209c6b` waves reach `+30°..+39°`).
-- `offHandClear`: `0–30` degrees; swings the resting non-acting `upperarm` outward around `spine_03` forward/back axis (`8°` clears thigh/holster overlaps across tested `N`/`Q`/`ho137`/`s211` takes).
-- `rollDamp`: `0–1`; scales each bone’s original world lateral roll on `spine_01..03`, `neck_01`, and `head` toward upright around world `Y` before solving the reaching arm, preserving forward/back pitch and preventing parent damping from amplifying S-curves (`0.75` tames `N1`, `ho137 T2`, and `M16/af808333` while keeping `N2`’s forward lean).
+- `profile`: `"default"` (omitted) or `"legacy"`.
+- `quietTurnAxis`: `"local"` by default (twists around the spine’s own vertical axis so forward/backward torso pitch does not swing into lateral roll); `"world"` in `legacy`.
+- `clavicleMaxElev`: defaults to `14` degrees when all authored wrist targets stay at or below shoulder height (`drop >= 0`), and `None` (disabled) when any target goes overhead (`drop < 0`, e.g., `M16/b0209c6b` waves reach `+30°..+39°`). Pass `null` to disable or a positive number to override; soft-caps upward clavicle elevation relative to rest via `limit * tanh(elev / limit)` before solving the reaching arm.
+- `offHandClear`: `0–30` degrees (`8` by default, `0` in `legacy`); swings the resting non-acting `upperarm` outward around `spine_03` forward/back axis to clear thigh/holster overlaps.
+- `rollDamp`: `0–1` (`0.75` by default, `0` in `legacy`); scales each bone’s original world lateral roll on `spine_01..03`, `neck_01`, and `head` toward upright around world `Y` before solving the reaching arm, preserving forward/back pitch and preventing parent damping from amplifying S-curves.
 
-Verified with `M16/9111b0db`, `M16/952244c6`, `M19/guard` locomotion parity, fresh held-out `M16/adcb0a3c` (seed 211, `stop -> point`), `M16/af808333` (`point -> stop`, 90/90 -> 5/90 overlaps), and `blender -b --factory-startup --python-exit-code 1 -P test/motion_gesture_control_test.py`.
+Verified with `M16/9111b0db` (bare plan matches `rolldamp-01/n_r075` at `0.0`; `profile: "legacy"` matches `M27/grounded` at `0.0`), `M16/952244c6`, `M19/guard` locomotion parity, fresh held-out `M16/adcb0a3c` (seed 211, `stop -> point`), `M16/af808333` (`point -> stop`, 90/90 -> 5/90 overlaps), and `blender -b --factory-startup --python-exit-code 1 -P test/motion_gesture_control_test.py`.
 
 ### Offline direction checks
 
