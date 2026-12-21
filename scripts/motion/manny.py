@@ -18,6 +18,7 @@ if job:
     from generate import ROOT, TARGET, validate
 
     legacy_job = False
+    loop_job = False
     wrist_limit = 60.0
     wrist_explicit = False
     if '--legacy' in args:
@@ -25,6 +26,11 @@ if job:
         legacy_job = True
         wrist_limit = 18.0
         wrist_explicit = True
+    if '--loop' in args:
+        args.remove('--loop')
+        loop_job = True
+        if legacy_job:
+            raise ValueError('--loop cannot be combined with --legacy')
     if '--wrist-limit' in args:
         idx = args.index('--wrist-limit')
         raw_limit = args[idx + 1]
@@ -338,6 +344,14 @@ elif job:
     collision_faces = None if legacy_job else (body_faces + head_faces)
     for index, stem in enumerate(stems, 1):
         name = f'Motion{index:02}'
+        loop_meta = None
+        if loop_job:
+            from looping import bvh_joint_names, close_loop, find_loop_window
+            src_npz = np.load((source / stem).with_suffix('.npz'), allow_pickle=False)
+            loop_meta = find_loop_window(
+                src_npz['posed_joints'], src_npz['smooth_root_pos'], bvh_joint_names((source / stem).with_suffix('.bvh'))
+            )
+            src_npz.close()
         # Keep the least altered collision-free action. Non-legacy mode starts from minimal
         # clearance=5, resolves torso/head/neck overlaps per frame via outward shoulder swing,
         # and falls back to 18 deg wrist clamp only if overlaps remain.
@@ -348,6 +362,9 @@ elif job:
         for current_limit in limits:
             for clearance, forward in ladder:
                 poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), clearance, forward, limit_wrist=current_limit)
+                if loop_meta is not None:
+                    poses, contacts, blend_f = close_loop(poses, contacts, loop_meta['start'], loop_meta['end'])
+                    loop_meta['blend_frames'] = blend_f
                 bake(name, poses)
                 action = rig.animation_data.action
                 lifted_feet = None
@@ -377,8 +394,11 @@ elif job:
                 best_coll_res = (coll_res, lifted_feet, lifted_hands)
                 metrics[name] = report | {
                     'source': stem, 'job': source.name, 'scale': scale, 'clearance_deg': clearance,
-                    'forward_deg': forward, 'wrist_limit_deg': current_limit, 'loop_verified': False,
+                    'forward_deg': forward, 'wrist_limit_deg': current_limit,
+                    'loop_verified': loop_meta is not None and report['seam_m'] < 0.02,
                 }
+                if loop_meta is not None:
+                    metrics[name]['loop'] = loop_meta
                 if ov_count == 0:
                     break
             if (len(metrics[name]['hand_overlap_frames']) + len(metrics[name].get('head_overlap_frames', []))) == 0:
@@ -387,6 +407,8 @@ elif job:
         rig.animation_data.action_slot = best.slots[0]
         if not legacy_job:
             coll_res, lifted_feet, lifted_hands = best_coll_res
+            if loop_meta is not None:
+                metrics[name]['loop_verified'] = bool(metrics[name]['seam_m'] < 0.02)
             metrics[name]['floor_lifted_frames'] = len(lifted_feet['pelvis'])
             metrics[name]['floor_max_lift_mm'] = round(max((dz for _, dz in lifted_feet['pelvis']), default=0.0) * 1000, 3)
             metrics[name]['leg_floor_lifted_frames'] = {sd: len(lifted_feet[sd]) for sd in ('l', 'r')}

@@ -147,13 +147,21 @@ def run(folder, recipe):
         require_cuda()
         save('generating')
         sources = generate(folder, recipe)
+        extra = {}
+        if all((folder / rel).with_suffix('.npz').exists() and (folder / rel).with_suffix('.bvh').exists() for rel in sources):
+            try:
+                from .take_gate import score_take_file
+            except ImportError:
+                from take_gate import score_take_file
+            quality = {rel: score_take_file(folder / rel, recipe['prompt']) for rel in sources}
+            extra['quality_gate'] = {'ok': all(r['ok'] for r in quality.values()), 'takes': quality}
     except KeyboardInterrupt:
         save('cancelled')
         return 130
     except (Exception, SystemExit) as error:
         save('failed', error=str(error))
         return 1
-    save('completed', sources=sources)
+    save('completed', sources=sources, **extra)
     return 0
 
 
