@@ -309,7 +309,8 @@ def replay(kind, out, archive, target, route):
         step("Simplifying the winning surface")
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
-                "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow")}
+                "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow"),
+                "assembly": recipe.get("assembly", "freeform")}
     cutout = out / "winner.png"
     take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings, "the winning take")
     result = deliver(kind, out, {"winner": take}, cutout, settings, route)
