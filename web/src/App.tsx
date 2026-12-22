@@ -493,172 +493,316 @@ export function App() {
 
   return (
     <div className="flex min-h-svh flex-col">
-      <header className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b bg-background p-3">
-        <button
-          type="button"
-          className="font-heading font-medium"
-          onClick={() => {
-            setOpen(null);
-            setGenerate(null);
-            setTyped("");
-            setShowPicks(false);
-            setShowProject(false);
-            filter({
-              q: "",
-              kind: "",
-              pack: "",
-              packScope: "",
-              skeleton: "",
-              composites: "",
-              in: "",
-              tag: "",
-            });
-          }}
-        >
-          Asset Browser
-        </button>
-        {SHOWCASE && (
-          <p className="text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
-            Read-only showcase · Original sample assets and hand-written labels
-          </p>
-        )}
-        <ButtonGroup className={generate ? "hidden" : "w-full sm:w-88"} aria-label="Asset search">
-          <Input
-            ref={search}
-            type="search"
-            aria-label="Search assets"
-            placeholder={SHOWCASE ? "Search sample assets…" : "Search assets…"}
-            autoComplete="off"
-            value={typed}
-            onChange={(event) => setTyped(event.target.value)}
-          />
-          <SearchIn value={query.in} onChange={(fields) => filter({ in: fields })} />
-        </ButtonGroup>
-        <div
-          role="group"
-          aria-label="Asset filters"
-          className={`flex-wrap items-center gap-2 ${generate ? "hidden" : "flex"}`}
-        >
-          <Facet
-            label="Packs"
-            icon={Package}
-            items={packItems}
-            value={query.pack}
-            onChange={(pack) => filter({ pack })}
-            packActions={
-              SHOWCASE
-                ? undefined
-                : {
-                    scopeLabel:
-                      !query.packScope || query.packScope === "all"
-                        ? ""
-                        : (packScopeLabels[query.packScope as PackScope] ?? "Including hidden"),
-                    favorites: query.packScope === "favorites",
-                    toggleFavorites: () =>
-                      filter({
-                        packScope: query.packScope === "favorites" ? "" : "favorites",
-                        pack: "",
-                      }),
-                    clear: () => filter({ packScope: "", pack: "" }),
-                    manage: () => {
-                      setManagingPacks(true);
-                      void loadCatalog()
-                        .then(applyCatalog)
-                        .catch(() => {});
-                    },
-                  }
-            }
-          />
-          <Facet
-            label="Kinds"
-            icon={Layers}
-            items={kindItems}
-            countNote={kindCounts ? "Counts ignore search words and selected kinds." : undefined}
-            value={query.kind}
-            onChange={(kind) => filter({ kind })}
-          />
-          {catalog.tags.length > 0 && (
-            <TagFilter tags={catalog.tags} value={query.tag} onChange={(tag) => filter({ tag })} />
+      {/* On phones only the header stays while the results scroll. */}
+      <div className="z-20 bg-background max-sm:contents sm:sticky sm:top-0">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b bg-background p-3">
+          <button
+            type="button"
+            className="font-heading font-medium"
+            onClick={() => {
+              setOpen(null);
+              setGenerate(null);
+              setTyped("");
+              setShowPicks(false);
+              setShowProject(false);
+              filter({
+                q: "",
+                kind: "",
+                pack: "",
+                packScope: "",
+                skeleton: "",
+                composites: "",
+                in: "",
+                tag: "",
+              });
+            }}
+          >
+            Asset Browser
+          </button>
+          {SHOWCASE && (
+            <p className="text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
+              Read-only showcase · Original sample assets and hand-written labels
+            </p>
           )}
-        </div>
-        {!SHOWCASE && (
-          <>
-            <ButtonGroup
-              className={generate ? "hidden" : undefined}
-              aria-label="Pick list controls"
-            >
-              <FilterSelect
-                label="Pick list"
-                items={listItems}
-                value={list}
-                onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
+          <ButtonGroup className={generate ? "hidden" : "w-full sm:w-88"} aria-label="Asset search">
+            <Input
+              ref={search}
+              type="search"
+              aria-label="Search assets"
+              placeholder={SHOWCASE ? "Search sample assets…" : "Search assets…"}
+              autoComplete="off"
+              value={typed}
+              onChange={(event) => setTyped(event.target.value)}
+            />
+            <SearchIn value={query.in} onChange={(fields) => filter({ in: fields })} />
+          </ButtonGroup>
+          <div
+            role="group"
+            aria-label="Asset filters"
+            className={`flex-wrap items-center gap-2 ${generate ? "hidden" : "flex"}`}
+          >
+            <Facet
+              label="Packs"
+              icon={Package}
+              items={packItems}
+              value={query.pack}
+              onChange={(pack) => filter({ pack })}
+              packActions={
+                SHOWCASE
+                  ? undefined
+                  : {
+                      scopeLabel:
+                        !query.packScope || query.packScope === "all"
+                          ? ""
+                          : (packScopeLabels[query.packScope as PackScope] ?? "Including hidden"),
+                      favorites: query.packScope === "favorites",
+                      toggleFavorites: () =>
+                        filter({
+                          packScope: query.packScope === "favorites" ? "" : "favorites",
+                          pack: "",
+                        }),
+                      clear: () => filter({ packScope: "", pack: "" }),
+                      manage: () => {
+                        setManagingPacks(true);
+                        void loadCatalog()
+                          .then(applyCatalog)
+                          .catch(() => {});
+                      },
+                    }
+              }
+            />
+            <Facet
+              label="Kinds"
+              icon={Layers}
+              items={kindItems}
+              countNote={kindCounts ? "Counts ignore search words and selected kinds." : undefined}
+              value={query.kind}
+              onChange={(kind) => filter({ kind })}
+            />
+            {catalog.tags.length > 0 && (
+              <TagFilter
+                tags={catalog.tags}
+                value={query.tag}
+                onChange={(tag) => filter({ tag })}
               />
-              <Tip label="Only this list">
-                <ListScopeButton
-                  aria-label="Only this list"
-                  aria-pressed={showPicks}
-                  onClick={() => setShowPicks((s) => !s)}
-                >
-                  <ListFilter />
-                </ListScopeButton>
-              </Tip>
-            </ButtonGroup>
-            <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
-            <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
-          </>
-        )}
-        <div
-          className="flex flex-wrap items-center gap-2 sm:ml-auto"
-          role="group"
-          aria-label="Workspace"
-        >
+            )}
+          </div>
           {!SHOWCASE && (
             <>
-              <ButtonGroup aria-label="Project controls">
-                <FilterSelect
-                  label="Project"
-                  items={projectItems}
-                  value={activeProject || NO_PROJECT}
-                  onChange={chooseProject}
-                />
-                {activeProject && !generate && (
-                  <Tip label="Only this project">
-                    <ListScopeButton
-                      aria-label="Only this project"
-                      aria-pressed={showProject}
-                      onClick={() => setShowProject((s) => !s)}
-                    >
-                      <ListFilter />
-                    </ListScopeButton>
-                  </Tip>
-                )}
-              </ButtonGroup>
-              <Button
-                variant={generate ? "secondary" : "outline"}
-                aria-pressed={Boolean(generate)}
-                onClick={() => {
-                  if (generate) refreshGenerated();
-                  setGenerate(generate ? null : { tab: lastGenerateTab() });
-                }}
+              <ButtonGroup
+                className={generate ? "hidden" : undefined}
+                aria-label="Pick list controls"
               >
-                Generate
-                {meshesRunning > 0 && (
-                  <Badge variant="secondary" aria-label={`${meshesRunning} running or queued`}>
-                    {meshesRunning}
-                  </Badge>
-                )}
-              </Button>
-              <Button variant="outline" onClick={() => setImportOpen(true)}>
-                Import
-              </Button>
-              <Button variant="outline" onClick={() => setFetchOpen(true)}>
-                Fetch activity
-              </Button>
+                <FilterSelect
+                  label="Pick list"
+                  items={listItems}
+                  value={list}
+                  onChange={(name) => (name === NEW_LIST ? setNaming(true) : chooseList(name))}
+                />
+                <Tip label="Only this list">
+                  <ListScopeButton
+                    aria-label="Only this list"
+                    aria-pressed={showPicks}
+                    onClick={() => setShowPicks((s) => !s)}
+                  >
+                    <ListFilter />
+                  </ListScopeButton>
+                </Tip>
+              </ButtonGroup>
+              <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
+              <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
             </>
           )}
-          <ThemePicker />
+          <div
+            className="flex flex-wrap items-center gap-2 sm:ml-auto"
+            role="group"
+            aria-label="Workspace"
+          >
+            {!SHOWCASE && (
+              <>
+                <ButtonGroup aria-label="Project controls">
+                  <FilterSelect
+                    label="Project"
+                    items={projectItems}
+                    value={activeProject || NO_PROJECT}
+                    onChange={chooseProject}
+                  />
+                  {activeProject && !generate && (
+                    <Tip label="Only this project">
+                      <ListScopeButton
+                        aria-label="Only this project"
+                        aria-pressed={showProject}
+                        onClick={() => setShowProject((s) => !s)}
+                      >
+                        <ListFilter />
+                      </ListScopeButton>
+                    </Tip>
+                  )}
+                </ButtonGroup>
+                <Button
+                  variant={generate ? "secondary" : "outline"}
+                  aria-pressed={Boolean(generate)}
+                  onClick={() => {
+                    if (generate) refreshGenerated();
+                    setGenerate(generate ? null : { tab: lastGenerateTab() });
+                  }}
+                >
+                  Generate
+                  {meshesRunning > 0 && (
+                    <Badge variant="secondary" aria-label={`${meshesRunning} running or queued`}>
+                      {meshesRunning}
+                    </Badge>
+                  )}
+                </Button>
+                <Button variant="outline" onClick={() => setImportOpen(true)}>
+                  Import
+                </Button>
+                <Button variant="outline" onClick={() => setFetchOpen(true)}>
+                  Fetch activity
+                </Button>
+              </>
+            )}
+            <ThemePicker />
+          </div>
+        </header>
+        <div
+          className={`flex-wrap items-center gap-4 px-4 pt-3 text-sm sm:border-b sm:pb-3 ${generate ? "hidden" : "flex"}`}
+        >
+          {showProject && inProject && inProject.groups.length > 0 && (
+            <GroupSelect groups={inProject.groups} value={groupId} onChange={setGroup} />
+          )}
+          <p className="text-muted-foreground">{status}</p>
+          {showProject && page.results.length > 0 && (
+            <Button variant="outline" size="sm" onClick={() => void selectAll()}>
+              Select all
+            </Button>
+          )}
+          {selection.count > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span role="status">{selection.count} selected</span>
+              <Button variant="outline" size="sm" onClick={() => void selection.copy()}>
+                <Copy data-icon="inline-start" />
+                Copy references
+              </Button>
+              {!SHOWCASE && (
+                <>
+                  <Button variant="outline" size="sm" onClick={() => setTagging(true)}>
+                    Tag…
+                  </Button>
+                  {selectedAssets.length === selection.count &&
+                    selectedAssets.every((asset) => asset.inProject) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setRemoving(selectedAssets)}
+                      >
+                        <FolderMinus data-icon="inline-start" />
+                        Remove from {project}…
+                      </Button>
+                    )}
+                  <TagsDialog
+                    assets={selectedAssets}
+                    known={catalog.tags}
+                    open={tagging}
+                    onOpenChange={setTagging}
+                    onChange={(change) => retag(selectedAssets, change)}
+                  />
+                </>
+              )}
+              <Button variant="ghost" size="sm" onClick={selection.clear}>
+                Clear selection
+              </Button>
+              <span role="status" className="text-muted-foreground">
+                {selection.copyStatus}
+              </span>
+            </div>
+          ) : (
+            page.results.length > 0 && (
+              <p className="text-muted-foreground">
+                Drag a box from empty space, or Ctrl/Cmd-click the first asset and Shift-click the
+                last.
+              </p>
+            )
+          )}
+          {removed && removed.project === activeProject && (
+            <p role="status" className="flex items-center gap-2">
+              {removed.error ??
+                `Moved ${removed.files.toLocaleString()} ${removed.files === 1 ? "file" : "files"} out of ${removed.project}`}
+              <Button variant="outline" size="sm" onClick={() => void undo()}>
+                Undo
+              </Button>
+            </p>
+          )}
+          {selection.syncFailed && (
+            <p role="status" className="text-destructive">
+              Selection not synced to CLI
+            </p>
+          )}
+          {query.skeleton && (
+            <Badge
+              variant="secondary"
+              render={<button type="button" onClick={() => filter({ skeleton: "" })} />}
+            >
+              <Bone />
+              On {skeletonName(query.skeleton)}
+              <X />
+            </Badge>
+          )}
+          {activeGroup && !query.kind && (
+            <p className="text-muted-foreground">Textures and materials are under Kinds</p>
+          )}
+          {showProject && inProject && !activeGroup && inProject.uncataloged > 0 && (
+            <p className="text-muted-foreground">
+              {inProject.uncataloged.toLocaleString()} other project files aren’t in the catalog
+            </p>
+          )}
+          {showPicks && (counts[list] ?? 0) > 0 && (
+            <Button variant="outline" onClick={() => addToProject({ list }, `list "${list}"`)}>
+              Add list to {project || "a project"}…
+            </Button>
+          )}
+          {soundOptions && (
+            <label className="flex items-center gap-2">
+              <Checkbox checked={autoplay} onCheckedChange={toggleAutoplay} />
+              Auto-play sounds
+            </label>
+          )}
+          {compositeOption && (
+            <label className="flex items-center gap-2">
+              <Checkbox
+                checked={!query.composites}
+                onCheckedChange={(on) => filter({ composites: on ? "" : "hidden" })}
+              />
+              Cues, blends and montages
+            </label>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <FilterSelect
+              label="3D previews"
+              items={PREVIEW_MODES}
+              value={previewMode}
+              onChange={(value) => {
+                localStorage.setItem("previewMode", value);
+                setPreviewMode(initialPreviewMode(value, reducedMotion()));
+              }}
+            />
+            <IconButton
+              label="Grid"
+              variant={view === "grid" ? "secondary" : "ghost"}
+              onClick={() => chooseView("grid")}
+            >
+              <LayoutGrid />
+            </IconButton>
+            <IconButton
+              label="List"
+              variant={view === "list" ? "secondary" : "ghost"}
+              onClick={() => chooseView("list")}
+            >
+              <List />
+            </IconButton>
+          </div>
         </div>
-      </header>
+      </div>
       {!SHOWCASE && (
         <PackManager
           catalog={catalog}
@@ -709,139 +853,6 @@ export function App() {
           onChange={refreshGenerated}
         />
       )}
-      <div
-        className={`flex-wrap items-center gap-4 px-4 pt-3 text-sm ${generate ? "hidden" : "flex"}`}
-      >
-        {showProject && inProject && inProject.groups.length > 0 && (
-          <GroupSelect groups={inProject.groups} value={groupId} onChange={setGroup} />
-        )}
-        <p className="text-muted-foreground">{status}</p>
-        {showProject && page.results.length > 0 && (
-          <Button variant="outline" size="sm" onClick={() => void selectAll()}>
-            Select all
-          </Button>
-        )}
-        {selection.count > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span role="status">{selection.count} selected</span>
-            <Button variant="outline" size="sm" onClick={() => void selection.copy()}>
-              <Copy data-icon="inline-start" />
-              Copy references
-            </Button>
-            {!SHOWCASE && (
-              <>
-                <Button variant="outline" size="sm" onClick={() => setTagging(true)}>
-                  Tag…
-                </Button>
-                {selectedAssets.length === selection.count &&
-                  selectedAssets.every((asset) => asset.inProject) && (
-                    <Button variant="outline" size="sm" onClick={() => setRemoving(selectedAssets)}>
-                      <FolderMinus data-icon="inline-start" />
-                      Remove from {project}…
-                    </Button>
-                  )}
-                <TagsDialog
-                  assets={selectedAssets}
-                  known={catalog.tags}
-                  open={tagging}
-                  onOpenChange={setTagging}
-                  onChange={(change) => retag(selectedAssets, change)}
-                />
-              </>
-            )}
-            <Button variant="ghost" size="sm" onClick={selection.clear}>
-              Clear selection
-            </Button>
-            <span role="status" className="text-muted-foreground">
-              {selection.copyStatus}
-            </span>
-          </div>
-        ) : (
-          page.results.length > 0 && (
-            <p className="text-muted-foreground">
-              Drag a box from empty space, or Ctrl/Cmd-click the first asset and Shift-click the
-              last.
-            </p>
-          )
-        )}
-        {removed && removed.project === activeProject && (
-          <p role="status" className="flex items-center gap-2">
-            {removed.error ??
-              `Moved ${removed.files.toLocaleString()} ${removed.files === 1 ? "file" : "files"} out of ${removed.project}`}
-            <Button variant="outline" size="sm" onClick={() => void undo()}>
-              Undo
-            </Button>
-          </p>
-        )}
-        {selection.syncFailed && (
-          <p role="status" className="text-destructive">
-            Selection not synced to CLI
-          </p>
-        )}
-        {query.skeleton && (
-          <Badge
-            variant="secondary"
-            render={<button type="button" onClick={() => filter({ skeleton: "" })} />}
-          >
-            <Bone />
-            On {skeletonName(query.skeleton)}
-            <X />
-          </Badge>
-        )}
-        {activeGroup && !query.kind && (
-          <p className="text-muted-foreground">Textures and materials are under Kinds</p>
-        )}
-        {showProject && inProject && !activeGroup && inProject.uncataloged > 0 && (
-          <p className="text-muted-foreground">
-            {inProject.uncataloged.toLocaleString()} other project files aren’t in the catalog
-          </p>
-        )}
-        {showPicks && (counts[list] ?? 0) > 0 && (
-          <Button variant="outline" onClick={() => addToProject({ list }, `list "${list}"`)}>
-            Add list to {project || "a project"}…
-          </Button>
-        )}
-        {soundOptions && (
-          <label className="flex items-center gap-2">
-            <Checkbox checked={autoplay} onCheckedChange={toggleAutoplay} />
-            Auto-play sounds
-          </label>
-        )}
-        {compositeOption && (
-          <label className="flex items-center gap-2">
-            <Checkbox
-              checked={!query.composites}
-              onCheckedChange={(on) => filter({ composites: on ? "" : "hidden" })}
-            />
-            Cues, blends and montages
-          </label>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          <FilterSelect
-            label="3D previews"
-            items={PREVIEW_MODES}
-            value={previewMode}
-            onChange={(value) => {
-              localStorage.setItem("previewMode", value);
-              setPreviewMode(initialPreviewMode(value, reducedMotion()));
-            }}
-          />
-          <IconButton
-            label="Grid"
-            variant={view === "grid" ? "secondary" : "ghost"}
-            onClick={() => chooseView("grid")}
-          >
-            <LayoutGrid />
-          </IconButton>
-          <IconButton
-            label="List"
-            variant={view === "list" ? "secondary" : "ghost"}
-            onClick={() => chooseView("list")}
-          >
-            <List />
-          </IconButton>
-        </div>
-      </div>
       <main
         ref={cards}
         tabIndex={-1}
