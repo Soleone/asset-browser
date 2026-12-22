@@ -5,6 +5,8 @@ Text to animation for UE5 Manny, on this machine with an NVIDIA GPU. `mesh/make.
 1. `generate.py` makes raw takes with [Kimodo](https://github.com/nv-tlabs/kimodo) and marks the ones that clearly miss the description (`take_gate.py`), like a walk that goes nowhere.
 2. `fit.py` puts them on Manny in Blender, with the feet on the floor and the hands off the body where a small nudge is enough (`grounding.py`).
 
+**Add to project** makes the FBX for Unreal with `fbx.py`, from the saved GLB.
+
 The model takes one to two minutes to load, then about 10 seconds a take, and up to a minute to put them on Manny. The same description, length and seed give the same take again. Fingers don't move, and takes don't loop.
 
 ## Setup

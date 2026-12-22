@@ -56,6 +56,14 @@ test("browse.update: offer Add for generated files but not ordinary folder meshe
   ).toBe(true);
 });
 
+test("browse.add-motion: a saved motion can be added, a clip from an ordinary folder cannot", () => {
+  const file = "assets/walk.glb";
+  expect(canAddToProject({ kind: "animation", metadata: { file } })).toBe(false);
+  expect(
+    canAddToProject({ kind: "animation", metadata: { file, generated: { kind: "motion" } } }),
+  ).toBe(true);
+});
+
 test("browse.update: normal adds never send approval; updates send the reviewed token", async () => {
   const bodies: unknown[] = [];
   vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {

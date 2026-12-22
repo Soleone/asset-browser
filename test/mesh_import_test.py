@@ -6,7 +6,8 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 
 class ImportTest(unittest.TestCase):
@@ -103,6 +104,37 @@ class ImportTest(unittest.TestCase):
                 result = importer.import_one(item)
             mock_mh.assert_called_once_with(item)
             self.assertEqual(result['to'], item['to'])
+
+    def test_motion_that_does_not_fit_leaves_nothing_and_restores_the_importer(self):
+        """One bone out of place, as with another skeleton, scale or bone axis."""
+        for offset, fits in ((0, True), (1, False)):
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as root:
+                poses = Path(root) / 'walk.json'
+                poses.write_text(json.dumps({'fps': 30, 'rest': {'root': [0, 0, 0, 0, 0, 0, 1]},
+                                             'frames': [{'root': [0, 0, 0, 0, 0, 0, 1]}, {'root': [offset, 0, 0, 0, 0, 0, 1]}]}))
+                unreal = MagicMock()
+                unreal.AnimSequence = type('AnimSequence', (), {'get_play_length': lambda self: 1 / 30})
+                clip = unreal.AnimSequence()
+                unreal.load_asset.side_effect = lambda path: clip if path == '/Game/Walk/walk' else object()
+                unreal.AssetImportTask.return_value.imported_object_paths = ['/Game/Walk/walk']
+                unreal.SystemLibrary.get_console_variable_bool_value.return_value = True
+                pose = MagicMock()
+                pose.get_bone_names.return_value = ['root']
+                pose.get_bone_pose.return_value = SimpleNamespace(translation=SimpleNamespace(x=0, y=0, z=0),
+                                                                  rotation=SimpleNamespace(x=0, y=0, z=0, w=1))
+                unreal.AnimPoseExtensions.get_reference_pose.return_value = pose
+                unreal.AnimPoseExtensions.get_anim_pose_at_time.return_value = pose
+                item = {'fbx': 'walk.fbx', 'poses': str(poses), 'to': '/Game/Walk', 'skeleton': '/Game/SK'}
+                with patch.object(self.importer, 'unreal', unreal, create=True):
+                    if fits:
+                        self.assertEqual(self.importer.import_motion(item)['assets'], ['/Game/Walk/walk'])
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'root is 1.0 cm'):
+                            self.importer.import_motion(item)
+                library = unreal.EditorAssetLibrary
+                self.assertEqual(library.save_loaded_asset.called, fits)
+                self.assertEqual(library.delete_directory.called, not fits)
+                self.assertTrue(unreal.SystemLibrary.execute_console_command.call_args.args[1].endswith(' 1'))
 
 
 if __name__ == '__main__':

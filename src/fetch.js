@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -12,11 +13,12 @@ import { setPackPreference } from './pack-management.js';
 import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPack, retainedPack, touchRetainedPack } from './retained-packs.js';
 import { connectPython } from './unreal-mcp.js';
 import { reviewUpdate, updateGenerated } from './mesh-update.js';
-import { nativePath, workerCommand } from './windows.js';
+import { linuxPath, nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
 const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
 const importScript = fileURLToPath(new URL('../unreal/import_generated.py', import.meta.url));
+const motionScript = fileURLToPath(new URL('../motion/fbx.py', import.meta.url));
 const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
 const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 const relative = name => name.replace(/^\/Game\//, '');
@@ -25,8 +27,8 @@ const phaseLimits = Object.fromEntries(Object.entries(phaseMinutes).map(([phase,
 const stalled = (phase, ms) => new Error(`Fetch stalled in ${phase} after ${ms / 1000} seconds`);
 
 // A project's asset-browser.json, beside the .uproject. {"packsFolder": "/Game/Packs"} keeps every fetched pack under
-// one folder: /Game/DarkRuins/SM_Wall lands at /Game/Packs/DarkRuins/SM_Wall. Generated characters are imported on
-// "characterSkeleton" with "characterPostProcess" as their post-process Anim Blueprint.
+// one folder: /Game/DarkRuins/SM_Wall lands at /Game/Packs/DarkRuins/SM_Wall. Generated characters and motions are imported
+// on "characterSkeleton", characters with "characterPostProcess" as their post-process Anim Blueprint.
 function projectSettings(project) {
   const settings = join(dirname(project), 'asset-browser.json');
   if (!existsSync(settings)) return {};
@@ -38,11 +40,12 @@ function projectSettings(project) {
 }
 export const packsFolder = project => projectSettings(project).packsFolder;
 
-// The folder in a project that one generated mesh is imported into.
+// The folder in a project that one generated asset is imported into.
 export const generatedFolder = (folder = '/Game', pack, path) =>
   `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
 
 // Generated meshes import from their FBX into a fresh folder each: re-importing over old textures keeps stale ones.
+// A motion has no FBX until it is added.
 function planGenerated(db, picks, project, content, nanite) {
   const { packsFolder: folder, characterSkeleton, characterPostProcess } = projectSettings(project);
   const get = db.prepare('SELECT kind, source FROM assets WHERE pack = ? AND path = ?');
@@ -51,12 +54,16 @@ function planGenerated(db, picks, project, content, nanite) {
   const items = picks.map(({ pack, path }) => {
     const { kind, source } = get.get(pack, path);
     const { file, generated } = JSON.parse(source);
-    const fbx = file.replace(/\.glb$/i, '.fbx');
     const assembly = generated.delivery?.assembly;
     const isMetahuman = assembly === 'metahuman-garment';
     const to = generatedFolder(folder, pack, path);
-    if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
     if (existsSync(join(content, relative(to)))) conflicts.push({ package: to, file: join(content, relative(to)) });
+    if (kind === 'animation') {
+      if (!existsSync(nativePath(file))) blockers.push(`${path}: its file is missing at ${file}`);
+      return { pack, path, kind, clip: file, to, skeleton: characterSkeleton };
+    }
+    const fbx = file.replace(/\.glb$/i, '.fbx');
+    if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
     let extra = {};
     if (isMetahuman) {
       const hands = file.replace(/\.glb$/i, '-hands.fbx');
@@ -81,8 +88,8 @@ function planGenerated(db, picks, project, content, nanite) {
   });
   if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
   if (nanite !== 'inherit' && !items.some(item => item.kind === 'static-mesh')) throw new Error('Nanite overrides need a generated static mesh');
-  if (items.some(item => item.kind === 'skeletal-mesh' && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
-    blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters`);
+  if (items.some(item => item.kind !== 'static-mesh' && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
+    blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters and motions`);
   }
   return { items, blockers, conflicts };
 }
@@ -167,7 +174,7 @@ export function planFetch(db, chosen, project, nanite = 'inherit', update) {
   const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated.kind') IS NOT NULL");
   const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content, nanite);
   let review;
-  if (chosen.length === 1 && generated.items.length && engine === '5.9') {
+  if (chosen.length === 1 && generated.items.length && generated.items[0].kind !== 'animation' && engine === '5.9') {
     try {
       const candidate = reviewUpdate(project, generated.items[0]);
       if (candidate.recover || !generated.blockers.length) review = candidate;
@@ -179,7 +186,7 @@ export function planFetch(db, chosen, project, nanite = 'inherit', update) {
     if (!review || review.token !== update || nanite !== 'inherit') throw new Error('Update not approved for this delivery. Review the fetch plan again.');
     if (review.recover) generated.blockers = [];
   } else if (generated.conflicts.length || review?.recover) {
-    generated.blockers.push(review?.recover ? 'Recover the interrupted update before fetching.' : 'Generated mesh already imported. Normal fetch cannot overwrite it.');
+    generated.blockers.push(review?.recover ? 'Recover the interrupted update before fetching.' : 'Generated asset already imported. Normal fetch cannot overwrite it.');
   }
   const picks = chosen.filter(pick => !isGenerated.get(pick.pack, pick.path));
   const folder = packsFolder(project);
@@ -273,17 +280,46 @@ async function rescanEditor(project, roots) {
   }
 }
 
-// Generated meshes are imported by the project's own editor, which has to be open: Unreal turns FBX into assets.
-async function importGenerated(plan, onPhase) {
+// Makes the FBX of a motion, and beside it the poses Unreal's import is checked against.
+async function motionFbx(clip, fbx, { meshModels, signal }) {
+  if (!meshModels) throw new Error('Set meshModels in the Asset Browser config first. Its Blender turns a motion into an FBX.');
+  const command = [`${meshModels}/blender`, '-b', '--factory-startup', '--python-exit-code', '1', '--python', linuxPath(motionScript), '--', linuxPath(clip), linuxPath(fbx)];
+  const [cmd, ...args] = process.platform === 'win32' ? ['wsl.exe', '-e', ...command] : command;
+  try { await exec(cmd, args, { signal, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 32 << 20 }); }
+  catch (error) {
+    signal?.throwIfAborted();
+    throw new Error(`Blender could not make an FBX of ${basename(clip)}: ${error.stderr?.trim().split('\n').at(-1) || error.message}`, { cause: error });
+  }
+  return { fbx, poses: fbx.replace(/\.fbx$/, '.json'), sha256: createHash('sha256').update(readFileSync(fbx)).digest('hex') };
+}
+
+// Generated assets are imported by the project's own editor, which has to be open: Unreal turns FBX into assets.
+async function importGenerated(plan, { onPhase, ...options }) {
   onPhase?.('importing', { files: plan.generated.length });
   const editor = await projectEditor(plan.project);
-  if (!editor?.python) throw new Error(`Open ${basename(plan.project)} in Unreal Editor to import generated meshes${editor?.warning ? `: ${editor.warning}` : ''}`);
-  const items = plan.generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman }) => ({
+  if (!editor?.python) throw new Error(`Open ${basename(plan.project)} in Unreal Editor to import generated assets${editor?.warning ? `: ${editor.warning}` : ''}`);
+  mkdirSync(options.scratch, { recursive: true });
+  const work = mkdtempSync(join(options.scratch, 'generated-'));
+  try {
+    for (const [index, item] of plan.generated.entries()) {
+      if (item.kind === 'animation') {
+        const folder = join(work, String(index));
+        mkdirSync(folder);
+        Object.assign(item, await motionFbx(nativePath(item.clip), join(folder, `${basename(item.to)}.fbx`), options));
+      }
+    }
+    return await runImport(editor, plan.generated);
+  } finally { await rm(work, { recursive: true, force: true }); }
+}
+
+async function runImport(editor, generated) {
+  const items = generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman, poses }) => ({
     fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow,
     ...(assembly && { assembly }),
     ...(handsFbx && { handsFbx: windowsPath(nativePath(handsFbx)) }),
     ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([k, v]) => [k, windowsPath(nativePath(v))])) }),
     ...(metahuman && { metahuman }),
+    ...(poses && { poses: windowsPath(poses) }),
   }));
   const script = readFileSync(importScript, 'utf8') + `\nrun(${JSON.stringify(items)})\n`;
   return (await editor.python(script, 30 * 60_000)).imported;
@@ -298,7 +334,7 @@ export async function applyFetch(plan, options) {
   const copied = plan.packs?.length || plan.download ? await applyPacks(plan, options) : { project: plan.project, copied: [] };
   if (!plan.generated) return copied;
   options.signal?.throwIfAborted();
-  const imported = await importGenerated(plan, options.onPhase);
+  const imported = await importGenerated(plan, options);
   const warning = [copied.warning, ...imported.flatMap(item => item.warnings.map(text => `${item.to}: ${text}`))].filter(Boolean).join('\n');
   return { ...copied, imported, ...(warning && { warning }) };
 }

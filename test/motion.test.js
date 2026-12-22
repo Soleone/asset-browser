@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,8 +9,10 @@ import { promisify } from 'node:util';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { assetAt, openCatalog, scene } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
+import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
 import { meshJobs } from '../src/mesh-generate.js';
+import { saveMotion } from '../src/motion.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
@@ -67,6 +69,30 @@ test('preview.motion: a saved motion is an animation without its preview body, a
   await motion(take, ['root', 'tail']);
   await assert.rejects(save('--prompt', 'Wag', '--seed', '1'), /UE5 mannequin skeleton/);
   assert.equal(readdirSync(join(directory, 'generated', 'Guard')).length, 2);
+});
+
+test('browse.add-motion: a saved motion is planned onto the project skeleton, once, and needs no FBX', async t => {
+  const directory = folder(t);
+  const db = openCatalog(join(directory, 'catalog.sqlite'));
+  t.after(() => db.close());
+  const packs = customPacks(db, join(directory, 'catalog.sqlite'));
+  const pack = packs.create('Guard').title;
+  const take = join(directory, 'take.glb');
+  await motion(take);
+  const { path } = await saveMotion(db, join(directory, 'previews'), packs, { data: readFileSync(take, 'base64'), pack, prompt: 'Walk', seed: 83 });
+  const { pack: id } = db.prepare("SELECT pack FROM assets WHERE path = ?").get(path);
+  const project = join(directory, 'Game', 'Game.uproject');
+  mkdirSync(join(directory, 'Game'));
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  const plan = () => planFetch(db, [{ pack: id, path }], project);
+  assert.match(plan().blockers.join(), /Set characterSkeleton/);
+  writeFileSync(join(directory, 'Game', 'asset-browser.json'), JSON.stringify({ characterSkeleton: '/Game/Mannequin/SK_Mannequin' }));
+  const { blockers, generated: [item] } = plan();
+  assert.deepEqual(blockers, []);
+  assert.equal(item.kind, 'animation');
+  assert.equal(item.skeleton, '/Game/Mannequin/SK_Mannequin');
+  mkdirSync(join(directory, 'Game', 'Content', item.to.replace('/Game/', '')), { recursive: true });
+  assert.deepEqual(plan().blockers, ['Generated asset already imported. Normal fetch cannot overwrite it.']);
 });
 
 test('generate.motion: takes stay to pick from, also after a restart, and saved ones outlive the motion', async t => {

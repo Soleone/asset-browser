@@ -161,6 +161,8 @@ export function AddDialog({
                   ? "Recover the interrupted update before choosing another export."
                   : `Replace the mesh and its four textures in place. Keep the original material, scene references and Nanite setting (${review.nanite ? "on" : "off"}).`}
               </>
+            ) : shown?.plan?.generated && !shown.plan.packs.length ? (
+              "The project’s own Unreal Editor imports this, so keep it open until the job finishes. Nothing is overwritten."
             ) : (
               "Fab downloads whole packs unless the needed files were kept from a previous fetch. Only the files these assets need are copied into Content. Nothing is overwritten. You can leave Unreal open. Fetches run one at a time."
             )}

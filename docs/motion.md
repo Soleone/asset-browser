@@ -2,7 +2,7 @@
 
 Motion is an experimental part of Supplydrop. The goal is to let you start with a character, describe what it should do, judge the movement **on that character**, and take the result into a game without replacing your rig.
 
-**In the app:** the Motion tab on the Generate page makes takes from a description, plays them on Manny and saves them to a pack. From there they play on your generated characters in Browse. Adding them to an Unreal project isn't supported yet. Setup is in [motion/README.md](../motion/README.md).
+**In the app:** the Motion tab on the Generate page makes takes from a description, plays them on Manny and saves them to a pack. From there they play on your generated characters in Browse. **Add to project** imports them into your open Unreal project, on its UE5 Manny skeleton. Setup is in [motion/README.md](../motion/README.md).
 
 For the reasoning behind the workflow, see [Generative animation field notes](generative-animation.md). For experiment commands, see [Motion scripts](../scripts/motion/README.md).
 

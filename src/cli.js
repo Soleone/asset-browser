@@ -212,7 +212,7 @@ async function fetchServerAvailable(port) {
 function phaseLine(phase, since) {
   const labels = { queued: 'Queued', starting: 'Starting editor', downloading: 'Downloading with Fab', dependencies: 'Reading dependencies',
     exporting: 'Exporting with legacy worker', moving: `Moving into ${phase.folder}`, copying: `Copying ${phase.files} files`,
-    retaining: 'Saving the kept copy', rescanning: 'Rescanning editor', importing: `Importing ${phase.files} generated meshes`, done: 'Done' };
+    retaining: 'Saving the kept copy', rescanning: 'Rescanning editor', importing: `Importing ${phase.files} generated assets`, done: 'Done' };
   console.error(`[+${Math.floor((phase.startedAt - since) / 1000)}s] ${phase.title ? `${phase.title}: ` : ''}${labels[phase.name]}`);
 }
 
@@ -503,7 +503,7 @@ async function main([command, ...args]) {
     const stage = values['stage-worker'] || values.scratch || values.cache;
     if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
     const minFreeGib = integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000);
-    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file, minFreeGib };
+    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file, minFreeGib, meshModels: config.meshModels };
     initQueue(db);
     // What import from the page runs with: the settings file's, as import without flags would.
     const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib,
@@ -626,7 +626,7 @@ async function main([command, ...args]) {
           const startedAt = Date.now();
           let last;
           result = await applyFetch(plan, { db, worker: resolve(values['stage-worker']), scratch,
-            cache: resolve(values.cache), catalog: file, signal: stop.signal, onProgress: line => console.error(line),
+            cache: resolve(values.cache), catalog: file, meshModels: config.meshModels, signal: stop.signal, onProgress: line => console.error(line),
             minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
             onPhase: (name, details) => {
               if (last?.name === name && last?.pack === details?.pack) return;

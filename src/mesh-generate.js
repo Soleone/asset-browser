@@ -9,7 +9,7 @@ import { assetAt } from './catalog.js';
 import { useUnrealBones } from './mesh-preview.js';
 import { addMissingSizes, indexFolderGlb } from './folders.js';
 import { reference, referenceFile, validateReference } from './mesh-reference.js';
-import { nativePath } from './windows.js';
+import { linuxPath, nativePath } from './windows.js';
 import { brief, drawWithOpenAI, skinBrief } from './openai-images.js';
 import { judgeSize, validSize } from './checks.js';
 import { draftStore, steps } from './drafts.js';
@@ -26,8 +26,6 @@ export const qualities = ['draft', 'standard'];
 const idleMinutes = 10;
 const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
 const windows = process.platform === 'win32';
-// The mesh models only run in WSL, so on Windows every path the pipeline sees is its /mnt form.
-const linuxPath = path => windows ? path.replace(/^([a-z]):[\\/]/i, (_, drive) => `/mnt/${drive.toLowerCase()}/`).replaceAll('\\', '/') : path;
 
 function request({ kind, prompt, pack, image, imageData, size, takes, quality = 'standard', retain = true, action, path, triangles, route = 'grid' }) {
   if (action !== undefined) {

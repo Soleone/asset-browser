@@ -406,9 +406,11 @@ export type MeshSnapshot = {
   metahuman?: MetahumanOptions;
 };
 
-// Generated meshes are folder files with a matching Unreal delivery.
+// Generated meshes and motions are folder files Unreal can import.
 export const canAddToProject = (asset: Pick<Asset, "kind" | "metadata">) =>
-  typeof asset.metadata.file !== "string" || masterLimits(asset) !== null;
+  typeof asset.metadata.file !== "string" ||
+  masterLimits(asset) !== null ||
+  (asset.kind === "animation" && Boolean(asset.metadata.generated));
 
 export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
   const meta = asset.metadata.generated as { kind?: string } | undefined;
@@ -741,7 +743,7 @@ export type FetchJob = {
   progress: string[];
   result?: {
     copied?: { pack: string; files: number; kept: string | null }[];
-    imported?: { to: string; nanite: boolean }[];
+    imported?: { to: string; nanite?: boolean }[];
     warning?: string;
   };
   error?: string;

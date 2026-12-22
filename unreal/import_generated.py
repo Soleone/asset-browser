@@ -1,10 +1,12 @@
 """Imports generated meshes (asset-browser generate --kind) into the open editor, ready to place.
 
 fetch sends this file with a call to run(items) appended; each item is {"fbx", "to", "kind"} plus "skeleton" and
-"postProcess" for characters. Runs inside the project's editor through MCP and saves what it imports.
+"postProcess" for characters, or "skeleton" and "poses" for motions. Runs inside the project's editor through MCP and saves what it imports.
 """
+from contextlib import contextmanager
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -152,6 +154,82 @@ def _import_mh_texture(filepath, dest_path, dest_name, is_normal=False, srgb=Tru
     return tex
 
 
+@contextmanager
+def older_fbx_importer():
+    """Unreal's importer from before Interchange, only for this import: the project and other meshes keep theirs."""
+    flag = "Interchange.FeatureFlags.Import.FBX"
+    before = unreal.SystemLibrary.get_console_variable_bool_value(flag)
+    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    unreal.SystemLibrary.execute_console_command(world, f"{flag} 0")
+    try:
+        yield
+    finally:
+        unreal.SystemLibrary.execute_console_command(world, f"{flag} {int(before)}")
+
+
+def check_pose(pose, expected, when):
+    if {str(name) for name in pose.get_bone_names()} != set(expected):
+        raise RuntimeError("The project's characterSkeleton does not have the bones of UE5 Manny")
+    for bone, (x, y, z, *turn) in expected.items():
+        found = pose.get_bone_pose(bone, unreal.AnimPoseSpaces.WORLD)
+        at, q = found.translation, found.rotation
+        off = math.dist((at.x, at.y, at.z), (x, y, z))
+        turned = 2 * math.degrees(math.acos(min(1, abs(sum(a * b for a, b in zip((q.x, q.y, q.z, q.w), turn))))))
+        if off > 0.1 or turned > 0.5:
+            raise RuntimeError(f"The motion does not fit the project's characterSkeleton: {bone} is {off:.1f} cm "
+                               f"and {turned:.1f} degrees off {when}")
+
+
+def check_motion(clip, skeleton, expected):
+    """Every bone has to be where the motion has it, on every frame and at rest. A skeleton with another rest pose plays
+    the clip all the same, but bends its characters' skin."""
+    check_pose(unreal.AnimPoseExtensions.get_reference_pose(skeleton), expected["rest"], "at rest")
+    fps, frames = expected["fps"], expected["frames"]
+    seconds = (len(frames) - 1) / fps
+    if abs(clip.get_play_length() - seconds) > 1e-3:
+        raise RuntimeError(f"The motion is {clip.get_play_length():.2f} s long in Unreal instead of {seconds:.2f} s")
+    options = unreal.AnimPoseEvaluationOptions()
+    options.set_editor_property("evaluation_type", unreal.AnimDataEvalType.SOURCE)
+    for index, frame in enumerate(frames):
+        check_pose(unreal.AnimPoseExtensions.get_anim_pose_at_time(clip, index / fps, options), frame, f"at {index / fps:.2f} s")
+
+
+def import_motion(item):
+    """Import a motion onto the project's Manny skeleton, or nothing at all when it does not play as it should."""
+    skeleton = unreal.load_asset(item["skeleton"])
+    if not skeleton:
+        raise RuntimeError(f"Could not load character skeleton {item['skeleton']}")
+    ui = unreal.FbxImportUI()
+    ui.automated_import_should_detect_type = False
+    ui.mesh_type_to_import = unreal.FBXImportType.FBXIT_ANIMATION
+    ui.skeleton = skeleton
+    ui.import_mesh = False
+    ui.import_animations = True
+    ui.import_materials = False
+    ui.import_textures = False
+    task = unreal.AssetImportTask()
+    task.filename = item["fbx"]
+    task.destination_path = item["to"]
+    task.automated = True
+    task.save = False
+    task.options = ui
+    try:
+        with older_fbx_importer():
+            unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+        imported = [str(path) for path in task.imported_object_paths]
+        clips = [unreal.load_asset(path) for path in imported]
+        if len(clips) != 1 or not isinstance(clips[0], unreal.AnimSequence):
+            raise RuntimeError(f"Expected one animation from {item['fbx']}, got {imported or 'nothing'}; see the Output Log")
+        check_motion(clips[0], skeleton, json.loads(Path(item["poses"]).read_text()))
+        if not unreal.EditorAssetLibrary.save_loaded_asset(clips[0], only_if_is_dirty=False):
+            raise RuntimeError(f"Could not save {item['to']}")
+    except Exception:
+        # import_one made sure this folder is new, so all of it is ours.
+        unreal.EditorAssetLibrary.delete_directory(item["to"])
+        raise
+    return {"to": item["to"], "assets": imported, "warnings": []}
+
+
 def import_metahuman_garment(item):
     """Import a UE 5.9 MetaHuman preset + AI-generated garment/hands onto metahuman_base_skel."""
     to = item["to"]
@@ -159,9 +237,6 @@ def import_metahuman_garment(item):
     mh = item.get("metahuman") or {}
     preset = mh.get("preset") or "Celeste"
     hair = mh.get("hair")
-
-    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-    unreal.SystemLibrary.execute_console_command(world, "Interchange.FeatureFlags.Import.FBX 0")
 
     char_path = f"{to}/MH_{name}"
     src_preset = f"/MetaHumanCharacter/Optional/Presets/{preset}"
@@ -216,7 +291,8 @@ def import_metahuman_garment(item):
         task.automated = True
         task.save = False
         task.options = ui
-        unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+        with older_fbx_importer():
+            unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
         sm = unreal.EditorAssetLibrary.load_asset(f"{to}/{asset_name}")
         if sm is None:
             raise RuntimeError(f"Could not import {asset_name} from {fbx_path}")
@@ -271,6 +347,8 @@ def import_one(item, *, reuse_parent=False):
         raise RuntimeError('FBX changed since planning. Check the master and plan the import again.')
     if item.get('assembly') == 'metahuman-garment':
         return import_metahuman_garment(item)
+    if item["kind"] == "animation":
+        return import_motion(item)
     task = unreal.AssetImportTask()
     task.filename = item["fbx"]
     task.destination_path = item["to"]

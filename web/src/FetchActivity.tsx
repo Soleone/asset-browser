@@ -51,7 +51,7 @@ export function phaseLabel(phase?: FetchPhase) {
     case "rescanning":
       return "Rescanning the project editor";
     case "importing":
-      return `Importing ${phase.files} generated meshes`;
+      return `Importing ${phase.files} generated assets`;
     case "done":
       return "Done";
     default:
@@ -96,10 +96,10 @@ export function fetchSummary(job: FetchJob) {
   }
   if (job.state === "done") {
     const files = job.result?.copied?.reduce((sum, entry) => sum + entry.files, 0) ?? 0;
-    const meshes = job.result?.imported?.length ?? 0;
-    const summary = meshes ? `${meshes} ${meshes === 1 ? "mesh" : "meshes"} imported` : "";
-    const results = [files || !meshes ? `${files} files copied` : "", summary].filter(Boolean);
-    const warning = meshes ? " (warning)" : " (rescan warning)";
+    const imported = job.result?.imported?.length ?? 0;
+    const summary = imported ? `${imported} ${imported === 1 ? "asset" : "assets"} imported` : "";
+    const results = [files || !imported ? `${files} files copied` : "", summary].filter(Boolean);
+    const warning = imported ? " (warning)" : " (rescan warning)";
     return `Added to ${job.project}: ${results.join(", ")}${job.result?.warning ? warning : ""}`;
   }
   if (job.state === "failed") return `Adding to ${job.project} failed`;
@@ -239,7 +239,8 @@ export function FetchActivity({
                   <p className="text-xs text-muted-foreground">{description(job)}</p>
                   {job.result?.imported?.map(({ to, nanite }) => (
                     <p key={to} className="text-xs text-muted-foreground">
-                      {to} · Nanite {nanite ? "on" : "off"}
+                      {to}
+                      {nanite !== undefined && ` · Nanite ${nanite ? "on" : "off"}`}
                     </p>
                   ))}
                   {(job.error || job.result?.warning) && (
