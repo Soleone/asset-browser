@@ -42,7 +42,7 @@ import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
 import { AnchoredSelectContent, OverlaySelectTrigger } from "@/components/variants/select";
 import { Select, SelectItem, SelectValue } from "@/components/ui/select";
-import { fitClip } from "@/viewers/fit-clip";
+import { fitClip, onTheSpot } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
 
@@ -436,7 +436,7 @@ function Model({
   const clipFile = useGLTF(clipUrl, false, true);
   // A new array on every render would make drei stop the clip on the next render.
   const clips = useMemo(
-    () => clipFile.animations.slice(0, 1).map((clip) => fitClip(clip, clipFile, file)),
+    () => clipFile.animations.slice(0, 1).map((clip) => onTheSpot(fitClip(clip, clipFile, file))),
     [clipFile, file],
   );
   const [clip] = clips;

@@ -26,6 +26,7 @@ async function scene() {
 
 async function motion(out, options) {
   if (options.includes('--prompt=wait')) { console.log('step: Waiting'); await new Promise(() => {}); }
+  if (options.includes('--prompt=Loop') !== options.includes('--loop')) throw new Error('Expected --loop only for a loop');
   if (options.includes('--prompt=fail')) throw new Error('Fake motion failure');
   const doc = new Document();
   const buffer = doc.createBuffer();

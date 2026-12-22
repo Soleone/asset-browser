@@ -369,6 +369,7 @@ export type Motion = {
   prompt: string;
   direction?: ApprovedDirection;
   duration: number;
+  loop?: boolean;
   createdAt: number;
   takes: MotionTake[];
   error?: string;
@@ -378,6 +379,7 @@ const motionAction = (body: Record<string, unknown>) =>
 export const createMotion = (input: {
   prompt: string;
   duration: number;
+  loop: boolean;
   takes: number;
   direction?: ApprovedDirection;
 }) => motionAction({ action: "new", ...input });

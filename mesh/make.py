@@ -7,7 +7,7 @@ usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] 
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
                                      [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"]
        python3 make.py build <kind> <out> <image> [--size m] [--quality standard] [--takes n] [--triangles n]
-       python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] --seed n
+       python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] [--loop] --seed n
        python3 make.py serve
 kind is prop or character. Props need --size, the real length of their longest side in meters. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
 Python env, so this file needs only the standard library. Progress goes to stdout as "step: ..." lines and each result
@@ -408,7 +408,7 @@ def deliver(kind, out, candidates, cutout, settings, route):
     return result
 
 
-def motion(out, body, prompt, duration, takes, seed):
+def motion(out, body, prompt, duration, takes, seed, loop):
     mesh_model.close()  # the text encoder needs its system memory
     scripts = HERE.parent / "motion"
     out.mkdir(parents=True)
@@ -419,7 +419,7 @@ def motion(out, body, prompt, duration, takes, seed):
     stems = [out / str(index) for index in range(takes)]
     with ThreadPoolExecutor(takes) as pool:
         list(pool.map(lambda stem: run(BLENDER, "-b", "-t", 4, "--factory-startup", "--python-exit-code", 1, "--python",
-                                       scripts / "fit.py", "--", stem, body), stems))
+                                       scripts / "fit.py", "--", stem, body, *["--loop"] * loop), stems))
     for stem in stems:
         print(json.dumps({**json.loads(stem.with_suffix(".json").read_text()), "glb": f"{stem}.glb"}), flush=True)
 
@@ -451,7 +451,7 @@ def execute(argv):
     elif args.step == "build":
         build(args.kind, args.out, args.image, args.size, args.quality, args.takes, args.triangles, args.retain)
     elif args.step == "motion":
-        motion(args.out, args.body, args.prompt, args.duration, args.takes, args.seed)
+        motion(args.out, args.body, args.prompt, args.duration, args.takes, args.seed, args.loop)
     elif args.step == "load":
         mesh_model.load()
 
@@ -519,6 +519,7 @@ p.add_argument("--prompt", required=True)
 p.add_argument("--duration", type=int, default=4)
 p.add_argument("--takes", type=int, default=3)
 p.add_argument("--seed", type=int, required=True)
+p.add_argument("--loop", action="store_true", help="keep the part that repeats, and make it repeat without a jump")
 sub.add_parser("load")
 sub.add_parser("serve")
 p = sub.add_parser("build")

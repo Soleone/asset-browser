@@ -194,6 +194,12 @@ def check_motion(clip, skeleton, expected):
         check_pose(unreal.AnimPoseExtensions.get_anim_pose_at_time(clip, index / fps, options), frame, f"at {index / fps:.2f} s")
 
 
+def travels(frames):
+    """Whether it goes anywhere: standing still sways by a few centimeters."""
+    start = frames[0]["root"][:2]
+    return any(math.dist(start, frame["root"][:2]) > 30 for frame in frames)
+
+
 def import_motion(item):
     """Import a motion onto the project's Manny skeleton, or nothing at all when it does not play as it should."""
     skeleton = unreal.load_asset(item["skeleton"])
@@ -220,7 +226,12 @@ def import_motion(item):
         clips = [unreal.load_asset(path) for path in imported]
         if len(clips) != 1 or not isinstance(clips[0], unreal.AnimSequence):
             raise RuntimeError(f"Expected one animation from {item['fbx']}, got {imported or 'nothing'}; see the Output Log")
-        check_motion(clips[0], skeleton, json.loads(Path(item["poses"]).read_text()))
+        poses = json.loads(Path(item["poses"]).read_text())
+        check_motion(clips[0], skeleton, poses)
+        # Set after the check, which reads the travel. Locked like Epic's own walks, the clip stays in place until the game
+        # moves the character. Root motion moves it by the clip, but would hold a walking character still for a gesture.
+        clips[0].set_editor_property("force_root_lock", True)
+        clips[0].set_editor_property("enable_root_motion", travels(poses["frames"]))
         if not unreal.EditorAssetLibrary.save_loaded_asset(clips[0], only_if_is_dirty=False):
             raise RuntimeError(f"Could not save {item['to']}")
     except Exception:

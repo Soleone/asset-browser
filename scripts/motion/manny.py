@@ -363,8 +363,7 @@ elif job:
             for clearance, forward in ladder:
                 poses, contacts, scale = retarget((source / stem).with_suffix('.bvh'), clearance, forward, limit_wrist=current_limit)
                 if loop_meta is not None:
-                    poses, contacts, blend_f = close_loop(poses, contacts, loop_meta['start'], loop_meta['end'])
-                    loop_meta['blend_frames'] = blend_f
+                    poses, contacts = close_loop(poses, contacts, loop_meta['start'], loop_meta['end'])
                 bake(name, poses)
                 action = rig.animation_data.action
                 lifted_feet = None
@@ -378,7 +377,7 @@ elif job:
                     if loop_meta is not None:
                         from looping import lock_blend_stance
                         loop_meta['blend_root_shift_mm'] = round(
-                            lock_blend_stance(rig, contacts, loop_meta['blend_frames']) * 1000, 3
+                            lock_blend_stance(rig, contacts) * 1000, 3
                         )
                     coll_res = resolve_hand_collisions(
                         rig, mesh, 1, len(poses), collision_faces, hand_side_faces

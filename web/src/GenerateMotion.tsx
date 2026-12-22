@@ -14,6 +14,7 @@ import {
   stopMesh,
 } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview, DirectionProvenance } from "@/DirectionBar";
 import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
@@ -140,6 +141,7 @@ function MotionForm({
   const [excluded, setExcluded] = useState<Layer[]>([]);
   const [override, setOverride] = useState<string>();
   const [duration, setDuration] = useState("4");
+  const [loop, setLoop] = useState(false);
   const [takes, setTakes] = useState("3");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -163,6 +165,7 @@ function MotionForm({
       const { motion } = await createMotion({
         prompt,
         duration: Number(duration),
+        loop,
         takes: Number(takes),
         ...(direction && { direction }),
       });
@@ -212,6 +215,15 @@ function MotionForm({
           onUpdateLibrary={onUpdateLibrary}
         />
         <Segments label="Seconds" items={choices(2, 6)} value={duration} onChange={setDuration} />
+        <label className="flex items-center justify-between gap-4 text-sm">
+          <span className="flex flex-col gap-1.5">
+            <span className="font-medium">Loop</span>
+            <span className="text-muted-foreground">
+              For a walk or an idle. Keeps the part that repeats best, so it comes out shorter.
+            </span>
+          </span>
+          <Switch checked={loop} onCheckedChange={setLoop} />
+        </label>
         <Segments label="Takes" items={choices(1, 4)} value={takes} onChange={setTakes} />
         <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
           {submitting ? "Starting…" : "Create motion"}
@@ -264,7 +276,9 @@ function OpenMotion({
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="flex max-w-prose min-w-0 flex-col gap-1">
           <h2 className="wrap-anywhere font-medium">{motion.prompt}</h2>
-          <p className="text-sm text-muted-foreground">{motion.duration} seconds</p>
+          <p className="text-sm text-muted-foreground">
+            {motion.loop ? `Loop from ${motion.duration} seconds` : `${motion.duration} seconds`}
+          </p>
           <DirectionProvenance direction={motion.direction} />
         </div>
         <div className="flex flex-wrap items-center gap-2">

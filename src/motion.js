@@ -102,15 +102,16 @@ export function motionStore(root) {
     get, file,
     list: () => (existsSync(root) ? readdirSync(root) : []).filter(id => existsSync(join(root, id, 'motion.json')))
       .map(get).sort((a, b) => b.createdAt - a.createdAt),
-    create({ prompt, duration, direction }) {
+    create({ prompt, duration, loop = false, direction }) {
       // The model reads every sentence as a motion of its own.
       const sentence = motionSentence(prompt);
       if (!sentence || sentence.length > 500 || sentence.includes('.')) throw new Error('Describe one motion in a single sentence of up to 500 characters');
       if (!Number.isInteger(duration) || duration < 2 || duration > 6) throw new Error('Choose 2 to 6 whole seconds');
+      if (typeof loop !== 'boolean') throw new Error('Choose whether it loops');
       const approved = approvedDirection('Motion', prompt, direction);
       const id = randomUUID();
       mkdirSync(join(root, id), { recursive: true });
-      return save({ id, prompt: sentence, duration, ...(approved && { direction: approved }), createdAt: Date.now(), takes: [] });
+      return save({ id, prompt: sentence, duration, ...(loop && { loop }), ...(approved && { direction: approved }), createdAt: Date.now(), takes: [] });
     },
     add(id, { clip, seed, warnings }) {
       const motion = get(id);

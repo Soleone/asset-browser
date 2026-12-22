@@ -5,6 +5,21 @@ export type NodesFile = {
   parser: { json: { nodes?: { name?: string; translation?: number[] }[] } };
 };
 
+/**
+ * A loop on the spot, as Unreal plays it until a game moves the character. Otherwise it would jump back at every start.
+ * A clip that ends in another pose than it starts with is no loop and keeps its travel.
+ */
+export function onTheSpot(clip: AnimationClip) {
+  const loops = clip.tracks.every(({ name, values }) => {
+    if (!name.endsWith(".quaternion")) return true;
+    const last = values.slice(-4);
+    return Math.abs(last.reduce((sum, value, i) => sum + value * values[i], 0)) > 0.9999;
+  });
+  if (!loops) return clip;
+  const tracks = clip.tracks.filter(({ name }) => name !== "root.position");
+  return new AnimationClip(clip.name, clip.duration, tracks, clip.blendMode);
+}
+
 const humanoid = ["pelvis", "spine_01", "upperarm_l", "thigh_l"];
 // Bones a clip may place on purpose, such as a weapon in the hand, are left out.
 const body =

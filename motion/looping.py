@@ -2,8 +2,9 @@
 import math
 
 import numpy as np
-from mathutils import Quaternion
 
+# Frames that the end of a loop takes to become its start.
+BLEND = 12
 LOOP_JOINTS = (
     'Hips', 'Spine1', 'Chest', 'Head',
     'LeftArm', 'RightArm', 'LeftHand', 'RightHand',
@@ -29,7 +30,7 @@ def find_loop_window(pos, root, joints, *, fps=30.0, min_frames=45, vel_weight=0
     Returns dict {'start': int, 'end': int, 'raw_seam_m': float, 'window_seam_m': float, 'vel_err_mps': float}.
     """
     n_frames = len(pos)
-    if n_frames < min_frames + 1:
+    if n_frames < BLEND + min_frames + 1:
         raise ValueError(f'Clip too short ({n_frames} frames) for min_frames={min_frames}')
     idx = {name: i for i, name in enumerate(joints)}
     key = [idx[name] for name in LOOP_JOINTS if name in idx]
@@ -42,8 +43,8 @@ def find_loop_window(pos, root, joints, *, fps=30.0, min_frames=45, vel_weight=0
 
     # Vectorized pairwise distances for speed on long clips.
     best_score = math.inf
-    best = (0, n_frames - 1, raw_seam_m, 0.0)
-    for start in range(0, n_frames - min_frames):
+    best = None
+    for start in range(BLEND, n_frames - min_frames):
         ends = slice(start + min_frames, n_frames)
         p_err = np.linalg.norm(rel[ends] - rel[start], axis=2)
         v_err = np.linalg.norm(vel[ends] - vel[start], axis=2)
@@ -65,68 +66,32 @@ def find_loop_window(pos, root, joints, *, fps=30.0, min_frames=45, vel_weight=0
     }
 
 
-def _smoothstep(u):
-    u = max(0.0, min(1.0, u))
-    return u * u * (3.0 - 2.0 * u)
+def close_loop(poses, contacts, start, end):
+    """Keep poses[start..end] and fade the last BLEND frames into the ones that lead up to the start.
 
-
-def close_loop(poses, contacts, start, end, blend_frames=None):
-    """Trim poses to [start..end], zero root at start, and blend residual seam to exact closure.
-
-    Wait: pose[end] matches pose[start] in pelvis translation and every bone quaternion.
-    Root horizontal travel stays continuous so root-motion playback advances smoothly.
+    The last pose is then the first one, reached at the speed the first one leaves with. The root keeps traveling: its
+    steps are faded, not its place.
     """
-    if not (0 <= start < end < len(poses)):
+    if not (BLEND <= start < end - BLEND and end < len(poses)):
         raise ValueError(f'Invalid loop window [{start}, {end}] for length {len(poses)}')
-    trimmed = poses[start:end + 1]
-    t_contacts = contacts[start:end + 1].copy()
-    length = len(trimmed)
-    if blend_frames is None:
-        blend_frames = min(12, max(6, length // 6))
-    blend_frames = min(blend_frames, length - 1)
-
-    origin = trimmed[0][0].copy()
-    target_pelvis = trimmed[0][1].copy()
-    target_rots = {k: q.copy() for k, q in trimmed[0][2].items()}
-
-    last_pelvis = trimmed[-1][1]
-    last_rots = trimmed[-1][2]
-    pelvis_err = target_pelvis - last_pelvis
-    rot_errs = {}
-    for key, tq in target_rots.items():
-        lq = last_rots[key]
-        if tq.dot(lq) < 0.0:
-            lq = -lq
-        rot_errs[key] = tq @ lq.inverted()
-
-    identity = Quaternion()
-    closed = []
-    for i, (root, pelvis, rots) in enumerate(trimmed):
-        new_root = root - origin
-        blend_start = length - 1 - blend_frames
-        if i <= blend_start:
-            new_pelvis = pelvis.copy()
-            new_rots = {k: q.copy() for k, q in rots.items()}
-        else:
-            u = (i - blend_start) / float(blend_frames)
-            w = _smoothstep(u)
-            new_pelvis = pelvis + pelvis_err * w
-            new_rots = {}
-            for key, q in rots.items():
-                delta = identity.slerp(rot_errs[key], w)
-                nq = delta @ q
-                if i > 0 and closed[-1][2][key].dot(nq) < 0.0:
-                    nq = -nq
-                new_rots[key] = nq
-        closed.append((new_root, new_pelvis, new_rots))
-
-    # Guarantee exact boundary match without leaving float drift on the final frame.
-    final_root = closed[-1][0]
-    closed[-1] = (final_root, target_pelvis.copy(), {k: q.copy() for k, q in target_rots.items()})
-    return closed, t_contacts, blend_frames
+    root = poses[start][0] * 0
+    closed = [(root, *poses[start][1:])]
+    for i in range(start + 1, end + 1):
+        before = i - (end - start)
+        u = max(0, before - (start - BLEND)) / BLEND
+        weight = u * u * (3 - 2 * u)
+        step = poses[i][0] - poses[i - 1][0]
+        _, pelvis, turns = poses[i]
+        if weight:
+            step = step.lerp(poses[before][0] - poses[before - 1][0], weight)
+            pelvis = pelvis.lerp(poses[before][1], weight)
+            turns = {bone: turn.slerp(poses[before][2][bone], weight) for bone, turn in turns.items()}
+        root = root + step
+        closed.append((root, pelvis, turns))
+    return closed, contacts[start:end + 1].copy()
 
 
-def lock_blend_stance(rig, contacts, blend_frames):
+def lock_blend_stance(rig, contacts):
     """Pin single-foot stance horizontally via root.xy during the loop wrap blend.
 
     Preserves exact relative seam pose (only root travel shifts).
@@ -134,9 +99,7 @@ def lock_blend_stance(rig, contacts, blend_frames):
     """
     import bpy
     n_frames = len(contacts)
-    if n_frames < 2 or blend_frames <= 0:
-        return 0.0
-    blend_start = max(0, n_frames - 1 - blend_frames)
+    blend_start = n_frames - 1 - BLEND
     root = rig.pose.bones['root']
     root_inv = root.bone.matrix_local.to_quaternion().inverted()
     scene = bpy.context.scene

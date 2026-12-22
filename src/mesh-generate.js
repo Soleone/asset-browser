@@ -305,14 +305,14 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   }
 
   async function runMotion(job, work) {
-    const { prompt, duration, direction } = motions.get(job.motion);
+    const { prompt, duration, loop, direction } = motions.get(job.motion);
     const effective = direction ? motionSentence(direction.effective) : prompt;
     motions.note(job.motion, { error: undefined });
     const body = join(work, 'manny.glb');
     if (!fake) await writeManny(db, previews, body);
     await sounds?.unload();
     if (job.state === 'stopping') throw new Error('Stopped');
-    const made = await make(job, ['motion', join(work, 'takes'), body, `--prompt=${effective}`, '--duration', duration, '--takes', job.takes, '--seed', job.seed]);
+    const made = await make(job, ['motion', join(work, 'takes'), body, `--prompt=${effective}`, '--duration', duration, '--takes', job.takes, '--seed', job.seed, ...(loop ? ['--loop'] : [])]);
     for (const { glb, seed, warnings } of made) motions.add(job.motion, { clip: await clipOnly(readFileSync(nativePath(glb))), seed, warnings });
   }
 
@@ -532,10 +532,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       return made;
     }
     if (action === 'save') {
-      const { prompt, duration, direction } = motions.get(id);
+      const { prompt, duration, loop, direction } = motions.get(id);
       const { seed, saved } = motions.take(id, take);
       if (saved) throw new Error('That take is already in a pack');
-      return motions.saved(id, take, await publishMotion(db, previews, packs, { clip: readFileSync(motions.file(id, take)), pack, prompt, duration, seed, ...(direction && { direction }) }));
+      return motions.saved(id, take, await publishMotion(db, previews, packs, { clip: readFileSync(motions.file(id, take)), pack, prompt, duration, seed, ...(loop && { loop }), ...(direction && { direction }) }));
     }
     if (action === 'delete') {
       if (working) throw new Error('Stop it first');

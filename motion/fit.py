@@ -1,6 +1,7 @@
-"""Puts a raw Kimodo take on UE5 Manny in Blender: fit.py -- <take> <body.glb>
+"""Puts a raw Kimodo take on UE5 Manny in Blender: fit.py -- <take> <body.glb> [--loop]
 <take> is one that generate.py wrote, without its extension, and <body.glb> is Manny. Writes <take>.glb with the motion on
-Manny's skeleton, and adds a warning to <take>.json when a hand still sinks into the body."""
+Manny's skeleton, and adds a warning to <take>.json when a hand still sinks into the body.
+With --loop it keeps the part that repeats best and ends it in the pose it starts with, so it plays on without a jump."""
 import json
 import sys
 from pathlib import Path
@@ -12,12 +13,16 @@ from mathutils import Matrix, Quaternion, Vector
 sys.path.insert(0, str(Path(__file__).parent))
 from grounding import (clamp_hands_to_floor, compact, dominant_group_names, evaluated_world_verts, ground_feet,
                        hand_vertex_indices, region_faces, region_vertex_indices, resolve_hand_collisions, tree)
+from looping import bvh_joint_names, close_loop, find_loop_window, lock_blend_stance
 
-take, body = map(Path, sys.argv[sys.argv.index('--') + 1:])
+args = sys.argv[sys.argv.index('--') + 1:]
+take, body = map(Path, args[:2])
+loop = args[2:] == ['--loop']
 ARM_CLEARANCE = 5
 WRIST_LIMIT = 60
 # A larger swing gets every hand out of the body, but turns hands held at the chest into elbows stuck out.
 HAND_SWING = 16
+LOOP_GAP = .15
 HAND = ('hand', 'index', 'middle', 'ring', 'thumb', 'pinky')
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -153,15 +158,23 @@ def touching_frames(count):
 
 
 def fit(file):
-    """Bakes a take as the current action. Gives its frames, and how many still have a hand in the body."""
+    """Bakes a take as the current action. Gives its frames, how many still have a hand in the body, and how far apart
+    the start and end of a loop were before they were blended."""
     poses = retarget(file)
+    if loop:
+        with np.load(file.with_suffix('.npz')) as data:
+            window = find_loop_window(data['posed_joints'], data['smooth_root_pos'], bvh_joint_names(file))
+            contacts = data['foot_contacts'][:, [1, 4]]
+        poses, contacts = close_loop(poses, contacts, window['start'], window['end'])
     count = len(poses)
     bake(file.stem, poses)
     # Feet first, so moving a leg never pushes a thigh into a hand. Then hands off the body, then off the floor.
     ground_feet(rig, mesh, 1, count, foot_indices=feet)
+    if loop:
+        lock_blend_stance(rig, contacts)
     resolve_hand_collisions(rig, mesh, 1, count, body_faces, hand_faces, max_deg=HAND_SWING, partial=False)
     clamp_hands_to_floor(rig, mesh, 1, count, hand_indices=hands)
-    return count, touching_frames(count)
+    return count, touching_frames(count), window['window_seam_m'] if loop else 0
 
 
 rig.animation_data_clear()
@@ -171,11 +184,13 @@ for bone in rig.pose.bones:
     bone.location = (0, 0, 0)
     bone.rotation_quaternion = Quaternion()
     bone.scale = (1, 1, 1)
-count, touching = fit(take.with_suffix('.bvh'))
+count, touching, gap = fit(take.with_suffix('.bvh'))
+result = json.loads(take.with_suffix('.json').read_text())
 if touching:
-    result = json.loads(take.with_suffix('.json').read_text())
     result['warnings'].append(f'A hand sinks into the body for {touching / 30:.1f} s.')
-    take.with_suffix('.json').write_text(json.dumps(result))
+if gap > LOOP_GAP:
+    result['warnings'].append("Doesn't repeat cleanly.")
+take.with_suffix('.json').write_text(json.dumps(result))
 scene.frame_start, scene.frame_end = 1, count
 scene.frame_set(1)
 bpy.ops.object.select_all(action='DESELECT')

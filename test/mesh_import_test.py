@@ -113,7 +113,7 @@ class ImportTest(unittest.TestCase):
                 poses.write_text(json.dumps({'fps': 30, 'rest': {'root': [0, 0, 0, 0, 0, 0, 1]},
                                              'frames': [{'root': [0, 0, 0, 0, 0, 0, 1]}, {'root': [offset, 0, 0, 0, 0, 0, 1]}]}))
                 unreal = MagicMock()
-                unreal.AnimSequence = type('AnimSequence', (), {'get_play_length': lambda self: 1 / 30})
+                unreal.AnimSequence = type('AnimSequence', (), {'get_play_length': lambda self: 1 / 30, 'set_editor_property': lambda self, name, value: setattr(self, name, value)})
                 clip = unreal.AnimSequence()
                 unreal.load_asset.side_effect = lambda path: clip if path == '/Game/Walk/walk' else object()
                 unreal.AssetImportTask.return_value.imported_object_paths = ['/Game/Walk/walk']
@@ -128,6 +128,8 @@ class ImportTest(unittest.TestCase):
                 with patch.object(self.importer, 'unreal', unreal, create=True):
                     if fits:
                         self.assertEqual(self.importer.import_motion(item)['assets'], ['/Game/Walk/walk'])
+                        self.assertTrue(clip.force_root_lock)
+                        self.assertFalse(clip.enable_root_motion)
                     else:
                         with self.assertRaisesRegex(RuntimeError, 'root is 1.0 cm'):
                             self.importer.import_motion(item)
@@ -135,6 +137,12 @@ class ImportTest(unittest.TestCase):
                 self.assertEqual(library.save_loaded_asset.called, fits)
                 self.assertEqual(library.delete_directory.called, not fits)
                 self.assertTrue(unreal.SystemLibrary.execute_console_command.call_args.args[1].endswith(' 1'))
+
+    def test_only_a_motion_that_goes_somewhere_moves_the_character(self):
+        at = lambda *xs: [{'root': [x, 0, 0, 0, 0, 0, 1]} for x in xs]
+        self.assertTrue(self.importer.travels(at(0, 50, 100)))
+        self.assertTrue(self.importer.travels(at(0, 50, 0)))
+        self.assertFalse(self.importer.travels(at(0, 5, 2)))
 
 
 if __name__ == '__main__':

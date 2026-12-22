@@ -4,6 +4,7 @@ import { Suspense, use, useEffect, useMemo } from "react";
 import { Box3, type Mesh, MeshStandardMaterial, Vector3 } from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { loadMannequin } from "@/api";
+import { onTheSpot } from "@/viewers/fit-clip";
 import { Fit, Studio } from "@/viewers/ModelView";
 
 const material = new MeshStandardMaterial({ color: "#9a9a9a", roughness: 0.6 });
@@ -22,7 +23,8 @@ export default function MotionView({ url }: { url: string }) {
 
 function Performer({ manny, url }: { manny: string; url: string }) {
   const { scene } = useGLTF(manny, false, true);
-  const { animations } = useGLTF(url, false, true);
+  const file = useGLTF(url, false, true);
+  const animations = useMemo(() => file.animations.map(onTheSpot), [file]);
   // Takes play side by side, so each needs a body of its own.
   const body = useMemo(() => {
     const body = cloneSkinned(scene);

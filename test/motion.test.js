@@ -128,6 +128,24 @@ test('generate.motion: takes stay to pick from, also after a restart, and saved 
   assert.equal(assetAt(db, pack, saved.saved.path, previews).kind, 'animation');
 });
 
+test('generate.motion-loop: a loop is made as one, and saved as one', async t => {
+  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  const directory = folder(t);
+  const file = join(directory, 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => db.close());
+  const packs = customPacks(db, file);
+  const { pack } = packs.create('Guard');
+  const meshes = meshJobs(db, `${file}.previews`, packs, {});
+  t.after(() => meshes.shutdown());
+  const { id } = await meshes.motion({ action: 'new', prompt: 'Loop', duration: 4, loop: true, takes: 1 });
+  await meshes.wait();
+  const [{ takes: [take], error }] = meshes.drafts().motions;
+  assert.equal(error, undefined);
+  const { takes: [{ saved }] } = await meshes.motion({ action: 'save', id, take: take.id, pack });
+  assert.equal(assetAt(db, pack, saved.path, `${file}.previews`).metadata.generated.loop, true);
+});
+
 test('generate.motion: a failed or stopped motion stays and can go on', async t => {
   process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
   const directory = folder(t);

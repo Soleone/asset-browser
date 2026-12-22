@@ -1,6 +1,6 @@
 import { AnimationClip, QuaternionKeyframeTrack, VectorKeyframeTrack } from "three";
 import { expect, test } from "vite-plus/test";
-import { fitClip } from "@/viewers/fit-clip";
+import { fitClip, onTheSpot } from "@/viewers/fit-clip";
 
 const file = (nodes: Record<string, number[]>) => ({
   parser: {
@@ -41,4 +41,15 @@ test("preview.lengths: other skeletons play their clips unchanged", () => {
   expect(fitClip(clip, file({ pelvis: [0, 1, 0] }), file({ pelvis: [0, 2, 0], ...bones }))).toBe(
     clip,
   );
+});
+
+test("preview.loop: a loop plays on the spot, any other clip travels", () => {
+  const turn = (...end: number[]) =>
+    new AnimationClip("walk", 1, [
+      position("root", 0, 0, 0, 0, 0, 2),
+      new QuaternionKeyframeTrack("thigh_l.quaternion", [0, 1], [0, 0, 0, 1, ...end]),
+    ]);
+  const names = (clip: AnimationClip) => clip.tracks.map(({ name }) => name);
+  expect(names(onTheSpot(turn(0, 0, 0, -1)))).toEqual(["thigh_l.quaternion"]);
+  expect(names(onTheSpot(turn(1, 0, 0, 0)))).toEqual(["root.position", "thigh_l.quaternion"]);
 });
