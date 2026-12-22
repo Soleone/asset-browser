@@ -128,7 +128,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const withCoverage = q.get('coverage') === '1';
     const result = await search(db, q.get('q') ?? '', { ...filters, list: q.get('list'), packScope, downloaded, project, onlyProject: Boolean(project) && q.get('onlyProject') === '1', withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
-      tags: q.getAll('tag'), aiTags: q.getAll('aiTag'),
+      tags: q.getAll('tag'), aiTags: q.getAll('aiTag'), ids: q.get('ids')?.split(',').map(Number),
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
     const timing = [started, performance.now()];
     if (q.get('format') === 'cli') {

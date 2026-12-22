@@ -1,5 +1,6 @@
 import {
   Bone,
+  Bot,
   Check,
   Copy,
   FolderCheck,
@@ -44,7 +45,7 @@ import {
   setPick,
   undoRemoval,
 } from "@/api";
-import { AgentDock } from "@/agent/AgentDock";
+import { AgentDock, type AgentEvent } from "@/agent/AgentDock";
 import { AssetDetail } from "@/AssetDetail";
 import { BrowseThumb, has3d, useBrowsePreviews } from "@/BrowsePreview";
 import { useBoxSelection } from "@/box-selection";
@@ -65,7 +66,7 @@ import { activity } from "@/activity";
 import { ActivityPanel } from "@/ActivityPanel";
 import { useMeshJobs } from "@/mesh-jobs";
 import { useSoundJobs } from "@/sound-jobs";
-import { DEFAULT_IN, SearchIn } from "@/SearchIn";
+import { DEFAULT_IN, SEARCH_ALL, SearchIn } from "@/SearchIn";
 import { Sidebar } from "@/Sidebar";
 import { ImportDialog } from "@/Import";
 import { ViewMenu } from "@/ViewMenu";
@@ -91,6 +92,17 @@ import { AnchoredDialogContent } from "@/components/variants/dialog";
 const NO_PROJECT = "no-project";
 const NO_GROUPS: ProjectScan["groups"] = [];
 const MANAGE_PROJECTS = "manage-projects";
+const NO_FILTERS = {
+  q: "",
+  kind: "",
+  pack: "",
+  packScope: "",
+  skeleton: "",
+  composites: "",
+  in: "",
+  tag: "",
+  ids: "",
+};
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Below this width the sidebar opens over the results. Matches the lg breakpoint.
 const wide = matchMedia("(min-width: 64rem)");
@@ -111,6 +123,7 @@ export function App() {
     composites: params.get("composites") ?? "",
     in: params.get("in") ?? "",
     tag: params.get("tag") ?? "",
+    ids: params.get("ids") ?? "",
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
@@ -417,7 +430,9 @@ export function App() {
 
   // Only the changed assets' tags and agent text change, so an open preview doesn't reload.
   const retag = async (assets: Asset[], change: TagChange) => {
-    const { tags, results } = await changeTags(assets, change);
+    applyTags(await changeTags(assets, change));
+  };
+  const applyTags = ({ tags, results }: Omit<Extract<AgentEvent, { type: "tags" }>, "type">) => {
     const changed = new Map(results.map((asset) => [assetKey(asset), asset]));
     const update = (asset: Asset) => {
       const now = changed.get(assetKey(asset));
@@ -426,6 +441,22 @@ export function App() {
     setCatalog((c) => ({ ...c, tags }));
     setPage((p) => ({ ...p, results: p.results.map(update) }));
     setOpen((o) => o && update(o));
+  };
+  const followAgent = (event: AgentEvent) => {
+    if (event.type === "tags") return applyTags(event);
+    if (event.type === "list") {
+      void refreshPicks();
+      if (showPicks && event.list === list) void load();
+      return;
+    }
+    setOpen(null);
+    setGenerate(false);
+    setShowProject(false);
+    setTyped(event.query.q);
+    // The agent's search also looks for similar meaning, which the search field leaves out by default.
+    setQuery({ ...NO_FILTERS, ...event.query, in: event.query.q && SEARCH_ALL });
+    if (event.list) chooseList(event.list);
+    setShowPicks(Boolean(event.list));
   };
   const selectAll = async () => {
     const all = [...page.results];
@@ -527,7 +558,7 @@ export function App() {
     setTyped("");
     setShowPicks(false);
     setShowProject(false);
-    filter({ q: "", pack, kind, packScope: "", tag: "", skeleton: "" });
+    filter({ q: "", pack, kind, packScope: "", tag: "", skeleton: "", ids: "" });
     void loadCatalog()
       .then(applyCatalog)
       .catch(() => {});
@@ -573,16 +604,7 @@ export function App() {
             setTyped("");
             setShowPicks(false);
             setShowProject(false);
-            filter({
-              q: "",
-              kind: "",
-              pack: "",
-              packScope: "",
-              skeleton: "",
-              composites: "",
-              in: "",
-              tag: "",
-            });
+            setQuery(NO_FILTERS);
           }}
         >
           Asset Browser
@@ -804,7 +826,7 @@ export function App() {
               />
             </div>
           )}
-          {!generate && (page.error || query.skeleton || uncataloged > 0) && (
+          {!generate && (page.error || query.skeleton || query.ids || uncataloged > 0) && (
             <div className="flex flex-wrap items-center gap-3 px-4 pt-3 text-sm text-muted-foreground">
               {page.error && <p role="alert">{page.error}</p>}
               {query.skeleton && (
@@ -814,6 +836,16 @@ export function App() {
                 >
                   <Bone />
                   On {skeletonName(query.skeleton)}
+                  <X />
+                </Badge>
+              )}
+              {query.ids && (
+                <Badge
+                  variant="secondary"
+                  render={<button type="button" onClick={() => filter({ ids: "" })} />}
+                >
+                  <Bot />
+                  Chosen by the agent
                   <X />
                 </Badge>
               )}
@@ -1108,7 +1140,7 @@ export function App() {
         onGroup={(id) => {
           setOpen(null);
           setTyped("");
-          filter({ q: "", kind: "", pack: "", packScope: "", skeleton: "", tag: "" });
+          filter({ q: "", kind: "", pack: "", packScope: "", skeleton: "", tag: "", ids: "" });
           setShowPicks(false);
           setShowProject(true);
           setGroup(id);
@@ -1118,7 +1150,7 @@ export function App() {
         onSkeleton={(skeleton) => {
           setOpen(null);
           setTyped("");
-          filter({ q: "", kind: "", pack: "", skeleton });
+          filter({ q: "", kind: "", pack: "", ids: "", skeleton });
         }}
         tags={catalog.tags}
         onRetag={(change) => retag(open ? [open] : [], change)}
@@ -1207,7 +1239,10 @@ export function App() {
   );
   if (SHOWCASE) return app;
   return (
-    <AgentDock onOpenAsset={(pack, path) => void loadAsset(pack, path).then(setOpen)}>
+    <AgentDock
+      onOpenAsset={(pack, path) => void loadAsset(pack, path).then(setOpen)}
+      onEvent={followAgent}
+    >
       {app}
     </AgentDock>
   );

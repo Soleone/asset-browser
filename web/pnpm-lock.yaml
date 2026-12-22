@@ -1261,7 +1261,7 @@ packages:
     engines: {node: '>=18'}
 
   '@soleone/agent-host@file:../vendor/soleone-agent-host-0.1.0.tgz':
-    resolution: {integrity: sha512-8uAY2QuOLOZLk5H03KO7FNYGXkFf5Lbl4QHzGCB89oniwTiX3WInIwo1DAMw7hGlhz2MEbtup1Mar/v2fSTyCg==, tarball: file:../vendor/soleone-agent-host-0.1.0.tgz}
+    resolution: {integrity: sha512-rIALSZ+aKNNyu+SqD1awJ+/soXwSRHtV5+sjCYOiYQ7VdVlQc1MU0v63DtKf4cgNX8kCf+yJppmIKLqdXOL+EQ==, tarball: file:../vendor/soleone-agent-host-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=22'}
 

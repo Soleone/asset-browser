@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catalogTools } from '../src/agent.js';
-import { addPicks, openCatalog, saveAssets } from '../src/catalog.js';
+import { addPicks, openCatalog, picks, saveAssets, search } from '../src/catalog.js';
+import { setPackPreference } from '../src/pack-management.js';
 import { serve } from '../src/server.js';
 import embedder from './fake-embedder.mjs';
 
@@ -19,11 +20,11 @@ function fixture(t) {
   return { db, file, previews: `${file}.previews` };
 }
 
-test('agent.tools: every tool only reads, and links lead back to the asset', async t => {
+test('agent.tools: links lead back to the asset', async t => {
   const { db, previews } = fixture(t);
   const selection = { current: [{ pack: 'crypt', path: '/Game/SM_Oak_Door.SM_Oak_Door' }] };
   const tools = Object.fromEntries(catalogTools(db, previews, embedder, selection).map(tool => [tool.name, tool.run]));
-  assert.deepEqual(Object.keys(tools), ['search_assets', 'get_selection', 'get_asset', 'list_packs', 'get_list']);
+  assert.deepEqual(Object.keys(tools), ['search_assets', 'get_selection', 'get_asset', 'list_packs', 'get_list', 'tag_assets', 'change_list', 'show_in_grid']);
   const options = { signal: new AbortController().signal };
 
   const { assets, nextOffset } = await tools.search_assets({ query: 'oak' }, options);
@@ -39,6 +40,44 @@ test('agent.tools: every tool only reads, and links lead back to the asset', asy
   addPicks(db, 'dungeon', ['/Game/SM_Oak_Door.SM_Oak_Door']);
   assert.deepEqual(tools.get_list({ list: 'dungeon' }).map(asset => asset.pack), ['crypt']);
   assert.deepEqual(tools.list_packs().lists.map(({ list, assets }) => [list, assets]), [['dungeon', 1]]);
+});
+
+test('agent.organize: changes report only what changed, and the page hears about them', t => {
+  const { db, previews } = fixture(t);
+  const tools = Object.fromEntries(catalogTools(db, previews, embedder, { current: [] }).map(tool => [tool.name, tool.run]));
+  const events = [];
+  const options = { notify: event => events.push(event) };
+  const door = '[SM_Oak_Door](asset:crypt/%2FGame%2FSM_Oak_Door.SM_Oak_Door)';
+  const sound = '[oak (1).wav](asset:C%3A%5Csounds/steps%2Foak%20%281%29.wav)';
+
+  tools.tag_assets({ links: [door], add: ['Sci Fi'] }, options);
+  assert.deepEqual(tools.tag_assets({ links: [door, sound], add: ['sci-fi'] }, options),
+    { changed: [{ link: sound, before: [], after: ['sci-fi'] }] });
+  assert.deepEqual(events.at(-1).tags.map(({ tag, assets }) => [tag, assets]), [['sci-fi', 2]]);
+  assert.deepEqual(events.at(-1).results.map(asset => asset.userTags), [['sci-fi'], ['sci-fi']]);
+
+  assert.deepEqual(tools.change_list({ list: ' crypt ', add: [door, sound] }, options), { list: 'crypt', created: true, added: [door, sound], removed: [] });
+  assert.deepEqual(tools.change_list({ list: 'crypt', add: [door], remove: [sound] }, options), { list: 'crypt', created: false, added: [], removed: [sound] });
+  assert.deepEqual(events.at(-1), { type: 'list', list: 'crypt' });
+  const heard = events.length;
+  assert.throws(() => tools.change_list({ list: 'crypt', remove: [door], add: ['[x](asset:crypt/gone)'] }, options), /gone/);
+  assert.deepEqual(picks(db, 'crypt', previews).map(asset => asset.name), ['SM_Oak_Door'], 'a wrong link changes nothing');
+  assert.equal(events.length, heard);
+});
+
+test('agent.show: the grid gets exactly the chosen assets, also from a hidden pack', async t => {
+  const { db, previews } = fixture(t);
+  const show = catalogTools(db, previews, embedder, { current: [] }).find(tool => tool.name === 'show_in_grid').run;
+  const events = [];
+  const options = { notify: event => events.push(event) };
+  setPackPreference(db, { pack: 'crypt', key: 'hidden', value: true });
+  show({ links: ['asset:crypt/%2FGame%2FSM_Oak_Door.SM_Oak_Door'] }, options);
+  const ids = events[0].query.ids.split(',').map(Number);
+  const { results } = await search(db, '', { ids, limit: 10, offset: 0 }, previews, embedder);
+  assert.deepEqual(results.map(asset => asset.name), ['SM_Oak_Door']);
+  assert.throws(() => show({ list: 'nope' }, options), /No list nope/);
+  assert.throws(() => show({ links: [] }, options), /empty/);
+  assert.equal(events.length, 1);
 });
 
 test('agent.tools: other websites and other programs can\'t reach the agent or its tools', async t => {

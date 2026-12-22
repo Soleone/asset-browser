@@ -10,6 +10,11 @@ import {
 const quoted = (key: string) => (args: Record<string, unknown>) =>
   args[key] ? `for “${args[key] as string}”` : "the catalog";
 
+const count = (links: unknown) => {
+  const n = Array.isArray(links) ? links.length : 0;
+  return n === 1 ? "1 asset" : `${n || ""} assets`.trim();
+};
+
 const steps: Record<string, PiStep> = {
   search_assets: {
     verbs: { running: "Searching", complete: "Searched", error: "Failed to search" },
@@ -26,6 +31,18 @@ const steps: Record<string, PiStep> = {
   list_packs: {
     verbs: { running: "Listing", complete: "Listed", error: "Failed to list" },
     subject: () => "packs and lists",
+  },
+  tag_assets: {
+    verbs: { running: "Updating", complete: "Updated", error: "Failed to update" },
+    subject: ({ links }) => `tags on ${count(links)}`,
+  },
+  change_list: {
+    verbs: { running: "Updating", complete: "Updated", error: "Failed to update" },
+    subject: ({ list }) => (list ? `list “${list as string}”` : "a list"),
+  },
+  show_in_grid: {
+    verbs: { running: "Showing", complete: "Showed", error: "Failed to show" },
+    subject: ({ links }) => `${links ? count(links) : "assets"} in the grid`,
   },
   get_list: {
     verbs: { running: "Reading", complete: "Read", error: "Failed to read" },

@@ -468,7 +468,7 @@ export function packScopeFilter(scope = 'all', downloaded = []) {
 }
 
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject }) {
+function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject, ids }) {
   const clauses = [];
   const args = [];
   if (pickList) {
@@ -515,8 +515,13 @@ function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAni
     clauses.push('a.id IN (SELECT value FROM json_each(?))');
     args.push(JSON.stringify([...project]));
   }
-  // Hiding a pack keeps it out of the way while browsing; what a project already has from it still counts.
-  const scope = packScopeFilter(packScope ?? (onlyProject ? 'including-hidden' : undefined), downloaded);
+  if (ids) {
+    clauses.push('a.id IN (SELECT value FROM json_each(?))');
+    args.push(JSON.stringify(ids));
+  }
+  // Hiding a pack keeps it out of the way while browsing; what a project already has from it, or what is asked for by
+  // id, still counts.
+  const scope = packScopeFilter(packScope ?? (onlyProject || ids ? 'including-hidden' : undefined), downloaded);
   return { predicate: [...clauses, scope.predicate].join(' AND '), args: [...args, ...scope.args] };
 }
 
@@ -601,12 +606,12 @@ async function related(db, embedder, query, filter, direct, signal) {
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
 // project is the set of asset ids a project has: each result tells whether it is one, and onlyProject keeps just those.
 export async function search(db, query, { list, pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
-  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, project, onlyProject = false, withKindCounts, limit, offset, signal }, previewDir, embedder) {
+  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, project, onlyProject = false, ids, withKindCounts, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
   if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject };
+  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject, ids };
   const filter = searchFilter(filters);
   const facets = {};
   if (withKindCounts) {
@@ -649,9 +654,9 @@ export async function search(db, query, { list, pack = null, kind = null, skelet
     .filter(row => exact.every(phrase => phrase.test(row.indexed))).map(row => row.id);
   // The extra direct hit proves there is a next page without scoring anything that ranks below it.
   const semantic = direct.length <= end && !phrases.length && fields.includes('meaning');
-  const ids = semantic ? [...direct, ...await related(db, embedder, query, filter, new Set(direct), signal)] : direct;
-  const results = ids.slice(offset, end).flatMap((id, i) => read(id, offset + i < direct.length));
-  return { results, nextOffset: ids.length > end ? end : null, ...facets };
+  const found = semantic ? [...direct, ...await related(db, embedder, query, filter, new Set(direct), signal)] : direct;
+  const results = found.slice(offset, end).flatMap((id, i) => read(id, offset + i < direct.length));
+  return { results, nextOffset: found.length > end ? end : null, ...facets };
 }
 
 export function assetAt(db, pack, path, previewDir) {
@@ -860,6 +865,16 @@ export function addList(db, list) {
 export function picks(db, list, previewDir) {
   return db.prepare(`SELECT ${columns} FROM picks p JOIN assets a ON a.pack = p.pack AND a.path = p.path
     WHERE p.list = ? ORDER BY a.pack, a.path`).all(list).map(row => present(previewDir, row));
+}
+
+/** The catalog's own ids, short enough to name many assets in an address. */
+export function assetIds(db, assets) {
+  const find = db.prepare('SELECT id FROM assets WHERE pack = ? AND path = ?');
+  return assets.map(({ pack, path }) => {
+    const row = find.get(pack, path);
+    if (!row) throw new Error(`Unknown asset: ${path}`);
+    return row.id;
+  });
 }
 
 export function resolveAssetPaths(db, paths, pack) {

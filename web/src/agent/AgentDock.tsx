@@ -4,7 +4,8 @@ import {
   type AgentEngine,
   type AgentSettings,
 } from "@soleone/agent-host/client";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import type { Asset, TagCount } from "@/api";
 import { assetReferences, panelMessages } from "@/agent/messages";
 import {
   AgentModelFields,
@@ -21,15 +22,31 @@ const AUTO = "auto";
 const suggestions = [
   "What do I have that fits a flooded crypt?",
   "Tell me about the assets I selected",
-  "Which packs have footstep sounds?",
+  "Put matching wooden props for my selection in a new list",
 ];
 
-/** The app with an agent docked beside it that can look through the catalog. */
+/** What the agent's tools in src/agent.js did that the page has to follow. */
+export type AgentEvent =
+  | {
+      type: "tags";
+      tags: TagCount[];
+      results: Pick<Asset, "pack" | "path" | "userTags" | "text">[];
+    }
+  | { type: "list"; list: string }
+  | {
+      type: "show";
+      query: { q: string; kind: string; pack: string; tag: string; ids: string };
+      list: string;
+    };
+
+/** The app with an agent docked beside it that can look through the catalog and organize it. */
 export function AgentDock({
   onOpenAsset,
+  onEvent,
   children,
 }: {
   onOpenAsset: (pack: string, path: string) => void;
+  onEvent: (event: AgentEvent) => void;
   children: ReactNode;
 }) {
   const [state, setState] = useState(emptyAgent);
@@ -37,7 +54,8 @@ export function AgentDock({
   const [engines, setEngines] = useState<AgentEngine[]>([]);
   const [failure, setFailure] = useState<string>();
 
-  useEffect(() => agent.watch(setState), []);
+  const heard = useEffectEvent(onEvent);
+  useEffect(() => agent.watch(setState, (event) => heard(event)), []);
   useEffect(() => {
     // Without the list, the picker still shows what is in use.
     void agent.models().then(setEngines, () => {});
@@ -95,7 +113,7 @@ export function AgentDock({
           error={failure ?? state.error}
           placeholder="Ask about your assets…"
           emptyTitle="Ask about your assets"
-          emptyDescription="It can search the catalog, read your lists and see what you have selected. It can't change anything."
+          emptyDescription="It can search the catalog, see what you have selected, and change your tags and lists when you ask."
           suggestions={suggestions}
           onSend={(text, images) => run(agent.prompt(text, images))}
           onStop={() => void run(agent.abort())}

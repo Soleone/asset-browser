@@ -538,13 +538,16 @@ export const searchAssets = (
     in: string;
     /** Tags of yours, comma-separated; results have every one. */
     tag: string;
+    /** Only the assets with these catalog ids, comma-separated. */
+    ids: string;
     offset: number;
     limit?: string;
   },
   signal: AbortSignal,
 ) => {
-  const { tag, ...rest } = query;
+  const { tag, ids, ...rest } = query;
   const params = new URLSearchParams({ ...rest, offset: String(query.offset) });
+  if (ids) params.set("ids", ids);
   for (const each of tag.split(",").filter(Boolean)) params.append("tag", each);
   if (query.offset === 0) params.set("coverage", "1");
   return api<{ results: Asset[]; nextOffset: number | null; kindCounts?: Record<string, number> }>(
