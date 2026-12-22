@@ -123,6 +123,12 @@ export function removeProject(db, name) {
   return projects(db);
 }
 
+export function findProject(db, name) {
+  const found = projects(db).find(project => project.name === name);
+  if (!found) throw new Error(`Unknown project ${name}`);
+  return found;
+}
+
 // A listed project's name, or a path to any .uproject file.
 export function projectFile(db, value) {
   const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(value);

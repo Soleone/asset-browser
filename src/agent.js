@@ -140,7 +140,7 @@ export function catalogTools(db, previewDir, embedder, selection, making) {
       run({ links, add = [], remove = [] }, { notify }) {
         const before = links.map(link => { const { pack, path } = linked(link); return assetAt(db, pack, path, previewDir); });
         const results = changeTags(db, before, { add, remove }, previewDir);
-        notify({ type: 'tags', tags: tagCounts(db), results: results.map(({ pack, path, userTags, text }) => ({ pack, path, userTags, text })) });
+        notify({ type: 'tags', tags: tagCounts(db), results: results.map(({ pack, path, userTags, labels, text }) => ({ pack, path, userTags, labels, text })) });
         return { changed: results.flatMap((asset, index) => {
           const old = before[index].userTags;
           return `${old}` === `${asset.userTags}` ? [] : [{ link: assetLink(asset), before: old, after: asset.userTags }];

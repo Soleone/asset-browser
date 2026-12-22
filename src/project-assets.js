@@ -193,3 +193,16 @@ export async function groupsOfAsset(db, project, pack, path) {
   const { groups } = await shownScan(db, project) ?? await scanProject(db, project);
   return groups.filter(({ ids }) => ids.has(asset)).map(({ id }) => id);
 }
+
+// The assets labeled for a project, newest label first, for an agent to put to use: each with its label, the file to import
+// when it comes from one, and the project's packages it is already in (in lowercase). since keeps labels set after that time.
+export async function projectLabels(db, { name, file }, since) {
+  const after = new Date(since ?? 0);
+  if (Number.isNaN(after.getTime())) throw new Error(`Not a time: ${since}; use one like 2026-01-31T18:00:00Z`);
+  const labeled = db.prepare(`SELECT a.id, l.label, l.labeledAt, a.pack, a.path, a.name, a.kind, json_extract(a.source, '$.file') AS file
+    FROM asset_labels l JOIN assets a ON a.pack = l.pack AND a.path = l.path
+    WHERE l.project = ? AND l.labeledAt > ? ORDER BY l.labeledAt DESC, l.label, a.path`).all(name, after.toISOString());
+  if (!labeled.length) return [];
+  const { matched } = await scanProject(db, file);
+  return labeled.map(({ id, ...asset }) => ({ ...asset, inProject: [...matched].filter(([, ids]) => ids.includes(id)).map(([packageName]) => packageName) }));
+}

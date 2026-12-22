@@ -5,10 +5,10 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { catalogAgent } from './agent.js';
 import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
-  setPick, similar, tagCounts } from './catalog.js';
+  setLabels, setPick, similar, tagCounts, usedLabels } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
-import { groupsOfAsset, projectAssets, scanProject, shownScan } from './project-assets.js';
+import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
+import { groupsOfAsset, projectAssets, projectLabels, scanProject, shownScan } from './project-assets.js';
 import { planRemoval, removeAssets, restoreRemoval } from './project-removal.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
@@ -56,9 +56,7 @@ async function readJson(req, limit = Infinity) {
 
 // The page only reaches projects somebody listed.
 function listedProject(db, name) {
-  const target = projects(db).find(p => p.name === name);
-  if (!target) throw new Error(`Unknown project ${name}`);
-  return target.file;
+  return findProject(db, name).file;
 }
 
 function fetchPlan(db, previewDir, input) {
@@ -92,7 +90,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
     return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
   }
-  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), folderRoots: folders(db).map(f => f.path), generatedRoot: sounds?.registeredRoot(), kinds, lists: pickLists(db), tags: tagCounts(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(db, fetching?.cache, fetching?.scratch) });
+  if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), folderRoots: folders(db).map(f => f.path), generatedRoot: sounds?.registeredRoot(), kinds, lists: pickLists(db), tags: tagCounts(db), labels: usedLabels(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(db, fetching?.cache, fetching?.scratch) });
   if (req.method === 'GET' && url.pathname === '/api/packs/inventory') {
     const stop = new AbortController();
     res.once('close', () => stop.abort());
@@ -128,7 +126,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const withCoverage = q.get('coverage') === '1';
     const result = await search(db, q.get('q') ?? '', { ...filters, list: q.get('list'), packScope, downloaded, project, onlyProject: Boolean(project) && q.get('onlyProject') === '1', withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
-      tags: q.getAll('tag'), aiTags: q.getAll('aiTag'), ids: q.get('ids')?.split(',').map(Number),
+      tags: q.getAll('tag'), aiTags: q.getAll('aiTag'), labeled: q.get('labeled') === '1', ids: q.get('ids')?.split(',').map(Number),
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
     const timing = [started, performance.now()];
     if (q.get('format') === 'cli') {
@@ -198,6 +196,16 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (!Array.isArray(add) || !Array.isArray(remove)) throw new Error('add and remove must be lists of tags');
     const results = changeTags(db, paths ? resolveAssetPaths(db, paths, pack) : assets, { add, remove }, previewDir);
     return sendJson(res, 200, { tags: tagCounts(db), results: url.searchParams.get('format') === 'cli' ? results : results.map(forPage) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/labels') {
+    const q = url.searchParams;
+    return sendJson(res, 200, { labels: await projectLabels(db, findProject(db, q.get('project')), q.get('since') ?? undefined) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/labels') {
+    const { project, assets } = await readJson(req);
+    if (!Array.isArray(assets) || assets.some(asset => typeof asset?.label !== 'string')) throw new Error('Expected assets, each with pack, path and label');
+    const results = setLabels(db, findProject(db, project).name, assets, previewDir);
+    return sendJson(res, 200, { labels: usedLabels(db), results: results.map(forPage) });
   }
   if (url.pathname === '/api/projects') {
     const change = req.method === 'POST' ? await readJson(req) : {};

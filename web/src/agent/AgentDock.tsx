@@ -32,7 +32,7 @@ export type AgentEvent =
   | {
       type: "tags";
       tags: TagCount[];
-      results: Pick<Asset, "pack" | "path" | "userTags" | "text">[];
+      results: Pick<Asset, "pack" | "path" | "userTags" | "labels" | "text">[];
     }
   | { type: "list"; list: string }
   | {

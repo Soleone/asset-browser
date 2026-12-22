@@ -28,6 +28,17 @@ Search emits JSON with exact Unreal paths, source packs, captions, and preview p
 
 Tags come in two kinds that never mix. AI tags come from labeling and are replaced when an asset is labeled again. Your tags are set by hand, on the page (an asset's panel, or "Tag…" for a selection) or with `asset-browser tag /Game/Path/SM_Chest_Lid.SM_Chest_Lid --add lid --add openable` (`--remove` takes one off), and stay until you remove them. A tag of yours is lowercase with dashes for spaces, so "Sci Fi" is `sci-fi`. `search --tag premium --tag sci-fi` keeps assets that have every one of those tags of yours, `--ai-tag glass` filters on AI tags the same way, and the words become optional. Words match both kinds. Results carry them as `userTags` and `aiTags`, and their text as "Your tags:" and "AI tags:" lines. `asset-browser tags` lists your tags with how many assets have each, most used first; `tags --ai` lists the AI's.
 
+Labels say what an asset is for in one game, such as "Key drop sound". Choose a project in the sidebar, open an asset and type under **Label in <project>** (`L` puts the cursor there), press Enter, and go on with the arrow keys. Labels you used before show as buttons, so the same one goes on five punch sounds with a click each; **Label…** does it for a whole selection. An asset has one label per project. Another project's labels stay visible, and **Use here** takes one over. **Only labeled** lists every asset with a label in any project, and words match labels too.
+
+An agent working on the game reads them and puts each asset to use without asking what it is for:
+
+```sh
+asset-browser labels --project Game
+asset-browser labels --project Game --since 2026-01-31T18:00:00Z
+```
+
+The newest label comes first, each with its `labeledAt` time. `inProject` names the project's packages the asset is already in, read from the project at that moment and in lowercase. To bring in the rest, import `file` in Unreal for a sound or picture, and use `fetch --path` for anything else. `--since` keeps labels set after a time, so passing the newest `labeledAt` handled last time leaves only new and changed ones. With no `--server` or `--db`, it asks the running server, or the local catalog if there is none.
+
 To find characters with enough animations, such as enemies with hit reactions, filter by what their skeleton has: `search --kind skeletal-mesh --min-animations 20 --with-animation hit --with-animation death` keeps meshes whose skeleton has at least 20 clips (blend spaces and montages not counted), from any pack, and for each `--with-animation` an animation with all its words in its name or tags (`hit react` finds `HitReact_Back`). Words are optional with these filters. Stock mannequin meshes are hidden unless you pass `--include-mannequin`; other characters sharing their rigs still appear. Each skeletal mesh result has `animations`: its skeleton's clip count and, per `--with-animation`, the animations that match.
 
 Use `search --kind animation --skeleton mannequin --hide-composites` to browse clips on rigs used by cataloged stock mannequins (UE4 Mannequin and UE5 Manny/Quinn) across packs. To find clips or meshes on one exact rig, pass its `Skeleton` metadata value to `--skeleton` instead. The mannequin search groups stock rigs for discovery; it does not verify that clips can be swapped between them. Separate skeleton assets may need Unreal's Compatible Skeletons setup or IK retargeting.

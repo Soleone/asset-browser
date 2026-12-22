@@ -9,7 +9,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 5;
+const schemaVersion = 6;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -63,6 +63,15 @@ function migrate(db) {
       PRIMARY KEY(pack, path, tag)
     );
     CREATE INDEX IF NOT EXISTS user_tag_assets ON user_tags(tag, pack, path);
+    -- What an asset is for in a project, in your words. A label outlives its project being taken off the list.
+    CREATE TABLE IF NOT EXISTS asset_labels (
+      pack TEXT NOT NULL,
+      path TEXT NOT NULL,
+      project TEXT NOT NULL,
+      label TEXT NOT NULL,
+      labeledAt TEXT NOT NULL,
+      PRIMARY KEY(pack, path, project)
+    );
     CREATE TABLE IF NOT EXISTS lists (
       list TEXT PRIMARY KEY
     );
@@ -128,15 +137,16 @@ function words(value) {
 export const packageOf = path => path.replace(/\.[^/]*$/, '');
 const leaf = path => path.split('/').at(-1);
 
-// Names of the packages an asset uses count as metadata, so a mesh is found by its material. Words match your tags as
-// well as the AI's.
+// Names of the packages an asset uses count as metadata, so a mesh is found by its material. Words match your tags and
+// labels as well as the AI's tags.
 function refreshSearch(db, asset) {
   const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?').all(asset.pack, packageOf(asset.path));
   const userTags = db.prepare('SELECT tag FROM user_tags WHERE pack = ? AND path = ?').all(asset.pack, asset.path).map(row => row.tag);
+  const labels = db.prepare('SELECT label FROM asset_labels WHERE pack = ? AND path = ?').all(asset.pack, asset.path).map(row => row.label);
   db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(asset.id);
   db.prepare('INSERT INTO asset_search(rowid, name, source, caption, tags) VALUES (?, ?, ?, ?, ?)')
     .run(asset.id, words(asset.name), words(`${asset.path} ${asset.source} ${uses.map(row => leaf(row.uses)).join(' ')}`),
-      asset.caption, [...JSON.parse(asset.tags), ...userTags].join(' '));
+      asset.caption, [...JSON.parse(asset.tags), ...userTags, ...labels].join(' '));
 }
 
 function transaction(db, run) {
@@ -269,6 +279,7 @@ export function deleteAsset(db, { id, pack, path }) {
     deleteAssetRow(db, id);
     db.prepare('DELETE FROM picks WHERE pack = ? AND path = ?').run(pack, path);
     db.prepare('DELETE FROM user_tags WHERE pack = ? AND path = ?').run(pack, path);
+    db.prepare('DELETE FROM asset_labels WHERE pack = ? AND path = ?').run(pack, path);
     db.prepare('UPDATE work_revision SET n = n + 1').run();
   });
 }
@@ -347,9 +358,9 @@ export function coverage(db, { pack = null, kind = null } = {}) {
     .all(pack, pack, kind, kind);
 }
 
-const present = (previewDir, { source, previews, media, tags, userTags, steps, direct, ...row }) => {
+const present = (previewDir, { source, previews, media, tags, userTags, labels, steps, direct, ...row }) => {
   const asset = { ...row, ...(direct === undefined ? {} : { match: direct ? 'direct' : 'related' }),
-    aiTags: JSON.parse(tags), userTags: JSON.parse(userTags), steps: JSON.parse(steps), metadata: JSON.parse(source),
+    aiTags: JSON.parse(tags), userTags: JSON.parse(userTags), labels: JSON.parse(labels), steps: JSON.parse(steps), metadata: JSON.parse(source),
     previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
     media: JSON.parse(media).map(entry => ({ ...entry, file: join(previewDir, entry.file) })) };
   return { ...asset, text: describe(asset).text };
@@ -392,7 +403,8 @@ export function describe(asset) {
     ? [['Caption', asset.caption], ['AI tags', asset.aiTags.join(', ')], ['Labeled by', asset.analyzer]]
     : [['Caption', 'not analyzed yet']];
   const yours = asset.userTags.length ? [['Your tags', asset.userTags.join(', ')]] : [];
-  const text = [['Name', asset.name], ['Path', asset.path], ...yours, ...analysis, ...facts].map(([label, value]) => `${label}: ${value}`).join('\n');
+  const labels = asset.labels.map(({ project, label }) => [`Label in ${project}`, label]);
+  const text = [['Name', asset.name], ['Path', asset.path], ...labels, ...yours, ...analysis, ...facts].map(([label, value]) => `${label}: ${value}`).join('\n');
   return { facts, text };
 }
 
@@ -409,7 +421,9 @@ const stepStates = `json_object(${Object.keys(steps).map(step => `'${step}', jso
   'error', (SELECT error FROM asset_steps WHERE asset = a.id AND step = '${step}'))`).join(', ')})`;
 const columns = `a.pack, a.path, a.name, a.kind, a.source, a.previews, ${media} AS media, a.caption, a.tags, a.analyzer,
   ${stepStates} AS steps,
-  (SELECT json_group_array(tag) FROM user_tags t WHERE t.pack = a.pack AND t.path = a.path) AS userTags`;
+  (SELECT json_group_array(tag) FROM user_tags t WHERE t.pack = a.pack AND t.path = a.path) AS userTags,
+  (SELECT json_group_array(json_object('project', project, 'label', label, 'labeledAt', labeledAt) ORDER BY labeledAt DESC)
+    FROM asset_labels l WHERE l.pack = a.pack AND l.path = a.path) AS labels`;
 
 const embeddingText = asset => ({
   title: words(asset.name), text: asset.caption ? `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}` : 'none',
@@ -468,7 +482,7 @@ export function packScopeFilter(scope = 'all', downloaded = []) {
 }
 
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject, ids }) {
+function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, labeled, packScope, downloaded, project, onlyProject, ids }) {
   const clauses = [];
   const args = [];
   if (pickList) {
@@ -511,6 +525,7 @@ function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAni
     clauses.push('EXISTS (SELECT 1 FROM json_each(a.tags) WHERE value = ?)');
     args.push(tag.trim().toLowerCase());
   }
+  if (labeled) clauses.push('EXISTS (SELECT 1 FROM asset_labels l WHERE l.pack = a.pack AND l.path = a.path)');
   if (onlyProject) {
     clauses.push('a.id IN (SELECT value FROM json_each(?))');
     args.push(JSON.stringify([...project]));
@@ -602,16 +617,17 @@ async function related(db, embedder, query, filter, direct, signal) {
 // whose skeleton has an animation matching it. A skeletal mesh result tells its skeleton's clip count and, per phrase,
 // the animations that match it.
 // tags keeps assets that have every one of these tags of yours, aiTags every one of these tags from the labeler.
+// labeled keeps assets with a label in any project.
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
 // project is the set of asset ids a project has: each result tells whether it is one, and onlyProject keeps just those.
 export async function search(db, query, { list, pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
-  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, project, onlyProject = false, ids, withKindCounts, limit, offset, signal }, previewDir, embedder) {
+  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], labeled = false, fields = searchFields, packScope, downloaded, project, onlyProject = false, ids, withKindCounts, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
   if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject, ids };
+  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, labeled, packScope, downloaded, project, onlyProject, ids };
   const filter = searchFilter(filters);
   const facets = {};
   if (withKindCounts) {
@@ -933,4 +949,28 @@ export function tagCounts(db, { ai = false } = {}) {
     ? 'SELECT value AS tag, count(*) AS assets FROM assets, json_each(assets.tags) GROUP BY value ORDER BY assets DESC, tag'
     : `SELECT tag, count(*) AS assets FROM user_tags t JOIN assets a ON a.pack = t.pack AND a.path = t.path
       GROUP BY tag ORDER BY assets DESC, tag`).all();
+}
+
+// Sets what each asset, { pack, path, label }, is for in a project, and returns the assets as they are now. An empty label
+// takes it off. Setting the label an asset already has keeps its time, so it doesn't count as newly labeled.
+export function setLabels(db, project, assets, previewDir) {
+  const get = db.prepare('SELECT * FROM assets WHERE pack = ? AND path = ?');
+  const save = db.prepare(`INSERT INTO asset_labels(pack, path, project, label, labeledAt) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(pack, path, project) DO UPDATE SET label = excluded.label, labeledAt = excluded.labeledAt WHERE label != excluded.label`);
+  const drop = db.prepare('DELETE FROM asset_labels WHERE pack = ? AND path = ? AND project = ?');
+  const now = new Date().toISOString();
+  return transaction(db, () => assets.map(({ pack, path, label }) => {
+    const row = get.get(pack, path);
+    if (!row) throw new Error(`Unknown asset: ${path}`);
+    const text = label.trim().replace(/\s+/g, ' ');
+    if (text) save.run(pack, path, project, text, now);
+    else drop.run(pack, path, project);
+    refreshSearch(db, row);
+    return assetAt(db, pack, path, previewDir);
+  }));
+}
+
+// Every label used in any project, the one used last first.
+export function usedLabels(db) {
+  return db.prepare('SELECT label FROM asset_labels GROUP BY label ORDER BY max(labeledAt) DESC, label').all().map(row => row.label);
 }

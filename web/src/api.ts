@@ -10,6 +10,8 @@ export type Asset = {
   aiTags: string[];
   /** Tags set by hand; labeling never changes them. */
   userTags: string[];
+  /** What the asset is for, one label per project, the newest first. */
+  labels: AssetLabel[];
   analyzer: string | null;
   match?: "direct" | "related";
   /** Whether the project searched with has it. */
@@ -28,6 +30,8 @@ export type Asset = {
   /** How far each import step got; error is set when it ran and failed. */
   steps: Record<string, { state: StepState; error: string | null }>;
 };
+
+export type AssetLabel = { project: string; label: string; labeledAt: string };
 
 /** none: the step doesn't apply to the asset; stale: it ran on an older input or version, so it runs again. */
 export type StepState = "none" | "missing" | "stale" | "failed" | "done";
@@ -51,6 +55,8 @@ export type Catalog = {
   lists: PickList[];
   /** Tags set by hand, most used first. */
   tags: TagCount[];
+  /** Labels used in any project, the last used first. */
+  labels: string[];
   packPreferences?: Record<string, PackPreference>;
   downloadedPacks?: string[];
   folderRoots?: string[];
@@ -543,6 +549,8 @@ export const searchAssets = (
     tag: string;
     /** Only the assets with these catalog ids, comma-separated. */
     ids: string;
+    /** "1" keeps assets with a label in any project. */
+    labeled: string;
     offset: number;
     limit?: string;
   },
@@ -906,5 +914,13 @@ export const addPicks = (list: string, assets: { pack: string; path: string }[])
       }),
     ),
   );
+
+/** Sets what each asset is for in a project; an empty label takes it off. Returns like changeTags. */
+export const setLabels = (project: string, labels: { asset: Asset; label: string }[]) =>
+  api<{ labels: string[]; results: Asset[] }>("/api/labels", {
+    project,
+    assets: labels.map(({ asset: { pack, path }, label }) => ({ pack, path, label })),
+  });
+
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

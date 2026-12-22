@@ -1331,6 +1331,33 @@ test('your tags filter searches with AND, stay apart from AI tags and outlast re
   assert.deepEqual([relabeled.userTags, relabeled.aiTags], [['premium', 'sci-fi'], []], 'a new picture clears only the AI tags');
 });
 
+test('browse.label-cli: labels set on the page reach an agent, locally and over --server', async t => {
+  const f = fixture(t);
+  await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Key'), mesh('SM_Chest')]));
+  mkdirSync(join(f.dir, 'Game'));
+  writeFileSync(join(f.dir, 'Game', 'Game.uproject'), '{}');
+  await f.cli('projects', 'add', join(f.dir, 'Game', 'Game.uproject'));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const post = (project, assets) => fetch(new URL('/api/labels', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project, assets }) });
+  const key = { pack: 'Dungeon', path: mesh('SM_Key').path };
+  const saved = await (await post('Game', [{ ...key, label: 'Boss door key' }])).json();
+  assert.deepEqual([saved.labels, saved.results[0].labels[0].label], [['Boss door key'], 'Boss door key']);
+  assert.equal((await post('Unlisted', [{ ...key, label: 'x' }])).status, 400);
+  assert.equal((await post('Game', [key])).status, 400);
+
+  const remote = ['--server', new URL(url).port];
+  const { labels } = await f.cli('labels', '--project', 'Game', ...remote);
+  assert.deepEqual(labels.map(({ label, path, inProject }) => [label, path, inProject]), [['Boss door key', key.path, []]]);
+  assert.deepEqual(await f.cli('labels', '--project', 'Game', '--db', join(f.dir, 'catalog.sqlite')), { labels });
+  assert.deepEqual(await f.cli('labels', '--project', 'Game', '--since', labels[0].labeledAt, ...remote), { labels: [] });
+  await assert.rejects(f.cli('labels', ...remote), /labels needs --project/);
+  const labeled = await (await fetch(new URL('/api/search?labeled=1', url))).json();
+  assert.deepEqual(labeled.results.map(asset => asset.name), ['SM_Key']);
+});
+
 test('serves the catalog to a browser and shares picked assets with agents', async t => {
   const f = fixture(t);
   writeFileSync(join(f.dir, 'mesh.png'), tinyPng);

@@ -8,6 +8,7 @@ import {
   FolderPlus,
   Import,
   Layers,
+  NotebookPen,
   Package,
   PanelLeft,
   Star,
@@ -42,6 +43,7 @@ import {
   scanProject,
   searchAssets,
   savePackPreference,
+  setLabels,
   setPick,
   undoRemoval,
 } from "@/api";
@@ -58,6 +60,7 @@ import { Facet } from "@/Facet";
 import { FetchActivity, useFetchActivity } from "@/FetchActivity";
 import { FloatingBar } from "@/FloatingBar";
 import { GroupParts } from "@/GroupParts";
+import { LabelsDialog, type NewLabel, shownLabel } from "@/Labels";
 import { ListControl, ListMenu } from "@/ListControl";
 import { partsOf } from "@/project-nav";
 import { RemoveDialog } from "@/RemoveDialog";
@@ -102,6 +105,7 @@ const NO_FILTERS = {
   in: "",
   tag: "",
   ids: "",
+  labeled: "",
 };
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Below this width the sidebar opens over the results. Matches the lg breakpoint.
@@ -113,7 +117,13 @@ const lastGenerateTab = () =>
 const showcaseRepo = (showcase as { repo?: string }).repo;
 
 export function App() {
-  const [catalog, setCatalog] = useState<Catalog>({ packs: [], kinds: [], lists: [], tags: [] });
+  const [catalog, setCatalog] = useState<Catalog>({
+    packs: [],
+    kinds: [],
+    lists: [],
+    tags: [],
+    labels: [],
+  });
   const [query, setQuery] = useState({
     q: params.get("q") ?? "",
     kind: params.get("kind") ?? "",
@@ -124,6 +134,7 @@ export function App() {
     in: params.get("in") ?? "",
     tag: params.get("tag") ?? "",
     ids: params.get("ids") ?? "",
+    labeled: SHOWCASE ? "" : (params.get("labeled") ?? ""),
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
@@ -191,6 +202,7 @@ export function App() {
   const sounds = useSoundJobs(soundOpened);
   const meshes = useMeshJobs(!SHOWCASE);
   const [tagging, setTagging] = useState(false);
+  const [labeling, setLabeling] = useState(false);
   // The filters wrap onto a second line when they get long, and what sticks below them moves along.
   const header = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -428,18 +440,29 @@ export function App() {
     await Promise.all([refreshPicks(), showPicks && load()]);
   };
 
-  // Only the changed assets' tags and agent text change, so an open preview doesn't reload.
+  // Only the changed assets' tags, labels and agent text change, so an open preview doesn't reload.
   const retag = async (assets: Asset[], change: TagChange) => {
     applyTags(await changeTags(assets, change));
   };
   const applyTags = ({ tags, results }: Omit<Extract<AgentEvent, { type: "tags" }>, "type">) => {
+    setCatalog((c) => ({ ...c, tags }));
+    showChanged(results);
+  };
+  const relabel = async (changes: NewLabel[]) => {
+    const { labels, results } = await setLabels(activeProject, changes);
+    setCatalog((c) => ({ ...c, labels }));
+    showChanged(results);
+  };
+  const showChanged = (
+    results: Pick<Asset, "pack" | "path" | "userTags" | "labels" | "text">[],
+  ) => {
     const changed = new Map(results.map((asset) => [assetKey(asset), asset]));
     const update = (asset: Asset) => {
       const now = changed.get(assetKey(asset));
-      return now ? { ...asset, userTags: now.userTags, text: now.text } : asset;
+      return now ? { ...asset, userTags: now.userTags, labels: now.labels, text: now.text } : asset;
     };
-    setCatalog((c) => ({ ...c, tags }));
     setPage((p) => ({ ...p, results: p.results.map(update) }));
+    setClips((c) => c.map(update));
     setOpen((o) => o && update(o));
   };
   const followAgent = (event: AgentEvent) => {
@@ -558,7 +581,7 @@ export function App() {
     setTyped("");
     setShowPicks(false);
     setShowProject(false);
-    filter({ q: "", pack, kind, packScope: "", tag: "", skeleton: "", ids: "" });
+    filter({ q: "", pack, kind, packScope: "", tag: "", skeleton: "", ids: "", labeled: "" });
     void loadCatalog()
       .then(applyCatalog)
       .catch(() => {});
@@ -698,6 +721,19 @@ export function App() {
           {catalog.tags.length > 0 && (
             <TagFilter tags={catalog.tags} value={query.tag} onChange={(tag) => filter({ tag })} />
           )}
+          {(catalog.labels.length > 0 || query.labeled) && (
+            <Tip label="Only labeled">
+              <Button
+                variant={query.labeled ? "secondary" : "outline"}
+                size="icon"
+                aria-label="Only labeled"
+                aria-pressed={Boolean(query.labeled)}
+                onClick={() => filter({ labeled: query.labeled ? "" : "1" })}
+              >
+                <NotebookPen />
+              </Button>
+            </Tip>
+          )}
           {!SHOWCASE && (
             <ListControl
               lists={lists}
@@ -770,6 +806,14 @@ export function App() {
             open={tagging}
             onOpenChange={setTagging}
             onChange={(change) => retag(selectedAssets, change)}
+          />
+          <LabelsDialog
+            assets={selectedAssets}
+            project={activeProject}
+            known={catalog.labels}
+            open={labeling}
+            onOpenChange={setLabeling}
+            onChange={relabel}
           />
         </>
       )}
@@ -974,11 +1018,13 @@ export function App() {
                         {asset.match === "related" ? "Related · " : ""}
                         {packTitle(asset.pack)}
                       </div>
+                      <CardLabel asset={asset} project={activeProject} className="px-2 pb-2" />
                     </>
                   ) : (
                     <>
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="font-medium break-all">{asset.name}</span>
+                        <CardLabel asset={asset} project={activeProject} />
                         <span className="line-clamp-2 text-sm text-muted-foreground">
                           {asset.caption || "Not analyzed yet."}
                         </span>
@@ -1038,7 +1084,7 @@ export function App() {
                   <span role="status" className="pr-1 tabular-nums">
                     {selection.count.toLocaleString()} selected
                   </span>
-                  {showProject &&
+                  {(showProject || query.labeled) &&
                     (selection.count < page.results.length || page.nextOffset !== null) && (
                       <Button variant="ghost" size="sm" onClick={() => void selectAll()}>
                         Select all
@@ -1075,6 +1121,14 @@ export function App() {
                       <Button variant="ghost" size="sm" onClick={() => setTagging(true)}>
                         <Tag data-icon="inline-start" />
                         Tag…
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => (activeProject ? setLabeling(true) : setManaging(true))}
+                      >
+                        <NotebookPen data-icon="inline-start" />
+                        Label…
                       </Button>
                       {selectedAssets.length === selection.count &&
                         selectedAssets.every((asset) => asset.inProject) && (
@@ -1135,12 +1189,25 @@ export function App() {
         list={list}
         picked={open !== null && picked.has(assetKey(open))}
         onTogglePick={togglePick}
-        project={project}
+        project={activeProject}
+        projectItems={projectItems}
+        onProject={chooseProject}
+        labels={catalog.labels}
+        onLabel={relabel}
         groups={inProject?.groups ?? NO_GROUPS}
         onGroup={(id) => {
           setOpen(null);
           setTyped("");
-          filter({ q: "", kind: "", pack: "", packScope: "", skeleton: "", tag: "", ids: "" });
+          filter({
+            q: "",
+            kind: "",
+            pack: "",
+            packScope: "",
+            skeleton: "",
+            tag: "",
+            ids: "",
+            labeled: "",
+          });
           setShowPicks(false);
           setShowProject(true);
           setGroup(id);
@@ -1287,6 +1354,29 @@ function SelectBox({
     >
       <Check className="size-full" />
     </button>
+  );
+}
+
+// What an asset is for in the chosen project. A label from another project is muted and names it.
+function CardLabel({
+  asset,
+  project,
+  className = "",
+}: {
+  asset: Asset;
+  project: string;
+  className?: string;
+}) {
+  const shown = shownLabel(asset, project);
+  if (!shown) return null;
+  const own = shown.project === project;
+  return (
+    <span
+      className={`flex min-w-0 items-center gap-1 text-xs ${own ? "" : "text-muted-foreground"} ${className}`}
+    >
+      <NotebookPen aria-label="Label" className="size-3 shrink-0" />
+      <Clipped text={own ? shown.label : `${shown.project}: ${shown.label}`} />
+    </span>
   );
 }
 

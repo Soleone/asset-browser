@@ -19,6 +19,7 @@ const assets = seed.assets.map(
       caption,
       aiTags: tags,
       userTags: [],
+      labels: [],
       facts: properties,
       analyzer: null,
       metadata: {},
@@ -46,6 +47,7 @@ const catalog: Catalog = {
   kinds: [...new Set(assets.map((asset) => asset.kind))],
   lists: [],
   tags: [],
+  labels: [],
 };
 
 const words = (text: string) =>

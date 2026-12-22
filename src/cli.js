@@ -17,12 +17,13 @@ import { saveMotion } from './motion.js';
 import { collection } from './collection.js';
 import { draftCommand } from './draft-cli.js';
 import { reference } from './mesh-reference.js';
-import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
+import { addProject, applyFetch, fetchChoices, findProject, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
 import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
 import { downloadedPackIds, packInventory, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
+import { projectLabels } from './project-assets.js';
 import { usageWindows } from './usage.js';
 import { serve } from './server.js';
 import { steps } from './steps.js';
@@ -67,6 +68,7 @@ const help = `Usage:
   asset-browser selection [--server port]
   asset-browser tags [--ai] [--db path | --server port]
   asset-browser tag /Game/path ... [--add tag ...] [--remove tag ...] [--pack pack] [--db path | --server port]
+  asset-browser labels --project name [--since time] [--db path | --server port]
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser folders [add path | remove path] [--db path]
@@ -93,6 +95,10 @@ Each result's text and JSON keep them apart (userTags, aiTags). --tag keeps asse
 every given AI tag; both repeat, e.g. --tag premium --tag sci-fi. Words match both kinds of tag.
 Tags lists your tags with how many assets have each, most used first, or the AI's with --ai. Tag adds and removes your tags
 on the given asset paths; a tag is lowercase with dashes for spaces, so "Sci Fi" is sci-fi.
+Labels lists what the user wants assets for in a project, such as "key drop sound", newest first: they label assets on the
+page, and you bring each one in and use it for that. inProject names the project's packages an asset is already in; the rest
+still have to be added: import an asset's "file" in Unreal when it is a sound or picture, and fetch any other by --path.
+--since keeps labels set after a time, such as the newest labeledAt you have handled. A relabeled asset counts as new.
 With --tag, --ai-tag, --skeleton, --min-animations or --with-animation, the words are optional. --text-only skips related matches; --with-coverage includes catalog coverage and filtered kind counts.
 --server <port> uses the catalog already open in a local serve process and reuses its warmed model for search.
 Fetch plans copying picked assets and the packages they need into a project; it lists packs to download,
@@ -295,7 +301,7 @@ async function main([command, ...args]) {
     ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'scratch', 'with-coverage', 'server']],
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['labels', ['project', 'since', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
     ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'images', 'size', 'quality', 'triangles', 'no-master']], ['generated', ['server', 'pack', 'prompt', 'seed']],
     ['master', ['triangles', 'route', 'server']], ['models', ['server']],
     ['status', ['vision']], ['config', []],
@@ -353,6 +359,7 @@ async function main([command, ...args]) {
   const packDownload = command === 'packs' && positionals[0] === 'download' ? { pack: positionals[1], keep: !values['no-pin'] } : null;
   const inventoryFilters = command === 'packs' && !packChange && !packRemoval && !packDownload
     ? { scope: values.scope ?? (positionals[0] ? 'including-hidden' : 'all'), q: values.query ?? '', ...(positionals[0] && { pack: positionals[0] }) } : null;
+  if (command === 'labels' && !project) throw new Error('labels needs --project');
   if (command === 'fetch' && !project && !values.status) throw new Error('fetch needs --project or --status');
   if (command === 'fetch' && values.status && Object.keys(values).some(key => !['status', 'server'].includes(key))) throw new Error('fetch --status only accepts --server');
   const config = readConfig(configFile());
@@ -404,7 +411,7 @@ async function main([command, ...args]) {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  if ((['fetch', 'generate', 'generated', 'master'].includes(command) || packAction) && values.server === undefined && values.db === undefined) {
+  if ((['fetch', 'labels', 'generate', 'generated', 'master'].includes(command) || packAction) && values.server === undefined && values.db === undefined) {
     const port = integer(String(config.port ?? 4317), null, 'server', 1, 65535);
     if (await fetchServerAvailable(port)) values.server = String(port);
     else console.error(`No Asset Browser server on port ${port}; using the local catalog.`);
@@ -469,6 +476,11 @@ async function main([command, ...args]) {
     if (command === 'tags') {
       const { tags } = await serverJson(port, `tags?${new URLSearchParams(values.ai ? { ai: '1' } : {})}`);
       console.log(JSON.stringify({ tags }, null, 2));
+      return;
+    }
+    if (command === 'labels') {
+      const { labels } = await serverJson(port, `labels?${new URLSearchParams({ project, ...(values.since && { since: values.since }) })}`);
+      console.log(JSON.stringify({ labels }, null, 2));
       return;
     }
     if (command === 'tag') {
@@ -657,6 +669,7 @@ async function main([command, ...args]) {
       result = { folders: action === 'add' ? addFolder(db, value) : action === 'remove' ? removeFolder(db, value) : folders(db) };
     }
     if (command === 'tags') result = { tags: tagCounts(db, { ai: values.ai }) };
+    if (command === 'labels') result = { labels: await projectLabels(db, findProject(db, project), values.since) };
     if (command === 'tag') {
       result = { results: changeTags(db, resolveAssetPaths(db, positionals, pack), { add: values.add, remove: values.remove }, previews) };
     }
