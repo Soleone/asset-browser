@@ -637,7 +637,14 @@ export const changeProjects = (change: { add: string } | { remove: string }) =>
 
 /** assets: how many catalog assets the project has; uncataloged: its other Unreal files. */
 /** An area, a place in one, an enemy, item, weapon, kind of thing or part of the rest, with how many of its assets are more than a texture or material. */
-export type ProjectGroup = { id: string; label: string; assets: number };
+/** A part of a group has the id `<group>/<part>`, its label reads Cell and its name Prison / Cell. Unplaced: the game defines it, but no area has it. */
+export type ProjectGroup = {
+  id: string;
+  label: string;
+  name: string;
+  assets: number;
+  unplaced?: boolean;
+};
 export type ProjectScan = { assets: number; uncataloged: number; groups: ProjectGroup[] };
 export const scanProject = (project: string) => api<ProjectScan>("/api/projects/scan", { project });
 export const loadAssetGroups = (project: string, { pack, path }: Asset) =>

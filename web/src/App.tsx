@@ -455,7 +455,7 @@ export function App() {
     page.error ??
     (showProject && !inProject
       ? `Reading ${project}…`
-      : `${resultCount}${showPicks ? ` in "${list}"` : ""}${showProject ? ` in ${activeGroup?.label ?? project}` : ""}`);
+      : `${resultCount}${showPicks ? ` in "${list}"` : ""}${showProject ? ` in ${activeGroup?.name ?? project}` : ""}`);
 
   return (
     <div className="flex min-h-svh flex-col">

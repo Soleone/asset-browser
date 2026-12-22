@@ -77,6 +77,8 @@ function parse(buffer) {
   return {
     uses: [...new Set([...strings(buffer, /\/Game\/[^\0]+\0/g).map(packageName), ...numberedPackages(buffer)])],
     type: strings(buffer, /\/Script\/\w+\.\w+\0/g)[0]?.split('.')[1] ?? '',
+    // Of a Blueprint, the C++ class it is made from.
+    parent: /\/Script\/\w+\.\w+(?='$)/.exec(lastTag(buffer.latin1Slice(), 'NativeParentClass', '[^\\0]+') ?? '')?.[0],
   };
 }
 
@@ -117,15 +119,34 @@ async function outlinerFolders(content) {
   return [...folders.keys()].map(id => ({ path: path(id), bytes: Buffer.from(id, 'hex').swap32() }));
 }
 
+// What each id of data/world.json leads to: a crate's loot table to its items, an enemy to its weapon and loot.
+async function worldIds(root) {
+  const file = join(root, 'data', 'world.json');
+  const world = existsSync(file) ? JSON.parse(await readFile(file, 'utf8')) : {};
+  const entries = Object.assign({}, ...Object.values(world));
+  return ids => {
+    const reached = new Set(ids);
+    for (const id of reached) (JSON.stringify(entries[id])?.match(/(?:item|weapon|loot)\.[\w-]+/g) ?? []).forEach(led => reached.add(led));
+    return [...reached];
+  };
+}
+
+// The game's own actor class in a path like /Script/Game.Chest.
+function gameClass(root, path) {
+  const [, module, type] = /^\/Script\/(\w+)\.(\w+)$/.exec(path) ?? [];
+  return type && existsSync(join(root, 'Source', module, `${module}.Build.cs`)) ? type : undefined;
+}
+
 // Packages placed in any level, in each area.<name> outliner folder, in each place folder right under one, and by each of
-// the game's own actor classes in their things and dressing folders. An area also has the items and weapons its actors
-// name by id, such as item.cell-key for a pickup or lock, or by a loot table of data/world.json. looks maps each id to
-// its data asset.
-async function placedPackages(content, looks) {
-  const data = join(content, '..', 'data', 'world.json');
-  const loot = existsSync(data) ? JSON.parse(await readFile(data, 'utf8')).loot ?? {} : {};
+// the game's own actor classes in an area. An area also has the items and weapons its actors name by id, such as
+// item.cell-key for a pickup or lock, or lead to through data/world.json. looks maps each id to its data asset. A class is
+// a kind of thing when blueprints has it or an actor of it is in a things or dressing folder; others, such as exits, aren't.
+async function placedPackages(content, looks, blueprints) {
+  const root = join(content, '..');
+  const leadTo = await worldIds(root);
   const areas = new Map();
   const things = new Map();
+  const thingTypes = new Set(blueprints);
   const anywhere = new Set();
   const add = (groups, id, uses) => groups.set(id, [...groups.get(id) ?? [], ...uses]);
   const folders = await outlinerFolders(content);
@@ -134,16 +155,16 @@ async function placedPackages(content, looks) {
     uses.forEach(name => anywhere.add(name));
     const [area, place, ...inside] = folders.find(({ bytes }) => actor.includes(bytes))?.path ?? [];
     if (!area?.startsWith('area.')) continue;
-    const holds = strings(actor, /(?:item|weapon|loot)\.[\w-]+\0/g).flatMap(id => id in loot ? Object.keys(loot[id]) : id)
-      .flatMap(id => looks.get(id.replaceAll('-', '')) ?? []);
+    const holds = leadTo(strings(actor, /(?:item|weapon|loot|npc)\.[\w-]+\0/g)).flatMap(id => looks.get(id.replaceAll('-', '')) ?? []);
     add(areas, area, [...uses, ...holds]);
     if (place) add(areas, `${area}/${place}`, [...uses, ...holds]);
     // Of a Blueprint, this is the C++ class it is made from.
-    const [, module, type] = /^\/Script\/(\w+)\.(\w+)$/.exec(lastTag(actor.latin1Slice(), 'ActorMetaDataClass', '[^\\0]+')) ?? [];
-    const ofGame = type && existsSync(join(content, '..', 'Source', module, `${module}.Build.cs`));
-    if (ofGame && ['things', 'dressing'].includes(inside[0])) add(things, type, uses);
+    const type = gameClass(root, lastTag(actor.latin1Slice(), 'ActorMetaDataClass', '[^\\0]+'));
+    if (!type) continue;
+    add(things, type, uses);
+    if (['things', 'dressing'].includes(inside[0])) thingTypes.add(type);
   }
-  return { areas, things, anywhere };
+  return { areas, things: new Map([...things].filter(([type]) => thingTypes.has(type))), anywhere };
 }
 
 // Packages the game names in its code and settings.
@@ -156,14 +177,14 @@ async function namedPackages(root) {
 const previewsOnMesh = /^(?:Anim|BlendSpace|PoseAsset$|Skeleton$|PhysicsAsset$)/;
 // LightSource reads Light source.
 const nameLabel = name => name.replace(/(?<=[a-z\d])[A-Z]/g, letter => ` ${letter.toLowerCase()}`);
-const areaLabel = id => id.slice('area.'.length).split('/')
-  .map(part => part === 'npcs' ? 'NPCs' : part.replaceAll('-', ' ').replace(/^./, letter => letter.toUpperCase())).join(' / ');
+const areaLabel = name => name === 'npcs' ? 'NPCs' : name.replace(/^area\./, '').replaceAll('-', ' ').replace(/^./, letter => letter.toUpperCase());
 
-// What belongs together in a game, read from the game itself: its areas and places are the outliner folders area.<name>
-// and area.<name>/<place>, its enemies, items and weapons the DA_<Name> data assets in an NPCs, Items or Weapons folder,
-// its things the C++ classes of its placed actors. A group has every catalog asset its packages lead to. The rest is split
-// by whether anything of the game leads to it. files maps each package name to its file, matched each one in the catalog
-// to its assets' ids; inPack tells whether a package is a pack's rather than the game's own.
+// What belongs together in a game, read from the game itself. Areas and their places are the outliner folders area.<name>
+// and area.<name>/<place>. The inventory is what the game defines, placed or not: enemies, items and weapons are the
+// DA_<Name> data assets in an NPCs, Items or Weapons folder, things the C++ classes of placed actors and of the BP_<Name>
+// Blueprints in a World folder. A part of a group has the id <group>/<part>. A group has every catalog asset its packages
+// lead to. The rest is split by whether anything of the game leads to it. files maps each package name to its file,
+// matched each one in the catalog to its assets' ids; inPack tells whether a package is a pack's rather than the game's own.
 export async function projectGroups(content, files, matched, kindOf, inPack) {
   const read = new Map(await mapInBatches([...files], async ([name, file]) => [name, await readPackage(join(content, file))]));
   const leaf = name => name.slice(name.lastIndexOf('/') + 1);
@@ -173,42 +194,58 @@ export async function projectGroups(content, files, matched, kindOf, inPack) {
     if (read.get(name).type === 'AnimSequence') originals.set(leaf(name), originals.has(leaf(name)) ? [] : ids);
   }
   const isWorld = name => read.get(name)?.type === 'World';
-  const collect = (roots, skips = (type, used) => isWorld(used) || (read.get(used).type === 'SkeletalMesh' && previewsOnMesh.test(type))) => {
+  // The packages the roots lead to, themselves included.
+  const reach = (roots, skips = (type, used) => isWorld(used) || (read.get(used).type === 'SkeletalMesh' && previewsOnMesh.test(type))) => {
     const reached = new Set(roots.filter(name => read.has(name)));
-    const ids = new Set();
     // A Set also visits what is added while going through it.
     for (const name of reached) {
       const { type, uses } = read.get(name);
-      (matched.get(name) ?? (type === 'AnimSequence' ? originals.get(leaf(name)) : undefined) ?? []).forEach(id => ids.add(id));
       for (const used of uses) if (read.has(used) && !skips(type, used)) reached.add(used);
     }
-    return ids;
+    return reached;
   };
-  const dataAssets = (folder, prefix) => [...files].flatMap(([name, file]) => {
-    const found = new RegExp(`(?:^|[\\\\/])${folder}[\\\\/]DA_([^\\\\/]+)\\.uasset$`, 'i').exec(file)?.[1];
-    return found ? [{ id: `${prefix}.${found.toLowerCase()}`, label: nameLabel(found), name, ids: collect([name]) }] : [];
+  const assetsOf = reached => new Set([...reached].flatMap(name =>
+    matched.get(name) ?? (read.get(name).type === 'AnimSequence' ? originals.get(leaf(name)) : undefined) ?? []));
+  const named = (folder, pattern) => [...files].flatMap(([name, file]) => {
+    const found = new RegExp(`(?:^|[\\\\/])${folder}[\\\\/]${pattern}\\.uasset$`, 'i').exec(file)?.[1];
+    return found && !inPack(name) ? [{ name, found }] : [];
   });
+  const dataAssets = (folder, group) => named(folder, 'DA_([^\\\\/]+)')
+    .map(({ name, found }) => ({ id: `${group}/${found.toLowerCase()}`, label: nameLabel(found), dataAsset: name, ids: assetsOf(reach([name])) }));
   const [enemies, items, weapons] = [dataAssets('NPCs', 'enemy'), dataAssets('Items', 'item'), dataAssets('Weapons', 'weapon')];
-  const placed = await placedPackages(content, new Map([...items, ...weapons].map(({ id, name }) => [id, name])));
+  const blueprints = Map.groupBy(named('World', 'BP_([^\\\\/]+)').map(({ name }) => ({ name, type: gameClass(join(content, '..'), read.get(name).parent) }))
+    .filter(({ type }) => type), ({ type }) => type);
+  const placed = await placedPackages(content, new Map([...items, ...weapons].map(({ id, dataAsset }) => [id.replace('/', '.'), dataAsset])), blueprints.keys());
   // Every placed actor also names the level it is in.
-  const collectPlaced = roots => collect(roots.filter(name => !isWorld(name)));
-  const areas = [...placed.areas].map(([id, roots]) => ({ id, label: areaLabel(id), ids: collectPlaced(roots) }));
-  const things = [...placed.things].map(([type, roots]) => ({ id: `thing.${type.toLowerCase()}`, label: nameLabel(type), ids: collectPlaced(roots) }));
+  const reachPlaced = roots => reach(roots.filter(name => !isWorld(name)));
+  const reachedAreas = [...placed.areas].map(([id, roots]) => ({ id, label: areaLabel(id.split('/').at(-1)), reached: reachPlaced(roots) }));
+  const areas = reachedAreas.map(({ id, label, reached }) => ({ id, label, ids: assetsOf(reached) }));
+  // DA_LightSourceKit has the presets a LightSource can be set to.
+  const kits = Map.groupBy(named('World', 'DA_([^\\\\/]+)Kit'), ({ found }) => found);
+  const things = [...new Set([...placed.things.keys(), ...blueprints.keys()])].map(type => ({ id: `thing/${type.toLowerCase()}`, label: nameLabel(type),
+    unplaced: !placed.things.has(type),
+    ids: assetsOf(reachPlaced([...placed.things.get(type) ?? [], ...[...blueprints.get(type) ?? [], ...kits.get(type) ?? []].map(({ name }) => name)])) }));
+  const defined = found => found.map(part => ({ ...part, unplaced: !reachedAreas.some(({ reached }) => reached.has(part.dataAsset)) }));
+  const together = parts => new Set(parts.flatMap(({ ids }) => [...ids]));
   // Cell key and Iron key are both a key.
   const sorts = [...Map.groupBy(items, ({ label }) => label.split(' ').at(-1).toLowerCase())].filter(([, alike]) => alike.length > 1)
-    .map(([sort, alike]) => ({ id: `item.*${sort}`, label: `Every ${sort}`, ids: new Set(alike.flatMap(({ ids }) => [...ids])) }));
-  const groups = [areas, enemies, [...sorts, ...items], weapons, things]
-    .flatMap(found => found.sort((a, b) => a.id.localeCompare(b.id)));
-  if (!groups.length) return [];
+    .map(([sort, alike]) => ({ id: `item/*${sort}`, label: `Every ${sort}`, ids: together(alike) }));
+  const inventory = (id, label, parts) => [{ id, label, ids: together(parts) }, ...parts.sort((a, b) => a.id.localeCompare(b.id))];
+  const groups = [...areas.sort((a, b) => a.id.localeCompare(b.id)),
+    ...inventory('enemy', 'Enemies', defined(enemies)), ...inventory('item', 'Items', [...sorts, ...defined(items)]),
+    ...inventory('weapon', 'Weapons', defined(weapons)), ...inventory('thing', 'Things', things)];
+  if (!groups.some(({ ids }) => ids.size)) return [];
   // What the game made itself counts as in use, a sound it only imported from the catalog doesn't. Every use counts here,
   // so an asset called not used is one nothing of the game names.
   const own = [...files.keys()].filter(name => !inPack(name) && !matched.has(name));
-  const inUse = collect([...own, ...placed.anywhere, ...await namedPackages(join(content, '..'))], () => false);
-  const grouped = new Set(groups.flatMap(({ ids }) => [...ids]));
+  const inUse = assetsOf(reach([...own, ...placed.anywhere, ...await namedPackages(join(content, '..'))], () => false));
+  const grouped = together(groups);
   const rest = [...new Set([...matched.values()].flat())].filter(id => !grouped.has(id));
+  const labels = new Map(groups.map(({ id, label }) => [id, label]));
   return [...groups,
     { id: 'rest.elsewhere', label: 'Used elsewhere', ids: new Set(rest.filter(id => inUse.has(id))) },
     { id: 'rest.unused', label: 'Not used', ids: new Set(rest.filter(id => !inUse.has(id))) }]
-    .map(group => ({ ...group, assets: [...group.ids].filter(id => !['texture', 'material'].includes(kindOf(id))).length }))
+    .map(group => ({ ...group, name: group.id.includes('/') ? `${labels.get(group.id.split('/')[0])} / ${group.label}` : group.label,
+      assets: [...group.ids].filter(id => !['texture', 'material'].includes(kindOf(id))).length }))
     .filter(({ assets }) => assets);
 }

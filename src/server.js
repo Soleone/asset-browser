@@ -200,7 +200,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   }
   if (req.method === 'POST' && url.pathname === '/api/projects/scan') {
     const { ids, uncataloged, groups } = await scanProject(db, listedProject(db, (await readJson(req)).project));
-    return sendJson(res, 200, { assets: ids.size, uncataloged, groups: groups.map(({ id, label, assets }) => ({ id, label, assets })) });
+    return sendJson(res, 200, { assets: ids.size, uncataloged, groups: groups.map(({ id, label, name, assets, unplaced }) => ({ id, label, name, assets, unplaced })) });
   }
   if (req.method === 'GET' && url.pathname === '/api/projects/groups') {
     const q = url.searchParams;

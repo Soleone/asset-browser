@@ -26,7 +26,7 @@ export function UsedIn({
       current = false;
     };
   }, [asset, project, groups]);
-  // A place already says its area.
+  // A place already says its area, an item that it is one.
   const found = groups.filter(
     ({ id }) => ids.includes(id) && !ids.some((other) => other.startsWith(`${id}/`)),
   );
@@ -35,13 +35,13 @@ export function UsedIn({
     <section className="flex flex-col gap-2 rounded-lg border p-3">
       <h3 className="text-xs font-medium text-muted-foreground">In {project}</h3>
       <div className="flex flex-wrap gap-1.5">
-        {(all ? found : found.slice(0, SHOWN)).map(({ id, label }) => (
+        {(all ? found : found.slice(0, SHOWN)).map((group) => (
           <Badge
-            key={id}
+            key={group.id}
             variant="outline"
-            render={<button type="button" onClick={() => onGroup(id)} />}
+            render={<button type="button" onClick={() => onGroup(group.id)} />}
           >
-            {label}
+            {group.name}
           </Badge>
         ))}
         {found.length > SHOWN && !all && (
