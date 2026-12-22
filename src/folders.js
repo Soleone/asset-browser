@@ -81,8 +81,25 @@ function generatedModel(file) {
   }
 }
 
+const pictureOf = file => file.replace(/\.glb$/i, '-preview.png');
+
+async function storeFront(previewDir, picture) {
+  const { convertMedia } = await import('./media.js');
+  const { extension, bytes } = await convertMedia('mesh-front', picture);
+  return store(previewDir, bytes, extension);
+}
+
+// Meshes cataloged while their picture was still the 1024 px sheet of four views. previewKey stays, so labels do too.
+async function withFront(previewDir, asset, file) {
+  const [shown] = JSON.parse(asset.previews);
+  if (!shown || !/\.glb$/i.test(file) || !existsSync(pictureOf(file))) return asset;
+  const { default: sharp } = await import('sharp');
+  if ((await sharp(join(previewDir, shown)).metadata()).width !== 1024) return asset;
+  return { ...asset, previews: JSON.stringify([await storeFront(previewDir, pictureOf(file))]) };
+}
+
 // A generated motion is a skeleton and its clip. Any other GLB is a mesh, which keeps its own materials; a generated one
-// has its Blender render beside it as the picture, and a character is a skeletal mesh.
+// has its Blender render beside it, whose front is the picture, and a character is a skeletal mesh.
 async function convertGlb(previewDir, file, stamp, rigged) {
   const { convertMedia } = await import('./media.js');
   const generated = generatedModel(file);
@@ -92,8 +109,8 @@ async function convertGlb(previewDir, file, stamp, rigged) {
       media: [{ role: 'animation', file: store(previewDir, bytes, extension), bytes: bytes.length }] };
   }
   const { extension, bytes } = await convertMedia('model', rigged ?? file, { keepMaterials: true });
-  const picture = file.replace(/\.glb$/i, '-preview.png');
-  const previews = existsSync(picture) ? [store(previewDir, (await convertMedia('texture', picture)).bytes, '.webp')] : [];
+  const picture = pictureOf(file);
+  const previews = existsSync(picture) ? [await storeFront(previewDir, picture)] : [];
   return { kind: generated?.kind === 'character' ? 'skeletal-mesh' : 'static-mesh',
     source: JSON.stringify({ sizeCm: meshSizeCm(file), file, stamp, embeddedMaterials: true, generated, previewRig: rigged ? 'manny' : undefined }), previews: JSON.stringify(previews),
     previewKey: previews.join(':'), media: [{ role: 'model', file: store(previewDir, bytes, extension), bytes: bytes.length }] };
@@ -174,7 +191,12 @@ export async function scanFolders(db, previewDir, { log, signal, onSaved, found 
         const stamp = `${size}:${Math.round(mtimeMs)}`;
         const kept = known.get(path);
         const named = { path, name: basename(path, extname(path)) };
-        if (kept && JSON.parse(kept.source).stamp === stamp) records.push({ ...kept, ...named });
+        if (kept && JSON.parse(kept.source).stamp === stamp) {
+          // One broken picture must not stop the scan.
+          const shown = await withFront(previewDir, kept, file)
+            .catch(error => { log(`${file} keeps its old picture: ${error.message}`); return kept; });
+          records.push({ ...shown, ...named });
+        }
         else todo.push({ ...named, file, stamp, kind: kinds[extname(file).toLowerCase()] });
       }
       found.files += files.length;

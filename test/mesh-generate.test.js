@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { links, openCatalog } from '../src/catalog.js';
+import { links, openCatalog, store } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
 import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
@@ -309,6 +309,31 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   assert.equal(JSON.parse(rows[0].previews).length, 1);
   assert.equal(JSON.parse(rows[0].media)[0].role, 'model');
   assert.equal(JSON.parse(rows[0].source).generated.prompt, 'An iron-bound chest');
+});
+
+test('browse.mesh-picture: a mesh shows only its front, filling the picture, also when it was cataloged with four views', async t => {
+  const { db, previews, meshes, pack, packs } = fixture(t);
+  const [{ image }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', takes: 1 })).results;
+  const [{ path }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', pack: pack.title, image, size: 1 })).results;
+  const box = (left, top, background) => ({ left, top, input: { create: { width: 100, height: 100, channels: 3, background } } });
+  const sheet = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: '#a0a0a0' } })
+    .composite([box(200, 200, '#ff0000'), box(700, 200, '#ff0000'), box(200, 700, '#ff0000'), box(700, 700, '#0000ff')]).png().toBuffer();
+  writeFileSync(join(packs.target(pack.pack).directory, path.replace('.glb', '-preview.png')), sheet);
+  const old = store(previews, sheet, '.png');
+  db.prepare("UPDATE assets SET previews = ?, previewKey = ?, caption = 'A chest' WHERE path = ?").run(JSON.stringify([old]), old, path);
+  const scan = () => scanFolders(db, previews, { log: () => {}, signal: new AbortController().signal });
+  await scan();
+  const row = () => db.prepare('SELECT previews, caption FROM assets WHERE path = ?').get(path);
+  const shown = row();
+  assert.equal(shown.caption, 'A chest');
+  const { data, info } = await sharp(join(previews, JSON.parse(shown.previews)[0])).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height], [512, 512]);
+  for (const [x, y] of [[40, 40], [256, 256], [470, 470]]) {
+    const [red, , blue] = data.subarray((y * 512 + x) * 3);
+    assert.ok(blue > 200 && red < 60, `the front fills ${x},${y}`);
+  }
+  await scan();
+  assert.deepEqual(row(), shown);
 });
 
 test('generate.models: OpenAI draws takes that keep their origin when picked, and its failure names the local painter', async t => {

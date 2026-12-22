@@ -83,10 +83,24 @@ async function texture(input) {
   return sharp(...color).joinChannel(...alpha).webp({ quality: 85, exact: true }).toBuffer();
 }
 
+// A generated mesh is rendered as a sheet of four views on a plain background, for its checks. Its front is the lower
+// right one, shown alone and without the empty space around it.
+async function meshFront(input) {
+  const { width, height } = await sharp(input).metadata();
+  const [w, h] = [width >> 1, height >> 1];
+  const front = await sharp(input).removeAlpha().extract({ left: w, top: h, width: w, height: h }).png().toBuffer();
+  const [r, g, b] = await sharp(front).extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer();
+  const background = { r, g, b };
+  const mesh = await sharp(front).trim({ background }).png().toBuffer();
+  return sharp(mesh).resize(480, 480, { fit: 'contain', background })
+    .extend({ top: 16, bottom: 16, left: 16, right: 16, background }).webp({ quality: 85 }).toBuffer();
+}
+
 async function convert(role, input, keepMaterials) {
   if (role === 'model' && keepMaterials) return material(input);
   if (role === 'model' || role === 'animation') return model(input);
   if (role === 'material') return material(input);
+  if (role === 'mesh-front') return { extension: '.webp', bytes: await meshFront(input) };
   if (role === 'texture') return { extension: '.webp', bytes: await texture(input) };
   const { stdout } = await exec('ffmpeg', ['-v', 'error', '-i', input, '-c:a', 'libopus', '-b:a', '96k', '-f', 'ogg', '-'],
     { encoding: 'buffer', maxBuffer: 1 << 30 });
