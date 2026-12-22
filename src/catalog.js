@@ -551,7 +551,7 @@ function readVectors(db, embedder, { predicate, args }) {
 export const workRevision = db => db.prepare('SELECT n FROM work_revision').get().n;
 
 // data_version sees writes from other connections, but not writes on this one. Compare only on the same connection.
-function catalogRevision(db) {
+export function catalogRevision(db) {
   return db.prepare("SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version").get().revision;
 }
 

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { open, readdir, readFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { packageOf } from './catalog.js';
+import { setImmediate as letOthersRun } from 'node:timers/promises';
+import { catalogRevision, packageOf } from './catalog.js';
 import { generatedFolder, packsFolder } from './fetch.js';
-import { mapInBatches, projectGroups } from './project-groups.js';
+import { mapInBatches, projectGroups, readPackage } from './project-groups.js';
 import { nativePath } from './windows.js';
 
 // Unreal keeps the MD5 of the file an asset was imported from in the asset's registry tags, which come before its data.
@@ -20,6 +21,8 @@ async function soundSource(file) {
     await handle.close();
   }
 }
+// By what was read of its package, which is new when the file changed.
+const soundSources = new WeakMap();
 
 // By file and the stamp its folder scan gave it, so a changed file is read again.
 const soundHashes = new Map();
@@ -36,12 +39,58 @@ async function soundHash({ file, stamp }) {
   return soundHashes.get(key);
 }
 
-// Each package's file in Content, by its name in lowercase.
-export async function listPackages(content) {
-  // World Partition keeps one package per placed actor in the __External folders.
-  const files = !existsSync(content) ? [] : (await readdir(content, { recursive: true }))
-    .filter(file => /\.(?:uasset|umap)$/i.test(file) && !file.startsWith('__External'));
-  return new Map(files.map(file => [`/Game/${file.replaceAll('\\', '/').replace(/\.\w+$/, '')}`.toLowerCase(), file]));
+// What matching needs from the catalog, kept until it changes. Reading it takes seconds on a slow disk and SQLite blocks
+// meanwhile, so it is read in parts.
+const catalogs = new WeakMap();
+async function catalogAssets(db) {
+  const revision = catalogRevision(db);
+  const known = catalogs.get(db);
+  if (known?.revision === revision) return known;
+  const inPack = db.prepare('SELECT id, pack, path, kind FROM assets WHERE pack = ?');
+  const assets = [];
+  const soundPacks = new Set();
+  // Steps from pack to pack through the index, where DISTINCT would read every asset.
+  const packs = db.prepare(`WITH RECURSIVE p(pack) AS (SELECT min(pack) FROM assets
+    UNION ALL SELECT (SELECT min(pack) FROM assets WHERE pack > p.pack) FROM p WHERE p.pack IS NOT NULL)
+    SELECT pack FROM p WHERE pack IS NOT NULL`).all();
+  for (const { pack } of packs) {
+    for (const { id, path, kind } of inPack.all(pack)) {
+      if (path.startsWith('/Game/')) assets.push({ id, kind, name: packageOf(path).toLowerCase() });
+      else if (path.endsWith('.glb')) assets.push({ id, kind, pack, path });
+      else if (kind === 'sound') soundPacks.add(pack);
+    }
+    await letOthersRun();
+  }
+  const found = { revision, assets, soundPacks };
+  catalogs.set(db, found);
+  return found;
+}
+
+// The sounds from folders, kept with the rest.
+async function catalogSounds(db, catalog) {
+  if (catalog.sounds) return catalog.sounds;
+  const inPack = db.prepare(`SELECT id, json_extract(source, '$.file') AS file, json_extract(source, '$.stamp') AS stamp
+    FROM assets WHERE pack = ? AND kind = 'sound' AND file IS NOT NULL`);
+  const sounds = [];
+  for (const pack of catalog.soundPacks) {
+    sounds.push(...inPack.all(pack));
+    await letOthersRun();
+  }
+  catalog.sounds = sounds;
+  return sounds;
+}
+
+// Each package's file in Content, by its name in lowercase, and the files World Partition keeps apart: one per placed
+// actor and one per outliner folder.
+export async function listContent(content) {
+  const files = !existsSync(content) ? [] : (await readdir(content, { recursive: true })).filter(file => /\.(?:uasset|umap)$/i.test(file));
+  const inFolder = name => files.filter(file => file.startsWith(name)).map(file => join(content, file));
+  return {
+    packages: new Map(files.filter(file => !file.startsWith('__External'))
+      .map(file => [`/Game/${file.replaceAll('\\', '/').replace(/\.\w+$/, '')}`.toLowerCase(), file])),
+    actors: inFolder('__ExternalActors__'),
+    outliner: inFolder('__ExternalObjects__'),
+  };
 }
 
 // The catalog assets whose files are in a project's Content, however they got there: pack assets by their path,
@@ -52,7 +101,8 @@ async function scan(db, project) {
   const content = join(dirname(project), 'Content');
   const folder = packsFolder(project);
   const inPacksFolder = name => Boolean(folder) && name.startsWith(`${folder.toLowerCase()}/`);
-  const packages = await listPackages(content);
+  const [{ packages, read, ...external }, catalog] = await Promise.all([listContent(content).then(async listed => ({ ...listed,
+    read: new Map(await mapInBatches([...listed.packages], async ([name, file]) => [name, await readPackage(join(content, file))])) })), catalogAssets(db)]);
   const catalogPaths = new Map();
   const folders = new Map();
   for (const name of packages.keys()) {
@@ -67,9 +117,8 @@ async function scan(db, project) {
     kinds.set(id, kind);
     names.forEach(name => matched.set(name, [...matched.get(name) ?? [], id]));
   };
-  for (const { id, pack, path, kind } of db.prepare('SELECT id, pack, path, kind FROM assets').iterate()) {
-    const names = path.startsWith('/Game/') ? catalogPaths.get(packageOf(path).toLowerCase())
-      : path.endsWith('.glb') ? folders.get(generatedFolder(folder, pack, path).toLowerCase()) : undefined;
+  for (const { id, kind, name, pack, path } of catalog.assets) {
+    const names = name ? catalogPaths.get(name) : folders.get(generatedFolder(folder, pack, path).toLowerCase());
     if (names) match(names, id, kind);
   }
   const topFolder = name => name.split('/')[2];
@@ -77,36 +126,61 @@ async function scan(db, project) {
   const packFolders = new Set([...matched.keys()].filter(name => !inPacksFolder(name)).map(topFolder));
   const sources = new Map();
   await mapInBatches([...packages].filter(([name]) => !matched.has(name)), async ([name, file]) => {
-    const md5 = await soundSource(join(content, file));
+    const found = read.get(name);
+    if (!soundSources.has(found)) soundSources.set(found, await soundSource(join(content, file)));
+    const md5 = soundSources.get(found);
     if (md5) sources.set(md5, [...sources.get(md5) ?? [], name]);
   });
   if (sources.size) {
-    const sounds = db.prepare(`SELECT id, json_extract(source, '$.file') AS file, json_extract(source, '$.stamp') AS stamp
-      FROM assets WHERE kind = 'sound' AND file IS NOT NULL`).all();
-    await mapInBatches(sounds, async sound => {
+    await mapInBatches(await catalogSounds(db, catalog), async sound => {
       const names = sources.get(await soundHash(sound));
       if (names) match(names, sound.id, 'sound');
     });
   }
   const inPack = name => inPacksFolder(name) || packFolders.has(topFolder(name));
-  const groups = await projectGroups(content, packages, matched, id => kinds.get(id), inPack);
+  const groups = await projectGroups(content, { files: packages, read, ...external }, matched, id => kinds.get(id), inPack);
   return { ids: new Set(kinds.keys()), uncataloged: packages.size - matched.size, groups, matched, inPack };
 }
 
 const scans = new Map();
+// What the page shows of a scan is also kept beside the catalog, so it has something to show while a project is read for
+// the first time after a start.
+const savedScan = (db, project) => join(`${db.location()}.projects`, `${createHash('sha1').update(project).digest('hex')}.json`);
 
 // Reads the project again, so assets added or deleted in Unreal count from here on.
 export async function scanProject(db, project) {
   const found = await scan(db, project);
+  const { ids, uncataloged, groups } = found;
+  // Sounds are found in any order.
+  const sorted = set => [...set].sort((a, b) => a - b);
+  const text = JSON.stringify({ ids: sorted(ids), uncataloged, groups: groups.map(group => ({ ...group, ids: sorted(group.ids) })) });
+  found.revision = createHash('sha1').update(text).digest('hex');
+  if (scans.get(project)?.revision !== found.revision) {
+    const file = savedScan(db, project);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(`${file}.part`, text);
+    await rename(`${file}.part`, file);
+  }
   scans.set(project, found);
   return found;
 }
 
 export const lastScan = async (db, project) => scans.get(project) ?? await scanProject(db, project);
 
+// The last scan as far as the page shows it, possibly one from before this start; undefined when there is none.
+export async function shownScan(db, project) {
+  if (scans.has(project)) return scans.get(project);
+  const file = savedScan(db, project);
+  if (!existsSync(file)) return;
+  const text = await readFile(file, 'utf8');
+  const { ids, uncataloged, groups } = JSON.parse(text);
+  return { ids: new Set(ids), uncataloged, groups: groups.map(group => ({ ...group, ids: new Set(group.ids) })),
+    revision: createHash('sha1').update(text).digest('hex') };
+}
+
 // As of the last scan, so paging through results stays consistent. A group's id narrows it to that group.
 export async function projectAssets(db, project, group) {
-  const { ids, groups } = await lastScan(db, project);
+  const { ids, groups } = await shownScan(db, project) ?? await scanProject(db, project);
   if (!group) return ids;
   const found = groups.find(({ id }) => id === group);
   if (!found) throw new Error(`Unknown project group ${group}`);
@@ -116,6 +190,6 @@ export async function projectAssets(db, project, group) {
 // The groups one asset is in, as of the last scan.
 export async function groupsOfAsset(db, project, pack, path) {
   const { id: asset } = db.prepare('SELECT id FROM assets WHERE pack = ? AND path = ?').get(pack, path) ?? {};
-  const { groups } = await lastScan(db, project);
+  const { groups } = await shownScan(db, project) ?? await scanProject(db, project);
   return groups.filter(({ ids }) => ids.has(asset)).map(({ id }) => id);
 }

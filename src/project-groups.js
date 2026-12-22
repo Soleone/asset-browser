@@ -82,39 +82,48 @@ export function parse(buffer) {
   };
 }
 
-// Reading a project's packages takes a while the first time, so each is kept until its file changes.
-const packages = new Map();
-export async function readPackage(file) {
-  const { mtimeMs, size } = await stat(file);
-  const known = packages.get(file);
-  if (known?.mtimeMs === mtimeMs && known.size === size) return known;
-  const read = { mtimeMs, size, ...parse(await readHeader(file)) };
-  packages.set(file, read);
-  return read;
+// Reading a project's files takes a while the first time, so what read finds in each is kept until the file changes.
+export function untilChanged(read) {
+  const files = new Map();
+  return async file => {
+    const { mtimeMs, size } = await stat(file);
+    const known = files.get(file);
+    if (known?.mtimeMs === mtimeMs && known.size === size) return known.found;
+    const found = await read(file);
+    files.set(file, { mtimeMs, size, found });
+    return found;
+  };
 }
+export const readPackage = untilChanged(async file => parse(await readHeader(file)));
 
+// A few run at once, each starting as soon as another ends.
 export async function mapInBatches(items, run) {
   const results = [];
-  for (let i = 0; i < items.length; i += 32) results.push(...await Promise.all(items.slice(i, i + 32).map(run)));
+  const queue = items.entries();
+  await Promise.all(Array.from({ length: 64 }, async () => {
+    for (const [i, item] of queue) results[i] = await run(item);
+  }));
   return results;
 }
 
-export async function filesIn(folder, named = /\.uasset$/) {
+export async function filesIn(folder, named) {
   if (!existsSync(folder)) return [];
   return (await readdir(folder, { recursive: true })).filter(file => named.test(file)).map(file => join(folder, file));
 }
-const readFolder = async (folder, named) => mapInBatches(await filesIn(folder, named), file => readFile(file));
+const readFolder = async (folder, named, read) => mapInBatches(await filesIn(folder, named), read);
 
 export const lastTag = (text, name, value) => [...text.matchAll(new RegExp(`${name}\\0[\\s\\S]{4}(${value})\\0`, 'g'))].at(-1)?.[1];
 
+const readOutlinerFolder = untilChanged(async file => {
+  const text = (await readFile(file)).latin1Slice();
+  const id = /ActorFolder_UID_([0-9A-F-]{35})\0/.exec(text)?.[1].replaceAll('-', '');
+  return id && { id, label: lastTag(text, 'FolderLabel', '[^\\0]+'), parent: lastTag(text, 'ParentFolderGuid', '[0-9A-F]{32}') };
+});
+
 // The outliner folders of World Partition levels, by the bytes an actor in one refers to it with.
-async function outlinerFolders(content) {
-  const folders = new Map();
-  for (const file of await readFolder(join(content, '__ExternalObjects__'))) {
-    const text = file.latin1Slice();
-    const id = /ActorFolder_UID_([0-9A-F-]{35})\0/.exec(text)?.[1].replaceAll('-', '');
-    if (id) folders.set(id, { label: lastTag(text, 'FolderLabel', '[^\\0]+'), parent: lastTag(text, 'ParentFolderGuid', '[0-9A-F]{32}') });
-  }
+async function outlinerFolders(files) {
+  const found = await mapInBatches(files, readOutlinerFolder);
+  const folders = new Map(found.filter(Boolean).map(folder => [folder.id, folder]));
   const path = id => folders.has(id) ? [...path(folders.get(id).parent), folders.get(id).label] : [];
   return [...folders.keys()].map(id => ({ path: path(id), bytes: Buffer.from(id, 'hex').swap32() }));
 }
@@ -136,34 +145,42 @@ async function readWorld(root) {
   return { leadTo, itemKinds: new Map(Object.entries(world.items ?? {}).map(([id, { kind }]) => [plainId(id), kind])) };
 }
 
-// The game's own actor class in a path like /Script/Game.Chest.
-function gameClass(root, path) {
-  const [, module, type] = /^\/Script\/(\w+)\.(\w+)$/.exec(path) ?? [];
-  return type && existsSync(join(root, 'Source', module, `${module}.Build.cs`)) ? type : undefined;
+// Tells the game's own actor class in a path like /Script/Game.Chest.
+async function gameClasses(root) {
+  const source = join(root, 'Source');
+  const modules = new Set((existsSync(source) ? await readdir(source) : []).filter(name => existsSync(join(source, name, `${name}.Build.cs`))));
+  return path => {
+    const [, module, type] = /^\/Script\/(\w+)\.(\w+)$/.exec(path) ?? [];
+    return modules.has(module) ? type : undefined;
+  };
 }
+
+const readActor = untilChanged(async file => {
+  const bytes = await readFile(file);
+  // Of a Blueprint, the type is the C++ class it is made from.
+  return { bytes, uses: parse(bytes).uses, names: strings(bytes, /(?:item|weapon|loot|npc)\.[\w-]+\0/g),
+    type: lastTag(bytes.latin1Slice(), 'ActorMetaDataClass', '[^\\0]+') };
+});
 
 // Packages placed in any level, in each area.<name> outliner folder, in each place folder right under one, and by each of
 // the game's own actor classes in an area. An area also has the items and weapons its actors name by id, such as
 // item.cell-key for a pickup or lock, or lead to through data/world.json. looks maps each id to its data asset. A class is
 // a kind of thing when blueprints has it or an actor of it is in a things or dressing folder; others, such as exits, aren't.
-async function placedPackages(content, looks, blueprints, leadTo) {
-  const root = join(content, '..');
+async function placedPackages({ actors, outliner }, looks, blueprints, leadTo, gameClass) {
   const areas = new Map();
   const things = new Map();
   const thingTypes = new Set(blueprints);
   const anywhere = new Set();
   const add = (groups, id, uses) => groups.set(id, [...groups.get(id) ?? [], ...uses]);
-  const folders = await outlinerFolders(content);
-  for (const actor of await readFolder(join(content, '__ExternalActors__'))) {
-    const { uses } = parse(actor);
+  const [folders, placed] = await Promise.all([outlinerFolders(outliner), mapInBatches(actors, readActor)]);
+  for (const { bytes: actor, uses, names, type: path } of placed) {
     uses.forEach(name => anywhere.add(name));
     const [area, place, ...inside] = folders.find(({ bytes }) => actor.includes(bytes))?.path ?? [];
     if (!area?.startsWith('area.')) continue;
-    const holds = leadTo(strings(actor, /(?:item|weapon|loot|npc)\.[\w-]+\0/g)).flatMap(id => looks.get(plainId(id)) ?? []);
+    const holds = leadTo(names).flatMap(id => looks.get(plainId(id)) ?? []);
     add(areas, area, [...uses, ...holds]);
     if (place) add(areas, `${area}/${place}`, [...uses, ...holds]);
-    // Of a Blueprint, this is the C++ class it is made from.
-    const type = gameClass(root, lastTag(actor.latin1Slice(), 'ActorMetaDataClass', '[^\\0]+'));
+    const type = gameClass(path);
     if (!type) continue;
     add(things, type, uses);
     if (['things', 'dressing'].includes(inside[0])) thingTypes.add(type);
@@ -174,10 +191,11 @@ async function placedPackages(content, looks, blueprints, leadTo) {
 // Every package path in a file's text, wherever it is.
 export const mentioned = text => (text.latin1Slice().match(/\/Game\/[\w/-]+/g) ?? []).map(packageName);
 
+const readMentions = untilChanged(async file => mentioned(await readFile(file)));
+
 // Packages the game names in its code and settings.
 async function namedPackages(root) {
-  const texts = [...await readFolder(join(root, 'Source'), /\.(?:cpp|h)$/i), ...await readFolder(join(root, 'Config'), /\.ini$/i)];
-  return texts.flatMap(text => mentioned(text));
+  return (await Promise.all([readFolder(join(root, 'Source'), /\.(?:cpp|h)$/i, readMentions), readFolder(join(root, 'Config'), /\.ini$/i, readMentions)])).flat(2);
 }
 
 // These name a mesh only to preview themselves on.
@@ -191,10 +209,9 @@ const areaLabel = name => name === 'npcs' ? 'NPCs' : name.replace(/^area\./, '')
 // DA_<Name> data assets in an NPCs, Items or Weapons folder, things the C++ classes of placed actors and of the BP_<Name>
 // Blueprints in a World folder. Items are grouped by their kind in data/world.json. A part of a group has the id
 // <group>/<part>. A group has every catalog asset its packages lead to. The rest is split by whether anything of the game
-// leads to it. files maps each package name to its file, matched each one in the catalog to its assets' ids; inPack tells
+// leads to it. files maps each package name to its file, read to what was read of it, matched each one in the catalog to its assets' ids; inPack tells
 // whether a package is a pack's rather than the game's own.
-export async function projectGroups(content, files, matched, kindOf, inPack) {
-  const read = new Map(await mapInBatches([...files], async ([name, file]) => [name, await readPackage(join(content, file))]));
+export async function projectGroups(content, { files, read, ...external }, matched, kindOf, inPack) {
   const leaf = name => name.slice(name.lastIndexOf('/') + 1);
   // An animation retargeted inside the project keeps its original's name. Names several originals share say nothing.
   const originals = new Map();
@@ -221,10 +238,11 @@ export async function projectGroups(content, files, matched, kindOf, inPack) {
   const dataAssets = (folder, group) => named(folder, 'DA_([^\\\\/]+)')
     .map(({ name, found }) => ({ id: `${group}/${found.toLowerCase()}`, label: nameLabel(found), dataAsset: name, ids: assetsOf(reach([name])) }));
   const [enemies, items, weapons] = [dataAssets('NPCs', 'enemy'), dataAssets('Items', 'item'), dataAssets('Weapons', 'weapon')];
-  const blueprints = Map.groupBy(named('World', 'BP_([^\\\\/]+)').map(({ name }) => ({ name, type: gameClass(join(content, '..'), read.get(name).parent) }))
+  const gameClass = await gameClasses(join(content, '..'));
+  const blueprints = Map.groupBy(named('World', 'BP_([^\\\\/]+)').map(({ name }) => ({ name, type: gameClass(read.get(name).parent) }))
     .filter(({ type }) => type), ({ type }) => type);
   const { leadTo, itemKinds } = await readWorld(join(content, '..'));
-  const placed = await placedPackages(content, new Map([...items, ...weapons].map(({ id, dataAsset }) => [id.replace('/', '.'), dataAsset])), blueprints.keys(), leadTo);
+  const placed = await placedPackages(external, new Map([...items, ...weapons].map(({ id, dataAsset }) => [id.replace('/', '.'), dataAsset])), blueprints.keys(), leadTo, gameClass);
   // Every placed actor also names the level it is in.
   const reachPlaced = roots => reach(roots.filter(name => !isWorld(name)));
   const reachedAreas = [...placed.areas].map(([id, roots]) => ({ id, label: areaLabel(id.split('/').at(-1)), reached: reachPlaced(roots) }));

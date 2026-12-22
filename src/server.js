@@ -7,7 +7,7 @@ import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, link
   setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
-import { groupsOfAsset, projectAssets, scanProject } from './project-assets.js';
+import { groupsOfAsset, projectAssets, scanProject, shownScan } from './project-assets.js';
 import { planRemoval, removeAssets, restoreRemoval } from './project-removal.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
@@ -64,6 +64,9 @@ function fetchPlan(db, previewDir, input) {
   const target = listedProject(db, input.project);
   return planFetch(db, fetchChoices(db, input, previewDir), target, input.nanite, input.update);
 }
+
+const scanSummary = ({ revision, ids, uncataloged, groups }) => ({ revision, assets: ids.size, uncataloged,
+  groups: groups.map(({ id, label, name, assets, unplaced }) => ({ id, label, name, assets, unplaced })) });
 
 let directing = false;
 
@@ -200,8 +203,11 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, { projects: listed, canApply: Boolean(fetching) });
   }
   if (req.method === 'POST' && url.pathname === '/api/projects/scan') {
-    const { ids, uncataloged, groups } = await scanProject(db, listedProject(db, (await readJson(req)).project));
-    return sendJson(res, 200, { assets: ids.size, uncataloged, groups: groups.map(({ id, label, name, assets, unplaced }) => ({ id, label, name, assets, unplaced })) });
+    return sendJson(res, 200, scanSummary(await scanProject(db, listedProject(db, (await readJson(req)).project))));
+  }
+  if (req.method === 'GET' && url.pathname === '/api/projects/scan') {
+    const found = await shownScan(db, listedProject(db, url.searchParams.get('project')));
+    return sendJson(res, 200, { scan: found && scanSummary(found) });
   }
   if (req.method === 'GET' && url.pathname === '/api/projects/groups') {
     const q = url.searchParams;

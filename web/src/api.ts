@@ -646,7 +646,16 @@ export type ProjectGroup = {
   assets: number;
   unplaced?: boolean;
 };
-export type ProjectScan = { assets: number; uncataloged: number; groups: ProjectGroup[] };
+/** The revision stays the same as long as the project has the same assets in the same groups. */
+export type ProjectScan = {
+  revision: string;
+  assets: number;
+  uncataloged: number;
+  groups: ProjectGroup[];
+};
+/** What the last scan found, without reading the project. */
+export const lastProjectScan = (project: string) =>
+  api<{ scan?: ProjectScan }>(`/api/projects/scan?${new URLSearchParams({ project })}`);
 export const scanProject = (project: string) => api<ProjectScan>("/api/projects/scan", { project });
 export const loadAssetGroups = (project: string, { pack, path }: Asset) =>
   api<{ groups: string[] }>(`/api/projects/groups?${new URLSearchParams({ project, pack, path })}`);

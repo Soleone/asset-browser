@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { openCatalog, saveAssets, search } from '../src/catalog.js';
 import { setPackPreference } from '../src/pack-management.js';
-import { groupsOfAsset, projectAssets, scanProject } from '../src/project-assets.js';
+import { groupsOfAsset, projectAssets, scanProject, shownScan } from '../src/project-assets.js';
 import { planRemoval, removeAssets, restoreRemoval } from '../src/project-removal.js';
 
 function fixture(t) {
@@ -61,6 +62,36 @@ test('browse.in-project: marks what the project has as of its last scan', async 
   put('Content/Ruins/SM_Wall.uasset');
   await scanProject(db, project);
   assert.deepEqual(await marks(), [false, true]);
+});
+
+test('browse.project-refresh: shows the last scan until the project is read again, also after a restart', async t => {
+  const { dir, db, project, put, save } = fixture(t);
+  save('ruins', [{ path: '/Game/Ruins/SM_Arch.SM_Arch' }, { path: '/Game/Ruins/SM_Wall.SM_Wall' }]);
+  put('Content/Ruins/SM_Wall.uasset', 'wall');
+  assert.equal(await shownScan(db, project), undefined);
+  const first = await scanProject(db, project);
+  assert.equal((await scanProject(db, project)).revision, first.revision);
+
+  put('Content/Ruins/SM_Arch.uasset');
+  const script = `import { openCatalog } from ${JSON.stringify(new URL('../src/catalog.js', import.meta.url).href)};
+    import { scanProject, shownScan } from ${JSON.stringify(new URL('../src/project-assets.js', import.meta.url).href)};
+    const db = openCatalog(process.argv[1]);
+    const shown = await shownScan(db, process.argv[2]);
+    const read = await scanProject(db, process.argv[2]);
+    console.log(JSON.stringify([shown, read].map(({ revision, ids }) => [revision, ids.size])));`;
+  const [shown, read] = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, join(dir, 'catalog.sqlite'), project], { encoding: 'utf8' }));
+  assert.deepEqual(shown, [first.revision, 1]);
+  assert.equal(read[1], 2);
+  assert.notEqual(read[0], first.revision);
+});
+
+test('browse.project-assets: finds assets the catalog gained since the last scan', async t => {
+  const { db, project, put, save } = fixture(t);
+  put('Content/Ruins/SM_Arch.uasset');
+  save('ruins', [{ path: '/Game/Ruins/SM_Wall.SM_Wall' }]);
+  assert.equal((await scanProject(db, project)).ids.size, 0);
+  save('more', [{ path: '/Game/Ruins/SM_Arch.SM_Arch' }]);
+  assert.equal((await scanProject(db, project)).ids.size, 1);
 });
 
 // A package as Unreal 5.6 and later saves it, as far as it is read: a header with the names of the packages it uses and its class.

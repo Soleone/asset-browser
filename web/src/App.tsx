@@ -37,6 +37,7 @@ import {
   loadAsset,
   loadPicks,
   loadProjects,
+  lastProjectScan,
   scanProject,
   searchAssets,
   savePackPreference,
@@ -177,15 +178,28 @@ export function App() {
   const projectAdds = jobs.filter(
     (job) => job.project === activeProject && job.state === "done",
   ).length;
-  // Read again when the scope is turned on and after an add or removal, since files also come and go in Unreal.
+  // The last scan shows at once. Read again when the scope is turned on and after an add or removal, since files also come and go in Unreal.
   useEffect(() => {
     if (!activeProject) return;
     let current = true;
-    scanProject(activeProject).then(
-      (found) => current && setScan({ project: activeProject, ...found }),
-      (failed: Error) =>
-        current && setPage({ results: [], nextOffset: null, error: failed.message }),
-    );
+    // Keeping the same scan when nothing changed also keeps the results and the place in them.
+    const show = (found: ProjectScan) =>
+      current &&
+      setScan((prev) =>
+        prev?.project === activeProject && prev.revision === found.revision
+          ? prev
+          : { project: activeProject, ...found },
+      );
+    const read = async () => {
+      const { scan: last } = await lastProjectScan(activeProject);
+      if (last) show(last);
+      if (current) show(await scanProject(activeProject));
+    };
+    read().catch((failed: Error) => {
+      if (!current) return;
+      setScan(null);
+      setPage({ results: [], nextOffset: null, error: failed.message });
+    });
     return () => {
       current = false;
     };

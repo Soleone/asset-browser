@@ -2,14 +2,14 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import { projectEditor } from './fetch.js';
-import { lastScan, listPackages } from './project-assets.js';
+import { lastScan, listContent } from './project-assets.js';
 import { filesIn, lastTag, mapInBatches, mentioned, parse, previewsOnMesh, readPackage } from './project-groups.js';
 
 // Removed files wait here in their Content folders, so a removal can be undone. Unreal projects don't commit Saved.
 const removedFolder = project => join(dirname(project), 'Saved', 'AssetBrowserRemoved');
 
 // What names each package: other packages, placed actors, and the project's code, settings, data and scripts.
-async function findUsers(project, packages, { matched, inPack }) {
+async function findUsers(project, { packages, actors }, { matched, inPack }) {
   const root = dirname(project);
   const content = join(root, 'Content');
   const users = new Map();
@@ -27,7 +27,7 @@ async function findUsers(project, packages, { matched, inPack }) {
     const texts = inPack(name) || matched.has(name) ? [] : mentioned(await readFile(join(content, file)));
     add({ name, type, label: file.replaceAll('\\', '/').replace(/\.\w+$/, '') }, [...uses, ...texts].filter(used => used !== name));
   });
-  await mapInBatches(await filesIn(join(content, '__ExternalActors__')), async file => {
+  await mapInBatches(actors, async file => {
     const actor = await readFile(file);
     add({ label: `${lastTag(actor.latin1Slice(), 'ActorLabel', '[^\\0]+') ?? basename(file)} (placed in a level)` }, [...parse(actor).uses, ...mentioned(actor)]);
   });
@@ -50,12 +50,13 @@ export async function planRemoval(db, project, assets, withUsers) {
   const found = await lastScan(db, project);
   const { matched, inPack } = found;
   const content = join(dirname(project), 'Content');
-  const packages = await listPackages(content);
+  const listed = await listContent(content);
+  const { packages } = listed;
   const id = db.prepare('SELECT id FROM assets WHERE pack = ? AND path = ?');
   const wanted = new Set(assets.map(({ pack, path }) => id.get(pack, path)?.id));
   const chosen = new Set([...matched].filter(([name, ids]) => packages.has(name) && ids.some(asset => wanted.has(asset))).map(([name]) => name));
   if (!chosen.size) throw new Error('The project no longer has these assets');
-  const [{ read, usersOf }, editor] = await Promise.all([findUsers(project, packages, found), projectEditor(project)]);
+  const [{ read, usersOf }, editor] = await Promise.all([findUsers(project, listed, found), projectEditor(project)]);
   // Only previewing on a mesh doesn't hold it, but it does keep it from leaving with something else.
   const holders = name => usersOf(name).filter(({ type }) => !(read.get(name).type === 'SkeletalMesh' && previewsOnMesh.test(type ?? '')));
   const withPackUsers = names => {
