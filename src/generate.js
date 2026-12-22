@@ -11,7 +11,7 @@ import { generationQueue } from './generation-queue.js';
 const model = 'stabilityai/stable-audio-3-medium';
 const maxSeed = 2 ** 32 - 1;
 
-function request({ pack, prompt, duration = 3, takes = 1, seed }) {
+export function soundRequest({ pack, prompt, duration = 3, takes = 1, seed }) {
   if (typeof pack !== 'string' || !pack) throw new Error('Choose a custom pack');
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a prompt of 1 to 2000 characters');
   if (!Number.isFinite(duration) || duration < 0.5 || duration > 30) throw new Error('Duration must be from 0.5 to 30 seconds');
@@ -45,7 +45,7 @@ export function publishTake(directory, temporary, metadata, extension = '.wav') 
 function soundDirection(input, direction) {
   const approved = approvedDirection('Sound', input.prompt, direction);
   // Validate worker limits without replacing the reviewed text with a trimmed display name.
-  request({ ...input, prompt: approved.effective });
+  soundRequest({ ...input, prompt: approved.effective });
   return approved;
 }
 
@@ -218,7 +218,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       if (missing) throw new Error(missing);
       const active = [...recent.values()].filter(job => !job.endedAt).length;
       if (active >= 8) throw new Error('The generation queue is full');
-      const spec = request(input);
+      const spec = soundRequest(input);
       // Trusted local adapter only. Keep the original prompt for naming and never broadcast notes.
       const snapshot = direction && soundDirection(input, direction);
       const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', queuedAt: Date.now(), results: [] };

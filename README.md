@@ -28,7 +28,7 @@ The desktop app uses the same Windows settings and SQLite catalog as `asset-brow
 
 ## Ask an agent about your assets
 
-**Agent** in the bottom right opens a chat that searches your catalog and sees what you have selected, so you can ask "which of these suits a pirate dock?" and open its suggestions with a click. It runs [Claude Code](https://claude.com/claude-code) or Pi, whichever you have installed and signed in, and what you ask and what it looks up goes to that provider. It can also tag assets, fill pick lists and show its suggestions in the grid. That is all it can change: it has no shell and can't touch your files.
+**Agent** in the bottom right opens a chat that searches your catalog and sees what you have selected, so you can ask "which of these suits a pirate dock?" and open its suggestions with a click. It runs [Claude Code](https://claude.com/claude-code) or Pi, whichever you have installed and signed in, and what you ask and what it looks up goes to that provider. It can also tag assets, fill pick lists and show its suggestions in the grid. When something is missing, it can propose props, characters, motions or sounds to generate, and only you can start them. That is all it can do: it has no shell and can't touch your files.
 
 ## Use your own catalog
 

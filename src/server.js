@@ -444,7 +444,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   const sounds = soundSettings && customPacks(db, soundSettings.file, soundSettings.generatedSounds);
   const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings.generatePython);
   const meshes = sounds && meshJobs(db, previewDir, sounds, soundSettings, generation);
-  const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, soundSettings.file);
+  const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, { packs: sounds, sounds: generation, meshes }, soundSettings.file);
   const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, agent, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {

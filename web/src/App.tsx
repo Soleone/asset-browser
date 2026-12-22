@@ -1242,6 +1242,17 @@ export function App() {
     <AgentDock
       onOpenAsset={(pack, path) => void loadAsset(pack, path).then(setOpen)}
       onEvent={followAgent}
+      meshes={meshes.state}
+      onGenerating={({ type }) => {
+        // Activity only follows sounds once there are any.
+        if (type === "sound") setSoundOpened(true);
+        else void meshes.refresh();
+      }}
+      onShowGenerated={({ type, pack }) => {
+        setOpen(null);
+        if (type === "sound") browseGenerated(pack!);
+        else openGenerate({ tab: type, asset: undefined });
+      }}
     >
       {app}
     </AgentDock>

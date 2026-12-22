@@ -5,7 +5,7 @@ import { elapsed } from "@/FetchActivity";
 import { Segments } from "@/Segments";
 
 export type Quality = { quality: MeshQuality; triangles: number };
-type Preset = "draft" | "standard" | "high";
+export type Preset = "draft" | "standard" | "high";
 const meaning: Record<Preset, string> = {
   draft: "A rough mesh, to try an idea.",
   standard: "Full detail, right for most assets.",

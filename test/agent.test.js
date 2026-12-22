@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { catalogTools } from '../src/agent.js';
 import { addPicks, openCatalog, picks, saveAssets, search } from '../src/catalog.js';
+import { customPacks } from '../src/custom-packs.js';
 import { setPackPreference } from '../src/pack-management.js';
 import { serve } from '../src/server.js';
 import embedder from './fake-embedder.mjs';
@@ -20,11 +21,14 @@ function fixture(t) {
   return { db, file, previews: `${file}.previews` };
 }
 
+const idle = { list: () => ({ jobs: [], setup: null }) };
+const making = (db, file) => ({ packs: customPacks(db, file), sounds: idle, meshes: { ...idle, drafts: () => ({ drafts: [], motions: [] }) } });
+
 test('agent.tools: links lead back to the asset', async t => {
-  const { db, previews } = fixture(t);
+  const { db, file, previews } = fixture(t);
   const selection = { current: [{ pack: 'crypt', path: '/Game/SM_Oak_Door.SM_Oak_Door' }] };
-  const tools = Object.fromEntries(catalogTools(db, previews, embedder, selection).map(tool => [tool.name, tool.run]));
-  assert.deepEqual(Object.keys(tools), ['search_assets', 'get_selection', 'get_asset', 'list_packs', 'get_list', 'tag_assets', 'change_list', 'show_in_grid']);
+  const tools = Object.fromEntries(catalogTools(db, previews, embedder, selection, making(db, file)).map(tool => [tool.name, tool.run]));
+  assert.deepEqual(Object.keys(tools), ['search_assets', 'get_selection', 'get_asset', 'list_packs', 'get_list', 'tag_assets', 'change_list', 'show_in_grid', 'propose_generation', 'get_generations']);
   const options = { signal: new AbortController().signal };
 
   const { assets, nextOffset } = await tools.search_assets({ query: 'oak' }, options);
@@ -43,8 +47,8 @@ test('agent.tools: links lead back to the asset', async t => {
 });
 
 test('agent.organize: changes report only what changed, and the page hears about them', t => {
-  const { db, previews } = fixture(t);
-  const tools = Object.fromEntries(catalogTools(db, previews, embedder, { current: [] }).map(tool => [tool.name, tool.run]));
+  const { db, file, previews } = fixture(t);
+  const tools = Object.fromEntries(catalogTools(db, previews, embedder, { current: [] }, making(db, file)).map(tool => [tool.name, tool.run]));
   const events = [];
   const options = { notify: event => events.push(event) };
   const door = '[SM_Oak_Door](asset:crypt/%2FGame%2FSM_Oak_Door.SM_Oak_Door)';
@@ -66,8 +70,8 @@ test('agent.organize: changes report only what changed, and the page hears about
 });
 
 test('agent.show: the grid gets exactly the chosen assets, also from a hidden pack', async t => {
-  const { db, previews } = fixture(t);
-  const show = catalogTools(db, previews, embedder, { current: [] }).find(tool => tool.name === 'show_in_grid').run;
+  const { db, file, previews } = fixture(t);
+  const show = catalogTools(db, previews, embedder, { current: [] }, making(db, file)).find(tool => tool.name === 'show_in_grid').run;
   const events = [];
   const options = { notify: event => events.push(event) };
   setPackPreference(db, { pack: 'crypt', key: 'hidden', value: true });
@@ -78,6 +82,39 @@ test('agent.show: the grid gets exactly the chosen assets, also from a hidden pa
   assert.throws(() => show({ list: 'nope' }, options), /No list nope/);
   assert.throws(() => show({ links: [] }, options), /empty/);
   assert.equal(events.length, 1);
+});
+
+test('agent.generate: a proposal is checked, and starts nothing', t => {
+  const { db, file, previews } = fixture(t);
+  const parts = making(db, file);
+  const tools = Object.fromEntries(catalogTools(db, previews, embedder, { current: [] }, parts).map(tool => [tool.name, tool.run]));
+  const propose = (...items) => tools.propose_generation({ items });
+  const { pack } = parts.packs.create('Crypt');
+  assert.deepEqual(tools.list_packs().customPacks, [{ pack, title: 'Crypt' }]);
+
+  // `making` has no way to start anything here, so a proposal that tried would throw.
+  assert.match(propose({ type: 'prop', prompt: 'A coffin', size: 2 }, { type: 'motion', prompt: 'A person kneels', seconds: 3 },
+    { type: 'sound', prompt: 'Dripping water', seconds: 4, pack }), /until they press Start/);
+  assert.throws(() => propose(), /1 to 8/);
+  assert.throws(() => propose({ type: 'prop', prompt: ' ' }), /Enter a prompt/);
+  assert.throws(() => propose({ type: 'prop', prompt: 'A coffin', size: 900 }), /longest side/);
+  assert.throws(() => propose({ type: 'motion', prompt: 'A person kneels. They stand up.', seconds: 3 }), /single sentence/);
+  assert.throws(() => propose({ type: 'sound', prompt: 'Dripping water', pack }), /Duration/);
+  assert.throws(() => propose({ type: 'sound', prompt: 'Dripping water', seconds: 4, pack: 'crypt' }), /customPacks/);
+});
+
+test('agent.generations: says what runs, what waits for the user and what is saved', t => {
+  const { db, file, previews } = fixture(t);
+  const pick = { image: null, cutout: null, mesh: null, finish: null };
+  const draft = (id, more) => ({ id, kind: 'prop', prompt: id, pick, saved: [], ...more });
+  const running = { state: 'running', progress: 'Drawing with OpenAI', prompt: 'drawing', draft: 'drawing' };
+  const parts = { ...making(db, file), meshes: { list: () => ({ jobs: [running] }), drafts: () => ({ motions: [], drafts: [
+    draft('drawing'), draft('drawn', { pick: { ...pick, image: 'a' } }), draft('failed', { error: { message: 'No memory' } }),
+    draft('kept', { pick: { ...pick, finish: 'b' }, saved: [{ pack: 'crypt', path: 'coffin_1.glb' }] })] }) } };
+  const { queue, assets } = catalogTools(db, previews, embedder, { current: [] }, parts).find(tool => tool.name === 'get_generations').run();
+  assert.deepEqual(queue, [{ prompt: 'drawing', state: 'running', progress: 'Drawing with OpenAI' }]);
+  assert.deepEqual(assets.map(asset => asset.working ?? asset.waitingFor ?? asset.error ?? asset.saved[0]),
+    ['Drawing with OpenAI', 'the user to look at the pictures and pick one', 'No memory', '[coffin_1.glb](asset:crypt/coffin_1.glb)']);
 });
 
 test('agent.tools: other websites and other programs can\'t reach the agent or its tools', async t => {

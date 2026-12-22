@@ -165,6 +165,9 @@ export const createCustomPack = (name: string) =>
   api<{ pack: CustomPack }>("/api/custom-packs", { name });
 export const startGeneration = (input: GenerationInput, replace?: string) =>
   api<{ job: GenerationJob }>("/api/generate", { ...input, draft: true, replace });
+/** Every take goes to the pack, where startGeneration's wait to be picked. */
+export const startSavedGeneration = (input: GenerationInput) =>
+  api<{ job: GenerationJob }>("/api/generate", input);
 export const pickGenerationTake = (id: string, take: string) =>
   api<{ take: GenerationTake }>("/api/generate/pick", { id, take });
 export const discardGeneration = (id: string) =>

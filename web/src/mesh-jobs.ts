@@ -42,6 +42,16 @@ export function useMeshJobs(enabled: boolean) {
   return { state, error, refresh };
 }
 
+/** The model last used, or the first one offered once that was turned off. */
+export const chosenModel = (
+  models: MeshSnapshot["models"],
+  type: "image" | "mesh",
+  id = localStorage.getItem(`${type}Model`),
+) =>
+  models[type].find((model) => model.on && model.id === id) ??
+  models[type].find(({ on }) => on) ??
+  models[type][0];
+
 export const pickedTake = (draft: Draft, step: DraftStep) =>
   draft.takes[step].find((take) => take.id === draft.pick[step]);
 

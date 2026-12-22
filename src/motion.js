@@ -80,6 +80,15 @@ export async function saveMotion(db, previews, packs, { data, pack, prompt, seed
 }
 
 // A described motion is a folder: motion.json and the clip of every take, until it is deleted.
+export function motionRequest({ prompt, duration, loop = false }) {
+  // The model reads every sentence as a motion of its own.
+  const sentence = motionSentence(prompt);
+  if (!sentence || sentence.length > 500 || sentence.includes('.')) throw new Error('Describe one motion in a single sentence of up to 500 characters');
+  if (!Number.isInteger(duration) || duration < 2 || duration > 6) throw new Error('Choose 2 to 6 whole seconds');
+  if (typeof loop !== 'boolean') throw new Error('Choose whether it loops');
+  return { prompt: sentence, duration, loop };
+}
+
 export function motionStore(root) {
   const folder = id => {
     if (typeof id !== 'string' || !uuid.test(id) || !existsSync(join(root, id, 'motion.json'))) throw new Error('That motion no longer exists');
@@ -102,16 +111,12 @@ export function motionStore(root) {
     get, file,
     list: () => (existsSync(root) ? readdirSync(root) : []).filter(id => existsSync(join(root, id, 'motion.json')))
       .map(get).sort((a, b) => b.createdAt - a.createdAt),
-    create({ prompt, duration, loop = false, direction }) {
-      // The model reads every sentence as a motion of its own.
-      const sentence = motionSentence(prompt);
-      if (!sentence || sentence.length > 500 || sentence.includes('.')) throw new Error('Describe one motion in a single sentence of up to 500 characters');
-      if (!Number.isInteger(duration) || duration < 2 || duration > 6) throw new Error('Choose 2 to 6 whole seconds');
-      if (typeof loop !== 'boolean') throw new Error('Choose whether it loops');
-      const approved = approvedDirection('Motion', prompt, direction);
+    create({ direction, ...input }) {
+      const { prompt, duration, loop } = motionRequest(input);
+      const approved = approvedDirection('Motion', input.prompt, direction);
       const id = randomUUID();
       mkdirSync(join(root, id), { recursive: true });
-      return save({ id, prompt: sentence, duration, ...(loop && { loop }), ...(approved && { direction: approved }), createdAt: Date.now(), takes: [] });
+      return save({ id, prompt, duration, ...(loop && { loop }), ...(approved && { direction: approved }), createdAt: Date.now(), takes: [] });
     },
     add(id, { clip, seed, warnings }) {
       const motion = get(id);

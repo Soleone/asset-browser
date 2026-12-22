@@ -2,7 +2,6 @@ import { ImageUp, X } from "lucide-react";
 import { useState } from "react";
 import {
   type Draft,
-  type GenerationModel,
   type HumanAssembly,
   type MeshKind,
   type MeshSnapshot,
@@ -15,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview } from "@/DirectionBar";
 import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
-import { usualSeconds } from "@/mesh-jobs";
+import { chosenModel, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
 import { Segments } from "@/Segments";
@@ -26,10 +25,6 @@ const examples: Record<MeshKind, string> = {
   prop: "An old wooden treasure chest bound with rusted iron bands",
   character: "A wiry green-skinned goblin warrior with leather scraps",
 };
-
-/** The remembered model, or the first one offered once that was turned off. */
-const chosenModel = (models: GenerationModel[], id: string) =>
-  models.find((model) => model.on && model.id === id) ?? models.find(({ on }) => on) ?? models[0];
 
 /** Describes a new asset. It starts drawing at once and then waits in the list beside it. */
 export function AssetComposer({
@@ -51,8 +46,8 @@ export function AssetComposer({
   const [excluded, setExcluded] = useState<Layer[]>([]);
   const [override, setOverride] = useState<string>();
   const [picture, setPicture] = useState<{ src: string; data: string; name: string } | null>(null);
-  const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
-  const [meshModel, setMeshModel] = useState(localStorage.getItem("meshModel") ?? "trellis2");
+  const [imageModel, setImageModel] = useState(() => chosenModel(state.models, "image").id);
+  const [meshModel, setMeshModel] = useState(() => chosenModel(state.models, "mesh").id);
   const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
   const [assembly, setAssembly] = useState<HumanAssembly>(() =>
     localStorage.getItem("humanAssembly") === "metahuman-garment"
@@ -64,8 +59,8 @@ export function AssetComposer({
   const [auto, setAuto] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const painter = chosenModel(state.models.image, imageModel);
-  const builder = chosenModel(state.models.mesh, meshModel);
+  const painter = chosenModel(state.models, "image", imageModel);
+  const builder = chosenModel(state.models, "mesh", meshModel);
   const resolved = resolveDirection(library, medium, prompt, excluded);
   const hasDirection = !picture && (resolved.layers.length > 0 || override !== undefined);
   const directionInvalid =

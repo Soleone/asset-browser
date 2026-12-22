@@ -10,8 +10,8 @@ import {
 const quoted = (key: string) => (args: Record<string, unknown>) =>
   args[key] ? `for “${args[key] as string}”` : "the catalog";
 
-const count = (links: unknown) => {
-  const n = Array.isArray(links) ? links.length : 0;
+const count = (assets: unknown) => {
+  const n = Array.isArray(assets) ? assets.length : 0;
   return n === 1 ? "1 asset" : `${n || ""} assets`.trim();
 };
 
@@ -43,6 +43,14 @@ const steps: Record<string, PiStep> = {
   show_in_grid: {
     verbs: { running: "Showing", complete: "Showed", error: "Failed to show" },
     subject: ({ links }) => `${links ? count(links) : "assets"} in the grid`,
+  },
+  propose_generation: {
+    verbs: { running: "Proposing", complete: "Proposed", error: "Failed to propose" },
+    subject: ({ items }) => count(items),
+  },
+  get_generations: {
+    verbs: { running: "Checking", complete: "Checked", error: "Failed to check" },
+    subject: () => "what is being generated",
   },
   get_list: {
     verbs: { running: "Reading", complete: "Read", error: "Failed to read" },

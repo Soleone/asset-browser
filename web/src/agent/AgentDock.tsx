@@ -5,7 +5,8 @@ import {
   type AgentSettings,
 } from "@soleone/agent-host/client";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
-import type { Asset, TagCount } from "@/api";
+import type { Asset, MeshSnapshot, TagCount } from "@/api";
+import { GenerationCard, type Proposal } from "@/agent/GenerationCard";
 import { assetReferences, panelMessages } from "@/agent/messages";
 import {
   AgentModelFields,
@@ -23,6 +24,7 @@ const suggestions = [
   "What do I have that fits a flooded crypt?",
   "Tell me about the assets I selected",
   "Put matching wooden props for my selection in a new list",
+  "Suggest three props my selection is missing, to generate",
 ];
 
 /** What the agent's tools in src/agent.js did that the page has to follow. */
@@ -39,14 +41,20 @@ export type AgentEvent =
       list: string;
     };
 
-/** The app with an agent docked beside it that can look through the catalog and organize it. */
+/** The app with an agent docked beside it that can look through the catalog, organize it and propose what to generate. */
 export function AgentDock({
   onOpenAsset,
   onEvent,
+  meshes,
+  onGenerating,
+  onShowGenerated,
   children,
 }: {
   onOpenAsset: (pack: string, path: string) => void;
   onEvent: (event: AgentEvent) => void;
+  meshes: MeshSnapshot | null;
+  onGenerating: (item: Proposal) => void;
+  onShowGenerated: (item: Proposal) => void;
   children: ReactNode;
 }) {
   const [state, setState] = useState(emptyAgent);
@@ -113,12 +121,23 @@ export function AgentDock({
           error={failure ?? state.error}
           placeholder="Ask about your assets…"
           emptyTitle="Ask about your assets"
-          emptyDescription="It can search the catalog, see what you have selected, and change your tags and lists when you ask."
+          emptyDescription="It can search the catalog, see what you have selected, change your tags and lists, and propose assets for you to generate."
           suggestions={suggestions}
           onSend={(text, images) => run(agent.prompt(text, images))}
           onStop={() => void run(agent.abort())}
           acceptImages
           references={assetReferences(onOpenAsset)}
+          renderTool={(tool) =>
+            tool.name === "propose_generation" && tool.status === "complete" ? (
+              <GenerationCard
+                id={tool.id}
+                items={tool.arguments!.items as Proposal[]}
+                state={meshes}
+                onStarted={onGenerating}
+                onShow={onShowGenerated}
+              />
+            ) : undefined
+          }
         />
       }
     >
