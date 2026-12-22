@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import type { Draft, DraftTake, MeshJob } from "@/api";
+import { type Draft, type DraftTake, type MeshJob, metahumanPreviewUrl } from "@/api";
 import { draftState, nextStep, reachedStep, usualSeconds } from "@/mesh-jobs";
 
 const draft = (change: Partial<Draft> = {}): Draft => ({
@@ -52,7 +52,7 @@ test("generate.time: the estimate is the middle time of takes by the same model 
   expect(usualSeconds([], "mesh", { model: "trellis2", quality: "standard" })).toBeUndefined();
 });
 
-test("generate.human-assembly: character drafts carry freeform, metahuman-garment, metahuman-splice, or metahuman-base assembly", () => {
+test("generate.human-assembly: character drafts carry freeform or metahuman-garment assembly", () => {
   const char = draft({
     kind: "character",
     settings: {
@@ -74,4 +74,34 @@ test("generate.human-assembly: character drafts carry freeform, metahuman-garmen
   expect(char.settings.assembly).toBe("metahuman-garment");
   expect(char.takes.finish[0].assembly).toBe("metahuman-garment");
   expect(draftState(char, [])).toBe("waiting");
+});
+
+test("generate.metahuman-preview: MH Garment finish takes expose Unreal preview URLs and metadata", () => {
+  expect(metahumanPreviewUrl("d1", "f1", "full_front", 1234)).toBe(
+    "/api/drafts/d1/f1/metahuman/full_front?v=1234",
+  );
+  const char = draft({
+    kind: "character",
+    takes: {
+      image: [],
+      cutout: [],
+      mesh: [],
+      finish: [
+        {
+          id: "f1",
+          assembly: "metahuman-garment",
+          metahuman: {
+            preset: "Celeste",
+            hair: "WI_Hair_L_Straight",
+            hairColor: "blonde",
+            updatedAt: 1234,
+            views: { full_front: "finish/f1/metahuman/full_front.png" },
+          },
+        },
+      ],
+    },
+    pick: { image: "1", cutout: "2", mesh: "3", finish: "f1" },
+  });
+  expect(char.takes.finish[0].metahuman?.preset).toBe("Celeste");
+  expect(char.takes.finish[0].metahuman?.hairColor).toBe("blonde");
 });

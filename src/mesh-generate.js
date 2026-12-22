@@ -18,6 +18,7 @@ import { asker, parseVision } from './labelers.js';
 import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
 import { meshSizeCm } from './mesh-size.js';
 import { clipOnly, motionStore, publishMotion, writeManny } from './motion.js';
+import { metahumanOptions, metahumanPreviewViews, renderMetahumanPreview, validateMetahumanOptions } from './ue-metahuman.js';
 
 const kinds = ['prop', 'character'];
 export const qualities = ['draft', 'standard'];
@@ -206,7 +207,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       await sounds?.unload();
       halt();
       const results = await make(job, args);
-      return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, typeof value === 'string' ? nativePath(value) : value])));
+      const mapPaths = value => typeof value === 'string' ? nativePath(value)
+        : value && typeof value === 'object' && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, typeof v === 'string' ? nativePath(v) : v]))
+          : value;
+      return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, mapPaths(value)])));
     };
     const draw = async ({ kind, prompt, style, original, model: painter, takes, seed }) => {
       if (painter !== 'openai') {
@@ -241,6 +246,44 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         skinOf: draft.skinOf && { ...draft.skinOf, look: draft.prompt }, style: draft.style, size: finish.size, pack: job.pack, retain: true,
         imageOrigin: local ? 'local' : image.model, imageModel: local ? imageModels[image.model].label : null, imageSeed: image.seed });
     drafts.note(draft.id, { saved: [...draft.saved, { pack: job.results[0].pack, path: job.results[0].path, take: finish.id }] });
+  }
+
+  async function runMetahumanPreview(job) {
+    const draft = drafts.get(job.draft);
+    const finish = draft.takes.finish.find(take => take.id === job.take);
+    if (!finish || finish.assembly !== 'metahuman-garment') throw new Error('Finish the character as MH Garment before previewing in Unreal');
+    const dir = drafts.folder(draft.id);
+    const outDir = join(dir, 'finish', finish.id, 'metahuman');
+    mkdirSync(outDir, { recursive: true });
+    await sounds?.unload();
+    await unload();
+    if (job.state === 'stopping') throw new Error('Stopped');
+    job.progress = `Rendering ${job.preset} in Unreal`;
+    if (fake) {
+      const views = Object.fromEntries(metahumanPreviewViews.map(view => {
+        const file = join(outDir, `${view}.png`);
+        writeFileSync(file, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+        return [view, file];
+      }));
+      drafts.saveMetahuman(draft.id, finish.id, { preset: job.preset, hair: job.hair, hairColor: job.hairColor, seconds: 0.1, views });
+      return;
+    }
+    const textures = Object.fromEntries(Object.entries(finish.textures ?? {}).map(([k, v]) => [k, join(dir, v)]));
+    drawing = new AbortController();
+    try {
+      const result = await renderMetahumanPreview({
+        fbx: join(dir, finish.files.fbx),
+        handsFbx: finish.files.hands ? join(dir, finish.files.hands) : null,
+        textures,
+        preset: job.preset,
+        hair: job.hair,
+        hairColor: job.hairColor,
+        outDir,
+        characterName: `AB_${draft.id.slice(0, 8)}_${job.preset.replace(/[^a-zA-Z0-9]/g, '')}`,
+        signal: drawing.signal,
+      });
+      drafts.saveMetahuman(draft.id, finish.id, result);
+    } finally { drawing = undefined; }
   }
 
   async function runMotion(job, work) {
@@ -306,6 +349,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       // One GPU job at a time: the sound model leaves the card before a mesh job starts.
       if (job.state === 'stopping') throw new Error('Stopped');
       if (job.action === 'draft') return await runDraft(job, work);
+      if (job.action === 'metahuman-preview') return await runMetahumanPreview(job);
       if (job.action === 'motion') return await runMotion(job, work);
       if (job.action === 'preview') {
         if (!meshModels) throw new Error('Set up Blender first');
@@ -438,7 +482,18 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       startDraft(id, { step: 'save', pack });
       return drafts.get(id);
     }
-    throw new Error('Choose what to do: new, run, pick, review, set, save or delete');
+    if (action === 'metahuman-preview') {
+      const currentDraft = drafts.get(id);
+      if (currentDraft.kind !== 'character') throw new Error('Unreal MetaHuman preview only applies to characters');
+      const finish = drafts.picked(currentDraft, 'finish');
+      if (!finish || finish.assembly !== 'metahuman-garment') throw new Error('Make the game mesh as MH Garment before rendering in Unreal');
+      const { preset, hair, hairColor } = validateMetahumanOptions(input);
+      if (sounds?.busy()) throw new Error('Wait for sound generation to finish before rendering in Unreal');
+      enqueue({ id: randomUUID(), action: 'metahuman-preview', draft: id, step: 'finish', take: finish.id,
+        preset, hair, hairColor, prompt: currentDraft.prompt, kind: currentDraft.kind, state: 'queued', progress: 'Queued', results: [] });
+      return drafts.get(id);
+    }
+    throw new Error('Choose what to do: new, run, pick, review, set, save, metahuman-preview or delete');
   }
 
   // Everything the page can do with a described motion.
@@ -474,8 +529,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     motion,
     motionFile: motions.file,
     draftFile: drafts.file,
+    draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
-    drafts: () => ({ drafts: drafts.list(), motions: motions.list(), style: drafts.lastStyle(), models: models.list(), move: models.move() }),
+    drafts: () => ({ drafts: drafts.list(), motions: motions.list(), style: drafts.lastStyle(), models: models.list(), move: models.move(), metahuman: metahumanOptions }),
     modelFiles: models.files,
     async changeModel(action, id) {
       if (action === 'move') {

@@ -253,6 +253,7 @@ def main():
     level_sub = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     level_sub.new_level(f"{pkg_root}/RenderMap")
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    unreal.SystemLibrary.execute_console_command(world, "Interchange.FeatureFlags.Import.FBX 0")
 
     if unreal.EditorAssetLibrary.does_asset_exist(char_asset_path):
         unreal.EditorAssetLibrary.delete_asset(char_asset_path)

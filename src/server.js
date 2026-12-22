@@ -269,6 +269,13 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'max-age=31536000, immutable' });
     return createReadStream(file).on('error', () => res.end()).pipe(res);
   }
+  const draftMetahuman = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/metahuman\/(full_front|full_34|head_front|head_34)$/);
+  if (meshes && req.method === 'GET' && draftMetahuman) {
+    const file = meshes.draftMetahumanFile(...draftMetahuman.slice(1));
+    if (!file) return sendJson(res, 404, { error: 'That MetaHuman render is no longer available' });
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+    return createReadStream(file).on('error', () => res.end()).pipe(res);
+  }
   const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene)$/);
   if (meshes && req.method === 'GET' && draftFile) {
     const file = meshes.draftFile(...draftFile.slice(1));

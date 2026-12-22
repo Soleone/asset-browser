@@ -16,7 +16,7 @@ const seeds = [42, 1, 2, 3, 4, 5];
 const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
 const glowStrength = [0.1, 100];
-const humanAssemblies = ['freeform', 'metahuman-garment', 'metahuman-splice', 'metahuman-base'];
+const humanAssemblies = ['freeform', 'metahuman-garment'];
 
 const oneOf = (name, value, allowed) => {
   if (!allowed.includes(value)) throw new Error(`Choose ${name}: ${allowed.join(' or ')}`);
@@ -168,9 +168,10 @@ export function draftStore(root) {
         ...(mode && mode !== 'freeform' ? ['--assembly', mode] : []),
         ...(glow ? ['--glow', glow.strength, ...(glow.colors ? ['--glow-colors', ...glow.colors] : [])] : [])]);
       const inside = file => relative(dir, file).replaceAll('\\', '/');
-      const files = Object.fromEntries(['glb', 'fbx', 'preview', 'stats', 'rig', 'master'].flatMap(key => built[key] ? [[key, inside(built[key])]] : []));
+      const files = Object.fromEntries(['glb', 'fbx', 'hands', 'preview', 'stats', 'rig', 'master'].flatMap(key => built[key] ? [[key, inside(built[key])]] : []));
+      const textures = built.textures ? Object.fromEntries(Object.entries(built.textures).map(([k, v]) => [k, inside(v)])) : undefined;
       return [{ id, from: mesh.id, triangles, size, sizeCm: built.delivery.sizeCm, underside: underside || undefined, ...(mode && { assembly: mode }), glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
-        files, warnings: built.delivery.warnings, built: { ...built, ...files, image: undefined } }];
+        files, ...(textures && { textures }), warnings: built.delivery.warnings, built: { ...built, ...files, image: undefined } }];
     },
   };
 
@@ -219,6 +220,19 @@ export function draftStore(root) {
     file(id, take, type) {
       const found = Object.values(get(id).takes).flat().find(entry => entry.id === take)?.[oneOf('a file', type, ['picture', 'scene'])];
       return found && join(folder(id), found);
+    },
+    metahumanFile(id, take, view) {
+      const found = get(id).takes.finish.find(entry => entry.id === take)?.metahuman?.views?.[view];
+      return found && join(folder(id), found);
+    },
+    saveMetahuman(id, take, { preset, hair, hairColor, seconds, views }) {
+      const draft = get(id);
+      const dir = folder(id);
+      const found = draft.takes.finish.find(entry => entry.id === take);
+      if (!found) throw new Error('That take no longer exists');
+      const relViews = Object.fromEntries(Object.entries(views).map(([k, v]) => [k, relative(dir, v).replaceAll('\\', '/')]));
+      found.metahuman = { preset, hair, hairColor, seconds, updatedAt: Date.now(), views: relViews };
+      return save({ ...draft, error: undefined });
     },
     picked,
     remove: id => rmSync(folder(id), { recursive: true, force: true }),

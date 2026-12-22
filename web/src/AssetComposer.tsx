@@ -45,8 +45,10 @@ export function AssetComposer({
   const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
   const [meshModel, setMeshModel] = useState(localStorage.getItem("meshModel") ?? "trellis2");
   const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
-  const [assembly, setAssembly] = useState<HumanAssembly>(
-    () => (localStorage.getItem("humanAssembly") as HumanAssembly | null) ?? "freeform",
+  const [assembly, setAssembly] = useState<HumanAssembly>(() =>
+    localStorage.getItem("humanAssembly") === "metahuman-garment"
+      ? "metahuman-garment"
+      : "freeform",
   );
   const [size, setSize] = useState<number | null>(null);
   const [style, setStyle] = useState<string | null>(null);
@@ -194,8 +196,6 @@ export function AssetComposer({
             items={[
               { value: "freeform", label: "Freeform" },
               { value: "metahuman-garment", label: "MH Garment" },
-              { value: "metahuman-splice", label: "MH Splice" },
-              { value: "metahuman-base", label: "MH Base" },
             ]}
             value={assembly}
             onChange={(next) => {

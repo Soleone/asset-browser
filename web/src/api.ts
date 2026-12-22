@@ -163,11 +163,7 @@ export const discardGeneration = (id: string) =>
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
 export type MeshKind = "prop" | "character";
 export type MeshQuality = "draft" | "standard";
-export type HumanAssembly =
-  | "freeform"
-  | "metahuman-garment"
-  | "metahuman-splice"
-  | "metahuman-base";
+export type HumanAssembly = "freeform" | "metahuman-garment";
 export type ModelState = "off" | "loading" | "ready" | "unloading";
 type MeshInput = {
   kind: MeshKind;
@@ -201,6 +197,20 @@ export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
 export type Glow = { strength: number; colors?: string[] };
 export const draftSteps = ["image", "cutout", "mesh", "finish"] as const;
 export type DraftStep = (typeof draftSteps)[number];
+export type MetahumanPreviewView = "full_front" | "full_34" | "head_front" | "head_34";
+export type MetahumanPreview = {
+  preset: string;
+  hair?: string | null;
+  hairColor?: string | null;
+  seconds?: number;
+  updatedAt: number;
+  views: Partial<Record<MetahumanPreviewView, string>>;
+};
+export type MetahumanOptions = {
+  presets: string[];
+  hairs: { id: string; label: string }[];
+  hairColors: string[];
+};
 export type DraftTake = {
   id: string;
   /** The take of the step before that this one was made from. */
@@ -214,6 +224,8 @@ export type DraftTake = {
   glow?: Required<Glow> | null;
   underside?: string;
   assembly?: HumanAssembly;
+  /** Latest Unreal 5.9 MetaHuman preview rendered for an MH Garment take. */
+  metahuman?: MetahumanPreview;
   /** The main colors of a game mesh, most common first. */
   palette?: string[];
   seconds?: number;
@@ -302,9 +314,19 @@ export const runDraft = (id: string, step?: DraftStep, auto?: boolean) =>
 export const pickTake = (id: string, step: DraftStep, take: string) =>
   draftAction({ action: "pick", id, step, take });
 export const saveDraft = (id: string, pack: string) => draftAction({ action: "save", id, pack });
+export const previewMetahuman = (
+  id: string,
+  input: { preset: string; hair?: string; hairColor?: string },
+) => draftAction({ action: "metahuman-preview", id, ...input });
 export const deleteDraft = (id: string) => draftAction({ action: "delete", id });
 export const takeUrl = (draft: string, take: string, file: "picture" | "scene") =>
   `/api/drafts/${draft}/${take}/${file}`;
+export const metahumanPreviewUrl = (
+  draft: string,
+  take: string,
+  view: MetahumanPreviewView,
+  updatedAt?: number,
+) => `/api/drafts/${draft}/${take}/metahuman/${view}${updatedAt ? `?v=${updatedAt}` : ""}`;
 
 export type MotionTake = {
   id: string;
@@ -348,6 +370,7 @@ export type MeshSnapshot = {
   /** The model unloads by itself after this long without work. */
   idleMinutes: number;
   triangleLimits: Record<MeshKind, [number, number]>;
+  metahuman?: MetahumanOptions;
 };
 
 // Generated meshes are folder files with a matching Unreal delivery.

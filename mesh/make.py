@@ -42,7 +42,7 @@ BLENDER = MODELS / "blender"
 # setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
 POSE = MODELS / "mannequin/pose.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
-HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment", "metahuman-splice", "metahuman-base")
+HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 
 
 def metahuman_base_paths():
@@ -395,6 +395,12 @@ def deliver(kind, out, candidates, cutout, settings, route):
         result["reference_detail"] = picked["reference_detail"]
         result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")
         result["rig"] = str(out / "rig" / f"{pick}.json")
+        hands_fbx = out / "rig" / f"{pick}_hands.fbx"
+        if hands_fbx.exists():
+            result["hands"] = str(hands_fbx)
+        rig_data = json.loads((out / "rig" / f"{pick}.json").read_text())
+        if rig_data.get("textures"):
+            result["textures"] = rig_data["textures"]
         assembled_glb = out / "rig" / f"{pick}_assembled.glb"
         if assembled_glb.exists():
             result["glb"] = str(assembled_glb)

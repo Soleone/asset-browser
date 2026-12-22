@@ -8,11 +8,16 @@ import {
   type Glow,
   type MeshQuality,
   type MeshSnapshot,
+  type MetahumanOptions,
+  type MetahumanPreview,
+  type MetahumanPreviewView,
   changeDraft,
   deleteDraft,
   draftSteps,
   loadAsset,
+  metahumanPreviewUrl,
   pickTake,
+  previewMetahuman,
   runDraft,
   saveDraft,
   stopMesh,
@@ -49,6 +54,12 @@ const sameGlow = (asked: Glow | null | undefined, made: DraftTake["glow"]) =>
       (!asked.colors || asked.colors.toSorted().join() === made.colors.toSorted().join())
     : !asked && !made;
 const details: Record<MeshQuality, string> = { draft: "Rough", standard: "Full" };
+const metahumanViewLabels: [MetahumanPreviewView, string][] = [
+  ["full_front", "Full front"],
+  ["full_34", "Full 3/4"],
+  ["head_front", "Head front"],
+  ["head_34", "Head 3/4"],
+];
 
 /** One asset with its steps in a row: look at what a step made, pick or redo it, and go on. */
 export function AssetPage({
@@ -71,6 +82,7 @@ export function AssetPage({
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"unreal" | "garment" | null>(null);
   const step = chosen ?? working ?? reachedStep(draft);
   const form = { ...draft, ...draft.settings, ...edits };
   const change = (next: Partial<typeof form>) => setEdits((previous) => ({ ...previous, ...next }));
@@ -226,23 +238,65 @@ export function AssetPage({
             </ul>
           ) : (
             <>
-              <div className="relative grid aspect-square max-h-[70vh] w-full place-items-center overflow-hidden rounded-xl bg-muted">
-                {current?.scene ? (
-                  <Suspense fallback={<LoaderCircle className="motion-safe:animate-spin" />}>
-                    <TakeView url={takeUrl(draft.id, current.id, "scene")} />
-                  </Suspense>
-                ) : current ? (
-                  <img
-                    src={takeUrl(draft.id, current.id, "picture")}
-                    alt={names[step]}
-                    className="absolute inset-0 size-full object-contain"
+              {step === "finish" && current?.metahuman && (
+                <div className="flex items-center justify-between gap-3">
+                  <Segments
+                    label="Preview"
+                    items={[
+                      { value: "unreal", label: "Unreal MetaHuman" },
+                      { value: "garment", label: "Garment 3D" },
+                    ]}
+                    value={previewMode ?? "unreal"}
+                    onChange={(next) => setPreviewMode(next)}
                   />
-                ) : job ? (
-                  <Progress text={job.progress} since={job.startedAt} />
-                ) : (
-                  <p className="text-sm text-muted-foreground">Nothing made yet</p>
-                )}
-              </div>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {[current.metahuman.preset, current.metahuman.hairColor]
+                      .filter(Boolean)
+                      .join(" / ")}
+                  </span>
+                </div>
+              )}
+              {step === "finish" && current?.metahuman && (previewMode ?? "unreal") === "unreal" ? (
+                <ul className="grid gap-3 sm:grid-cols-2">
+                  {metahumanViewLabels
+                    .filter(([view]) => current.metahuman?.views[view])
+                    .map(([view, label]) => (
+                      <li key={view} className="flex flex-col gap-1.5">
+                        <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-muted">
+                          <img
+                            src={metahumanPreviewUrl(
+                              draft.id,
+                              current.id,
+                              view,
+                              current.metahuman?.updatedAt,
+                            )}
+                            alt={label}
+                            className="size-full object-contain"
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground">{label}</span>
+                      </li>
+                    ))}
+                </ul>
+              ) : (
+                <div className="relative grid aspect-square max-h-[70vh] w-full place-items-center overflow-hidden rounded-xl bg-muted">
+                  {current?.scene ? (
+                    <Suspense fallback={<LoaderCircle className="motion-safe:animate-spin" />}>
+                      <TakeView url={takeUrl(draft.id, current.id, "scene")} />
+                    </Suspense>
+                  ) : current ? (
+                    <img
+                      src={takeUrl(draft.id, current.id, "picture")}
+                      alt={names[step]}
+                      className="absolute inset-0 size-full object-contain"
+                    />
+                  ) : job ? (
+                    <Progress text={job.progress} since={job.startedAt} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Nothing made yet</p>
+                  )}
+                </div>
+              )}
               {choices.length > 1 && (
                 <ul className="flex flex-wrap gap-2">
                   {choices.map((take, index) => (
@@ -459,10 +513,8 @@ export function AssetPage({
                     items={[
                       { value: "freeform", label: "Freeform" },
                       { value: "metahuman-garment", label: "MH Garment" },
-                      { value: "metahuman-splice", label: "MH Splice" },
-                      { value: "metahuman-base", label: "MH Base" },
                     ]}
-                    value={form.assembly ?? "freeform"}
+                    value={form.assembly === "metahuman-garment" ? "metahuman-garment" : "freeform"}
                     onChange={(assembly) => change({ assembly })}
                   />
                 )}
@@ -506,6 +558,21 @@ export function AssetPage({
               </>
             )}
           </fieldset>
+          {step === "finish" &&
+            draft.kind === "character" &&
+            current?.assembly === "metahuman-garment" &&
+            state.metahuman && (
+              <MetahumanPreviewPanel
+                key={current.id}
+                options={state.metahuman}
+                current={current.metahuman}
+                disabled={locked || outdated}
+                onRender={(input) => {
+                  setPreviewMode("unreal");
+                  void act(() => previewMetahuman(draft.id, input));
+                }}
+              />
+            )}
           {error && (
             <p role="alert" className="wrap-anywhere text-sm text-destructive">
               {error}
@@ -519,6 +586,87 @@ export function AssetPage({
         </aside>
       </div>
     </div>
+  );
+}
+
+function MetahumanPreviewPanel({
+  options,
+  current,
+  disabled,
+  onRender,
+}: {
+  options: MetahumanOptions;
+  current?: MetahumanPreview;
+  disabled: boolean;
+  onRender: (input: { preset: string; hair?: string; hairColor?: string }) => void;
+}) {
+  const [preset, setPreset] = useState(
+    current?.preset ??
+      (options.presets.includes("Celeste") ? "Celeste" : (options.presets[0] ?? "Celeste")),
+  );
+  const [hair, setHair] = useState(current?.hair ?? "");
+  const [hairColor, setHairColor] = useState(current?.hairColor ?? "");
+
+  return (
+    <fieldset
+      disabled={disabled}
+      className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4"
+    >
+      <div className="flex flex-col gap-1">
+        <span className="text-sm font-medium">Unreal MetaHuman preview</span>
+        <span className="text-xs text-muted-foreground">
+          Assemble this garment on a UE 5.9 MetaHuman preset and render 4 views.
+        </span>
+      </div>
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span className="font-medium">Preset</span>
+        <FilterSelect
+          label="MetaHuman preset"
+          value={preset}
+          onChange={setPreset}
+          items={options.presets.map((name) => ({ value: name, label: name }))}
+        />
+      </label>
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span className="font-medium">Hairstyle</span>
+        <FilterSelect
+          label="Hairstyle"
+          value={hair}
+          onChange={setHair}
+          items={[
+            { value: "", label: "Preset default" },
+            ...options.hairs.map((item) => ({ value: item.id, label: item.label })),
+          ]}
+        />
+      </label>
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span className="font-medium">Hair color</span>
+        <FilterSelect
+          label="Hair color"
+          value={hairColor}
+          onChange={setHairColor}
+          items={[
+            { value: "", label: "Preset default" },
+            ...options.hairColors.map((color) => ({
+              value: color,
+              label: color[0].toUpperCase() + color.slice(1),
+            })),
+          ]}
+        />
+      </label>
+      <Button
+        variant="outline"
+        onClick={() =>
+          onRender({
+            preset,
+            ...(hair && { hair }),
+            ...(hairColor && { hairColor }),
+          })
+        }
+      >
+        {current ? "Re-render in Unreal" : "Render in Unreal"}
+      </Button>
+    </fieldset>
   );
 }
 
