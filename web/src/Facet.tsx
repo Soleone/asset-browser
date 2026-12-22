@@ -1,4 +1,4 @@
-import { ChevronDown, Settings2, Star, type LucideIcon } from "lucide-react";
+import { ChevronDown, Settings2, Star, TextSearch, type LucideIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -83,32 +83,34 @@ export function Facet({
         ref={trigger}
         render={
           <Button
-            variant={!scope && (value || packActions?.scopeLabel) ? "secondary" : "outline"}
-            className={scope ? "w-36 justify-between" : undefined}
+            variant={value || packActions?.scopeLabel ? "secondary" : "outline"}
+            size={scope ? "icon" : "default"}
           />
         }
         aria-label={`${menuLabel}: ${summary ?? (scope ? "All text" : value ? "none" : "all")}`}
         title={
-          selected.length
-            ? `${label}: ${items
-                .filter((item) => selected.includes(item.value))
-                .map((item) => item.label)
-                .join(", ")}`
-            : summary
+          scope
+            ? `${label}: ${summary ?? "All text"}`
+            : selected.length
+              ? `${label}: ${items
+                  .filter((item) => selected.includes(item.value))
+                  .map((item) => item.label)
+                  .join(", ")}`
+              : summary
         }
       >
         {scope ? (
-          <span className="truncate">{summary ?? "All text"}</span>
+          <TextSearch />
         ) : (
           <>
-            {Icon && <Icon data-icon="inline-start" />}
+            {Icon && <Icon data-icon="inline-start" className="max-xl:hidden" />}
             {label}
             {(summary || value) && (
               <span className="max-w-28 truncate text-muted-foreground">{summary ?? "None"}</span>
             )}
+            <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
           </>
         )}
-        <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
       </PopoverTrigger>
       <FacetContent
         wide={label === "Packs"}

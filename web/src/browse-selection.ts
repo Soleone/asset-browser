@@ -70,6 +70,7 @@ export function useAssetSelection(results: Reference[]) {
   };
 
   return {
+    assets: selected,
     count: selected.length,
     keys: new Set(selected.map(assetKey)),
     text,

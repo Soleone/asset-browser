@@ -888,5 +888,16 @@ export const changeTags = (assets: Asset[], change: TagChange) =>
     ...change,
   });
 
+/** Paths are looked up within a pack, so each pack is its own request. */
+export const addPicks = (list: string, assets: { pack: string; path: string }[]) =>
+  Promise.all(
+    [...new Set(assets.map(({ pack }) => pack))].map((pack) =>
+      api<{ added: number }>("/api/picks", {
+        list,
+        pack,
+        paths: assets.filter((asset) => asset.pack === pack).map(({ path }) => path),
+      }),
+    ),
+  );
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

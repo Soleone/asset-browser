@@ -39,20 +39,19 @@ export function StepPill({ step, tone }: { step: string; tone: Tone }) {
 const applicable = (asset: Asset) =>
   Object.entries(asset.steps).filter(([, step]) => step.state !== "none");
 
-// Done is filled green, failed red, and a step still to run is an empty ring.
-const dot = (state: StepState) =>
-  `inline-block size-2 shrink-0 rounded-full ${state === "done" ? "bg-success" : state === "failed" ? "bg-destructive" : "border border-muted-foreground"}`;
-
-/** One dot for all of an asset's import steps: green when all are done, red when one failed. */
+/** A dot when an asset's import isn't finished: red when a step failed, else an empty ring. */
 export function StepDot({ asset, className = "" }: { asset: Asset; className?: string }) {
   const states = applicable(asset).map(([, step]) => step.state);
-  if (!states.length) return null;
-  const [state, label]: [StepState, string] = states.includes("failed")
-    ? ["failed", "An import step failed"]
-    : states.every((s) => s === "done")
-      ? ["done", "Imported"]
-      : ["missing", "Import not finished"];
-  return <span role="img" aria-label={label} className={`${dot(state)} ${className}`} />;
+  if (states.every((state) => state === "done")) return null;
+  const failed = states.includes("failed");
+  const label = failed ? "An import step failed" : "Import not finished";
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      className={`inline-block size-2 shrink-0 rounded-full ${failed ? "bg-destructive" : "border border-muted-foreground"} ${className}`}
+    />
+  );
 }
 
 /** Each import step that applies to the asset, and how far it got. */
