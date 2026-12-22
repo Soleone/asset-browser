@@ -31,6 +31,7 @@ import {
   selectAnimationMesh,
   loadSimilar,
 } from "@/api";
+import { Audition } from "@/Audition";
 import { actionCounts, nameHas, uniqueNames } from "@/clips";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { MeshDelivery } from "@/MeshDelivery";
@@ -142,6 +143,15 @@ export function AssetDetail({
   useEffect(() => {
     popup.current?.scrollTo(0, 0);
   }, [asset]);
+  // The key of the character whose clips play together, so opening another asset ends it.
+  const [auditioned, setAuditioned] = useState("");
+  const auditioning = asset !== null && auditioned === assetKey(asset);
+  const clips =
+    asset?.kind === "skeletal-mesh" && media(asset, "model") && shown
+      ? uniqueNames(shown.animations).filter(
+          (clip): clip is Asset => clip.kind !== undefined && Boolean(media(clip, "animation")),
+        )
+      : [];
   const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
   return (
     <Dialog open={asset !== null} onOpenChange={(open) => open || onClose()}>
@@ -227,7 +237,11 @@ export function AssetDetail({
             </div>
             <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
               <div className="relative min-w-0">
-                <Preview asset={asset} neighbours={neighbours} />
+                {auditioning && shown ? (
+                  <Audition character={asset} clips={clips} />
+                ) : (
+                  <Preview asset={asset} neighbours={neighbours} />
+                )}
                 {asset.media.length === 0 && asset.kind !== "material" && (
                   <Tip label="Only a thumbnail so far: this pack was cataloged before 3D models, full textures and sounds were saved. Staging the pack again adds them.">
                     <span className="absolute bottom-2 left-2 rounded-md bg-background/80 p-1">
@@ -340,6 +354,18 @@ export function AssetDetail({
                     />
                   )}
                 </div>
+                {clips.length > 1 && (
+                  <div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={auditioning}
+                      onClick={() => setAuditioned(auditioning ? "" : assetKey(asset))}
+                    >
+                      {auditioning ? "Back to the model" : "Play clips together"}
+                    </Button>
+                  </div>
+                )}
                 {shown && (shown.skeleton || shown.animations.length > 0) && (
                   <LinkList
                     key={assetKey(asset) + "animations"}

@@ -14,6 +14,7 @@ For the reasoning behind the workflow, see [Generative animation field notes](ge
 2. Choose 2 to 6 seconds and 1 to 4 takes. The model takes one to two minutes to load, then about 10 seconds a take, and up to a minute to put them on Manny. **Stop** ends the job.
 3. Compare the takes, which play side by side. Drag to look at hands and feet. A note under a take says when it clearly misses the description or a hand sinks into the body. No note doesn't mean it looks good.
 4. **Save** the ones you like to a pack, and **Open in Browse** to see one there. On a generated character, find it under **Mannequin previews**.
+5. **Play clips together**, on a character's page in Browse, plays an idle, walk, run and stop one after another so you can judge how they fit. It says how far the feet slide at each switch. Pick other clips below it; the choice isn't saved.
 
 ## Compare gesture experiments
 
