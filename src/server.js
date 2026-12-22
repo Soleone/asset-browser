@@ -117,7 +117,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
     const packScope = q.get('packScope') || undefined;
     const downloaded = packScope === 'downloaded' ? await downloadedPackIds(db, fetching?.cache, fetching?.scratch) : undefined;
-    const project = q.get('project') ? await projectAssets(db, listedProject(db, q.get('project'))) : undefined;
+    const project = q.get('project') ? await projectAssets(db, listedProject(db, q.get('project')), q.get('group')) : undefined;
     const started = performance.now();
     const withCoverage = q.get('coverage') === '1';
     const result = await search(db, q.get('q') ?? '', { ...filters, list: q.get('list'), packScope, downloaded, project, onlyProject: Boolean(project) && q.get('onlyProject') === '1', withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
@@ -199,8 +199,8 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, { projects: listed, canApply: Boolean(fetching) });
   }
   if (req.method === 'POST' && url.pathname === '/api/projects/scan') {
-    const { ids, uncataloged } = await scanProject(db, listedProject(db, (await readJson(req)).project));
-    return sendJson(res, 200, { assets: ids.size, uncataloged });
+    const { ids, uncataloged, groups } = await scanProject(db, listedProject(db, (await readJson(req)).project));
+    return sendJson(res, 200, { assets: ids.size, uncataloged, groups: groups.map(({ id, label, assets }) => ({ id, label, assets })) });
   }
   if (url.pathname === '/api/folders') {
     const change = req.method === 'POST' ? await readJson(req) : {};

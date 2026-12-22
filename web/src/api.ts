@@ -524,6 +524,7 @@ export const searchAssets = (
     list?: string;
     project?: string;
     onlyProject?: "1";
+    group?: string;
     kind: string;
     pack: string;
     packScope?: string;
@@ -635,7 +636,9 @@ export const changeProjects = (change: { add: string } | { remove: string }) =>
   api<Projects>("/api/projects", change);
 
 /** assets: how many catalog assets the project has; uncataloged: its other Unreal files. */
-export type ProjectScan = { assets: number; uncataloged: number };
+/** An area, a place in one or an enemy, with how many of its assets are more than a texture or material. */
+export type ProjectGroup = { id: string; label: string; assets: number };
+export type ProjectScan = { assets: number; uncataloged: number; groups: ProjectGroup[] };
 export const scanProject = (project: string) => api<ProjectScan>("/api/projects/scan", { project });
 
 /** What gets added: a whole pick list or one asset. */

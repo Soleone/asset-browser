@@ -52,6 +52,7 @@ import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
 import { activeFetch, FetchActivity, fetchSummary, useFetchActivity } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
+import { GroupSelect } from "@/GroupSelect";
 import { Generate, type GenerateStart } from "@/Generate";
 import { activeMesh, useMeshJobs } from "@/mesh-jobs";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
@@ -130,6 +131,7 @@ export function App() {
     params.get("project") ?? localStorage.project ?? "",
   );
   const [showProject, setShowProject] = useState(!SHOWCASE && params.has("project"));
+  const [group, setGroup] = useState(params.get("group") ?? "");
   const [scan, setScan] = useState<(ProjectScan & { project: string }) | null>(null);
   const [managing, setManaging] = useState(false);
   const [managingPacks, setManagingPacks] = useState(false);
@@ -157,6 +159,9 @@ export function App() {
 
   const activeProject = projects.projects.some((p) => p.name === project) ? project : "";
   const inProject = scan && scan.project === activeProject ? scan : null;
+  // A linked group may be gone from the project since.
+  const activeGroup = showProject ? inProject?.groups.find(({ id }) => id === group) : undefined;
+  const groupId = activeGroup?.id ?? "";
   const projectAdds = jobs.filter(
     (job) => job.project === activeProject && job.state === "done",
   ).length;
@@ -198,6 +203,7 @@ export function App() {
             ...(scopedList && { list: scopedList }),
             ...(inProject && { project: inProject.project }),
             ...(showProject && { onlyProject: "1" }),
+            ...(groupId && { group: groupId, kind: query.kind || "-texture,material" }),
             in: query.in || DEFAULT_IN,
             offset,
           },
@@ -216,7 +222,7 @@ export function App() {
         if (pendingPage.current === request) pendingPage.current = null;
       }
     },
-    [query, scopedList, inProject, showProject],
+    [query, scopedList, inProject, showProject, groupId],
   );
 
   const loadMore = useCallback(() => {
@@ -280,14 +286,19 @@ export function App() {
     const p = new URLSearchParams(
       Object.entries({
         ...query,
-        ...(!SHOWCASE && { list, only: showPicks ? "1" : "", project: showProject ? project : "" }),
+        ...(!SHOWCASE && {
+          list,
+          only: showPicks ? "1" : "",
+          project: showProject ? project : "",
+          group: showProject ? group : "",
+        }),
         asset,
         assetPack: folderAsset ? open.pack : "",
         view: generate ? "generate" : "",
       }).filter(([, v]) => v),
     );
     history.replaceState(null, "", p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname);
-  }, [query, list, showPicks, project, showProject, open, generate]);
+  }, [query, list, showPicks, project, showProject, group, open, generate]);
   useEffect(() => {
     const linked = params.get("asset");
     if (!linked) return;
@@ -354,6 +365,7 @@ export function App() {
     if (name === NO_PROJECT) setShowProject(false);
     localStorage.project = name === NO_PROJECT ? "" : name;
     setProject(localStorage.project);
+    setGroup("");
   };
   // Without a project yet, adding opens the list of projects to add one.
   const addToProject = (target: Omit<FetchTarget, "project">, label: string) => {
@@ -442,7 +454,7 @@ export function App() {
     page.error ??
     (showProject && !inProject
       ? `Reading ${project}…`
-      : `${resultCount}${showPicks ? ` in "${list}"` : ""}${showProject ? ` in ${project}` : ""}`);
+      : `${resultCount}${showPicks ? ` in "${list}"` : ""}${showProject ? ` in ${activeGroup?.label ?? project}` : ""}`);
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -665,6 +677,9 @@ export function App() {
       <div
         className={`flex-wrap items-center gap-4 px-4 pt-3 text-sm ${generate ? "hidden" : "flex"}`}
       >
+        {showProject && inProject && inProject.groups.length > 0 && (
+          <GroupSelect groups={inProject.groups} value={groupId} onChange={setGroup} />
+        )}
         <p className="text-muted-foreground">{status}</p>
         {selection.count > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -717,7 +732,10 @@ export function App() {
             <X />
           </Badge>
         )}
-        {showProject && inProject && inProject.uncataloged > 0 && (
+        {activeGroup && !query.kind && (
+          <p className="text-muted-foreground">Textures and materials are under Kinds</p>
+        )}
+        {showProject && inProject && !activeGroup && inProject.uncataloged > 0 && (
           <p className="text-muted-foreground">
             {inProject.uncataloged.toLocaleString()} other project files aren’t in the catalog
           </p>
