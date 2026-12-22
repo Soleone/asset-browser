@@ -65,6 +65,7 @@ export function Facet({
     : selected.length === 1
       ? (items.find((item) => item.value === selected[0])?.label ?? selected[0])
       : `${selected.length} selected`;
+  const narrowed = Boolean(term.trim()) || source !== "All";
   const visible = items.filter(
     (item) =>
       (source === "All" || source === item.source) &&
@@ -183,14 +184,23 @@ export function Facet({
         <div className="flex flex-wrap justify-between gap-x-3 px-1 text-xs text-muted-foreground">
           {!scope && (
             <span>
-              {term.trim() || source !== "All"
-                ? `${visible.length} of ${items.length}`
-                : items.length}{" "}
-              {noun}
+              {narrowed ? `${visible.length} of ${items.length}` : items.length} {noun}
             </span>
           )}
           <span>{scope ? "Click a field for one" : "Name for one"} · Checkboxes for several</span>
         </div>
+        {!scope && narrowed && visible.length > 0 && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={visible.every((item) => selected.includes(item.value))}
+            onClick={() =>
+              onChange([...new Set([...selected, ...visible.map((item) => item.value)])].join(","))
+            }
+          >
+            Select all listed
+          </Button>
+        )}
         {countNote && <p className="px-1 text-xs text-muted-foreground">{countNote}</p>}
         <ul
           aria-label={label}
