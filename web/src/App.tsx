@@ -78,6 +78,7 @@ import { ListScopeButton } from "@/components/variants/facet";
 
 const NEW_LIST = "new-list";
 const NO_PROJECT = "no-project";
+const NO_GROUPS: ProjectScan["groups"] = [];
 const MANAGE_PROJECTS = "manage-projects";
 const PREVIEW_MODES = [
   { value: "thumbnails", label: "Thumbnails" },
@@ -931,6 +932,15 @@ export function App() {
         picked={open !== null && picked.has(assetKey(open))}
         onTogglePick={togglePick}
         project={project}
+        groups={inProject?.groups ?? NO_GROUPS}
+        onGroup={(id) => {
+          setOpen(null);
+          setTyped("");
+          filter({ q: "", kind: "", pack: "", packScope: "", skeleton: "", tag: "" });
+          setShowPicks(false);
+          setShowProject(true);
+          setGroup(id);
+        }}
         onAddToProject={(asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name)}
         onSkeleton={(skeleton) => {
           setOpen(null);

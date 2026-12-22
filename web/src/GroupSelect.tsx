@@ -9,9 +9,10 @@ const SECTIONS = [
   { label: "Items", prefix: "item." },
   { label: "Weapons", prefix: "weapon." },
   { label: "Things", prefix: "thing." },
+  { label: "The rest", prefix: "rest." },
 ];
 
-/** Narrows a project to one of its areas, places, enemies, items, weapons or kinds of things. */
+/** Narrows a project to one of its areas, places, enemies, items, weapons or kinds of things, or to the rest. */
 export function GroupSelect({
   groups,
   value,

@@ -7,7 +7,7 @@ import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, link
   setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
-import { projectAssets, scanProject } from './project-assets.js';
+import { groupsOfAsset, projectAssets, scanProject } from './project-assets.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
@@ -201,6 +201,10 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (req.method === 'POST' && url.pathname === '/api/projects/scan') {
     const { ids, uncataloged, groups } = await scanProject(db, listedProject(db, (await readJson(req)).project));
     return sendJson(res, 200, { assets: ids.size, uncataloged, groups: groups.map(({ id, label, assets }) => ({ id, label, assets })) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/projects/groups') {
+    const q = url.searchParams;
+    return sendJson(res, 200, { groups: await groupsOfAsset(db, listedProject(db, q.get('project')), q.get('pack'), q.get('path')) });
   }
   if (url.pathname === '/api/folders') {
     const change = req.method === 'POST' ? await readJson(req) : {};

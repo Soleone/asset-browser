@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { openCatalog, saveAssets, search } from '../src/catalog.js';
 import { setPackPreference } from '../src/pack-management.js';
-import { projectAssets, scanProject } from '../src/project-assets.js';
+import { groupsOfAsset, projectAssets, scanProject } from '../src/project-assets.js';
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'project-assets-'));
@@ -83,7 +83,7 @@ function unrealPackage(type, uses = [], { header = [], numbered = [], body = Buf
 test('browse.project-groups: areas, places, enemies, items, weapons and things have the catalog assets they lead to', async t => {
   const { db, project, put, save, names } = fixture(t);
   save('ruins', [{ path: '/Game/Ruins/SM_Crate.SM_Crate' }, { path: '/Game/Ruins/M_Wood.M_Wood', kind: 'material' },
-    { path: '/Game/Ruins/SM_Unused.SM_Unused' },
+    { path: '/Game/Ruins/SM_Unused.SM_Unused' }, { path: '/Game/Ruins/SM_Spare.SM_Spare' }, { path: '/Game/Ruins/SM_Named.SM_Named' },
     { path: '/Game/Ruins/SM_Club_1.SM_Club_1' }, { path: '/Game/Ruins/SM_Club_2.SM_Club_2' }, { path: '/Game/Ruins/SK_Bat.SK_Bat', kind: 'skeletal-mesh' },
     { path: '/Game/Ruins/SK_Dummy.SK_Dummy', kind: 'skeletal-mesh' }, { path: '/Game/Ruins/A_Fly.A_Fly', kind: 'animation' }]);
   put('Content/Ruins/SM_Crate.uasset', unrealPackage('StaticMesh', ['/Game/Ruins/M_Wood']));
@@ -97,8 +97,14 @@ test('browse.project-groups: areas, places, enemies, items, weapons and things h
   put('Content/Bat/A_Fly.uasset', unrealPackage('AnimSequence', ['/Game/Ruins/SK_Dummy']));
   put('Content/NPCs/DA_Bat.uasset', unrealPackage('CreatureTuning', ['/Game/Ruins/SK_Bat', '/Game/Bat/A_Fly']));
   put('Content/Items/DA_CellKey.uasset', unrealPackage('ItemLook', ['/Game/Ruins/SM_Unused']));
+  put('Content/Items/DA_IronKey.uasset', unrealPackage('ItemLook', ['/Game/Ruins/SM_Unused']));
+  put('data/world.json', JSON.stringify({ loot: { 'loot.crate': { 'item.cell-key': 100 } } }));
   put('Content/Player/Weapons/DA_Club.uasset', unrealPackage('WeaponLook', [], { numbered: [['/Game/Ruins/SM_Club', 1]] }));
+  put('Content/Ruins/SM_Spare.uasset', unrealPackage('StaticMesh'));
+  put('Content/Ruins/BP_Demo.uasset', unrealPackage('Blueprint', ['/Game/Ruins/SM_Spare']));
+  put('Content/Ruins/SM_Named.uasset', unrealPackage('StaticMesh'));
   put('Source/Game/Game.Build.cs');
+  put('Source/Game/Hands.cpp', 'TEXT("/Game/Ruins/SM_Named.SM_Named")');
   put('Content/Maps/World.umap', unrealPackage('World', ['/Game/Ruins/SM_Unused']));
 
   const folder = (id, label, parent) => put(`Content/__ExternalObjects__/${label}.uasset`, unrealPackage('ActorFolder', [], { header:
@@ -107,19 +113,23 @@ test('browse.project-groups: areas, places, enemies, items, weapons and things h
   folder(prison, 'area.prison');
   folder(cell, 'dark-cell', prison);
   folder(props, 'dressing', cell);
-  const place = (name, id, uses, type = '/Script/Engine.StaticMeshActor') => put(`Content/__ExternalActors__/${name}.uasset`,
-    unrealPackage('Actor', ['/Game/Maps/World', ...uses], { header: ['ActorMetaDataClass', type], body: Buffer.from(id, 'hex').swap32() }));
-  place('crate', props, ['/Game/Ruins/SM_Crate'], '/Script/Game.LightSource');
+  const place = (name, id, uses, type = '/Script/Engine.StaticMeshActor', holds = []) => put(`Content/__ExternalActors__/${name}.uasset`,
+    unrealPackage('Actor', ['/Game/Maps/World', ...uses], { header: ['ActorMetaDataClass', type, ...holds], body: Buffer.from(id, 'hex').swap32() }));
+  place('crate', props, ['/Game/Ruins/SM_Crate'], '/Script/Game.LightSource', ['loot.crate']);
   place('wall', props, ['/Game/Ruins/SM_Crate']);
   place('bat', prison, ['/Game/NPCs/DA_Bat'], '/Script/Game.Creature');
 
   const { groups } = await scanProject(db, project);
   assert.deepEqual(groups.map(({ id, label, assets }) => [id, label, assets]), [
-    ['area.prison', 'Prison', 3], ['area.prison/dark-cell', 'Prison / Dark cell', 1], ['enemy.bat', 'Bat', 2],
-    ['item.cellkey', 'Cell key', 1], ['weapon.club', 'Club', 1], ['thing.lightsource', 'Light source', 1]]);
+    ['area.prison', 'Prison', 4], ['area.prison/dark-cell', 'Prison / Dark cell', 2], ['enemy.bat', 'Bat', 2],
+    ['item.*key', 'Every key', 1], ['item.cellkey', 'Cell key', 1], ['item.ironkey', 'Iron key', 1], ['weapon.club', 'Club', 1], ['thing.lightsource', 'Light source', 1],
+    ['rest.elsewhere', 'Used elsewhere', 2], ['rest.unused', 'Not used', 2]]);
   const inGroup = async group => names({ project: await projectAssets(db, project, group), onlyProject: true });
-  assert.deepEqual(await inGroup('area.prison/dark-cell'), ['/Game/Ruins/M_Wood.M_Wood', '/Game/Ruins/SM_Crate.SM_Crate']);
+  assert.deepEqual(await inGroup('area.prison/dark-cell'), ['/Game/Ruins/M_Wood.M_Wood', '/Game/Ruins/SM_Crate.SM_Crate', '/Game/Ruins/SM_Unused.SM_Unused']);
   assert.deepEqual(await inGroup('enemy.bat'), ['/Game/Ruins/A_Fly.A_Fly', '/Game/Ruins/SK_Bat.SK_Bat']);
   assert.deepEqual(await inGroup('weapon.club'), ['/Game/Ruins/SM_Club_1.SM_Club_1']);
+  assert.deepEqual(await inGroup('rest.elsewhere'), ['/Game/Ruins/SK_Dummy.SK_Dummy', '/Game/Ruins/SM_Named.SM_Named']);
+  assert.deepEqual(await inGroup('rest.unused'), ['/Game/Ruins/SM_Club_2.SM_Club_2', '/Game/Ruins/SM_Spare.SM_Spare']);
+  assert.deepEqual(await groupsOfAsset(db, project, 'ruins', '/Game/Ruins/SM_Crate.SM_Crate'), ['area.prison', 'area.prison/dark-cell', 'thing.lightsource']);
   await assert.rejects(projectAssets(db, project, 'area.gone'), /Unknown project group/);
 });

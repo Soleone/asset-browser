@@ -16,6 +16,7 @@ import {
   type Asset,
   type Draft,
   type Linked,
+  type ProjectGroup,
   type TagChange,
   type TagCount,
   SHOWCASE,
@@ -47,6 +48,7 @@ import { GrowingDialogContent } from "@/components/variants/dialog";
 import { Skins } from "@/Skins";
 import { StepList } from "@/Steps";
 import { TagEditor } from "@/Tags";
+import { UsedIn } from "@/UsedIn";
 import { SoundView } from "@/viewers/SoundView";
 import { TextureView } from "@/viewers/TextureView";
 
@@ -62,6 +64,9 @@ type Props = {
   onTogglePick: (asset: Asset) => void;
   /** The project chosen in the header, empty when none. */
   project: string;
+  /** The parts of that project, empty until it has been read. */
+  groups: ProjectGroup[];
+  onGroup: (id: string) => void;
   onAddToProject: (asset: Asset) => void;
   /** Your tags across the catalog, most used first, to suggest. */
   tags: TagCount[];
@@ -95,6 +100,8 @@ export function AssetDetail({
   picked,
   onTogglePick,
   project,
+  groups,
+  onGroup,
   onAddToProject,
   tags,
   onRetag,
@@ -251,6 +258,15 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                {groups.length > 0 && (
+                  <UsedIn
+                    key={assetKey(asset) + "groups"}
+                    asset={asset}
+                    project={project}
+                    groups={groups}
+                    onGroup={onGroup}
+                  />
+                )}
                 {made?.master && shown && (
                   <Skins
                     key={assetKey(asset) + "skins"}
