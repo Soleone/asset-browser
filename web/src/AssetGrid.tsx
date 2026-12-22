@@ -1,23 +1,9 @@
 import { Box, LoaderCircle, PersonStanding } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import {
-  type Draft,
-  type MeshJob,
-  type MeshKind,
-  type MeshSnapshot,
-  stopMesh,
-  takeUrl,
-} from "@/api";
+import { type Draft, type MeshKind, type MeshSnapshot, stopMesh, takeUrl } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  type DraftState,
-  activeMesh,
-  draftState,
-  draftTitle,
-  nextStep,
-  pickedTake,
-} from "@/mesh-jobs";
+import { activeMesh, draftState, draftStatus, draftTitle, pickedTake } from "@/mesh-jobs";
 
 const PAGE = 24;
 const filters = [
@@ -27,25 +13,7 @@ const filters = [
   { value: "saved", label: "In a pack" },
 ] as const;
 
-/** What an asset wants from the user, in a few words. */
-function status(draft: Draft, state: DraftState, job?: MeshJob) {
-  if (state === "working") return job?.progress ?? "Queued";
-  if (draft.error) return "Failed";
-  if (pickedTake(draft, "finish")?.review?.ok === false)
-    return state === "saved" ? "In the pack, failed the check" : "Failed the check";
-  if (state === "saved") return "In the pack";
-  const next = nextStep(draft);
-  return (
-    {
-      image: "Not drawn yet",
-      cutout: "Pick a picture",
-      mesh: "Build the mesh",
-      finish: "Check the mesh",
-    }[next as "image"] ?? "Ready to save"
-  );
-}
-
-function AssetPicture({ draft }: { draft: Draft }) {
+export function AssetPicture({ draft }: { draft: Draft }) {
   const take = pickedTake(draft, "cutout") ?? pickedTake(draft, "image");
   const Icon = draft.kind === "prop" ? Box : PersonStanding;
   return take ? (
@@ -56,7 +24,11 @@ function AssetPicture({ draft }: { draft: Draft }) {
       className="size-full object-contain"
     />
   ) : (
-    <Icon className="size-10 text-muted-foreground/50" strokeWidth={1.25} aria-hidden />
+    <Icon
+      className="size-1/2 max-h-10 max-w-10 text-muted-foreground/50"
+      strokeWidth={1.25}
+      aria-hidden
+    />
   );
 }
 
@@ -166,7 +138,7 @@ export function AssetGrid({
                           />
                         )
                       )}
-                      {status(draft, at, job)}
+                      {draftStatus(draft, at, job)}
                     </span>
                   </span>
                 </button>

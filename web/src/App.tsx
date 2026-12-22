@@ -1,5 +1,4 @@
 import {
-  Activity,
   Bone,
   Check,
   Copy,
@@ -60,8 +59,11 @@ import { GroupParts } from "@/GroupParts";
 import { ListControl, ListMenu } from "@/ListControl";
 import { partsOf } from "@/project-nav";
 import { RemoveDialog } from "@/RemoveDialog";
-import { Generate, type GenerateStart } from "@/Generate";
-import { activeMesh, useMeshJobs } from "@/mesh-jobs";
+import { Generate, type GeneratePlace } from "@/Generate";
+import { activity } from "@/activity";
+import { ActivityPanel } from "@/ActivityPanel";
+import { useMeshJobs } from "@/mesh-jobs";
+import { useSoundJobs } from "@/sound-jobs";
 import { DEFAULT_IN, SearchIn } from "@/SearchIn";
 import { Sidebar } from "@/Sidebar";
 import { ImportDialog } from "@/Import";
@@ -94,7 +96,7 @@ const wide = matchMedia("(min-width: 64rem)");
 const sidebarAtStart = () => wide.matches && localStorage.sidebar !== "closed";
 const params = new URLSearchParams(location.search);
 const lastGenerateTab = () =>
-  (localStorage.getItem("generateTab") ?? "prop") as GenerateStart["tab"];
+  (localStorage.getItem("generateTab") ?? "prop") as GeneratePlace["tab"];
 const showcaseRepo = (showcase as { repo?: string }).repo;
 
 export function App() {
@@ -158,12 +160,23 @@ export function App() {
   const [fetchOpen, setFetchOpen] = useState(false);
   const [dismissedFetch, setDismissedFetch] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
-  const [generate, setGenerate] = useState<GenerateStart | null>(() =>
-    !SHOWCASE && params.get("view") === "generate" ? { tab: lastGenerateTab() } : null,
+  const [generate, setGenerate] = useState(!SHOWCASE && params.get("view") === "generate");
+  // Generate stays mounted from its first visit on, so its forms and unpicked sounds survive browsing.
+  const [generatePlace, setGeneratePlace] = useState<GeneratePlace | null>(() =>
+    generate ? { tab: lastGenerateTab() } : null,
   );
+  const goInGenerate = (change: Partial<GeneratePlace>) => {
+    if (change.tab) localStorage.setItem("generateTab", change.tab);
+    setGeneratePlace((place) => ({ tab: lastGenerateTab(), ...place, ...change }));
+  };
+  const openGenerate = (change: Partial<GeneratePlace> = {}) => {
+    goInGenerate(change);
+    setGenerate(true);
+  };
+  const [soundOpened, setSoundOpened] = useState(false);
+  if (generatePlace?.tab === "sound" && !soundOpened) setSoundOpened(true);
+  const sounds = useSoundJobs(soundOpened);
   const meshes = useMeshJobs(!SHOWCASE);
-  const meshesRunning =
-    meshes.state?.jobs.filter((job) => activeMesh(job) || (job.motion && !job.endedAt)).length ?? 0;
   const [tagging, setTagging] = useState(false);
   // The filters wrap onto a second line when they get long, and what sticks below them moves along.
   const header = useRef<HTMLElement>(null);
@@ -510,7 +523,7 @@ export function App() {
     void load();
   };
   const browseGenerated = (pack: string, kind = "sound") => {
-    setGenerate(null);
+    setGenerate(false);
     setTyped("");
     setShowPicks(false);
     setShowProject(false);
@@ -557,7 +570,7 @@ export function App() {
           className={`px-1 font-heading font-medium ${SHOWCASE ? "" : "max-2xl:hidden"}`}
           onClick={() => {
             setOpen(null);
-            setGenerate(null);
+            setGenerate(false);
             setTyped("");
             setShowPicks(false);
             setShowProject(false);
@@ -584,20 +597,14 @@ export function App() {
           <Tabs
             value={generate ? "generate" : "browse"}
             onValueChange={(next) => {
-              if (generate) refreshGenerated();
-              setGenerate(next === "generate" ? { tab: lastGenerateTab() } : null);
+              if (next === "generate") return openGenerate();
+              refreshGenerated();
+              setGenerate(false);
             }}
           >
             <TabsList aria-label="Workspace">
               <TabsTrigger value="browse">Browse</TabsTrigger>
-              <TabsTrigger value="generate">
-                Generate
-                {meshesRunning > 0 && (
-                  <Badge variant="secondary" aria-label={`${meshesRunning} running or queued`}>
-                    {meshesRunning}
-                  </Badge>
-                )}
-              </TabsTrigger>
+              <TabsTrigger value="generate">Generate</TabsTrigger>
             </TabsList>
           </Tabs>
         )}
@@ -718,9 +725,15 @@ export function App() {
                 <Import data-icon="inline-start" />
                 <span className="max-2xl:hidden">Import</span>
               </Button>
-              <IconButton label="Fetch activity" onClick={() => setFetchOpen(true)}>
-                <Activity />
-              </IconButton>
+              <ActivityPanel
+                jobs={activity(meshes.state, sounds.state?.jobs ?? [], jobs)}
+                onOpen={async (target) => {
+                  if (target === "fetches") return setFetchOpen(true);
+                  if ("pack" in target) return setOpen(await loadAsset(target.pack, target.path));
+                  openGenerate({ asset: undefined, ...target });
+                }}
+                refresh={meshes.refresh}
+              />
             </>
           )}
           <ThemePicker />
@@ -830,11 +843,13 @@ export function App() {
               )}
             </div>
           )}
-          {generate && (
+          {generatePlace && (
             <Generate
-              key={generate.asset}
-              start={generate}
+              visible={generate}
+              place={generatePlace}
+              onPlace={goInGenerate}
               meshes={meshes}
+              sounds={soundOpened ? sounds : undefined}
               onOpen={setOpen}
               onBrowse={browseGenerated}
               onChange={refreshGenerated}
@@ -1145,14 +1160,20 @@ export function App() {
           const meta = generatedSound(asset);
           if (!meta) return;
           setOpen(null);
-          setGenerate({
+          openGenerate({
             tab: "sound",
-            sound: { pack: asset.pack, prompt: meta.prompt, duration: meta.duration },
+            asset: undefined,
+            sound: {
+              askedAt: Date.now(),
+              pack: asset.pack,
+              prompt: meta.prompt,
+              duration: meta.duration,
+            },
           });
         }}
         onSteps={({ id, kind }) => {
           setOpen(null);
-          setGenerate({ tab: kind, asset: id });
+          openGenerate({ tab: kind, asset: id });
         }}
         onDeleteSound={() => {
           setOpen(null);

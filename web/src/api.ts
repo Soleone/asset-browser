@@ -146,6 +146,8 @@ export type GenerationJob = GenerationInput & {
   id: string;
   state: "queued" | "running" | "stopping" | "stopped" | "done" | "failed";
   progress: string;
+  queuedAt: number;
+  startedAt?: number;
   results: GenerationTake[];
   error?: string;
   endedAt?: number;
@@ -202,7 +204,6 @@ export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
     draft?: string;
     motion?: string;
     step?: DraftStep | "save";
-    startedAt?: number;
     results: MeshResult[];
   };
 /** Parts in these colors give off light. Without colors, the brightest parts do. */

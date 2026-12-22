@@ -13,6 +13,7 @@ const guide = "https://github.com/Soleone/asset-browser/blob/main/mesh/README.md
 /** Describe an asset on the left; every asset made so far on the right. An open one takes the whole page. */
 export function GenerateMesh({
   kind,
+  visible,
   asset,
   onAsset,
   library,
@@ -21,8 +22,9 @@ export function GenerateMesh({
   onOpen,
 }: {
   kind: MeshKind;
-  asset: string | null;
-  onAsset: (id: string | null) => void;
+  visible: boolean;
+  asset?: string;
+  onAsset: (id?: string) => void;
   library: Library;
   onUpdateLibrary: (next: Library) => void;
   meshes: ReturnType<typeof useMeshJobs>;
@@ -48,7 +50,8 @@ export function GenerateMesh({
         draft={draft}
         state={state}
         refresh={refresh}
-        onClose={() => onAsset(null)}
+        visible={visible}
+        onClose={() => onAsset()}
         onOpen={onOpen}
       />
     );

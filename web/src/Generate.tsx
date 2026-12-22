@@ -7,47 +7,50 @@ import { GenerateMesh } from "@/GenerateMesh";
 import { GenerateMotion } from "@/GenerateMotion";
 import { GenerateSound } from "@/GenerateSound";
 import type { useMeshJobs } from "@/mesh-jobs";
+import type { useSoundJobs } from "@/sound-jobs";
 
-export type GenerateStart = {
+export type GeneratePlace = {
   tab: "prop" | "character" | "motion" | "sound";
-  sound?: Partial<GenerationInput>;
-  /** An asset in progress to open right away. */
+  /** An asset or motion in progress that is open. */
   asset?: string;
+  motion?: string;
+  /** What the sound form starts with. A new one starts the form over. */
+  sound?: Partial<GenerationInput> & { askedAt: number };
 };
 
-/** Takes Browse's place while open: what to make on the left, its jobs and results on the right. */
+/** Takes Browse's place while visible: what to make on the left, its jobs and results on the right. */
 export function Generate({
-  start,
+  visible,
+  place,
+  onPlace,
   meshes,
+  sounds,
   onOpen,
   onBrowse,
   onChange,
 }: {
-  start: GenerateStart;
+  visible: boolean;
+  place: GeneratePlace;
+  onPlace: (change: Partial<GeneratePlace>) => void;
   meshes: ReturnType<typeof useMeshJobs>;
+  /** Without them the sound tab hasn't been opened yet. */
+  sounds?: ReturnType<typeof useSoundJobs>;
   onOpen: (asset: Asset) => void;
   onBrowse: (pack: string, kind: string) => void;
   onChange: () => void;
 }) {
-  const [tab, setTab] = useState(start.tab);
-  const [kind, setKind] = useState<MeshKind>(start.tab === "character" ? "character" : "prop");
-  // Opening the sound tab loads its model, so it starts on the first visit. Both stay mounted to keep their forms.
-  const [soundOpened, setSoundOpened] = useState(start.tab === "sound");
-  const [asset, setAsset] = useState<string | null>(start.asset ?? null);
+  const { tab, asset } = place;
+  // Motion and Sound keep the last mesh form mounted.
+  const [kind, setKind] = useState<MeshKind>("prop");
+  if ((tab === "prop" || tab === "character") && tab !== kind) setKind(tab);
   const [library, setLibrary] = useState<Library>(loadLibrary);
   const changeLibrary = (next: Library) => {
     saveLibrary(next);
     setLibrary(next);
   };
-  const choose = (next: GenerateStart["tab"]) => {
-    localStorage.setItem("generateTab", next);
-    setTab(next);
-    if (next === "sound") setSoundOpened(true);
-    if (next === "prop" || next === "character") setKind(next);
-  };
   return (
-    <main className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
-      <Tabs value={tab} onValueChange={(next) => choose(next as GenerateStart["tab"])}>
+    <main hidden={!visible} className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
+      <Tabs value={tab} onValueChange={(next) => onPlace({ tab: next as GeneratePlace["tab"] })}>
         <div
           className={asset ? "hidden" : "mb-4 flex flex-wrap items-center justify-between gap-3"}
         >
@@ -62,8 +65,9 @@ export function Generate({
         <TabsContent value={kind} keepMounted>
           <GenerateMesh
             kind={kind}
+            visible={visible}
             asset={asset}
-            onAsset={setAsset}
+            onAsset={(id) => onPlace({ asset: id })}
             library={library}
             onUpdateLibrary={changeLibrary}
             meshes={meshes}
@@ -75,15 +79,19 @@ export function Generate({
             library={library}
             onUpdateLibrary={changeLibrary}
             meshes={meshes}
-            visible={tab === "motion"}
+            visible={visible && tab === "motion"}
+            chosen={place.motion}
+            onChoose={(motion) => onPlace({ motion })}
             onOpen={onOpen}
             onChange={onChange}
           />
         </TabsContent>
         <TabsContent value="sound" keepMounted>
-          {soundOpened && (
+          {sounds && (
             <GenerateSound
-              initial={start.sound ?? {}}
+              key={place.sound?.askedAt}
+              sounds={sounds}
+              initial={place.sound ?? {}}
               library={library}
               onUpdateLibrary={changeLibrary}
               waiting={meshes.state?.jobs.some((job) => !job.endedAt) ?? false}

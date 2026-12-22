@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview, DirectionProvenance } from "@/DirectionBar";
 import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
-import type { useMeshJobs } from "@/mesh-jobs";
+import { motionStatus, type useMeshJobs } from "@/mesh-jobs";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
 
@@ -31,6 +31,8 @@ export function GenerateMotion({
   onUpdateLibrary,
   meshes: { state, error: offline, refresh },
   visible,
+  chosen,
+  onChoose,
   onOpen,
   onChange,
 }: {
@@ -39,10 +41,11 @@ export function GenerateMotion({
   meshes: ReturnType<typeof useMeshJobs>;
   /** The takes only play while they can be seen. */
   visible: boolean;
+  chosen?: string;
+  onChoose: (id: string) => void;
   onOpen: (asset: Asset) => void;
   onChange: () => void;
 }) {
-  const [chosen, setChosen] = useState<string | null>(null);
   if (!state) return offline && <p role="alert">{offline}</p>;
   if (state.setup || !state.models.motion[0]?.installed) {
     return (
@@ -61,7 +64,7 @@ export function GenerateMotion({
         library={library}
         onUpdateLibrary={onUpdateLibrary}
         onCreated={(id) => {
-          setChosen(id);
+          onChoose(id);
           void refresh();
         }}
       />
@@ -90,12 +93,12 @@ export function GenerateMotion({
                     <button
                       type="button"
                       aria-current={motion.id === open.id}
-                      onClick={() => setChosen(motion.id)}
+                      onClick={() => onChoose(motion.id)}
                       className="flex w-full items-baseline justify-between gap-4 px-2 py-2.5 text-left text-sm hover:bg-muted aria-current:bg-muted"
                     >
                       <span className="min-w-0 truncate">{motion.prompt}</span>
                       <span className="shrink-0 text-muted-foreground">
-                        {status(
+                        {motionStatus(
                           motion,
                           state.jobs.find((job) => job.motion === motion.id && !job.endedAt),
                         )}
@@ -115,14 +118,6 @@ export function GenerateMotion({
       </section>
     </div>
   );
-}
-
-function status({ takes, error }: Motion, job?: MeshJob) {
-  if (job) return job.progress;
-  if (error) return "Failed";
-  const saved = takes.filter((take) => take.saved).length;
-  if (saved) return `${saved} in a pack`;
-  return takes.length === 1 ? "1 take" : `${takes.length} takes`;
 }
 
 const choices = (from: number, to: number) =>
