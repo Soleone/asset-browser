@@ -36,11 +36,15 @@ function projectSettings(project) {
   }
   return values;
 }
-const packsFolder = project => projectSettings(project).packsFolder;
+export const packsFolder = project => projectSettings(project).packsFolder;
+
+// The folder in a project that one generated mesh is imported into.
+export const generatedFolder = (folder = '/Game', pack, path) =>
+  `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
 
 // Generated meshes import from their FBX into a fresh folder each: re-importing over old textures keeps stale ones.
 function planGenerated(db, picks, project, content, nanite) {
-  const { packsFolder: folder = '/Game', characterSkeleton, characterPostProcess } = projectSettings(project);
+  const { packsFolder: folder, characterSkeleton, characterPostProcess } = projectSettings(project);
   const get = db.prepare('SELECT kind, source FROM assets WHERE pack = ? AND path = ?');
   const blockers = [];
   const conflicts = [];
@@ -50,7 +54,7 @@ function planGenerated(db, picks, project, content, nanite) {
     const fbx = file.replace(/\.glb$/i, '.fbx');
     const assembly = generated.delivery?.assembly;
     const isMetahuman = assembly === 'metahuman-garment';
-    const to = `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
+    const to = generatedFolder(folder, pack, path);
     if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
     if (existsSync(join(content, relative(to)))) conflicts.push({ package: to, file: join(content, relative(to)) });
     let extra = {};

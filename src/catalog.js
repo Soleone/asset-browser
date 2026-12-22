@@ -468,7 +468,7 @@ export function packScopeFilter(scope = 'all', downloaded = []) {
 }
 
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded }) {
+function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject }) {
   const clauses = [];
   const args = [];
   if (pickList) {
@@ -511,7 +511,12 @@ function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAni
     clauses.push('EXISTS (SELECT 1 FROM json_each(a.tags) WHERE value = ?)');
     args.push(tag.trim().toLowerCase());
   }
-  const scope = packScopeFilter(packScope, downloaded);
+  if (onlyProject) {
+    clauses.push('a.id IN (SELECT value FROM json_each(?))');
+    args.push(JSON.stringify([...project]));
+  }
+  // Hiding a pack keeps it out of the way while browsing; what a project already has from it still counts.
+  const scope = packScopeFilter(packScope ?? (onlyProject ? 'including-hidden' : undefined), downloaded);
   return { predicate: [...clauses, scope.predicate].join(' AND '), args: [...args, ...scope.args] };
 }
 
@@ -594,13 +599,14 @@ async function related(db, embedder, query, filter, direct, signal) {
 // tags keeps assets that have every one of these tags of yours, aiTags every one of these tags from the labeler.
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
+// project is the set of asset ids a project has: each result tells whether it is one, and onlyProject keeps just those.
 export async function search(db, query, { list, pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
-  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, withKindCounts, limit, offset, signal }, previewDir, embedder) {
+  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, project, onlyProject = false, withKindCounts, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
   if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded };
+  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject };
   const filter = searchFilter(filters);
   const facets = {};
   if (withKindCounts) {
@@ -619,7 +625,7 @@ export async function search(db, query, { list, pack = null, kind = null, skelet
   const read = (id, direct) => {
     const row = get.get(id);
     if (!row) return [];
-    const asset = present(previewDir, { ...row, direct });
+    const asset = { ...present(previewDir, { ...row, direct }), ...(project && { inProject: project.has(id) }) };
     return [asset.kind === 'skeletal-mesh' && asset.metadata.Skeleton ? { ...asset, animations: animations(asset.metadata) } : asset];
   };
   if (!terms.length && !phrases.length) {

@@ -7,6 +7,7 @@ import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, link
   setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
+import { projectAssets, scanProject } from './project-assets.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
@@ -51,10 +52,16 @@ async function readJson(req, limit = Infinity) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+// The page only reaches projects somebody listed.
+function listedProject(db, name) {
+  const target = projects(db).find(p => p.name === name);
+  if (!target) throw new Error(`Unknown project ${name}`);
+  return target.file;
+}
+
 function fetchPlan(db, previewDir, input) {
-  const target = projects(db).find(p => p.name === input.project);
-  if (!target) throw new Error(`Unknown project ${input.project}`);
-  return planFetch(db, fetchChoices(db, input, previewDir), target.file, input.nanite, input.update);
+  const target = listedProject(db, input.project);
+  return planFetch(db, fetchChoices(db, input, previewDir), target, input.nanite, input.update);
 }
 
 let directing = false;
@@ -110,9 +117,10 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const filters = { pack: q.get('pack') || null, kind: q.get('kind') || null, skeleton: q.get('skeleton') || null };
     const packScope = q.get('packScope') || undefined;
     const downloaded = packScope === 'downloaded' ? await downloadedPackIds(db, fetching?.cache, fetching?.scratch) : undefined;
+    const project = q.get('project') ? await projectAssets(db, listedProject(db, q.get('project'))) : undefined;
     const started = performance.now();
     const withCoverage = q.get('coverage') === '1';
-    const result = await search(db, q.get('q') ?? '', { ...filters, list: q.get('list'), packScope, downloaded, withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
+    const result = await search(db, q.get('q') ?? '', { ...filters, list: q.get('list'), packScope, downloaded, project, onlyProject: Boolean(project) && q.get('onlyProject') === '1', withKindCounts: withCoverage, composites: q.get('composites') !== 'hidden',
       minAnimations, withAnimation: q.getAll('withAnimation'), includeMannequin: q.get('includeMannequin') === '1',
       tags: q.getAll('tag'), aiTags: q.getAll('aiTag'),
       fields: q.get('in')?.split(','), limit, offset, signal: stop.signal }, previewDir, embedder);
@@ -189,6 +197,10 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const change = req.method === 'POST' ? await readJson(req) : {};
     const listed = change.add ? addProject(db, change.add) : change.remove ? removeProject(db, change.remove) : projects(db);
     return sendJson(res, 200, { projects: listed, canApply: Boolean(fetching) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/projects/scan') {
+    const { ids, uncataloged } = await scanProject(db, listedProject(db, (await readJson(req)).project));
+    return sendJson(res, 200, { assets: ids.size, uncataloged });
   }
   if (url.pathname === '/api/folders') {
     const change = req.method === 'POST' ? await readJson(req) : {};

@@ -2,6 +2,7 @@ import {
   Bone,
   Check,
   Copy,
+  FolderCheck,
   FolderPlus,
   Layers,
   LayoutGrid,
@@ -22,6 +23,7 @@ import {
   type PackScope,
   packSource,
   type Projects,
+  type ProjectScan,
   type TagChange,
   SHOWCASE,
   assetCopyPath,
@@ -34,6 +36,7 @@ import {
   loadAsset,
   loadPicks,
   loadProjects,
+  scanProject,
   searchAssets,
   savePackPreference,
   setPick,
@@ -123,7 +126,11 @@ export function App() {
     page.results,
   );
   const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
-  const [project, setProject] = useState<string>(localStorage.project ?? "");
+  const [project, setProject] = useState<string>(
+    params.get("project") ?? localStorage.project ?? "",
+  );
+  const [showProject, setShowProject] = useState(!SHOWCASE && params.has("project"));
+  const [scan, setScan] = useState<(ProjectScan & { project: string }) | null>(null);
   const [managing, setManaging] = useState(false);
   const [managingPacks, setManagingPacks] = useState(false);
   const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
@@ -148,6 +155,25 @@ export function App() {
   const titles = Object.fromEntries(catalog.packs.map((p) => [p.pack, p.title]));
   const packTitle = (pack: string) => titles[pack] ?? pack;
 
+  const activeProject = projects.projects.some((p) => p.name === project) ? project : "";
+  const inProject = scan && scan.project === activeProject ? scan : null;
+  const projectAdds = jobs.filter(
+    (job) => job.project === activeProject && job.state === "done",
+  ).length;
+  // Read again when the scope is turned on and after an add, since files also come and go in Unreal.
+  useEffect(() => {
+    if (!activeProject) return;
+    let current = true;
+    scanProject(activeProject).then(
+      (found) => current && setScan({ project: activeProject, ...found }),
+      (failed: Error) =>
+        current && setPage({ results: [], nextOffset: null, error: failed.message }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [activeProject, showProject, projectAdds]);
+
   const scopedList = showPicks ? list : "";
   const refreshPicks = useCallback(
     async (signal?: AbortSignal) => {
@@ -167,7 +193,14 @@ export function App() {
       pendingPage.current = request;
       try {
         const next = await searchAssets(
-          { ...query, ...(scopedList && { list: scopedList }), in: query.in || DEFAULT_IN, offset },
+          {
+            ...query,
+            ...(scopedList && { list: scopedList }),
+            ...(inProject && { project: inProject.project }),
+            ...(showProject && { onlyProject: "1" }),
+            in: query.in || DEFAULT_IN,
+            offset,
+          },
           request.signal,
         );
         if (request.signal.aborted) return;
@@ -183,7 +216,7 @@ export function App() {
         if (pendingPage.current === request) pendingPage.current = null;
       }
     },
-    [query, scopedList],
+    [query, scopedList, inProject, showProject],
   );
 
   const loadMore = useCallback(() => {
@@ -228,12 +261,18 @@ export function App() {
   }, [refreshPicks]);
   useEffect(() => {
     if (SHOWCASE) return;
-    void loadProjects().then(setProjects);
+    void loadProjects().then((next) => {
+      setProjects(next);
+      // A linked project may have been removed from the list.
+      if (!next.projects.some((p) => p.name === params.get("project"))) setShowProject(false);
+    });
   }, []);
   useEffect(() => {
+    // The whole catalog would flash by before the project has been read.
+    if (showProject && !inProject) return;
     void load();
     return () => pendingPage.current?.abort();
-  }, [load]);
+  }, [load, showProject, inProject]);
   // The open asset is in the URL as its pack and path, so a copied URL opens it again.
   useEffect(() => {
     const folderAsset = open && typeof open.metadata.file === "string";
@@ -241,14 +280,14 @@ export function App() {
     const p = new URLSearchParams(
       Object.entries({
         ...query,
-        ...(!SHOWCASE && { list, only: showPicks ? "1" : "" }),
+        ...(!SHOWCASE && { list, only: showPicks ? "1" : "", project: showProject ? project : "" }),
         asset,
         assetPack: folderAsset ? open.pack : "",
         view: generate ? "generate" : "",
       }).filter(([, v]) => v),
     );
     history.replaceState(null, "", p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname);
-  }, [query, list, showPicks, open, generate]);
+  }, [query, list, showPicks, project, showProject, open, generate]);
   useEffect(() => {
     const linked = params.get("asset");
     if (!linked) return;
@@ -312,12 +351,13 @@ export function App() {
 
   const chooseProject = (name: string) => {
     if (name === MANAGE_PROJECTS) return setManaging(true);
+    if (name === NO_PROJECT) setShowProject(false);
     localStorage.project = name === NO_PROJECT ? "" : name;
     setProject(localStorage.project);
   };
   // Without a project yet, adding opens the list of projects to add one.
   const addToProject = (target: Omit<FetchTarget, "project">, label: string) => {
-    if (!projects.projects.some((p) => p.name === project)) return setManaging(true);
+    if (!activeProject) return setManaging(true);
     setAdding({ target: { ...target, project } as FetchTarget, label });
   };
 
@@ -377,6 +417,7 @@ export function App() {
     setGenerate(null);
     setTyped("");
     setShowPicks(false);
+    setShowProject(false);
     filter({ q: "", pack, kind, packScope: "", tag: "", skeleton: "" });
     void loadCatalog()
       .then(applyCatalog)
@@ -397,7 +438,11 @@ export function App() {
   ];
   const job = jobs.find(activeFetch) ?? jobs[0];
   const resultCount = `${page.results.length}${page.nextOffset ? "+" : ""} ${page.results.length === 1 && !page.nextOffset ? "asset" : "assets"}`;
-  const status = page.error ?? (showPicks ? `${resultCount} in "${list}"` : resultCount);
+  const status =
+    page.error ??
+    (showProject && !inProject
+      ? `Reading ${project}…`
+      : `${resultCount}${showPicks ? ` in "${list}"` : ""}${showProject ? ` in ${project}` : ""}`);
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -410,6 +455,7 @@ export function App() {
             setGenerate(null);
             setTyped("");
             setShowPicks(false);
+            setShowProject(false);
             filter({
               q: "",
               kind: "",
@@ -521,12 +567,25 @@ export function App() {
         >
           {!SHOWCASE && (
             <>
-              <FilterSelect
-                label="Target project"
-                items={projectItems}
-                value={projects.projects.some((p) => p.name === project) ? project : NO_PROJECT}
-                onChange={chooseProject}
-              />
+              <ButtonGroup aria-label="Project controls">
+                <FilterSelect
+                  label="Project"
+                  items={projectItems}
+                  value={activeProject || NO_PROJECT}
+                  onChange={chooseProject}
+                />
+                {activeProject && !generate && (
+                  <Tip label="Only this project">
+                    <ListScopeButton
+                      aria-label="Only this project"
+                      aria-pressed={showProject}
+                      onClick={() => setShowProject((s) => !s)}
+                    >
+                      <ListFilter />
+                    </ListScopeButton>
+                  </Tip>
+                )}
+              </ButtonGroup>
               <Button
                 variant={generate ? "secondary" : "outline"}
                 aria-pressed={Boolean(generate)}
@@ -658,6 +717,11 @@ export function App() {
             <X />
           </Badge>
         )}
+        {showProject && inProject && inProject.uncataloged > 0 && (
+          <p className="text-muted-foreground">
+            {inProject.uncataloged.toLocaleString()} other project files aren’t in the catalog
+          </p>
+        )}
         {showPicks && (counts[list] ?? 0) > 0 && (
           <Button variant="outline" onClick={() => addToProject({ list }, `list "${list}"`)}>
             Add list to {project || "a project"}…
@@ -775,6 +839,11 @@ export function App() {
                 {has3d(asset) && (
                   <span className="size-5 rounded bg-background/80 p-0.5">
                     <Rotate3d aria-label="3D preview" className="size-full" />
+                  </span>
+                )}
+                {asset.inProject && !showProject && (
+                  <span className="size-5 rounded bg-background/80 p-0.5">
+                    <FolderCheck aria-label={`In ${activeProject}`} className="size-full" />
                   </span>
                 )}
               </span>

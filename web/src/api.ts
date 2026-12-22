@@ -12,6 +12,8 @@ export type Asset = {
   userTags: string[];
   analyzer: string | null;
   match?: "direct" | "related";
+  /** Whether the project searched with has it. */
+  inProject?: boolean;
   metadata: Record<string, unknown>;
   previews: string[];
   /** render and poses are drawn by the render command: a picture, and an animation's sheet of poses. */
@@ -520,6 +522,8 @@ export const searchAssets = (
   query: {
     q: string;
     list?: string;
+    project?: string;
+    onlyProject?: "1";
     kind: string;
     pack: string;
     packScope?: string;
@@ -629,6 +633,10 @@ export const changeFolders = (change: { add: string } | { remove: string }) =>
 export const loadProjects = () => api<Projects>("/api/projects");
 export const changeProjects = (change: { add: string } | { remove: string }) =>
   api<Projects>("/api/projects", change);
+
+/** assets: how many catalog assets the project has; uncataloged: its other Unreal files. */
+export type ProjectScan = { assets: number; uncataloged: number };
+export const scanProject = (project: string) => api<ProjectScan>("/api/projects/scan", { project });
 
 /** What gets added: a whole pick list or one asset. */
 export type Nanite = "inherit" | "on" | "off";
