@@ -13,6 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { DirectionPreview } from "@/DirectionBar";
+import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
 import { usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
@@ -32,15 +34,20 @@ const chosenModel = (models: GenerationModel[], id: string) =>
 /** Describes a new asset. It starts drawing at once and then waits in the list beside it. */
 export function AssetComposer({
   kind,
+  library,
   state,
   onCreated,
 }: {
   kind: MeshKind;
+  library: Library;
   state: MeshSnapshot;
   onCreated: (draft: Draft) => void;
 }) {
   const limits = state.triangleLimits[kind];
+  const medium = kind === "prop" ? "Prop" : "Character";
   const [prompt, setPrompt] = useState("");
+  const [excluded, setExcluded] = useState<Layer[]>([]);
+  const [override, setOverride] = useState<string>();
   const [picture, setPicture] = useState<{ src: string; data: string; name: string } | null>(null);
   const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
   const [meshModel, setMeshModel] = useState(localStorage.getItem("meshModel") ?? "trellis2");
@@ -57,11 +64,18 @@ export function AssetComposer({
   const [submitting, setSubmitting] = useState(false);
   const painter = chosenModel(state.models.image, imageModel);
   const builder = chosenModel(state.models.mesh, meshModel);
+  const resolved = resolveDirection(library, medium, prompt, excluded);
+  const hasDirection = !picture && (resolved.layers.length > 0 || override !== undefined);
+  const directionInvalid =
+    hasDirection && prompt.trim()
+      ? Boolean(directionError({ medium, raw: prompt, effective: override ?? resolved.effective }))
+      : false;
 
   const create = async () => {
     setError("");
     setSubmitting(true);
     try {
+      const direction = hasDirection ? approved({ ...resolved, override }) : undefined;
       const { draft } = await createDraft({
         kind,
         prompt,
@@ -72,9 +86,15 @@ export function AssetComposer({
         ...(kind === "prop" && { size }),
         ...(picture
           ? { imageData: picture.data }
-          : { imageModel: painter.id, style: style ?? state.style }),
+          : {
+              imageModel: painter.id,
+              style: style ?? state.style,
+              ...(direction && { direction }),
+            }),
       });
       setPrompt("");
+      setExcluded([]);
+      setOverride(undefined);
       setSize(null);
       setPicture(null);
       onCreated(draft);
@@ -122,6 +142,22 @@ export function AssetComposer({
             onChange={(event) => setPrompt(event.target.value)}
           />
         </label>
+
+        {!picture && (
+          <DirectionPreview
+            library={library}
+            medium={medium}
+            snapshot={resolved}
+            excluded={excluded}
+            override={override}
+            onToggleLayer={(layer, include) =>
+              setExcluded((prev) =>
+                include ? prev.filter((item) => item !== layer) : [...prev, layer],
+              )
+            }
+            onOverride={setOverride}
+          />
+        )}
 
         {!picture && (
           <label className="flex flex-col gap-1.5 text-sm">
@@ -212,7 +248,7 @@ export function AssetComposer({
             <Checkbox checked={auto} onCheckedChange={setAuto} />
             Build it in one go, without stopping for me
           </label>
-          <Button type="submit" size="lg" disabled={!prompt.trim()}>
+          <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
             {submitting ? "Starting…" : kind === "prop" ? "Create prop" : "Create character"}
           </Button>
         </div>

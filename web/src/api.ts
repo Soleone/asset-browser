@@ -120,6 +120,8 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
   return json;
 }
 
+import type { ApprovedDirection } from "@/direction";
+
 export type GeneratedSound = { prompt: string; duration: number; seed: number };
 export type GenerationInput = {
   pack: string;
@@ -127,6 +129,7 @@ export type GenerationInput = {
   duration: number;
   takes: number;
   seed?: number;
+  direction?: ApprovedDirection;
 };
 export type CustomPack = { pack: string; title: string; sounds: number };
 export type GenerationTake = { id?: string; path?: string; preview: string; seed: number };
@@ -311,7 +314,12 @@ export type ModelAction = "on" | "off" | "install" | "cancel" | "move";
 export const changeModel = (action: ModelAction, id: string) =>
   api<Pick<MeshSnapshot, "models">>("/api/models", { action, id });
 type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "style" | "size">>;
-type NewDraft = DraftChanges & { kind: MeshKind; imageData?: string; auto?: boolean };
+type NewDraft = DraftChanges & {
+  kind: MeshKind;
+  imageData?: string;
+  auto?: boolean;
+  direction?: ApprovedDirection;
+};
 const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);
 export const createDraft = (input: NewDraft) => draftAction({ action: "new", ...input });
 export const createSkin = ({ pack, path }: Asset, look: string) =>
@@ -356,8 +364,12 @@ export type Motion = {
 };
 const motionAction = (body: Record<string, unknown>) =>
   api<{ motion: Motion }>("/api/motions", body);
-export const createMotion = (input: { prompt: string; duration: number; takes: number }) =>
-  motionAction({ action: "new", ...input });
+export const createMotion = (input: {
+  prompt: string;
+  duration: number;
+  takes: number;
+  direction?: ApprovedDirection;
+}) => motionAction({ action: "new", ...input });
 export const moreMotionTakes = (id: string) => motionAction({ action: "run", id });
 export const saveMotionTake = (id: string, take: string, pack: string) =>
   motionAction({ action: "save", id, take, pack });

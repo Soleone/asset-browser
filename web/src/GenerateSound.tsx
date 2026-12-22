@@ -15,6 +15,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { DirectionPreview } from "@/DirectionBar";
+import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
 import { ModelControl } from "@/ModelControl";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { SoundView } from "@/viewers/SoundView";
@@ -25,11 +27,13 @@ const guide =
 /** Text to sound takes; the ones picked are saved to a custom pack. */
 export function GenerateSound({
   initial,
+  library,
   waiting,
   onBrowse,
   onChange,
 }: {
   initial: Partial<GenerationInput>;
+  library: Library;
   /** Meshes or motions are using the GPU. */
   waiting: boolean;
   onBrowse: (pack: string, kind: string) => void;
@@ -37,6 +41,8 @@ export function GenerateSound({
 }) {
   const choice = usePackTarget(initial.pack);
   const [prompt, setPrompt] = useState(initial.prompt ?? "");
+  const [excluded, setExcluded] = useState<Layer[]>([]);
+  const [override, setOverride] = useState<string>();
   const [duration, setDuration] = useState(String(initial.duration ?? 3));
   const [takes, setTakes] = useState("1");
   const [seed, setSeed] = useState("");
@@ -111,10 +117,31 @@ export function GenerateSound({
     Boolean(state.setup) ||
     !connected;
 
+  const resolved = resolveDirection(library, "Sound", prompt, excluded);
+  const hasDirection = resolved.layers.length > 0 || override !== undefined;
+  const directionInvalid =
+    hasDirection && prompt.trim()
+      ? Boolean(
+          directionError({
+            medium: "Sound",
+            raw: prompt,
+            effective: override ?? resolved.effective,
+          }),
+        )
+      : false;
+
   const submit = async () => {
-    if (locked) return;
+    if (locked || directionInvalid) return;
     setError("");
     setSubmitting(true);
+    let direction;
+    try {
+      direction = hasDirection ? approved({ ...resolved, override }) : undefined;
+    } catch (problem) {
+      setError((problem as Error).message);
+      setSubmitting(false);
+      return;
+    }
     const starting = choice.resolve().then((pack) =>
       startGeneration(
         {
@@ -123,6 +150,7 @@ export function GenerateSound({
           duration: Number(duration),
           takes: Number(takes),
           ...(seed && { seed: Number(seed) }),
+          ...(direction && { direction }),
         },
         selected,
       ),
@@ -134,6 +162,8 @@ export function GenerateSound({
     try {
       const { job } = await starting;
       setSelected(job.id);
+      setExcluded([]);
+      setOverride(undefined);
       setState(
         (current) =>
           current &&
@@ -184,6 +214,19 @@ export function GenerateSound({
               }}
             />
           </label>
+          <DirectionPreview
+            library={library}
+            medium="Sound"
+            snapshot={resolved}
+            excluded={excluded}
+            override={override}
+            onToggleLayer={(layer, include) =>
+              setExcluded((prev) =>
+                include ? prev.filter((item) => item !== layer) : [...prev, layer],
+              )
+            }
+            onOverride={setOverride}
+          />
           <div className="grid grid-cols-3 gap-3">
             <label className="flex flex-col gap-1.5 text-sm">
               Seconds

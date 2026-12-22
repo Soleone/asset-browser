@@ -1,0 +1,152 @@
+export type Medium = "Prop" | "Character" | "Sound" | "Motion";
+export type Layer = "Project" | "Persona";
+export type Brief = {
+  id: string;
+  revision: number;
+  name: string;
+  general: string;
+  cues: Partial<Record<Medium, string>>;
+};
+export type Library = Record<Layer, { active: string; records: Brief[] }>;
+
+export type Snapshot = {
+  medium: Medium;
+  raw: string;
+  layers: { layer: Layer; id: string; revision: number; name: string; text: string }[];
+  effective: string;
+  resolver: string;
+  override?: string;
+};
+
+export type ApprovedDirection = {
+  medium: Medium;
+  raw: string;
+  effective: string;
+  resolver: string;
+  overridden: boolean;
+  layers: { layer: Layer; id: string; revision: number }[];
+};
+
+const STORAGE_KEY = "supplydrop.direction";
+export const MEDIA: Medium[] = ["Prop", "Character", "Sound", "Motion"];
+export const LAYERS: Layer[] = ["Project", "Persona"];
+
+export const emptyLibrary = (): Library => ({
+  Project: { active: "", records: [] },
+  Persona: { active: "", records: [] },
+});
+
+export function loadLibrary(): Library {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return emptyLibrary();
+    const parsed = JSON.parse(raw) as Partial<Library>;
+    const clean = (layer: Layer) => {
+      const group = parsed[layer];
+      if (!group || !Array.isArray(group.records)) return { active: "", records: [] };
+      const records = group.records.filter(
+        (r): r is Brief =>
+          Boolean(r) &&
+          typeof r.id === "string" &&
+          typeof r.name === "string" &&
+          typeof r.revision === "number",
+      );
+      const active =
+        typeof group.active === "string" && records.some((r) => r.id === group.active)
+          ? group.active
+          : "";
+      return { active, records };
+    };
+    return { Project: clean("Project"), Persona: clean("Persona") };
+  } catch {
+    return emptyLibrary();
+  }
+}
+
+export function saveLibrary(library: Library) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(library));
+}
+
+export function selected(group: Library[Layer]) {
+  return group.records.find((record) => record.id === group.active);
+}
+
+export function setActive(library: Library, layer: Layer, id: string): Library {
+  return { ...library, [layer]: { ...library[layer], active: id } };
+}
+
+export function saveBrief(group: Library[Layer], draft: Brief): Library[Layer] {
+  const name = draft.name.trim();
+  if (!name) throw Error("Enter a name.");
+  if (group.records.some((r) => r.id !== draft.id && r.name.toLowerCase() === name.toLowerCase()))
+    throw Error("Choose a different name.");
+  const record = { ...draft, name, revision: draft.revision + 1 };
+  return {
+    active: record.id,
+    records: draft.revision
+      ? group.records.map((r) => (r.id === record.id ? record : r))
+      : [...group.records, record],
+  };
+}
+
+export function removeBrief(group: Library[Layer], id: string): Library[Layer] {
+  return {
+    active: group.active === id ? "" : group.active,
+    records: group.records.filter((r) => r.id !== id),
+  };
+}
+
+export function resolveDirection(
+  library: Library,
+  medium: Medium,
+  raw: string,
+  excluded: Layer[],
+): Snapshot {
+  const layers = LAYERS.flatMap((layer) => {
+    const record = selected(library[layer]);
+    if (!record || excluded.includes(layer)) return [];
+    const text = record.cues[medium]?.trim() || record.general.trim();
+    return text
+      ? [{ layer, id: record.id, revision: record.revision, name: record.name, text }]
+      : [];
+  });
+  const cues = layers.map((l) => l.text);
+  const effective = !cues.length
+    ? raw
+    : medium === "Motion"
+      ? [raw.trim().replace(/\.$/, ""), ...cues].join(", ")
+      : [raw.trim(), ...cues].join("\n");
+  return { medium, raw, layers, effective, resolver: "medium-note-1" };
+}
+
+export function directionError({
+  raw,
+  medium,
+  effective,
+}: Pick<Snapshot, "raw" | "medium" | "effective">) {
+  const limit = medium === "Motion" ? 500 : 2000;
+  if (!raw.trim() || !effective.trim() || raw.length > limit || effective.length > limit)
+    return `Use 1 to ${limit} characters for the request and direction.`;
+  if (medium === "Motion") {
+    const prompt = effective.trim().replace(/\.$/, "").trim();
+    if (!prompt || /[\r\n\0]/.test(effective) || prompt.includes("."))
+      return "Motion needs one sentence.";
+    if (/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/u.test(effective))
+      return "Use printable characters and ordinary spaces for Motion.";
+  }
+}
+
+export function approved(snapshot: Snapshot): ApprovedDirection {
+  const { raw, layers, resolver, medium } = snapshot;
+  const effective = snapshot.override ?? snapshot.effective;
+  const error = directionError({ raw, medium, effective });
+  if (error) throw Error(error);
+  return {
+    medium,
+    raw,
+    effective,
+    resolver,
+    overridden: snapshot.override !== undefined,
+    layers: layers.map(({ layer, id, revision }) => ({ layer, id, revision })),
+  };
+}

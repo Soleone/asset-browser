@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { assetAt } from './catalog.js';
 import { startAudioWorker } from './audio-worker.js';
 import { indexFolderSound } from './folders.js';
+import { approvedDirection } from './direction.js';
 
 const model = 'stabilityai/stable-audio-3-medium';
 const maxSeed = 2 ** 32 - 1;
@@ -40,15 +41,11 @@ export function publishTake(directory, temporary, metadata, extension = '.wav') 
   }
 }
 
-function soundDirection(input, { medium, raw, effective, resolver, overridden, layers }) {
-  if (raw !== input.prompt) throw new Error('Direction belongs to a different request');
-  if (medium !== 'Sound' || typeof overridden !== 'boolean' || typeof resolver !== 'string' || !resolver
-    || !Array.isArray(layers) || new Set(layers.map(entry => entry?.layer)).size !== layers.length
-    || layers.some(entry => !['Project', 'Persona'].includes(entry?.layer) || typeof entry.id !== 'string' || !entry.id
-      || !Number.isSafeInteger(entry.revision) || entry.revision < 1)) throw new Error('Expected approved sound direction');
+function soundDirection(input, direction) {
+  const approved = approvedDirection('Sound', input.prompt, direction);
   // Validate worker limits without replacing the reviewed text with a trimmed display name.
-  request({ ...input, prompt: effective });
-  return { medium, raw, effective, resolver, overridden, layers: layers.map(({ layer, id, revision }) => ({ layer, id, revision })) };
+  request({ ...input, prompt: approved.effective });
+  return approved;
 }
 
 export function generationJobs(db, previews, packs, configuredPython) {

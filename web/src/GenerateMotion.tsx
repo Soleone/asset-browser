@@ -15,6 +15,8 @@ import {
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { DirectionPreview } from "@/DirectionBar";
+import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
 import type { useMeshJobs } from "@/mesh-jobs";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
@@ -24,11 +26,13 @@ const guide = "https://github.com/Soleone/asset-browser/blob/main/motion/README.
 
 /** Describe a motion on the left; every motion made so far on the right, one of them open with its takes playing. */
 export function GenerateMotion({
+  library,
   meshes: { state, error: offline, refresh },
   visible,
   onOpen,
   onChange,
 }: {
+  library: Library;
   meshes: ReturnType<typeof useMeshJobs>;
   /** The takes only play while they can be seen. */
   visible: boolean;
@@ -51,6 +55,7 @@ export function GenerateMotion({
   return (
     <div className="grid items-start gap-8 lg:grid-cols-[24rem_minmax(0,1fr)]">
       <MotionForm
+        library={library}
         onCreated={(id) => {
           setChosen(id);
           void refresh();
@@ -119,22 +124,40 @@ function status({ takes, error }: Motion, job?: MeshJob) {
 const choices = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => ({ value: `${from + i}`, label: `${from + i}` }));
 
-function MotionForm({ onCreated }: { onCreated: (id: string) => void }) {
+function MotionForm({ library, onCreated }: { library: Library; onCreated: (id: string) => void }) {
   const [prompt, setPrompt] = useState("");
+  const [excluded, setExcluded] = useState<Layer[]>([]);
+  const [override, setOverride] = useState<string>();
   const [duration, setDuration] = useState("4");
   const [takes, setTakes] = useState("3");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const resolved = resolveDirection(library, "Motion", prompt, excluded);
+  const hasDirection = resolved.layers.length > 0 || override !== undefined;
+  const directionInvalid =
+    hasDirection && prompt.trim()
+      ? Boolean(
+          directionError({
+            medium: "Motion",
+            raw: prompt,
+            effective: override ?? resolved.effective,
+          }),
+        )
+      : false;
   const create = async () => {
     setError("");
     setSubmitting(true);
     try {
+      const direction = hasDirection ? approved({ ...resolved, override }) : undefined;
       const { motion } = await createMotion({
         prompt,
         duration: Number(duration),
         takes: Number(takes),
+        ...(direction && { direction }),
       });
       setPrompt("");
+      setExcluded([]);
+      setOverride(undefined);
       onCreated(motion.id);
     } catch (problem) {
       setError((problem as Error).message);
@@ -163,9 +186,22 @@ function MotionForm({ onCreated }: { onCreated: (id: string) => void }) {
           />
           <span className="text-muted-foreground">One motion, in one sentence.</span>
         </label>
+        <DirectionPreview
+          library={library}
+          medium="Motion"
+          snapshot={resolved}
+          excluded={excluded}
+          override={override}
+          onToggleLayer={(layer, include) =>
+            setExcluded((prev) =>
+              include ? prev.filter((item) => item !== layer) : [...prev, layer],
+            )
+          }
+          onOverride={setOverride}
+        />
         <Segments label="Seconds" items={choices(2, 6)} value={duration} onChange={setDuration} />
         <Segments label="Takes" items={choices(1, 4)} value={takes} onChange={setTakes} />
-        <Button type="submit" size="lg" disabled={!prompt.trim()}>
+        <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
           {submitting ? "Starting…" : "Create motion"}
         </Button>
       </fieldset>

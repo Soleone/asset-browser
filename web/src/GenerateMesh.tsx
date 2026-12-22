@@ -3,6 +3,7 @@ import { type Asset, type MeshKind, setMeshModel } from "@/api";
 import { AssetComposer } from "@/AssetComposer";
 import { AssetGrid } from "@/AssetGrid";
 import { AssetPage } from "@/AssetPage";
+import type { Library } from "@/direction";
 import { type useMeshJobs, activeMesh } from "@/mesh-jobs";
 import { ModelControl } from "@/ModelControl";
 import { ModelsDialog } from "@/ModelsDialog";
@@ -14,12 +15,14 @@ export function GenerateMesh({
   kind,
   asset,
   onAsset,
+  library,
   meshes: { state, error: offline, refresh },
   onOpen,
 }: {
   kind: MeshKind;
   asset: string | null;
   onAsset: (id: string | null) => void;
+  library: Library;
   meshes: ReturnType<typeof useMeshJobs>;
   onOpen: (asset: Asset) => void;
 }) {
@@ -52,7 +55,13 @@ export function GenerateMesh({
   const model = state.models.mesh.find(({ id }) => id === state.loadedModel)?.label ?? "TRELLIS.2";
   return (
     <div className="grid items-start gap-8 lg:grid-cols-[24rem_minmax(0,1fr)]">
-      <AssetComposer key={kind} kind={kind} state={state} onCreated={() => void refresh()} />
+      <AssetComposer
+        key={kind}
+        kind={kind}
+        library={library}
+        state={state}
+        onCreated={() => void refresh()}
+      />
       <section aria-label="Assets" className="flex min-w-0 flex-col gap-4">
         {problem && (
           <p role="alert" className="wrap-anywhere text-sm text-destructive">

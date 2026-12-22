@@ -6,6 +6,7 @@ import { validSize } from './checks.js';
 import { meshSizeCm } from './mesh-size.js';
 import { triangleLimits } from './mesh-master.js';
 import { defaultStyle } from './openai-images.js';
+import { approvedDirection } from './direction.js';
 
 // An asset on its way to a pack is a folder: draft.json and every take of every step. Each take names the take it was
 // made from, so picking an earlier one brings back what was already made from it, and only the rest runs again.
@@ -119,14 +120,15 @@ export function draftStore(root) {
   const make = {
     async image(draft, dir, { draw }) {
       const { imageModel, takes } = draft.settings;
+      const effective = draft.direction?.effective ?? draft.prompt;
       const started = Date.now();
-      const drawn = await draw({ ...draft, original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
+      const drawn = await draw({ ...draft, prompt: effective, original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
       const seconds = (Date.now() - started) / 1000 / drawn.length;
       mkdirSync(join(dir, 'image'), { recursive: true });
       return drawn.map(({ bytes, seed }) => {
         const id = randomUUID();
         writeFileSync(join(dir, 'image', `${id}.png`), bytes);
-        return { id, model: imageModel, prompt: draft.prompt, seed, seconds, picture: `image/${id}.png` };
+        return { id, model: imageModel, prompt: effective, seed, seconds, picture: `image/${id}.png` };
       });
     },
     async cutout(draft, dir, { run }) {
@@ -181,10 +183,11 @@ export function draftStore(root) {
     next: draft => steps.find(step => !draft.pick[step]),
     // A caller that may lose the answer names the asset itself, so it can find it again. A skin brings the working files
     // of its mesh, which stay even when that mesh is deleted.
-    create({ id = randomUUID(), skinOf, ...input }, reference, original) {
+    create({ id = randomUUID(), skinOf, direction, ...input }, reference, original) {
       const { kind } = input;
       if (!uuid.test(id) || existsSync(join(root, id))) throw new Error('Choose a new id');
-      const draft = withChanges({ id, kind, skinOf, createdAt: Date.now(), style: lastStyle(),
+      const approved = reference || skinOf ? undefined : approvedDirection(kind === 'prop' ? 'Prop' : 'Character', input.prompt, direction);
+      const draft = withChanges({ id, kind, skinOf, ...(approved && { direction: approved }), createdAt: Date.now(), style: lastStyle(),
         settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2) },
         takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
       const dir = join(root, draft.id);

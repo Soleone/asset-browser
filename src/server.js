@@ -206,7 +206,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const input = await readJson(req);
     if (importing?.busy()) throw new Error('Stop the import before generating sounds');
     if (meshes.busy()) throw new Error('Wait for mesh generation to finish before generating sounds');
-    return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace }) });
+    return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace, direction: input.direction }) });
   }
   const takePreview = url.pathname.match(/^\/api\/generate\/preview\/([\w-]+)\/([\w-]+)$/);
   if (generation && req.method === 'GET' && takePreview) {

@@ -8,6 +8,7 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { mannequin } from './catalog.js';
 import { indexFolderGlb } from './folders.js';
 import { publishTake } from './generate.js';
+import { approvedDirection, motionSentence } from './direction.js';
 
 const mannequinBones = ['root', 'pelvis', 'spine_05', 'head', 'hand_l', 'hand_r', 'ball_l', 'ball_r'];
 const maxSeed = 2 ** 32 - 1;
@@ -101,14 +102,15 @@ export function motionStore(root) {
     get, file,
     list: () => (existsSync(root) ? readdirSync(root) : []).filter(id => existsSync(join(root, id, 'motion.json')))
       .map(get).sort((a, b) => b.createdAt - a.createdAt),
-    create({ prompt, duration }) {
+    create({ prompt, duration, direction }) {
       // The model reads every sentence as a motion of its own.
-      const sentence = typeof prompt === 'string' ? prompt.trim().replace(/\s+/g, ' ').replace(/\.$/, '') : '';
+      const sentence = motionSentence(prompt);
       if (!sentence || sentence.length > 500 || sentence.includes('.')) throw new Error('Describe one motion in a single sentence of up to 500 characters');
       if (!Number.isInteger(duration) || duration < 2 || duration > 6) throw new Error('Choose 2 to 6 whole seconds');
+      const approved = approvedDirection('Motion', prompt, direction);
       const id = randomUUID();
       mkdirSync(join(root, id), { recursive: true });
-      return save({ id, prompt: sentence, duration, createdAt: Date.now(), takes: [] });
+      return save({ id, prompt: sentence, duration, ...(approved && { direction: approved }), createdAt: Date.now(), takes: [] });
     },
     add(id, { clip, seed, warnings }) {
       const motion = get(id);

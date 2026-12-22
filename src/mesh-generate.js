@@ -18,6 +18,7 @@ import { asker, parseVision } from './labelers.js';
 import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
 import { meshSizeCm } from './mesh-size.js';
 import { clipOnly, motionStore, publishMotion, writeManny } from './motion.js';
+import { motionSentence } from './direction.js';
 import { metahumanMotionViews, metahumanOptions, metahumanStaticViews, renderMetahumanPreview, validateMetahumanOptions } from './ue-metahuman.js';
 
 const kinds = ['prop', 'character'];
@@ -306,13 +307,14 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   }
 
   async function runMotion(job, work) {
-    const { prompt, duration } = motions.get(job.motion);
+    const { prompt, duration, direction } = motions.get(job.motion);
+    const effective = direction ? motionSentence(direction.effective) : prompt;
     motions.note(job.motion, { error: undefined });
     const body = join(work, 'manny.glb');
     if (!fake) await writeManny(db, previews, body);
     await sounds?.unload();
     if (job.state === 'stopping') throw new Error('Stopped');
-    const made = await make(job, ['motion', join(work, 'takes'), body, `--prompt=${prompt}`, '--duration', duration, '--takes', job.takes, '--seed', job.seed]);
+    const made = await make(job, ['motion', join(work, 'takes'), body, `--prompt=${effective}`, '--duration', duration, '--takes', job.takes, '--seed', job.seed]);
     for (const { glb, seed, warnings } of made) motions.add(job.motion, { clip: await clipOnly(readFileSync(nativePath(glb))), seed, warnings });
   }
 
@@ -532,10 +534,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       return made;
     }
     if (action === 'save') {
-      const { prompt, duration } = motions.get(id);
+      const { prompt, duration, direction } = motions.get(id);
       const { seed, saved } = motions.take(id, take);
       if (saved) throw new Error('That take is already in a pack');
-      return motions.saved(id, take, await publishMotion(db, previews, packs, { clip: readFileSync(motions.file(id, take)), pack, prompt, duration, seed }));
+      return motions.saved(id, take, await publishMotion(db, previews, packs, { clip: readFileSync(motions.file(id, take)), pack, prompt, duration, seed, ...(direction && { direction }) }));
     }
     if (action === 'delete') {
       if (working) throw new Error('Stop it first');

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Asset, GenerationInput, MeshKind } from "@/api";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DirectionBar } from "@/DirectionBar";
+import { type Library, loadLibrary, saveLibrary } from "@/direction";
 import { GenerateMesh } from "@/GenerateMesh";
 import { GenerateMotion } from "@/GenerateMotion";
 import { GenerateSound } from "@/GenerateSound";
@@ -32,6 +34,11 @@ export function Generate({
   // Opening the sound tab loads its model, so it starts on the first visit. Both stay mounted to keep their forms.
   const [soundOpened, setSoundOpened] = useState(start.tab === "sound");
   const [asset, setAsset] = useState<string | null>(start.asset ?? null);
+  const [library, setLibrary] = useState<Library>(loadLibrary);
+  const changeLibrary = (next: Library) => {
+    saveLibrary(next);
+    setLibrary(next);
+  };
   const choose = (next: GenerateStart["tab"]) => {
     localStorage.setItem("generateTab", next);
     setTab(next);
@@ -41,23 +48,30 @@ export function Generate({
   return (
     <main className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
       <Tabs value={tab} onValueChange={(next) => choose(next as GenerateStart["tab"])}>
-        <TabsList aria-label="What to generate" className={asset ? "hidden" : "mb-4"}>
-          <TabsTrigger value="prop">Prop</TabsTrigger>
-          <TabsTrigger value="character">Character</TabsTrigger>
-          <TabsTrigger value="motion">Motion</TabsTrigger>
-          <TabsTrigger value="sound">Sound</TabsTrigger>
-        </TabsList>
+        <div
+          className={asset ? "hidden" : "mb-4 flex flex-wrap items-center justify-between gap-3"}
+        >
+          <TabsList aria-label="What to generate">
+            <TabsTrigger value="prop">Prop</TabsTrigger>
+            <TabsTrigger value="character">Character</TabsTrigger>
+            <TabsTrigger value="motion">Motion</TabsTrigger>
+            <TabsTrigger value="sound">Sound</TabsTrigger>
+          </TabsList>
+          <DirectionBar library={library} onChange={changeLibrary} />
+        </div>
         <TabsContent value={kind} keepMounted>
           <GenerateMesh
             kind={kind}
             asset={asset}
             onAsset={setAsset}
+            library={library}
             meshes={meshes}
             onOpen={onOpen}
           />
         </TabsContent>
         <TabsContent value="motion" keepMounted>
           <GenerateMotion
+            library={library}
             meshes={meshes}
             visible={tab === "motion"}
             onOpen={onOpen}
@@ -68,6 +82,7 @@ export function Generate({
           {soundOpened && (
             <GenerateSound
               initial={start.sound ?? {}}
+              library={library}
               waiting={meshes.state?.jobs.some((job) => !job.endedAt) ?? false}
               onBrowse={onBrowse}
               onChange={onChange}
