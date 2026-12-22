@@ -160,8 +160,10 @@ test('generate.motion: a failed or stopped motion stays and can go on', async t 
   const { id } = await meshes.motion({ action: 'new', prompt: 'wait', duration: 2 });
   while (meshes.list().jobs[0].progress !== 'Waiting') await new Promise(done => setTimeout(done, 20));
   await assert.rejects(meshes.motion({ action: 'delete', id }), /Stop it first/);
-  meshes.stop(meshes.list().jobs[0].id);
+  meshes.enqueue({ kind: 'prop', prompt: 'A crate', imageOrigin: 'local' });
+  await meshes.motion({ action: 'new', prompt: 'Queued behind both', duration: 2 });
+  meshes.stop(meshes.list().jobs.find(job => job.motion === id).id);
   await meshes.wait();
-  assert.equal(meshes.list().jobs[0].state, 'stopped');
+  assert.deepEqual(meshes.list().jobs.slice(0, 3).map(job => job.state), ['done', 'done', 'stopped']);
   assert.equal(meshes.drafts().motions.find(motion => motion.id === id).error, undefined);
 });

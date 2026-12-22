@@ -519,7 +519,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   // Everything the page can do with a described motion.
   async function motion({ action, id, take, takes = 3, pack, ...input }) {
-    const working = [...recent.values()].some(job => job.motion === id && !job.endedAt);
+    const working = id !== undefined && [...recent.values()].some(job => job.motion === id && !job.endedAt);
     if (action === 'new' || action === 'run') {
       const missing = setup() ?? (fake || models.list().motion[0].installed ? null : 'Set up Kimodo to make motion (see motion/README.md)');
       if (missing) throw new Error(missing);
