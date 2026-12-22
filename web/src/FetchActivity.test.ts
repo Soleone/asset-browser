@@ -21,7 +21,7 @@ test("browse.adding: phase text distinguishes downloading, copying and rescan", 
   ).toBe("600 MB added to Fab cache · 4 GB estimated download · 5 MB/s");
 });
 
-test("browse.adding: the banner keeps copy success distinct from a rescan warning", () => {
+test("browse.adding: the summary keeps copy success distinct from a rescan warning", () => {
   const job: FetchJob = {
     id: "test",
     source: "cli",

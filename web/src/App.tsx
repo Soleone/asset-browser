@@ -53,7 +53,7 @@ import { KindIcon } from "@/KindIcon";
 import { PackManager, packInScope, packScopeLabels } from "@/PackManager";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
-import { activeFetch, FetchActivity, fetchSummary, useFetchActivity } from "@/FetchActivity";
+import { FetchActivity, useFetchActivity } from "@/FetchActivity";
 import { FloatingBar } from "@/FloatingBar";
 import { GroupParts } from "@/GroupParts";
 import { ListControl, ListMenu } from "@/ListControl";
@@ -158,7 +158,6 @@ export function App() {
   const [removals, setRemovals] = useState(0);
   const jobs = useFetchActivity();
   const [fetchOpen, setFetchOpen] = useState(false);
-  const [dismissedFetch, setDismissedFetch] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
   const [generate, setGenerate] = useState(!SHOWCASE && params.get("view") === "generate");
   // Generate stays mounted from its first visit on, so its forms and unpicked sounds survive browsing.
@@ -541,7 +540,6 @@ export function App() {
     ...projects.projects.map((p) => ({ value: p.name, label: p.name })),
     { value: MANAGE_PROJECTS, label: "Manage projects…" },
   ];
-  const job = jobs.find(activeFetch) ?? jobs[0];
   const resultCount = `${page.results.length}${page.nextOffset ? "+" : ""} ${page.results.length === 1 && !page.nextOffset ? "asset" : "assets"}`;
   const reading = showProject && !inProject && !page.error;
   const place = activeGroup?.name ?? (showProject ? project : "");
@@ -796,26 +794,6 @@ export function App() {
           </>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
-          {job && dismissedFetch !== job.id && (
-            <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-sm">
-              <p className="min-w-0 flex-1 wrap-anywhere" role="status">
-                {fetchSummary(job)}
-              </p>
-              <Button variant="ghost" size="sm" onClick={() => setFetchOpen(true)}>
-                View fetch
-              </Button>
-              {job.endedAt && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Dismiss"
-                  onClick={() => setDismissedFetch(job.id)}
-                >
-                  <X />
-                </Button>
-              )}
-            </div>
-          )}
           {parted && !generate && (
             <div className="z-10 border-b bg-background px-4 py-2 sm:sticky sm:top-(--header-height)">
               <GroupParts
