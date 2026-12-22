@@ -42,6 +42,7 @@ import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
 import { AnchoredSelectContent, OverlaySelectTrigger } from "@/components/variants/select";
 import { Select, SelectItem, SelectValue } from "@/components/ui/select";
+import { fitClip } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
 
@@ -429,11 +430,16 @@ function Model({
   person: boolean;
   mannequin: string | null;
 }) {
-  const { scene } = useGLTF(url, false, true);
+  const file = useGLTF(url, false, true);
+  const { scene } = file;
   // An animation plays on its mesh; without one, clipUrl is url itself and the clip plays on the bare skeleton.
-  const clip = useGLTF(clipUrl, false, true).animations[0];
+  const clipFile = useGLTF(clipUrl, false, true);
   // A new array on every render would make drei stop the clip on the next render.
-  const clips = useMemo(() => (clip ? [clip] : []), [clip]);
+  const clips = useMemo(
+    () => clipFile.animations.slice(0, 1).map((clip) => fitClip(clip, clipFile, file)),
+    [clipFile, file],
+  );
+  const [clip] = clips;
   const { mixer } = useAnimations(clips, scene);
   useEffect(() => {
     if (!clip) return;

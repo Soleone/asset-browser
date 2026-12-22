@@ -16,6 +16,7 @@ import {
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { type Asset, assetKey } from "@/api";
 import { type Materials, WithMaterials, bareSkeleton, sceneOf } from "./ModelView";
+import { fitClip } from "@/viewers/fit-clip";
 
 export type CardView = {
   scene: Scene;
@@ -68,9 +69,16 @@ function CardScene({
   camera: PerspectiveCamera;
   register: RegisterView;
 }) {
-  const { scene: source } = useGLTF(url, false, true);
-  const { animations } = useGLTF(clipUrl ?? url, false, true);
-  const clip = clipUrl ? animations[0] : undefined;
+  const file = useGLTF(url, false, true);
+  const { scene: source } = file;
+  const clipFile = useGLTF(clipUrl ?? url, false, true);
+  const clip = useMemo(
+    () =>
+      clipUrl && clipFile.animations[0]
+        ? fitClip(clipFile.animations[0], clipFile, file)
+        : undefined,
+    [clipUrl, clipFile, file],
+  );
   // Several cards can animate the same mesh. Share loader assets, not bones, mixer or material state.
   const model = useMemo(() => clone(source), [source]);
   const skeleton = useMemo(() => bareSkeleton(model), [model]);

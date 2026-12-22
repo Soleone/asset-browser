@@ -10,6 +10,7 @@ import {
   Vector3,
 } from "three";
 import { type Scene, loadScene } from "@/api";
+import { fitClip } from "@/viewers/fit-clip";
 import {
   type Materials,
   Studio,
@@ -98,8 +99,13 @@ function Posed({
   clipUrl: string;
   materials: Materials;
 }) {
-  const { scene } = useGLTF(url, false, true);
-  const clip = useGLTF(clipUrl, false, true).animations[0];
+  const file = useGLTF(url, false, true);
+  const { scene } = file;
+  const clipFile = useGLTF(clipUrl, false, true);
+  const clip = useMemo(
+    () => clipFile.animations[0] && fitClip(clipFile.animations[0], clipFile, file),
+    [clipFile, file],
+  );
   const helper = useMemo(() => bareSkeleton(scene), [scene]);
   const mixer = useMemo(() => new AnimationMixer(scene), [scene]);
   useEffect(() => {
