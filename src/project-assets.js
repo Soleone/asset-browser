@@ -36,6 +36,14 @@ async function soundHash({ file, stamp }) {
   return soundHashes.get(key);
 }
 
+// Each package's file in Content, by its name in lowercase.
+export async function listPackages(content) {
+  // World Partition keeps one package per placed actor in the __External folders.
+  const files = !existsSync(content) ? [] : (await readdir(content, { recursive: true }))
+    .filter(file => /\.(?:uasset|umap)$/i.test(file) && !file.startsWith('__External'));
+  return new Map(files.map(file => [`/Game/${file.replaceAll('\\', '/').replace(/\.\w+$/, '')}`.toLowerCase(), file]));
+}
+
 // The catalog assets whose files are in a project's Content, however they got there: pack assets by their path,
 // generated meshes by the folder fetch imports them into, and sounds from folders by the file they were imported from,
 // since those are renamed on import. Uncataloged counts the project's other packages.
@@ -44,15 +52,10 @@ async function scan(db, project) {
   const content = join(dirname(project), 'Content');
   const folder = packsFolder(project);
   const inPacksFolder = name => Boolean(folder) && name.startsWith(`${folder.toLowerCase()}/`);
-  // World Partition keeps one package per placed actor in the __External folders.
-  const files = !existsSync(content) ? [] : (await readdir(content, { recursive: true }))
-    .filter(file => /\.(?:uasset|umap)$/i.test(file) && !file.startsWith('__External'));
-  const packages = new Map();
+  const packages = await listPackages(content);
   const catalogPaths = new Map();
   const folders = new Map();
-  for (const file of files) {
-    const name = `/Game/${file.replaceAll('\\', '/').replace(/\.\w+$/, '')}`.toLowerCase();
-    packages.set(name, file);
+  for (const name of packages.keys()) {
     // A project can have a pack both under its packsFolder and at the pack's own path.
     const path = inPacksFolder(name) ? `/game${name.slice(folder.length)}` : name;
     catalogPaths.set(path, [...catalogPaths.get(path) ?? [], name]);
@@ -87,7 +90,7 @@ async function scan(db, project) {
   }
   const inPack = name => inPacksFolder(name) || packFolders.has(topFolder(name));
   const groups = await projectGroups(content, packages, matched, id => kinds.get(id), inPack);
-  return { ids: new Set(kinds.keys()), uncataloged: packages.size - matched.size, groups };
+  return { ids: new Set(kinds.keys()), uncataloged: packages.size - matched.size, groups, matched, inPack };
 }
 
 const scans = new Map();
@@ -99,9 +102,11 @@ export async function scanProject(db, project) {
   return found;
 }
 
+export const lastScan = async (db, project) => scans.get(project) ?? await scanProject(db, project);
+
 // As of the last scan, so paging through results stays consistent. A group's id narrows it to that group.
 export async function projectAssets(db, project, group) {
-  const { ids, groups } = scans.get(project) ?? await scanProject(db, project);
+  const { ids, groups } = await lastScan(db, project);
   if (!group) return ids;
   const found = groups.find(({ id }) => id === group);
   if (!found) throw new Error(`Unknown project group ${group}`);
@@ -111,6 +116,6 @@ export async function projectAssets(db, project, group) {
 // The groups one asset is in, as of the last scan.
 export async function groupsOfAsset(db, project, pack, path) {
   const { id: asset } = db.prepare('SELECT id FROM assets WHERE pack = ? AND path = ?').get(pack, path) ?? {};
-  const { groups } = scans.get(project) ?? await scanProject(db, project);
+  const { groups } = await lastScan(db, project);
   return groups.filter(({ ids }) => ids.has(asset)).map(({ id }) => id);
 }

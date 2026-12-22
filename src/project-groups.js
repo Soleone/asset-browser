@@ -73,7 +73,7 @@ function numberedPackages(buffer) {
 }
 
 // shortcut: package names outside Latin-1 are stored as UTF-16 and not followed.
-function parse(buffer) {
+export function parse(buffer) {
   return {
     uses: [...new Set([...strings(buffer, /\/Game\/[^\0]+\0/g).map(packageName), ...numberedPackages(buffer)])],
     type: strings(buffer, /\/Script\/\w+\.\w+\0/g)[0]?.split('.')[1] ?? '',
@@ -84,7 +84,7 @@ function parse(buffer) {
 
 // Reading a project's packages takes a while the first time, so each is kept until its file changes.
 const packages = new Map();
-async function readPackage(file) {
+export async function readPackage(file) {
   const { mtimeMs, size } = await stat(file);
   const known = packages.get(file);
   if (known?.mtimeMs === mtimeMs && known.size === size) return known;
@@ -99,13 +99,13 @@ export async function mapInBatches(items, run) {
   return results;
 }
 
-async function readFolder(folder, named = /\.uasset$/) {
+export async function filesIn(folder, named = /\.uasset$/) {
   if (!existsSync(folder)) return [];
-  const files = (await readdir(folder, { recursive: true })).filter(file => named.test(file));
-  return mapInBatches(files, file => readFile(join(folder, file)));
+  return (await readdir(folder, { recursive: true })).filter(file => named.test(file)).map(file => join(folder, file));
 }
+const readFolder = async (folder, named) => mapInBatches(await filesIn(folder, named), file => readFile(file));
 
-const lastTag = (text, name, value) => [...text.matchAll(new RegExp(`${name}\\0[\\s\\S]{4}(${value})\\0`, 'g'))].at(-1)?.[1];
+export const lastTag = (text, name, value) => [...text.matchAll(new RegExp(`${name}\\0[\\s\\S]{4}(${value})\\0`, 'g'))].at(-1)?.[1];
 
 // The outliner folders of World Partition levels, by the bytes an actor in one refers to it with.
 async function outlinerFolders(content) {
@@ -171,14 +171,17 @@ async function placedPackages(content, looks, blueprints, leadTo) {
   return { areas, things: new Map([...things].filter(([type]) => thingTypes.has(type))), anywhere };
 }
 
+// Every package path in a file's text, wherever it is.
+export const mentioned = text => (text.latin1Slice().match(/\/Game\/[\w/-]+/g) ?? []).map(packageName);
+
 // Packages the game names in its code and settings.
 async function namedPackages(root) {
   const texts = [...await readFolder(join(root, 'Source'), /\.(?:cpp|h)$/i), ...await readFolder(join(root, 'Config'), /\.ini$/i)];
-  return texts.flatMap(text => text.latin1Slice().match(/\/Game\/[\w/-]+/g) ?? []).map(packageName);
+  return texts.flatMap(text => mentioned(text));
 }
 
 // These name a mesh only to preview themselves on.
-const previewsOnMesh = /^(?:Anim|BlendSpace|PoseAsset$|Skeleton$|PhysicsAsset$)/;
+export const previewsOnMesh = /^(?:Anim|BlendSpace|PoseAsset$|Skeleton$|PhysicsAsset$)/;
 // LightSource reads Light source.
 const nameLabel = name => name.replace(/(?<=[a-z\d])[A-Z]/g, letter => ` ${letter.toLowerCase()}`);
 const areaLabel = name => name === 'npcs' ? 'NPCs' : name.replace(/^area\./, '').replaceAll('-', ' ').replace(/^./, letter => letter.toUpperCase());

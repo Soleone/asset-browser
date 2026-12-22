@@ -6,6 +6,7 @@ import {
   Copy,
   File,
   Folder,
+  FolderMinus,
   FolderPlus,
   Info,
   Star,
@@ -68,6 +69,7 @@ type Props = {
   groups: ProjectGroup[];
   onGroup: (id: string) => void;
   onAddToProject: (asset: Asset) => void;
+  onRemoveFromProject: (asset: Asset) => void;
   /** Your tags across the catalog, most used first, to suggest. */
   tags: TagCount[];
   onRetag: (change: TagChange) => Promise<void>;
@@ -103,6 +105,7 @@ export function AssetDetail({
   groups,
   onGroup,
   onAddToProject,
+  onRemoveFromProject,
   tags,
   onRetag,
   onUserTag,
@@ -206,6 +209,14 @@ export function AssetDetail({
                     onClick={() => onAddToProject(asset)}
                   >
                     <FolderPlus />
+                  </IconButton>
+                )}
+                {asset.inProject && (
+                  <IconButton
+                    label={`Remove from ${project}…`}
+                    onClick={() => onRemoveFromProject(asset)}
+                  >
+                    <FolderMinus />
                   </IconButton>
                 )}
                 <IconButton

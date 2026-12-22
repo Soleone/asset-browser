@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   FolderCheck,
+  FolderMinus,
   FolderPlus,
   Layers,
   LayoutGrid,
@@ -40,6 +41,7 @@ import {
   searchAssets,
   savePackPreference,
   setPick,
+  undoRemoval,
 } from "@/api";
 import { AssetDetail } from "@/AssetDetail";
 import { BrowseThumb, has3d, useBrowsePreviews } from "@/BrowsePreview";
@@ -52,6 +54,7 @@ import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
 import { activeFetch, FetchActivity, fetchSummary, useFetchActivity } from "@/FetchActivity";
 import { FilterSelect } from "@/FilterSelect";
+import { RemoveDialog } from "@/RemoveDialog";
 import { GroupSelect } from "@/GroupSelect";
 import { Generate, type GenerateStart } from "@/Generate";
 import { activeMesh, useMeshJobs } from "@/mesh-jobs";
@@ -137,6 +140,14 @@ export function App() {
   const [managing, setManaging] = useState(false);
   const [managingPacks, setManagingPacks] = useState(false);
   const [adding, setAdding] = useState<{ target: FetchTarget; label: string } | null>(null);
+  const [removing, setRemoving] = useState<Asset[] | null>(null);
+  const [removed, setRemoved] = useState<{
+    project: string;
+    id: string;
+    files: number;
+    error?: string;
+  } | null>(null);
+  const [removals, setRemovals] = useState(0);
   const jobs = useFetchActivity();
   const [fetchOpen, setFetchOpen] = useState(false);
   const [dismissedFetch, setDismissedFetch] = useState<string>();
@@ -166,7 +177,7 @@ export function App() {
   const projectAdds = jobs.filter(
     (job) => job.project === activeProject && job.state === "done",
   ).length;
-  // Read again when the scope is turned on and after an add, since files also come and go in Unreal.
+  // Read again when the scope is turned on and after an add or removal, since files also come and go in Unreal.
   useEffect(() => {
     if (!activeProject) return;
     let current = true;
@@ -178,7 +189,7 @@ export function App() {
     return () => {
       current = false;
     };
-  }, [activeProject, showProject, projectAdds]);
+  }, [activeProject, showProject, projectAdds, removals]);
 
   const scopedList = showPicks ? list : "";
   const refreshPicks = useCallback(
@@ -372,6 +383,17 @@ export function App() {
   const addToProject = (target: Omit<FetchTarget, "project">, label: string) => {
     if (!activeProject) return setManaging(true);
     setAdding({ target: { ...target, project } as FetchTarget, label });
+  };
+
+  const undo = async () => {
+    if (!removed) return;
+    try {
+      await undoRemoval(removed.project, removed.id);
+      setRemoved(null);
+      setRemovals(removals + 1);
+    } catch (failed) {
+      setRemoved({ ...removed, error: (failed as Error).message });
+    }
   };
 
   const chooseView = (next: "grid" | "list") => {
@@ -694,6 +716,13 @@ export function App() {
                 <Button variant="outline" size="sm" onClick={() => setTagging(true)}>
                   Tag…
                 </Button>
+                {selectedAssets.length === selection.count &&
+                  selectedAssets.every((asset) => asset.inProject) && (
+                    <Button variant="outline" size="sm" onClick={() => setRemoving(selectedAssets)}>
+                      <FolderMinus data-icon="inline-start" />
+                      Remove from {project}…
+                    </Button>
+                  )}
                 <TagsDialog
                   assets={selectedAssets}
                   known={catalog.tags}
@@ -717,6 +746,15 @@ export function App() {
               last.
             </p>
           )
+        )}
+        {removed && removed.project === activeProject && (
+          <p role="status" className="flex items-center gap-2">
+            {removed.error ??
+              `Moved ${removed.files.toLocaleString()} ${removed.files === 1 ? "file" : "files"} out of ${removed.project}`}
+            <Button variant="outline" size="sm" onClick={() => void undo()}>
+              Undo
+            </Button>
+          </p>
         )}
         {selection.syncFailed && (
           <p role="status" className="text-destructive">
@@ -908,6 +946,7 @@ export function App() {
                   ? () => addToProject({ pack: asset.pack, path: asset.path }, asset.name)
                   : undefined
               }
+              onRemoveFromProject={asset.inProject ? () => setRemoving([asset]) : undefined}
             />
           </div>
         ))}
@@ -942,6 +981,7 @@ export function App() {
           setGroup(id);
         }}
         onAddToProject={(asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name)}
+        onRemoveFromProject={(asset) => setRemoving([asset])}
         onSkeleton={(skeleton) => {
           setOpen(null);
           setTyped("");
@@ -1008,6 +1048,20 @@ export function App() {
               setFetchOpen(true);
             }}
           />
+          {removing && (
+            <RemoveDialog
+              assets={removing}
+              project={project}
+              onClose={() => setRemoving(null)}
+              onRemoved={(done) => {
+                setRemoving(null);
+                setOpen(null);
+                selection.clear();
+                setRemoved({ project, ...done });
+                setRemovals(removals + 1);
+              }}
+            />
+          )}
         </>
       )}
     </div>
@@ -1027,6 +1081,7 @@ function CardActions({
   className,
   onTogglePick,
   onAddToProject,
+  onRemoveFromProject,
 }: {
   picked: boolean;
   list: string;
@@ -1035,6 +1090,8 @@ function CardActions({
   className: string;
   onTogglePick: () => void;
   onAddToProject?: () => void;
+  /** Given for what the project has, in place of adding it. */
+  onRemoveFromProject?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const hover =
@@ -1056,7 +1113,19 @@ function CardActions({
       </Tip>
       {!SHOWCASE && (
         <>
-          {onAddToProject && (
+          {onRemoveFromProject && (
+            <Tip label={`Remove from ${project}…`}>
+              <button
+                type="button"
+                aria-label={`Remove from ${project}`}
+                className={`${action} ${hover}`}
+                onClick={onRemoveFromProject}
+              >
+                <FolderMinus className="size-4" />
+              </button>
+            </Tip>
+          )}
+          {onAddToProject && !onRemoveFromProject && (
             <Tip label={`Add to ${project || "a project"}…`}>
               <button
                 type="button"

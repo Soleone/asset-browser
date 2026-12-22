@@ -8,6 +8,7 @@ import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, link
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
 import { groupsOfAsset, projectAssets, scanProject } from './project-assets.js';
+import { planRemoval, removeAssets, restoreRemoval } from './project-removal.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
@@ -205,6 +206,13 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (req.method === 'GET' && url.pathname === '/api/projects/groups') {
     const q = url.searchParams;
     return sendJson(res, 200, { groups: await groupsOfAsset(db, listedProject(db, q.get('project')), q.get('pack'), q.get('path')) });
+  }
+  if (req.method === 'POST' && ['/api/projects/remove/plan', '/api/projects/remove', '/api/projects/restore'].includes(url.pathname)) {
+    const input = await readJson(req);
+    const target = listedProject(db, input.project);
+    if (url.pathname.endsWith('/plan')) return sendJson(res, 200, await planRemoval(db, target, input.assets, input.withUsers));
+    if (adds.list().jobs.some(job => job.project === input.project && !job.endedAt)) throw new Error('Wait for the running fetch to finish first');
+    return sendJson(res, 200, url.pathname.endsWith('/restore') ? await restoreRemoval(target, input.id) : await removeAssets(db, target, input));
   }
   if (url.pathname === '/api/folders') {
     const change = req.method === 'POST' ? await readJson(req) : {};

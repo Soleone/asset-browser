@@ -237,7 +237,7 @@ const windowsPath = path => (process.platform === 'win32' ? path : execFileSync(
 // The Python of the editor that has the project open, through its MCP server: { python }, { warning } when it can't
 // be reached, or nothing when no editor has the project open.
 // shortcut: only discovers Windows editors for projects on a Windows drive.
-async function projectEditor(project) {
+export async function projectEditor(project) {
   const windows = process.platform === 'win32';
   if (!windows && !/^\/mnt\/[a-z]\//i.test(project)) return;
   try {
@@ -256,7 +256,7 @@ async function projectEditor(project) {
       return { python: await connectPython(`http://127.0.0.1:${port}${path}`, { file, name: basename(project, '.uproject'), pid: editor.ProcessId }, 'project'),
         pid: editor.ProcessId };
     } catch (error) {
-      return { warning: `Unreal Editor (PID ${editor.ProcessId}) did not answer over MCP: ${error.message}` };
+      return { pid: editor.ProcessId, warning: `Unreal Editor (PID ${editor.ProcessId}) did not answer over MCP: ${error.message}` };
     }
   } catch (error) {
     return { warning: `Editor discovery failed: ${error.message}` };

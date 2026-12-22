@@ -650,6 +650,27 @@ export const scanProject = (project: string) => api<ProjectScan>("/api/projects/
 export const loadAssetGroups = (project: string, { pack, path }: Asset) =>
   api<{ groups: string[] }>(`/api/projects/groups?${new URLSearchParams({ project, pack, path })}`);
 
+/** onlyByPacks: the usedBy are all pack files, so withUsers can take them along. */
+export type Removal = {
+  files: string[];
+  bytes: number;
+  usedBy: string[];
+  onlyByPacks: boolean;
+  blockers: string[];
+};
+type RemovalInput = { project: string; assets: Asset[]; withUsers: boolean };
+const removalBody = ({ assets, ...input }: RemovalInput) => ({
+  ...input,
+  assets: assets.map(({ pack, path }) => ({ pack, path })),
+});
+export const planRemoval = (input: RemovalInput) =>
+  api<Removal>("/api/projects/remove/plan", removalBody(input));
+/** files: the ones the plan showed. The id undoes it. */
+export const removeFromProject = ({ files, ...input }: RemovalInput & { files: string[] }) =>
+  api<{ id: string; files: number }>("/api/projects/remove", { ...removalBody(input), files });
+export const undoRemoval = (project: string, id: string) =>
+  api<{ files: number }>("/api/projects/restore", { project, id });
+
 /** What gets added: a whole pick list or one asset. */
 export type Nanite = "inherit" | "on" | "off";
 export type FetchTarget = { project: string } & ({ list: string } | { pack: string; path: string });

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { openCatalog, saveAssets, search } from '../src/catalog.js';
 import { setPackPreference } from '../src/pack-management.js';
 import { groupsOfAsset, projectAssets, scanProject } from '../src/project-assets.js';
+import { planRemoval, removeAssets, restoreRemoval } from '../src/project-removal.js';
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'project-assets-'));
@@ -142,4 +143,49 @@ test('browse.project-groups: areas, places, enemies, items, weapons and things h
   assert.deepEqual(await inGroup('rest.unused'), ['/Game/Ruins/SM_Club_2.SM_Club_2', '/Game/Ruins/SM_Spare.SM_Spare']);
   assert.deepEqual(await groupsOfAsset(db, project, 'ruins', '/Game/Ruins/SM_Crate.SM_Crate'), ['area.prison', 'area.prison/dark-cell', 'thing', 'thing/lightsource']);
   await assert.rejects(projectAssets(db, project, 'area.gone'), /Unknown project group/);
+});
+
+test('browse.remove: takes what nothing else uses, refuses what is used, and undoes it', async t => {
+  const { dir, db, project, put, save } = fixture(t);
+  save('ruins', ['SM_Crate', 'SM_Key', 'SM_Door', 'SM_Lamp', 'A_Wave'].map(name => ({ path: `/Game/Ruins/${name}.${name}`, kind: name === 'A_Wave' ? 'animation' : 'static-mesh' })));
+  put('Content/Ruins/SM_Crate.uasset', unrealPackage('StaticMesh', ['/Game/Ruins/Wood/M_Crate', '/Game/Ruins/M_Shared', '/Game/Own/M_Mine']));
+  put('Content/Ruins/Wood/M_Crate.uasset', unrealPackage('Material', ['/Game/Ruins/T_Crate']));
+  put('Content/Ruins/T_Crate.uasset', unrealPackage('Texture2D'));
+  put('Content/Ruins/M_Shared.uasset', unrealPackage('Material'));
+  put('Content/Own/M_Mine.uasset', unrealPackage('Material'));
+  put('Content/Ruins/SM_Key.uasset', unrealPackage('StaticMesh', ['/Game/Ruins/M_Shared']));
+  put('Content/Own/DA_Key.uasset', unrealPackage('ItemLook', [], { body: Buffer.from('/Game/Ruins/SM_Key.SM_Key') }));
+  put('Content/Ruins/SM_Door.uasset', unrealPackage('StaticMesh'));
+  put('Content/Ruins/BP_Demo.uasset', unrealPackage('Blueprint', ['/Game/Ruins/SM_Door']));
+  put('Content/Ruins/SM_Lamp.uasset', unrealPackage('StaticMesh'));
+  put('Content/__ExternalActors__/Map/A.uasset', unrealPackage('Actor', ['/Game/Ruins/SM_Lamp'], { header: ['ActorLabel', 'lamp_01'] }));
+  // Two animations preview on one mesh.
+  put('Content/Ruins/A_Wave.uasset', unrealPackage('AnimSequence', ['/Game/Ruins/SK_Dummy']));
+  put('Content/Ruins/A_Bow.uasset', unrealPackage('AnimSequence', ['/Game/Ruins/SK_Dummy']));
+  put('Content/Ruins/SK_Dummy.uasset', unrealPackage('SkeletalMesh'));
+  const plan = (name, withUsers) => planRemoval(db, project, [asset(name)], withUsers);
+  const asset = name => ({ pack: 'ruins', path: `/Game/Ruins/${name}.${name}` });
+  const crate = ['Ruins/SM_Crate.uasset', 'Ruins/T_Crate.uasset', 'Ruins/Wood/M_Crate.uasset'];
+
+  assert.deepEqual((await plan('SM_Crate')).files, crate);
+  assert.deepEqual((await plan('A_Wave')).files, ['Ruins/A_Wave.uasset']);
+  assert.deepEqual((await plan('SM_Lamp')).usedBy, ['lamp_01 (placed in a level)']);
+  const key = await plan('SM_Key', true);
+  assert.deepEqual([key.usedBy, key.onlyByPacks], [['Own/DA_Key'], false]);
+  await assert.rejects(removeAssets(db, project, { assets: [asset('SM_Key')], files: key.files }), /Still used by Own\/DA_Key/);
+  const door = await plan('SM_Door');
+  assert.deepEqual([door.usedBy, door.onlyByPacks], [['Ruins/BP_Demo'], true]);
+  assert.deepEqual((await plan('SM_Door', true)).files, ['Ruins/BP_Demo.uasset', 'Ruins/SM_Door.uasset']);
+
+  const content = join(dir, 'Game', 'Content');
+  await assert.rejects(removeAssets(db, project, { assets: [asset('SM_Crate')], files: crate.slice(1) }), /changed since/);
+  const { id } = await removeAssets(db, project, { assets: [asset('SM_Crate')], files: crate });
+  assert.deepEqual([...crate, 'Ruins/Wood', 'Ruins/M_Shared.uasset', 'Own/M_Mine.uasset'].map(file => existsSync(join(content, file))), [false, false, false, false, true, true]);
+  put('Content/Ruins/SM_Crate.uasset');
+  await assert.rejects(restoreRemoval(project, id), /in the project again/);
+  rmSync(join(content, 'Ruins/SM_Crate.uasset'));
+  await restoreRemoval(project, id);
+  assert.deepEqual(crate.map(file => existsSync(join(content, file))), [true, true, true]);
+  assert.equal(existsSync(join(dir, 'Game', 'Saved', 'AssetBrowserRemoved', id)), false);
+  await assert.rejects(restoreRemoval(project, '../..'), /no longer kept/);
 });
