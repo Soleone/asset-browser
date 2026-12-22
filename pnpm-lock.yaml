@@ -17,6 +17,9 @@ importers:
       '@gltf-transform/functions':
         specifier: ^4.5.1
         version: 4.5.1
+      '@soleone/agent-host':
+        specifier: file:vendor/soleone-agent-host-0.1.0.tgz
+        version: file:vendor/soleone-agent-host-0.1.0.tgz
       meshoptimizer:
         specifier: ^1.3.0
         version: 1.3.0
@@ -575,6 +578,11 @@ packages:
 
   '@simple-git/argv-parser@3.0.0':
     resolution: {integrity: sha512-MhLm6/9J7PiVZghJnaJG4tOc+rTotsSINJkjbUqZA7lYmYklOXdk+d0UZ8Pm8WFcMuxafx3oSUIYYYnPY92GTQ==}
+
+  '@soleone/agent-host@file:vendor/soleone-agent-host-0.1.0.tgz':
+    resolution: {integrity: sha512-8uAY2QuOLOZLk5H03KO7FNYGXkFf5Lbl4QHzGCB89oniwTiX3WInIwo1DAMw7hGlhz2MEbtup1Mar/v2fSTyCg==, tarball: file:vendor/soleone-agent-host-0.1.0.tgz}
+    version: 0.1.0
+    engines: {node: '>=22'}
 
   '@tauri-apps/cli-darwin-arm64@2.13.0':
     resolution: {integrity: sha512-xqWG7E1j6HEcU0ZMXIxNP5MqtR3LKfvb+6iH5bvG6e3QgpaEP1Syz/j1fnX7M55Raqi6Rs4FJGTHlsG8C65Mtg==}
@@ -1878,6 +1886,8 @@ snapshots:
   '@simple-git/argv-parser@3.0.0':
     dependencies:
       '@simple-git/args-pathspec': 1.0.4
+
+  '@soleone/agent-host@file:vendor/soleone-agent-host-0.1.0.tgz': {}
 
   '@tauri-apps/cli-darwin-arm64@2.13.0':
     optional: true

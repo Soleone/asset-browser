@@ -26,6 +26,10 @@ On Windows x64, run the `-setup.exe` installer from [GitHub Releases](https://gi
 
 The desktop app uses the same Windows settings and SQLite catalog as `asset-browser serve`. Close any other Asset Browser server using that catalog or port before launching it. Nothing is copied or migrated. Unreal, Fab sign-in and optional media and labeling tools are still separate. See [desktop setup and release notes](docs/desktop.md) for paths and build instructions.
 
+## Ask an agent about your assets
+
+**Agent** in the bottom right opens a chat that searches your catalog and sees what you have selected, so you can ask "which of these suits a pirate dock?" and open its suggestions with a click. It runs [Claude Code](https://claude.com/claude-code) or Pi, whichever you have installed and signed in, and what you ask and what it looks up goes to that provider. It can only read the catalog: it has no shell, can't touch files and can't change anything.
+
 ## Use your own catalog
 
 ```sh

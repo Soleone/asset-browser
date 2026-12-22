@@ -44,6 +44,7 @@ import {
   setPick,
   undoRemoval,
 } from "@/api";
+import { AgentDock } from "@/agent/AgentDock";
 import { AssetDetail } from "@/AssetDetail";
 import { BrowseThumb, has3d, useBrowsePreviews } from "@/BrowsePreview";
 import { useBoxSelection } from "@/box-selection";
@@ -548,7 +549,7 @@ export function App() {
   const uncataloged = showProject && !activeGroup ? (inProject?.uncataloged ?? 0) : 0;
   const undoable = removed && removed.project === activeProject ? removed : null;
 
-  return (
+  const app = (
     <div className="flex min-h-svh flex-col">
       <header
         ref={header}
@@ -1203,6 +1204,12 @@ export function App() {
         </>
       )}
     </div>
+  );
+  if (SHOWCASE) return app;
+  return (
+    <AgentDock onOpenAsset={(pack, path) => void loadAsset(pack, path).then(setOpen)}>
+      {app}
+    </AgentDock>
   );
 }
 

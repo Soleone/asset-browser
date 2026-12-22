@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
+import { catalogAgent } from './agent.js';
 import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
   setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
@@ -70,12 +71,13 @@ const scanSummary = ({ revision, ids, uncataloged, groups }) => ({ revision, ass
 
 let directing = false;
 
-async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, meshes, req, res) {
+async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, meshes, agent, req, res) {
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
   // browser ask before a cross-site POST, which this server never allows.
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return sendJson(res, 403, { error: 'Forbidden host' });
   if (req.method === 'POST' && req.headers['content-type'] !== 'application/json') return sendJson(res, 415, { error: 'Send JSON' });
+  if (agent && url.pathname.startsWith('/api/agent/')) return agent.handle('/api/agent/', req, res);
   const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp|\.glb|\.ogg)$/);
   const asset = url.pathname === '/' ? 'index.html' : url.pathname.match(/^\/((?:assets\/)?[\w.-]+)$/)?.[1];
   if (req.method === 'GET' && asset && siteTypes[extname(asset)] && existsSync(join(site, asset))) {
@@ -442,7 +444,8 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   const sounds = soundSettings && customPacks(db, soundSettings.file, soundSettings.generatedSounds);
   const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings.generatePython);
   const meshes = sounds && meshJobs(db, previewDir, sounds, soundSettings, generation);
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, req, res)
+  const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, soundSettings.file);
+  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, agent, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
@@ -462,7 +465,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
         server.once('close', () => clearInterval(timer));
       }
       done(Object.assign(server, { imports, stopFetch: adds.shutdown, // Together, since they wait in the same line.
-        stopGeneration: () => Promise.all([meshes?.shutdown(), generation?.shutdown()]) }));
+        stopGeneration: () => Promise.all([meshes?.shutdown(), generation?.shutdown()]), stopAgent: () => agent?.stop() }));
     });
   });
 }

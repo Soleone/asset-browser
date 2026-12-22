@@ -516,6 +516,7 @@ async function main([command, ...args]) {
       if (stopping) return;
       stopping = true;
       server.close();
+      server.stopAgent();
       void Promise.all([server.imports.stop(), server.stopFetch(), server.stopGeneration()]).finally(() => {
         db.close();
         process.exit();
