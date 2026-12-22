@@ -104,7 +104,7 @@ test('browse.project-groups: areas, places, enemies, items, weapons and things h
   put('Content/World/DA_LightSourceKit.uasset', unrealPackage('LightSourceKit', ['/Game/Ruins/SM_Lamp']));
   put('Content/Ruins/SM_Lid.uasset', unrealPackage('StaticMesh'));
   put('Content/Ruins/SM_Lamp.uasset', unrealPackage('StaticMesh'));
-  put('data/world.json', JSON.stringify({ loot: { 'loot.crate': { 'item.cell-key': 100 } },
+  put('data/world.json', JSON.stringify({ items: { 'item.cell-key': { kind: 'key' }, 'item.iron-key': { kind: 'key' } }, loot: { 'loot.crate': { 'item.cell-key': 100 } },
     npcs: { 'npc.bat': { weapon: 'weapon.club' } }, weapons: { 'weapon.club': { recoil: 1 } } }));
   put('Content/Player/Weapons/DA_Club.uasset', unrealPackage('WeaponLook', [], { numbered: [['/Game/Ruins/SM_Club', 1]] }));
   put('Content/Ruins/SM_Spare.uasset', unrealPackage('StaticMesh'));
@@ -129,8 +129,8 @@ test('browse.project-groups: areas, places, enemies, items, weapons and things h
   const { groups } = await scanProject(db, project);
   assert.deepEqual(groups.map(({ id, label, assets, unplaced }) => [id, label, assets, ...unplaced ? ['unplaced'] : []]), [
     ['area.prison', 'Prison', 5], ['area.prison/dark-cell', 'Dark cell', 2], ['enemy', 'Enemies', 2], ['enemy/bat', 'Bat', 2],
-    ['item', 'Items', 1], ['item/*key', 'Every key', 1], ['item/box', 'Box', 1, 'unplaced'], ['item/cellkey', 'Cell key', 1],
-    ['item/ironkey', 'Iron key', 1, 'unplaced'], ['weapon', 'Weapons', 1], ['weapon/club', 'Club', 1],
+    ['item', 'Items', 1], ['item/box', 'Box', 1, 'unplaced'], ['item/key', 'Key', 1],
+    ['weapon', 'Weapons', 1], ['weapon/club', 'Club', 1],
     ['thing', 'Things', 3], ['thing/chest', 'Chest', 1, 'unplaced'], ['thing/lightsource', 'Light source', 2],
     ['rest.elsewhere', 'Used elsewhere', 2], ['rest.unused', 'Not used', 2]]);
   assert.deepEqual(groups.slice(0, 2).map(({ name }) => name), ['Prison', 'Prison / Dark cell']);
