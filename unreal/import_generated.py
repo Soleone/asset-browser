@@ -129,6 +129,135 @@ def record_import(saved, folder, item, mesh_name, slot, nanite):
         temp.replace(target)
 
 
+def _import_mh_texture(filepath, dest_path, dest_name, is_normal=False, srgb=True):
+    if not filepath or not Path(filepath).exists():
+        return None
+    task = unreal.AssetImportTask()
+    task.filename = filepath
+    task.destination_path = dest_path
+    task.destination_name = dest_name
+    task.replace_existing = True
+    task.automated = True
+    task.save = False
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    tex = unreal.EditorAssetLibrary.load_asset(f"{dest_path}/{dest_name}")
+    if tex is None:
+        return None
+    if is_normal:
+        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
+        tex.set_editor_property("flip_green_channel", True)
+        tex.set_editor_property("srgb", False)
+    else:
+        tex.set_editor_property("srgb", srgb)
+    return tex
+
+
+def import_metahuman_garment(item):
+    """Import a UE 5.9 MetaHuman preset + AI-generated garment/hands onto metahuman_base_skel."""
+    to = item["to"]
+    name = to.rsplit("/", 1)[-1]
+    mh = item.get("metahuman") or {}
+    preset = mh.get("preset") or "Celeste"
+    hair = mh.get("hair")
+
+    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    unreal.SystemLibrary.execute_console_command(world, "Interchange.FeatureFlags.Import.FBX 0")
+
+    char_path = f"{to}/MH_{name}"
+    src_preset = f"/MetaHumanCharacter/Optional/Presets/{preset}"
+    if not unreal.EditorAssetLibrary.duplicate_asset(src_preset, char_path):
+        raise RuntimeError(f"Could not duplicate MetaHuman preset {src_preset} (enable MetaHumanCharacter plugin and Core Data)")
+
+    mh_sub = unreal.get_editor_subsystem(unreal.MetaHumanCharacterEditorSubsystem)
+    character = unreal.EditorAssetLibrary.load_asset(char_path)
+    if character is None or not mh_sub.try_add_object_to_edit(character):
+        raise RuntimeError(f"Could not open MetaHumanCharacter {char_path}")
+
+    imported = [char_path]
+    warnings = []
+    actor = None
+    try:
+        if hair:
+            wi_name = hair if hair.startswith("WI_") else f"WI_{hair}"
+            wi = unreal.EditorAssetLibrary.load_asset(f"/MetaHumanCharacter/Optional/Grooms/Bindings/Hair/{wi_name}")
+            if wi is not None:
+                ic = character.internal_collection
+                key = ic.try_add_item_from_wardrobe_item("Hair", wi)
+                ic.get_default_instance().set_single_slot_selection("Hair", key)
+            else:
+                warnings.append(f"Hair wardrobe item {wi_name} not found; kept preset default hair.")
+
+        mh_sub.assemble_for_preview(character=character)
+        actor = mh_sub.spawn_meta_human_actor(character, keep_transient=True)
+        sk_comps = actor.get_components_by_class(unreal.SkeletalMeshComponent)
+        body_comp = next((c for c in sk_comps if "body" in c.get_name().lower()), sk_comps[0])
+        target_skel = body_comp.skeletal_mesh_asset.skeleton
+    finally:
+        if actor is not None:
+            unreal.EditorLevelLibrary.destroy_actor(actor)
+        if mh_sub.is_object_added_for_editing(character):
+            mh_sub.remove_object_to_edit(character)
+
+    def import_skm(fbx_path, asset_name):
+        ui = unreal.FbxImportUI()
+        ui.import_mesh = True
+        ui.import_as_skeletal = True
+        ui.mesh_type_to_import = unreal.FBXImportType.FBXIT_SKELETAL_MESH
+        ui.skeleton = target_skel
+        ui.import_animations = False
+        ui.import_materials = False
+        ui.import_textures = False
+        ui.create_physics_asset = False
+        task = unreal.AssetImportTask()
+        task.filename = fbx_path
+        task.destination_path = to
+        task.destination_name = asset_name
+        task.replace_existing = True
+        task.automated = True
+        task.save = False
+        task.options = ui
+        unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+        sm = unreal.EditorAssetLibrary.load_asset(f"{to}/{asset_name}")
+        if sm is None:
+            raise RuntimeError(f"Could not import {asset_name} from {fbx_path}")
+        imported.append(f"{to}/{asset_name}")
+        return sm
+
+    garment_sm = import_skm(item["fbx"], f"SK_{name}_Garment")
+    if item.get("handsFbx") and Path(item["handsFbx"]).exists():
+        import_skm(item["handsFbx"], f"SK_{name}_Hands")
+
+    tex_files = item.get("textures") or {}
+    if tex_files:
+        tex_dest = f"{to}/Textures"
+        channel_map = [
+            ("base_color", "BaseColor", False, True),
+            ("normal", "Normal", True, False),
+            ("roughness", "Roughness", False, False),
+            ("metallic", "Metallic", False, False),
+            ("ao", "AmbientOcclusion", False, False),
+        ]
+        loaded = {}
+        for key, pbr_name, is_normal, srgb in channel_map:
+            tex = _import_mh_texture(tex_files.get(key), tex_dest, f"T_{name}_{pbr_name}", is_normal=is_normal, srgb=srgb)
+            if tex is not None:
+                loaded[pbr_name] = tex
+                imported.append(f"{tex_dest}/T_{name}_{pbr_name}")
+        if set(CHANNELS) <= loaded.keys():
+            mat = pbr_material(to, loaded, garment_sm, item.get("glow") or 1)
+            slots = garment_sm.get_editor_property("materials")
+            for slot in slots:
+                slot.set_editor_property("material_interface", mat)
+            garment_sm.set_editor_property("materials", slots)
+            imported.append(f"{to}/M_GeneratedPBR")
+        else:
+            warnings.append("Missing unpacked PBR textures; garment imported without PBR material.")
+
+    if not unreal.EditorAssetLibrary.save_directory(to):
+        raise RuntimeError(f"Could not save {to}")
+    return {"to": to, "assets": imported, "nanite": False, "warnings": warnings}
+
+
 def import_one(item, *, reuse_parent=False):
     paths = unreal.Paths
     folder = Path(paths.convert_relative_path_to_full(paths.project_content_dir())) / item['to'].removeprefix('/Game/')
@@ -140,6 +269,8 @@ def import_one(item, *, reuse_parent=False):
         raise RuntimeError(f"{item['to']} already exists. Fetch will not overwrite it.")
     if item.get('sha256') and sha256(Path(item['fbx']).read_bytes()).hexdigest() != item['sha256']:
         raise RuntimeError('FBX changed since planning. Check the master and plan the import again.')
+    if item.get('assembly') == 'metahuman-garment':
+        return import_metahuman_garment(item)
     task = unreal.AssetImportTask()
     task.filename = item["fbx"]
     task.destination_path = item["to"]

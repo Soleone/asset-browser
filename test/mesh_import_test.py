@@ -61,6 +61,49 @@ class ImportTest(unittest.TestCase):
                 stream.write(line)
             self.assertIn('time zero', importer.bind_pose_warning(log, start, fbx))
 
+    def test_metahuman_garment_dispatches_to_metahuman_importer(self):
+        importer = self.importer
+        with tempfile.TemporaryDirectory() as root:
+            root_path = Path(root)
+            content = root_path / 'Content'
+            saved = root_path / 'Saved'
+            content.mkdir()
+            saved.mkdir()
+            fbx = root_path / 'garment.fbx'
+            fbx.write_bytes(b'fbx')
+
+            class FakePaths:
+                @staticmethod
+                def project_content_dir():
+                    return str(content)
+
+                @staticmethod
+                def project_saved_dir():
+                    return str(saved)
+
+                @staticmethod
+                def convert_relative_path_to_full(p):
+                    return p
+
+            class FakeEAL:
+                @staticmethod
+                def list_assets(path, recursive=True):
+                    return []
+
+            fake_unreal = type('FakeUnreal', (), {'Paths': FakePaths, 'EditorAssetLibrary': FakeEAL})
+            item = {
+                'fbx': str(fbx),
+                'to': '/Game/Generated/Test/garment_1',
+                'kind': 'skeletal-mesh',
+                'assembly': 'metahuman-garment',
+                'metahuman': {'preset': 'Celeste', 'hair': 'WI_Hair_L_Straight', 'hairColor': 'blonde'},
+            }
+            with patch.object(importer, 'unreal', fake_unreal), \
+                 patch.object(importer, 'import_metahuman_garment', return_value={'to': item['to'], 'assets': [], 'nanite': False, 'warnings': []}) as mock_mh:
+                result = importer.import_one(item)
+            mock_mh.assert_called_once_with(item)
+            self.assertEqual(result['to'], item['to'])
+
 
 if __name__ == '__main__':
     unittest.main()

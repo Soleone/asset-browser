@@ -60,6 +60,12 @@ const metahumanViewLabels: [MetahumanPreviewView, string][] = [
   ["head_front", "Head front"],
   ["head_34", "Head 3/4"],
 ];
+const metahumanMotionLabels: [MetahumanPreviewView, string][] = [
+  ["motion_0", "Stride 1"],
+  ["motion_1", "Stride 2"],
+  ["motion_2", "Stride 3"],
+  ["motion_3", "Stride 4"],
+];
 
 /** One asset with its steps in a row: look at what a step made, pick or redo it, and go on. */
 export function AssetPage({
@@ -82,7 +88,7 @@ export function AssetPage({
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [previewMode, setPreviewMode] = useState<"unreal" | "garment" | null>(null);
+  const [previewMode, setPreviewMode] = useState<"unreal" | "motion" | "garment" | null>(null);
   const step = chosen ?? working ?? reachedStep(draft);
   const form = { ...draft, ...draft.settings, ...edits };
   const change = (next: Partial<typeof form>) => setEdits((previous) => ({ ...previous, ...next }));
@@ -243,10 +249,18 @@ export function AssetPage({
                   <Segments
                     label="Preview"
                     items={[
-                      { value: "unreal", label: "Unreal MetaHuman" },
-                      { value: "garment", label: "Garment 3D" },
+                      { value: "unreal" as const, label: "Unreal MetaHuman" },
+                      ...(metahumanMotionLabels.some(([v]) => current.metahuman?.views[v])
+                        ? [{ value: "motion" as const, label: "Walk motion" }]
+                        : []),
+                      { value: "garment" as const, label: "Garment 3D" },
                     ]}
-                    value={previewMode ?? "unreal"}
+                    value={
+                      previewMode === "motion" &&
+                      !metahumanMotionLabels.some(([v]) => current.metahuman?.views[v])
+                        ? "unreal"
+                        : (previewMode ?? "unreal")
+                    }
                     onChange={(next) => setPreviewMode(next)}
                   />
                   <span className="truncate text-xs text-muted-foreground">
@@ -256,9 +270,15 @@ export function AssetPage({
                   </span>
                 </div>
               )}
-              {step === "finish" && current?.metahuman && (previewMode ?? "unreal") === "unreal" ? (
+              {step === "finish" &&
+              current?.metahuman &&
+              (previewMode ?? "unreal") !== "garment" ? (
                 <ul className="grid gap-3 sm:grid-cols-2">
-                  {metahumanViewLabels
+                  {(previewMode === "motion" &&
+                  metahumanMotionLabels.some(([v]) => current.metahuman?.views[v])
+                    ? metahumanMotionLabels
+                    : metahumanViewLabels
+                  )
                     .filter(([view]) => current.metahuman?.views[view])
                     .map(([view, label]) => (
                       <li key={view} className="flex flex-col gap-1.5">
@@ -598,7 +618,12 @@ function MetahumanPreviewPanel({
   options: MetahumanOptions;
   current?: MetahumanPreview;
   disabled: boolean;
-  onRender: (input: { preset: string; hair?: string; hairColor?: string }) => void;
+  onRender: (input: {
+    preset: string;
+    hair?: string;
+    hairColor?: string;
+    motion?: boolean;
+  }) => void;
 }) {
   const [preset, setPreset] = useState(
     current?.preset ??
@@ -606,6 +631,7 @@ function MetahumanPreviewPanel({
   );
   const [hair, setHair] = useState(current?.hair ?? "");
   const [hairColor, setHairColor] = useState(current?.hairColor ?? "");
+  const [motion, setMotion] = useState(Boolean(current?.motion));
 
   return (
     <fieldset
@@ -654,6 +680,20 @@ function MetahumanPreviewPanel({
           ]}
         />
       </label>
+      {options.hasMotionClip && (
+        <div className="flex flex-col gap-1.5 text-sm">
+          <span className="font-medium">Motion check</span>
+          <Segments
+            label="Motion check"
+            items={[
+              { value: "static" as const, label: "A-pose only" },
+              { value: "walk" as const, label: "A-pose + Walk" },
+            ]}
+            value={motion ? "walk" : "static"}
+            onChange={(value) => setMotion(value === "walk")}
+          />
+        </div>
+      )}
       <Button
         variant="outline"
         onClick={() =>
@@ -661,6 +701,7 @@ function MetahumanPreviewPanel({
             preset,
             ...(hair && { hair }),
             ...(hairColor && { hairColor }),
+            ...(options.hasMotionClip && motion && { motion: true }),
           })
         }
       >

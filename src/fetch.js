@@ -48,16 +48,36 @@ function planGenerated(db, picks, project, content, nanite) {
     const { kind, source } = get.get(pack, path);
     const { file, generated } = JSON.parse(source);
     const fbx = file.replace(/\.glb$/i, '.fbx');
+    const assembly = generated.delivery?.assembly;
+    const isMetahuman = assembly === 'metahuman-garment';
     const to = `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
     if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
     if (existsSync(join(content, relative(to)))) conflicts.push({ package: to, file: join(content, relative(to)) });
+    let extra = {};
+    if (isMetahuman) {
+      const hands = file.replace(/\.glb$/i, '-hands.fbx');
+      const texDir = file.replace(/\.glb$/i, '-textures');
+      const textures = Object.fromEntries(
+        ['base_color', 'normal', 'roughness', 'metallic', 'ao']
+          .map(channel => [channel, join(texDir, `${channel}.png`)])
+          .filter(([, p]) => existsSync(nativePath(p))),
+      );
+      extra = {
+        assembly,
+        handsFbx: existsSync(nativePath(hands)) ? hands : null,
+        textures,
+        metahuman: generated.metahuman ?? { preset: 'Celeste', hair: null, hairColor: null },
+      };
+    }
     return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength,
       triangles: generated.delivery?.triangles, route: generated.delivery?.route,
-      ...(kind === 'static-mesh' && { nanite }), ...(kind === 'skeletal-mesh' && { skeleton: characterSkeleton, postProcess: characterPostProcess }) };
+      ...(kind === 'static-mesh' && { nanite }),
+      ...(kind === 'skeletal-mesh' && !isMetahuman && { skeleton: characterSkeleton, postProcess: characterPostProcess }),
+      ...extra };
   });
   if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
   if (nanite !== 'inherit' && !items.some(item => item.kind === 'static-mesh')) throw new Error('Nanite overrides need a generated static mesh');
-  if (items.some(item => item.kind === 'skeletal-mesh' && !item.skeleton)) {
+  if (items.some(item => item.kind === 'skeletal-mesh' && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
     blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters`);
   }
   return { items, blockers, conflicts };
@@ -254,8 +274,13 @@ async function importGenerated(plan, onPhase) {
   onPhase?.('importing', { files: plan.generated.length });
   const editor = await projectEditor(plan.project);
   if (!editor?.python) throw new Error(`Open ${basename(plan.project)} in Unreal Editor to import generated meshes${editor?.warning ? `: ${editor.warning}` : ''}`);
-  const items = plan.generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow }) => ({
-    fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow }));
+  const items = plan.generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman }) => ({
+    fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow,
+    ...(assembly && { assembly }),
+    ...(handsFbx && { handsFbx: windowsPath(nativePath(handsFbx)) }),
+    ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([k, v]) => [k, windowsPath(nativePath(v))])) }),
+    ...(metahuman && { metahuman }),
+  }));
   const script = readFileSync(importScript, 'utf8') + `\nrun(${JSON.stringify(items)})\n`;
   return (await editor.python(script, 30 * 60_000)).imported;
 }

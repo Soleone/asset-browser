@@ -34,8 +34,24 @@ const hairLabel = id => {
 
 export const metahumanHairs = rawHairIds.map(id => ({ id, label: hairLabel(id) }));
 export const metahumanHairColors = ['platinum', 'blonde', 'strawberry', 'red', 'brunette', 'black'];
-export const metahumanPreviewViews = ['full_front', 'full_34', 'head_front', 'head_34'];
-export const metahumanOptions = { presets: metahumanPresets, hairs: metahumanHairs, hairColors: metahumanHairColors };
+export const metahumanStaticViews = ['full_front', 'full_34', 'head_front', 'head_34'];
+export const metahumanMotionViews = ['motion_0', 'motion_1', 'motion_2', 'motion_3'];
+export const metahumanPreviewViews = [...metahumanStaticViews, ...metahumanMotionViews];
+
+export function findMotionClip() {
+  const candidates = [
+    process.env.ASSET_BROWSER_METAHUMAN_MOTION_FBX,
+    'D:/Supplydrop/Motion/runs/M07/cm/Take17.fbx',
+  ].filter(Boolean).map(nativePath);
+  return candidates.find(path => /\.fbx$/i.test(path) && existsSync(path)) ?? null;
+}
+
+export const metahumanOptions = () => ({
+  presets: metahumanPresets,
+  hairs: metahumanHairs,
+  hairColors: metahumanHairColors,
+  hasMotionClip: Boolean(findMotionClip()),
+});
 
 const hairSet = new Set(rawHairIds);
 const ueScript = fileURLToPath(new URL('../mesh/ue_metahuman.py', import.meta.url));
@@ -47,13 +63,13 @@ const minimalPlugins = [
   'ChaosClothAsset', 'ChaosOutfitAsset', 'GeometryScripting', 'MeshModelingToolset',
 ];
 
-export function validateMetahumanOptions({ preset = 'Celeste', hair = '', hairColor = '' } = {}) {
+export function validateMetahumanOptions({ preset = 'Celeste', hair = '', hairColor = '', motion = false } = {}) {
   if (!metahumanPresets.includes(preset)) throw new Error(`Choose a MetaHuman preset: ${metahumanPresets.join(', ')}`);
   const cleanHair = hair || null;
   if (cleanHair && !hairSet.has(cleanHair)) throw new Error(`Unknown MetaHuman hairstyle: ${cleanHair}`);
   const cleanColor = hairColor || null;
   if (cleanColor && !metahumanHairColors.includes(cleanColor)) throw new Error(`Choose a hair color: ${metahumanHairColors.join(', ')}`);
-  return { preset, hair: cleanHair, hairColor: cleanColor };
+  return { preset, hair: cleanHair, hairColor: cleanColor, motion: Boolean(motion) };
 }
 
 export function windowsPath(filePath) {
@@ -95,9 +111,11 @@ function ensurePreviewProject(scratchRoot) {
   return uproject;
 }
 
-export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, preset, hair, hairColor, outDir, characterName, signal }) {
+export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, preset, hair, hairColor, motion = false, outDir, characterName, signal }) {
   const editor = findUnrealEditor();
   if (!editor) throw new Error('Set ASSET_BROWSER_UNREAL_EXE to UE 5.9 UnrealEditor.exe');
+  const motionClip = motion ? findMotionClip() : null;
+  if (motion && !motionClip) throw new Error('Set ASSET_BROWSER_METAHUMAN_MOTION_FBX to a UE5 Manny FBX animation clip');
   mkdirSync(outDir, { recursive: true });
 
   const scratchRoot = process.env.ASSET_BROWSER_UE_SCRATCH
@@ -122,6 +140,7 @@ export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, pre
     garment_fbx: windowsPath(fbx),
     hands_fbx: handsFbx && existsSync(handsFbx) ? windowsPath(handsFbx) : null,
     garment_textures: winTextures,
+    motion_fbx: motionClip ? windowsPath(motionClip) : null,
     hide_default_clothing: true,
     out_dir: windowsPath(outDir),
   }, null, 2));
@@ -189,5 +208,5 @@ export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, pre
     if (existsSync(file)) views[view] = file;
   }
   if (!Object.keys(views).length) throw new Error('Unreal produced no MetaHuman render images');
-  return { preset, hair, hairColor, seconds: summary.total_seconds, views };
+  return { preset, hair, hairColor, motion: Boolean(motion), seconds: summary.total_seconds, views };
 }

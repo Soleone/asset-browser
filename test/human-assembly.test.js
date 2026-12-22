@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { openCatalog } from '../src/catalog.js';
 import { draftStore } from '../src/drafts.js';
+import { planFetch } from '../src/fetch.js';
 import { validateMetahumanOptions } from '../src/ue-metahuman.js';
 
 function setup() {
@@ -79,13 +81,14 @@ test('finish step passes --assembly and keeps separate takes per assembly mode',
   }
 });
 
-test('metahuman preview validates preset/hair/color and stores rendered view paths on finish take', async () => {
+test('metahuman preview validates preset/hair/color/motion and stores rendered view paths on finish take', async () => {
   const { store, cleanup } = setup();
   try {
-    assert.deepEqual(validateMetahumanOptions({ preset: 'Celeste', hair: 'WI_Hair_L_Straight', hairColor: 'blonde' }), {
+    assert.deepEqual(validateMetahumanOptions({ preset: 'Celeste', hair: 'WI_Hair_L_Straight', hairColor: 'blonde', motion: true }), {
       preset: 'Celeste',
       hair: 'WI_Hair_L_Straight',
       hairColor: 'blonde',
+      motion: true,
     });
     assert.throws(() => validateMetahumanOptions({ preset: 'NotAPreset' }), /Choose a MetaHuman preset/);
     assert.throws(() => validateMetahumanOptions({ preset: 'Celeste', hair: 'WI_Hair_Fake' }), /Unknown MetaHuman hairstyle/);
@@ -122,13 +125,58 @@ test('metahuman preview validates preset/hair/color and stores rendered view pat
       preset: 'Celeste',
       hair: 'WI_Hair_L_Straight',
       hairColor: 'blonde',
+      motion: true,
       seconds: 42.5,
-      views: { full_front: join(mhDir, 'full_front.png') },
+      views: { full_front: join(mhDir, 'full_front.png'), motion_0: join(mhDir, 'motion_0.png') },
     });
-    const resolved = store.metahumanFile(draft.id, finish.id, 'full_front');
-    assert.equal(resolved, join(mhDir, 'full_front.png'));
-    assert.equal(store.picked(store.get(draft.id), 'finish').metahuman.preset, 'Celeste');
+    assert.equal(store.metahumanFile(draft.id, finish.id, 'full_front'), join(mhDir, 'full_front.png'));
+    assert.equal(store.metahumanFile(draft.id, finish.id, 'motion_0'), join(mhDir, 'motion_0.png'));
+    assert.equal(store.picked(store.get(draft.id), 'finish').metahuman.motion, true);
   } finally {
     cleanup();
+  }
+});
+
+test('planFetch supports metahuman-garment without characterSkeleton and carries hands, textures and recipe', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mh-fetch-'));
+  try {
+    const db = openCatalog(join(dir, 'catalog.sqlite'));
+    const packDir = join(dir, 'packs', 'Wardrobe');
+    const texDir = join(packDir, 'courier_1-textures');
+    mkdirSync(texDir, { recursive: true });
+    const glb = join(packDir, 'courier_1.glb');
+    const fbx = join(packDir, 'courier_1.fbx');
+    const hands = join(packDir, 'courier_1-hands.fbx');
+    const baseColor = join(texDir, 'base_color.png');
+    writeFileSync(glb, 'glb');
+    writeFileSync(fbx, 'fbx');
+    writeFileSync(hands, 'hands');
+    writeFileSync(baseColor, 'png');
+    const source = JSON.stringify({
+      file: glb,
+      generated: {
+        kind: 'character',
+        delivery: { assembly: 'metahuman-garment', triangles: 30000 },
+        metahuman: { preset: 'Celeste', hair: 'WI_Hair_L_Straight', hairColor: 'blonde' },
+      },
+    });
+    db.prepare("INSERT INTO assets(pack, path, name, kind, source, previews, previewKey) VALUES (?, ?, ?, ?, ?, '[]', '')").run(
+      packDir, 'courier_1.glb', 'courier_1', 'skeletal-mesh', source,
+    );
+    const projectDir = join(dir, 'Game');
+    mkdirSync(join(projectDir, 'Content'), { recursive: true });
+    const project = join(projectDir, 'Game.uproject');
+    writeFileSync(project, JSON.stringify({ FileVersion: 3, EngineAssociation: '5.9' }));
+
+    const plan = planFetch(db, [{ pack: packDir, path: 'courier_1.glb' }], project);
+    assert.deepEqual(plan.blockers, []);
+    assert.equal(plan.generated.length, 1);
+    assert.equal(plan.generated[0].assembly, 'metahuman-garment');
+    assert.equal(plan.generated[0].handsFbx, hands);
+    assert.equal(plan.generated[0].textures.base_color, baseColor);
+    assert.deepEqual(plan.generated[0].metahuman, { preset: 'Celeste', hair: 'WI_Hair_L_Straight', hairColor: 'blonde' });
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

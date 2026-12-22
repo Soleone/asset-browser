@@ -233,6 +233,101 @@ def hide_default_garments(actor):
     return hidden
 
 
+def import_manny_anim(fbx_path, dest_path):
+    def find_pair():
+        sm = None
+        anim = None
+        if unreal.EditorAssetLibrary.does_directory_exist(dest_path):
+            for asset_path in unreal.EditorAssetLibrary.list_assets(dest_path, recursive=True, include_folder=False):
+                obj = unreal.EditorAssetLibrary.load_asset(asset_path)
+                if isinstance(obj, unreal.SkeletalMesh) and sm is None:
+                    sm = obj
+                elif isinstance(obj, unreal.AnimSequence) and anim is None:
+                    anim = obj
+        return sm, anim
+
+    sm, anim = find_pair()
+    if sm is not None and anim is not None:
+        return sm, anim
+    if unreal.EditorAssetLibrary.does_directory_exist(dest_path):
+        unreal.EditorAssetLibrary.delete_directory(dest_path)
+    options = unreal.FbxImportUI()
+    options.import_mesh = True
+    options.import_as_skeletal = True
+    options.import_animations = True
+    options.import_textures = False
+    options.import_materials = False
+    options.create_physics_asset = False
+    options.mesh_type_to_import = unreal.FBXImportType.FBXIT_SKELETAL_MESH
+    options.anim_sequence_import_data.set_editor_property("import_bone_tracks", True)
+    options.anim_sequence_import_data.set_editor_property("remove_redundant_keys", False)
+
+    task = unreal.AssetImportTask()
+    task.filename = fbx_path
+    task.destination_path = dest_path
+    task.replace_existing = True
+    task.automated = True
+    task.save = True
+    task.options = options
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+
+    sm, anim = find_pair()
+    if sm is None or anim is None:
+        raise RuntimeError(f"Failed to import Manny mesh/anim from {fbx_path}")
+    return sm, anim
+
+
+def retarget_anim_to_metahuman(manny_sm, manny_anim, mh_body_sm):
+    rtg = unreal.EditorAssetLibrary.load_asset("/MetaHumanCharacter/Animation/Retargeting/RTG_MH_IKRig")
+    if rtg is None:
+        raise RuntimeError("Missing /MetaHumanCharacter/Animation/Retargeting/RTG_MH_IKRig")
+    stale = f"/Game/MH_{manny_anim.get_name()}"
+    if unreal.EditorAssetLibrary.does_asset_exist(stale):
+        unreal.EditorAssetLibrary.delete_asset(stale)
+    anim_data = unreal.EditorAssetLibrary.find_asset_data(manny_anim.get_path_name())
+    retargeted = unreal.IKRetargetBatchOperation.duplicate_and_retarget(
+        assets_to_retarget=[anim_data],
+        source_mesh=manny_sm,
+        target_mesh=mh_body_sm,
+        ik_retarget_asset=rtg,
+        search="",
+        replace="",
+        prefix="MH_",
+        suffix="",
+    )
+    if not retargeted:
+        raise RuntimeError("IKRetargetBatchOperation returned no assets")
+    out_anim = unreal.EditorAssetLibrary.load_asset(str(retargeted[0].package_name))
+    if out_anim is None:
+        raise RuntimeError(f"Failed to load retargeted anim: {retargeted[0].package_name}")
+    return out_anim
+
+
+def ensure_studio_lighting():
+    actor_sub = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    actors = actor_sub.get_all_level_actors()
+    dir_light = next((a for a in actors if a.get_class().get_name() == "DirectionalLight"), None)
+    if dir_light is None:
+        dir_light = unreal.EditorLevelLibrary.spawn_actor_from_class(
+            unreal.DirectionalLight, unreal.Vector(0.0, 0.0, 300.0), unreal.Rotator(0.0, 0.0, 0.0)
+        )
+    dir_light.set_actor_rotation(look_at_rot(unreal.Vector(140, 220, 240), unreal.Vector(0, 0, 140)), False)
+    dir_light.light_component.set_intensity(3.5)
+
+    sky_light = next((a for a in actors if a.get_class().get_name() == "SkyLight"), None)
+    if sky_light is None:
+        sky_light = unreal.EditorLevelLibrary.spawn_actor_from_class(
+            unreal.SkyLight, unreal.Vector(0.0, 0.0, 300.0), unreal.Rotator(0.0, 0.0, 0.0)
+        )
+        sky_light.light_component.set_editor_property("real_time_capture", True)
+    sky_light.light_component.set_intensity(1.0)
+
+    if not any(a.get_class().get_name() == "SkyAtmosphere" for a in actors):
+        unreal.EditorLevelLibrary.spawn_actor_from_class(
+            unreal.SkyAtmosphere, unreal.Vector(0.0, 0.0, 0.0), unreal.Rotator(0.0, 0.0, 0.0)
+        )
+
+
 def main():
     cfg = load_config()
     out_dir = cfg["out_dir"]
@@ -279,6 +374,7 @@ def main():
 
     sk_comps = actor.get_components_by_class(unreal.SkeletalMeshComponent)
     body_comp = next((c for c in sk_comps if "body" in c.get_name().lower()), sk_comps[0])
+    face_comp = next((c for c in sk_comps if "face" in c.get_name().lower()), None)
     summary["steps"]["actor_components"] = [c.get_name() for c in actor.get_components_by_class(unreal.PrimitiveComponent)]
 
     if cfg.get("hair_color"):
@@ -288,6 +384,8 @@ def main():
     if cfg.get("hide_default_clothing", bool(garment_fbx)):
         summary["steps"]["hidden_default_garments"] = hide_default_garments(actor)
 
+    outfit_comp = None
+    hands_comp = None
     if garment_fbx:
         target_skel = body_comp.skeletal_mesh_asset.skeleton
         outfit_sm = import_garment_fbx(garment_fbx, pkg_root, f"SK_{char_name}_Garment", target_skel)
@@ -321,13 +419,22 @@ def main():
                     hands_comp.set_material(idx, body_mat)
             summary["steps"]["hands_only_body"] = True
 
-    actor_sub = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    for a in actor_sub.get_all_level_actors():
-        if a.get_class().get_name() == "DirectionalLight":
-            a.set_actor_rotation(look_at_rot(unreal.Vector(140, 220, 240), unreal.Vector(0, 0, 140)), False)
-            a.light_component.set_intensity(3.5)
-        elif a.get_class().get_name() == "SkyLight":
-            a.light_component.set_intensity(1.0)
+    motion_anim = None
+    motion_len = 0.0
+    motion_fbx = cfg.get("motion_fbx")
+    if motion_fbx and os.path.exists(motion_fbx):
+        if face_comp is not None:
+            face_comp.set_leader_pose_component(body_comp)
+        for comp in (body_comp, outfit_comp, hands_comp, *sk_comps):
+            if comp is not None:
+                comp.set_update_animation_in_editor(True)
+                comp.visibility_based_anim_tick_option = unreal.VisibilityBasedAnimTickOption.ALWAYS_TICK_POSE_AND_REFRESH_BONES
+        manny_sm, manny_anim = import_manny_anim(motion_fbx, f"{pkg_root}/MannySource_{int(time.time())}")
+        motion_anim = retarget_anim_to_metahuman(manny_sm, manny_anim, body_comp.skeletal_mesh_asset)
+        motion_len = float(motion_anim.get_play_length())
+        summary["steps"]["motion"] = {"fbx": motion_fbx, "play_length_s": round(motion_len, 3)}
+
+    ensure_studio_lighting()
 
     head_tf = body_comp.get_socket_transform("head", unreal.RelativeTransformSpace.RTS_WORLD)
     hz = head_tf.translation.z
@@ -350,7 +457,8 @@ def main():
     pp.auto_exposure_bias = -0.3
     cap.post_process_settings = pp
 
-    state = {"ticks": 0, "start": time.time(), "handle": None, "done": False}
+    motion_fracs = [0.10, 0.35, 0.60, 0.85]
+    state = {"ticks": 0, "start": time.time(), "stage": "warmup", "motion_idx": 0, "wait_ticks": 0, "handle": None, "done": False}
 
     def snap(filename, cam_loc, target_loc, fov):
         cap_actor.set_actor_location(cam_loc, False, False)
@@ -360,42 +468,98 @@ def main():
         unreal.RenderingLibrary.export_render_target(world, rt, out_dir, filename)
         return os.path.exists(os.path.join(out_dir, filename))
 
+    def finish_run(status="ok", error=None, tb=None):
+        state["done"] = True
+        summary["status"] = status
+        if error:
+            summary["error"] = error
+        if tb:
+            summary["traceback"] = tb
+        if mh_sub.is_object_added_for_editing(character):
+            mh_sub.remove_object_to_edit(character)
+        summary["total_seconds"] = round(time.time() - t0, 2)
+        with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
+        if state["handle"] is not None:
+            unreal.unregister_slate_post_tick_callback(state["handle"])
+        unreal.SystemLibrary.quit_editor()
+
     def on_tick(delta_seconds):
         if state["done"]:
             return
         state["ticks"] += 1
         elapsed = time.time() - state["start"]
-        if state["ticks"] < 30 or elapsed < 12.0:
-            if state["ticks"] % 10 == 0:
-                cap.capture_scene()
-            return
-        state["done"] = True
         try:
-            # Re-apply hair color right before capture in case groom material instances finished binding after spawn
-            if cfg.get("hair_color"):
-                summary["steps"]["hair_color"] = apply_hair_color(actor, cfg["hair_color"])
-            cap.capture_scene()
-            summary["steps"]["renders"] = {
-                "full_front": snap("full_front.png", unreal.Vector(0.0, 255.0, hz * 0.58), unreal.Vector(0.0, 0.0, hz * 0.55), 42.0),
-                "full_34": snap("full_34.png", unreal.Vector(135.0, 225.0, hz * 0.58), unreal.Vector(0.0, 0.0, hz * 0.55), 42.0),
-                "head_front": snap("head_front.png", unreal.Vector(0.0, 62.0, hz + 5.0), unreal.Vector(0.0, 0.0, hz + 4.0), 32.0),
-                "head_34": snap("head_34.png", unreal.Vector(34.0, 52.0, hz + 6.0), unreal.Vector(0.0, 0.0, hz + 4.0), 32.0),
-            }
-            summary["steps"]["warmup"] = {"ticks": state["ticks"], "seconds": round(elapsed, 2)}
-            summary["status"] = "ok"
+            if state["stage"] == "warmup":
+                if state["ticks"] < 30 or elapsed < 12.0:
+                    if state["ticks"] % 10 == 0:
+                        cap.capture_scene()
+                    return
+                if cfg.get("hair_color"):
+                    summary["steps"]["hair_color"] = apply_hair_color(actor, cfg["hair_color"])
+                cap.capture_scene()
+                summary["steps"]["renders"] = {
+                    "full_front": snap("full_front.png", unreal.Vector(0.0, 255.0, hz * 0.58), unreal.Vector(0.0, 0.0, hz * 0.55), 42.0),
+                    "full_34": snap("full_34.png", unreal.Vector(135.0, 225.0, hz * 0.58), unreal.Vector(0.0, 0.0, hz * 0.55), 42.0),
+                    "head_front": snap("head_front.png", unreal.Vector(0.0, 62.0, hz + 5.0), unreal.Vector(0.0, 0.0, hz + 4.0), 32.0),
+                    "head_34": snap("head_34.png", unreal.Vector(34.0, 52.0, hz + 6.0), unreal.Vector(0.0, 0.0, hz + 4.0), 32.0),
+                }
+                summary["steps"]["warmup"] = {"ticks": state["ticks"], "seconds": round(elapsed, 2)}
+                if motion_anim is None:
+                    finish_run("ok")
+                    return
+                for key in level_sub.get_viewport_config_keys():
+                    level_sub.editor_set_viewport_realtime(True, key)
+                state["stage"] = "motion"
+                state["motion_idx"] = 0
+                state["wait_ticks"] = 0
+                return
+
+            if state["stage"] == "motion":
+                idx = state["motion_idx"]
+                if idx >= len(motion_fracs):
+                    finish_run("ok")
+                    return
+                t_pos = motion_fracs[idx] * motion_len
+                if state["wait_ticks"] == 0:
+                    body_mesh = body_comp.skeletal_mesh_asset
+                    body_comp.set_update_animation_in_editor(True)
+                    body_comp.animation_data = unreal.SingleAnimationPlayData(
+                        anim_to_play=motion_anim,
+                        saved_looping=True,
+                        saved_playing=False,
+                        saved_position=t_pos,
+                        saved_play_rate=0.0,
+                    )
+                    body_comp.set_animation_mode(unreal.AnimationMode.ANIMATION_SINGLE_NODE, True)
+                    # Force synchronous bone/socket evaluation at saved_position even when the editor window is unfocused.
+                    body_comp.set_skeletal_mesh_asset(None)
+                    body_comp.set_skeletal_mesh_asset(body_mesh)
+                    for follower in (face_comp, outfit_comp, hands_comp):
+                        if follower is not None:
+                            follower.set_leader_pose_component(body_comp, force_update=True)
+                    state["wait_ticks"] = 1
+                    state["pose_start"] = time.time()
+                    return
+                if state["wait_ticks"] < 6 or (time.time() - state["pose_start"]) < 0.2:
+                    state["wait_ticks"] += 1
+                    cap.capture_scene()
+                    return
+                pelvis = body_comp.get_socket_transform("pelvis", unreal.RelativeTransformSpace.RTS_WORLD).translation
+                hand_r = body_comp.get_socket_transform("hand_r", unreal.RelativeTransformSpace.RTS_WORLD).translation
+                log(f"motion_{idx} t={t_pos:.2f} pos={body_comp.get_position():.2f} pelvis=({pelvis.x:.1f},{pelvis.y:.1f},{pelvis.z:.1f}) hand_r=({hand_r.x:.1f},{hand_r.y:.1f},{hand_r.z:.1f})")
+                target = unreal.Vector(pelvis.x, pelvis.y, 92.0)
+                cam = unreal.Vector(pelvis.x + 150.0, pelvis.y + 215.0, 108.0)
+                summary["steps"]["renders"][f"motion_{idx}"] = snap(f"motion_{idx}.png", cam, target, 42.0)
+                summary["steps"]["motion"].setdefault("frames", []).append({
+                    "frame": f"motion_{idx}",
+                    "time_s": round(t_pos, 3),
+                    "pelvis": [round(pelvis.x, 1), round(pelvis.y, 1), round(pelvis.z, 1)],
+                })
+                state["motion_idx"] += 1
+                state["wait_ticks"] = 0
         except Exception as exc:
-            summary["status"] = "error"
-            summary["error"] = str(exc)
-            summary["traceback"] = traceback.format_exc()
-        finally:
-            if mh_sub.is_object_added_for_editing(character):
-                mh_sub.remove_object_to_edit(character)
-            summary["total_seconds"] = round(time.time() - t0, 2)
-            with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
-                json.dump(summary, f, indent=2)
-            if state["handle"] is not None:
-                unreal.unregister_slate_post_tick_callback(state["handle"])
-            unreal.SystemLibrary.quit_editor()
+            finish_run("error", str(exc), traceback.format_exc())
 
     state["handle"] = unreal.register_slate_post_tick_callback(on_tick)
     log("Registered slate post-tick callback")

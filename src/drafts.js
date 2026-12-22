@@ -225,13 +225,13 @@ export function draftStore(root) {
       const found = get(id).takes.finish.find(entry => entry.id === take)?.metahuman?.views?.[view];
       return found && join(folder(id), found);
     },
-    saveMetahuman(id, take, { preset, hair, hairColor, seconds, views }) {
+    saveMetahuman(id, take, { preset, hair, hairColor, motion = false, seconds, views }) {
       const draft = get(id);
       const dir = folder(id);
       const found = draft.takes.finish.find(entry => entry.id === take);
       if (!found) throw new Error('That take no longer exists');
       const relViews = Object.fromEntries(Object.entries(views).map(([k, v]) => [k, relative(dir, v).replaceAll('\\', '/')]));
-      found.metahuman = { preset, hair, hairColor, seconds, updatedAt: Date.now(), views: relViews };
+      found.metahuman = { preset, hair, hairColor, motion: Boolean(motion), seconds, updatedAt: Date.now(), views: relViews };
       return save({ ...draft, error: undefined });
     },
     picked,

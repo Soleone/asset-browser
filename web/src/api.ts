@@ -197,11 +197,20 @@ export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
 export type Glow = { strength: number; colors?: string[] };
 export const draftSteps = ["image", "cutout", "mesh", "finish"] as const;
 export type DraftStep = (typeof draftSteps)[number];
-export type MetahumanPreviewView = "full_front" | "full_34" | "head_front" | "head_34";
+export type MetahumanPreviewView =
+  | "full_front"
+  | "full_34"
+  | "head_front"
+  | "head_34"
+  | "motion_0"
+  | "motion_1"
+  | "motion_2"
+  | "motion_3";
 export type MetahumanPreview = {
   preset: string;
   hair?: string | null;
   hairColor?: string | null;
+  motion?: boolean;
   seconds?: number;
   updatedAt: number;
   views: Partial<Record<MetahumanPreviewView, string>>;
@@ -210,6 +219,7 @@ export type MetahumanOptions = {
   presets: string[];
   hairs: { id: string; label: string }[];
   hairColors: string[];
+  hasMotionClip?: boolean;
 };
 export type DraftTake = {
   id: string;
@@ -316,7 +326,7 @@ export const pickTake = (id: string, step: DraftStep, take: string) =>
 export const saveDraft = (id: string, pack: string) => draftAction({ action: "save", id, pack });
 export const previewMetahuman = (
   id: string,
-  input: { preset: string; hair?: string; hairColor?: string },
+  input: { preset: string; hair?: string; hairColor?: string; motion?: boolean },
 ) => draftAction({ action: "metahuman-preview", id, ...input });
 export const deleteDraft = (id: string) => draftAction({ action: "delete", id });
 export const takeUrl = (draft: string, take: string, file: "picture" | "scene") =>
