@@ -168,14 +168,23 @@ test('browse.remove: takes what nothing else uses, refuses what is used, and und
   const crate = ['Ruins/SM_Crate.uasset', 'Ruins/T_Crate.uasset', 'Ruins/Wood/M_Crate.uasset'];
 
   assert.deepEqual((await plan('SM_Crate')).files, crate);
+  // A chosen texture isn't held by a material that leaves with a chosen mesh.
+  save('wood', [{ path: '/Game/Ruins/T_Crate.T_Crate', kind: 'texture' }]);
+  const texture = { pack: 'wood', path: '/Game/Ruins/T_Crate.T_Crate' };
+  const both = await planRemoval(db, project, [asset('SM_Crate'), texture]);
+  assert.deepEqual([both.files, both.stays], [crate, []]);
   assert.deepEqual((await plan('A_Wave')).files, ['Ruins/A_Wave.uasset']);
-  assert.deepEqual((await plan('SM_Lamp')).usedBy, ['lamp_01 (placed in a level)']);
+  assert.deepEqual((await plan('SM_Lamp')).stays, [{ name: 'SM_Lamp', usedBy: ['lamp_01 (placed in a level)'] }]);
   const key = await plan('SM_Key', true);
-  assert.deepEqual([key.usedBy, key.onlyByPacks], [['Own/DA_Key'], false]);
+  assert.deepEqual([key.files, key.stays, key.packsHold], [[], [{ name: 'SM_Key', usedBy: ['Own/DA_Key'] }], false]);
   await assert.rejects(removeAssets(db, project, { assets: [asset('SM_Key')], files: key.files }), /Still used by Own\/DA_Key/);
   const door = await plan('SM_Door');
-  assert.deepEqual([door.usedBy, door.onlyByPacks], [['Ruins/BP_Demo'], true]);
+  assert.deepEqual([door.files, door.stays, door.packsHold], [[], [{ name: 'SM_Door', usedBy: ['Ruins/BP_Demo'] }], true]);
   assert.deepEqual((await plan('SM_Door', true)).files, ['Ruins/BP_Demo.uasset', 'Ruins/SM_Door.uasset']);
+  // Used ones stay without holding up the rest, and so does the demo that would have gone along with one.
+  put('Content/Ruins/BP_KeyDemo.uasset', unrealPackage('Blueprint', ['/Game/Ruins/SM_Key']));
+  const several = await planRemoval(db, project, ['SM_Crate', 'SM_Key', 'SM_Door'].map(asset), true);
+  assert.deepEqual([several.files, several.stays.map(({ name }) => name)], [['Ruins/BP_Demo.uasset', 'Ruins/SM_Crate.uasset', 'Ruins/SM_Door.uasset', 'Ruins/T_Crate.uasset', 'Ruins/Wood/M_Crate.uasset'], ['SM_Key']]);
 
   const content = join(dir, 'Game', 'Content');
   await assert.rejects(removeAssets(db, project, { assets: [asset('SM_Crate')], files: crate.slice(1) }), /changed since/);

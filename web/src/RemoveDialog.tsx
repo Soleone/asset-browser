@@ -53,7 +53,7 @@ export function RemoveDialog({
     setWithUsers(again);
     setChecks(checks + 1);
   };
-  const blocked = !plan || plan.usedBy.length > 0 || plan.blockers.length > 0;
+  const blocked = !plan || plan.files.length === 0 || plan.blockers.length > 0;
   const remove = async () => {
     if (!plan) return;
     setBusy(true);
@@ -89,19 +89,29 @@ export function RemoveDialog({
                 {blocker}
               </p>
             ))}
-            {plan.usedBy.length > 0 && (
+            {plan.stays.length > 0 && (
               <div>
-                <p className="text-destructive">Still used by</p>
-                <FileList files={plan.usedBy} />
+                <p className="text-destructive">
+                  {assets.length === 1
+                    ? "Still used by"
+                    : `${plan.stays.length.toLocaleString()} still in use, ${plan.stays.length === 1 ? "stays" : "stay"} in the project`}
+                </p>
+                <FileList
+                  files={
+                    assets.length === 1
+                      ? plan.stays.flatMap(({ usedBy }) => usedBy)
+                      : plan.stays.map(({ name, usedBy }) => `${name}: ${usedBy.join(", ")}`)
+                  }
+                />
               </div>
             )}
-            {(plan.onlyByPacks || withUsers) && (
+            {(plan.packsHold || withUsers) && (
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox checked={withUsers} onCheckedChange={look} />
                 Also remove the pack files that use {assets.length === 1 ? "it" : "them"}
               </label>
             )}
-            {plan.usedBy.length === 0 && (
+            {plan.files.length > 0 && (
               <div>
                 <p className="font-medium">
                   {countOf(plan.files.length)} ({size(plan.bytes)})
@@ -132,7 +142,7 @@ export function RemoveDialog({
 
 function FileList({ files }: { files: string[] }) {
   return (
-    <ul className="max-h-60 overflow-y-auto text-xs break-all text-muted-foreground">
+    <ul className="max-h-40 overflow-y-auto text-xs break-all text-muted-foreground">
       {files.map((file) => (
         <li key={file}>{file}</li>
       ))}

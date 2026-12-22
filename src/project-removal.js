@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rmdir, stat } from 'node:fs/promises';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, extname, join, relative } from 'node:path';
 import { projectEditor } from './fetch.js';
 import { lastScan, listPackages } from './project-assets.js';
 import { filesIn, lastTag, mapInBatches, mentioned, parse, previewsOnMesh, readPackage } from './project-groups.js';
@@ -44,7 +44,7 @@ async function findUsers(project, packages, { matched, inPack }) {
 
 // The files that leave with the assets: their own, and those of packs and generated meshes that nothing else uses then,
 // such as their materials and textures. The game's own files never leave with them. withUsers also takes the pack files
-// that use them, such as a demo door for its mesh.
+// that use them, such as a demo door for its mesh. Assets something else still uses stay, and don't hold up the rest.
 export async function planRemoval(db, project, assets, withUsers) {
   // Matching with the catalog is slow and only changes with it. What uses what is read again.
   const found = await lastScan(db, project);
@@ -58,22 +58,34 @@ export async function planRemoval(db, project, assets, withUsers) {
   const [{ read, usersOf }, editor] = await Promise.all([findUsers(project, packages, found), projectEditor(project)]);
   // Only previewing on a mesh doesn't hold it, but it does keep it from leaving with something else.
   const holders = name => usersOf(name).filter(({ type }) => !(read.get(name).type === 'SkeletalMesh' && previewsOnMesh.test(type ?? '')));
-  if (withUsers) for (const name of chosen) holders(name).forEach(user => user.name && inPack(user.name) && chosen.add(user.name));
-  const leaving = new Set(chosen);
-  for (const name of leaving) {
-    for (const used of read.get(name).uses) if (read.has(used) && read.get(used).type !== 'World' && (inPack(used) || matched.has(used))) leaving.add(used);
-  }
-  const staysUsed = user => !leaving.has(user.name);
-  for (let kept = true; kept;) {
-    kept = false;
-    for (const name of leaving) if (!chosen.has(name) && usersOf(name).some(staysUsed)) kept = leaving.delete(name);
-  }
-  const held = [...chosen].flatMap(name => holders(name).filter(staysUsed));
-  const usedBy = [...new Set(held.map(({ label }) => label))].sort();
+  const withPackUsers = names => {
+    const all = new Set(names);
+    for (const name of all) holders(name).forEach(user => user.name && inPack(user.name) && all.add(user.name));
+    return all;
+  };
+  // These and what only they use, without what something staying holds.
+  const leavingWith = names => {
+    const all = new Set(names);
+    for (const name of all) {
+      for (const used of read.get(name).uses) if (read.has(used) && read.get(used).type !== 'World' && (inPack(used) || matched.has(used))) all.add(used);
+    }
+    const staysUsed = user => !all.has(user.name);
+    for (let held = true; held;) {
+      held = false;
+      for (const name of all) if ((names.has(name) ? holders : usersOf)(name).some(staysUsed)) held = all.delete(name);
+    }
+    return all;
+  };
+  const alone = leavingWith(chosen);
+  const together = leavingWith(withPackUsers(chosen));
+  // Users of an asset that stays anyway stay too.
+  const leaving = withUsers ? leavingWith(withPackUsers([...chosen].filter(name => together.has(name)))) : alone;
+  const stays = [...chosen].filter(name => !leaving.has(name)).sort()
+    .map(name => ({ name: basename(packages.get(name), extname(packages.get(name))), usedBy: [...new Set(holders(name).filter(user => !leaving.has(user.name)).map(({ label }) => label))].sort() }));
   const files = [...leaving].map(name => packages.get(name)).sort();
   const sizes = await mapInBatches(files, async file => (await stat(join(content, file))).size);
-  return { files, bytes: sizes.reduce((sum, size) => sum + size, 0), usedBy,
-    onlyByPacks: held.length > 0 && held.every(({ name }) => name && inPack(name)),
+  return { files, bytes: sizes.reduce((sum, size) => sum + size, 0), stays,
+    packsHold: [...chosen].some(name => together.has(name) && !alone.has(name)),
     blockers: editor ? [editor.pid ? 'Close the project in Unreal first.' : `Couldn't tell whether Unreal has the project open. ${editor.warning}`] : [] };
 }
 
@@ -101,7 +113,7 @@ async function moveAll(files, from, to) {
 export async function removeAssets(db, project, { assets, withUsers, files }) {
   const plan = await planRemoval(db, project, assets, withUsers);
   if (plan.blockers.length) throw new Error(plan.blockers.join(' '));
-  if (plan.usedBy.length) throw new Error(`Still used by ${plan.usedBy.join(', ')}`);
+  if (!plan.files.length) throw new Error(`Still used by ${[...new Set(plan.stays.flatMap(({ usedBy }) => usedBy))].join(', ')}`);
   if (plan.files.join('\n') !== files.join('\n')) throw new Error('The project changed since this was shown. Look at it again.');
   const id = new Date().toISOString().replace(/\D/g, '');
   await moveAll(files, join(dirname(project), 'Content'), join(removedFolder(project), id));

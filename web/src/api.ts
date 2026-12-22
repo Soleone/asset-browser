@@ -534,6 +534,7 @@ export const searchAssets = (
     /** Tags of yours, comma-separated; results have every one. */
     tag: string;
     offset: number;
+    limit?: string;
   },
   signal: AbortSignal,
 ) => {
@@ -650,12 +651,12 @@ export const scanProject = (project: string) => api<ProjectScan>("/api/projects/
 export const loadAssetGroups = (project: string, { pack, path }: Asset) =>
   api<{ groups: string[] }>(`/api/projects/groups?${new URLSearchParams({ project, pack, path })}`);
 
-/** onlyByPacks: the usedBy are all pack files, so withUsers can take them along. */
+/** stays: chosen assets something still uses. packsHold: withUsers would free some of them. */
 export type Removal = {
   files: string[];
   bytes: number;
-  usedBy: string[];
-  onlyByPacks: boolean;
+  stays: { name: string; usedBy: string[] }[];
+  packsHold: boolean;
   blockers: string[];
 };
 type RemovalInput = { project: string; assets: Asset[]; withUsers: boolean };

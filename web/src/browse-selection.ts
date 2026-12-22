@@ -63,6 +63,12 @@ export function useAssetSelection(results: Reference[]) {
     return () => document.removeEventListener("copy", onCopy);
   }, [text]);
 
+  const choose = (entries: Reference[]) => {
+    anchor.current = entries.length ? assetKey(entries[0]) : null;
+    setSelected(entries);
+    setCopyStatus("");
+  };
+
   return {
     count: selected.length,
     keys: new Set(selected.map(assetKey)),
@@ -83,17 +89,10 @@ export function useAssetSelection(results: Reference[]) {
       }
       setCopyStatus("");
     },
-    replace: (keys: ReadonlySet<string>) => {
-      const entries = results.filter((asset) => keys.has(assetKey(asset)));
-      anchor.current = entries.length ? assetKey(entries[0]) : null;
-      setSelected(entries);
-      setCopyStatus("");
-    },
-    clear: () => {
-      setSelected([]);
-      anchor.current = null;
-      setCopyStatus("");
-    },
+    choose,
+    replace: (keys: ReadonlySet<string>) =>
+      choose(results.filter((asset) => keys.has(assetKey(asset)))),
+    clear: () => choose([]),
     copy: async () => {
       try {
         await navigator.clipboard.writeText(text);

@@ -203,7 +203,7 @@ export function App() {
   );
 
   const load = useCallback(
-    async (offset = 0) => {
+    async (offset = 0, limit?: number) => {
       requested.current = offset;
       pendingPage.current?.abort();
       const request = new AbortController();
@@ -218,6 +218,7 @@ export function App() {
             ...(groupId && { group: groupId, kind: query.kind || "-texture,material" }),
             in: query.in || DEFAULT_IN,
             offset,
+            ...(limit && { limit: String(limit) }),
           },
           request.signal,
         );
@@ -227,6 +228,7 @@ export function App() {
           nextOffset: next.nextOffset,
           kindCounts: offset ? prev.kindCounts : next.kindCounts,
         }));
+        return next;
       } catch (error) {
         if (!request.signal.aborted)
           setPage({ results: [], nextOffset: null, error: (error as Error).message });
@@ -369,6 +371,16 @@ export function App() {
     setCatalog((c) => ({ ...c, tags }));
     setPage((p) => ({ ...p, results: p.results.map(update) }));
     setOpen((o) => o && update(o));
+  };
+  const selectAll = async () => {
+    const all = [...page.results];
+    for (let offset = page.nextOffset; offset !== null;) {
+      const next = await load(offset, 1000);
+      if (!next) return;
+      all.push(...next.results);
+      offset = next.nextOffset;
+    }
+    selection.choose(all);
   };
   const selectedAssets = page.results.filter((asset) => selection.keys.has(assetKey(asset)));
 
@@ -704,6 +716,11 @@ export function App() {
           <GroupSelect groups={inProject.groups} value={groupId} onChange={setGroup} />
         )}
         <p className="text-muted-foreground">{status}</p>
+        {showProject && page.results.length > 0 && (
+          <Button variant="outline" size="sm" onClick={() => void selectAll()}>
+            Select all
+          </Button>
+        )}
         {selection.count > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             <span role="status">{selection.count} selected</span>
