@@ -3,8 +3,15 @@ import { Select, SelectGroup, SelectItem, SelectLabel, SelectValue } from "@/com
 import { AnchoredSelectContent, FixedSelectTrigger } from "@/components/variants/select";
 
 const WHOLE_PROJECT = "whole-project";
+const SECTIONS = [
+  { label: "Areas", prefix: "area." },
+  { label: "Enemies", prefix: "enemy." },
+  { label: "Items", prefix: "item." },
+  { label: "Weapons", prefix: "weapon." },
+  { label: "Things", prefix: "thing." },
+];
 
-/** Narrows a project to one of its areas, places or enemies. */
+/** Narrows a project to one of its areas, places, enemies, items, weapons or kinds of things. */
 export function GroupSelect({
   groups,
   value,
@@ -14,10 +21,10 @@ export function GroupSelect({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const sections = [
-    { label: "Areas", groups: groups.filter(({ id }) => id.startsWith("area.")) },
-    { label: "Enemies", groups: groups.filter(({ id }) => id.startsWith("enemy.")) },
-  ].filter((section) => section.groups.length);
+  const sections = SECTIONS.map(({ label, prefix }) => ({
+    label,
+    groups: groups.filter(({ id }) => id.startsWith(prefix)),
+  })).filter((section) => section.groups.length);
   const items = [
     { value: WHOLE_PROJECT, label: "Whole project" },
     ...groups.map(({ id, label }) => ({ value: id, label })),
@@ -28,7 +35,7 @@ export function GroupSelect({
       value={value || WHOLE_PROJECT}
       onValueChange={(next) => next !== null && onChange(next === WHOLE_PROJECT ? "" : next)}
     >
-      <FixedSelectTrigger aria-label="Area or enemy">
+      <FixedSelectTrigger aria-label="Part of the project">
         <SelectValue />
       </FixedSelectTrigger>
       <AnchoredSelectContent>

@@ -63,35 +63,42 @@ test('browse.in-project: marks what the project has as of its last scan', async 
 });
 
 // A package as Unreal 5.6 and later saves it, as far as it is read: a header with the names of the packages it uses and its class.
-function unrealPackage(type, uses = [], { header = [], body = Buffer.alloc(0) } = {}) {
-  const string = text => {
-    const bytes = Buffer.from(`${text}\0`);
-    const length = Buffer.alloc(4);
-    length.writeInt32LE(bytes.length);
-    return Buffer.concat([length, bytes]);
+function unrealPackage(type, uses = [], { header = [], numbered = [], body = Buffer.alloc(0) } = {}) {
+  const ints = (...values) => {
+    const bytes = Buffer.alloc(4 * values.length);
+    values.forEach((value, i) => bytes.writeInt32LE(value, 4 * i));
+    return bytes;
   };
-  const strings = Buffer.concat([...uses, `/Script/Engine.${type}`, ...header].map(string));
-  const summary = Buffer.alloc(48);
-  summary.writeUInt32LE(0x9e2a83c1, 0);
-  summary.writeInt32LE(-9, 4);
-  summary.writeInt32LE(1018, 16);
-  summary.writeInt32LE(summary.length + strings.length, 44);
-  return Buffer.concat([summary, strings, body]);
+  const string = text => Buffer.concat([ints(text.length + 1), Buffer.from(`${text}\0`)]);
+  const names = [...numbered.map(([name]) => name), ...uses, `/Script/Engine.${type}`];
+  const table = Buffer.concat(names.flatMap(name => [string(name), ints(0)]));
+  const rest = Buffer.concat([ints(...numbered.flatMap(([, number], index) => [index, number + 1])), ...header.map(string)]);
+  const packageName = string('None');
+  const namesAt = 52 + packageName.length + 12;
+  const summary = Buffer.concat([ints(-0x61d57c3f, -9, 0, 0, 1018, 0, 0, 0, 0, 0, 0, namesAt + table.length + rest.length, 0),
+    packageName, ints(0, names.length, namesAt)]);
+  return Buffer.concat([summary, table, rest, body]);
 }
 
-test('browse.project-groups: areas, places and enemies have the catalog assets they lead to', async t => {
+test('browse.project-groups: areas, places, enemies, items, weapons and things have the catalog assets they lead to', async t => {
   const { db, project, put, save, names } = fixture(t);
   save('ruins', [{ path: '/Game/Ruins/SM_Crate.SM_Crate' }, { path: '/Game/Ruins/M_Wood.M_Wood', kind: 'material' },
-    { path: '/Game/Ruins/SM_Unused.SM_Unused' }, { path: '/Game/Ruins/SK_Bat.SK_Bat', kind: 'skeletal-mesh' },
+    { path: '/Game/Ruins/SM_Unused.SM_Unused' },
+    { path: '/Game/Ruins/SM_Club_1.SM_Club_1' }, { path: '/Game/Ruins/SM_Club_2.SM_Club_2' }, { path: '/Game/Ruins/SK_Bat.SK_Bat', kind: 'skeletal-mesh' },
     { path: '/Game/Ruins/SK_Dummy.SK_Dummy', kind: 'skeletal-mesh' }, { path: '/Game/Ruins/A_Fly.A_Fly', kind: 'animation' }]);
   put('Content/Ruins/SM_Crate.uasset', unrealPackage('StaticMesh', ['/Game/Ruins/M_Wood']));
   put('Content/Ruins/M_Wood.uasset', unrealPackage('Material'));
   put('Content/Ruins/SM_Unused.uasset', unrealPackage('StaticMesh'));
+  put('Content/Ruins/SM_Club_1.uasset', unrealPackage('StaticMesh'));
+  put('Content/Ruins/SM_Club_2.uasset', unrealPackage('StaticMesh'));
   put('Content/Ruins/SK_Bat.uasset', unrealPackage('SkeletalMesh'));
   put('Content/Ruins/SK_Dummy.uasset', unrealPackage('SkeletalMesh'));
   put('Content/Ruins/A_Fly.uasset', unrealPackage('AnimSequence', ['/Game/Ruins/SK_Dummy']));
   put('Content/Bat/A_Fly.uasset', unrealPackage('AnimSequence', ['/Game/Ruins/SK_Dummy']));
   put('Content/NPCs/DA_Bat.uasset', unrealPackage('CreatureTuning', ['/Game/Ruins/SK_Bat', '/Game/Bat/A_Fly']));
+  put('Content/Items/DA_CellKey.uasset', unrealPackage('ItemLook', ['/Game/Ruins/SM_Unused']));
+  put('Content/Player/Weapons/DA_Club.uasset', unrealPackage('WeaponLook', [], { numbered: [['/Game/Ruins/SM_Club', 1]] }));
+  put('Source/Game/Game.Build.cs');
   put('Content/Maps/World.umap', unrealPackage('World', ['/Game/Ruins/SM_Unused']));
 
   const folder = (id, label, parent) => put(`Content/__ExternalObjects__/${label}.uasset`, unrealPackage('ActorFolder', [], { header:
@@ -100,16 +107,19 @@ test('browse.project-groups: areas, places and enemies have the catalog assets t
   folder(prison, 'area.prison');
   folder(cell, 'dark-cell', prison);
   folder(props, 'dressing', cell);
-  const place = (name, id, uses) => put(`Content/__ExternalActors__/${name}.uasset`,
-    unrealPackage('Actor', ['/Game/Maps/World', ...uses], { body: Buffer.from(id, 'hex').swap32() }));
-  place('crate', props, ['/Game/Ruins/SM_Crate']);
-  place('bat', prison, ['/Game/NPCs/DA_Bat']);
+  const place = (name, id, uses, type = '/Script/Engine.StaticMeshActor') => put(`Content/__ExternalActors__/${name}.uasset`,
+    unrealPackage('Actor', ['/Game/Maps/World', ...uses], { header: ['ActorMetaDataClass', type], body: Buffer.from(id, 'hex').swap32() }));
+  place('crate', props, ['/Game/Ruins/SM_Crate'], '/Script/Game.LightSource');
+  place('wall', props, ['/Game/Ruins/SM_Crate']);
+  place('bat', prison, ['/Game/NPCs/DA_Bat'], '/Script/Game.Creature');
 
   const { groups } = await scanProject(db, project);
   assert.deepEqual(groups.map(({ id, label, assets }) => [id, label, assets]), [
-    ['area.prison', 'Prison', 3], ['area.prison/dark-cell', 'Prison / Dark cell', 1], ['enemy.bat', 'Bat', 2]]);
+    ['area.prison', 'Prison', 3], ['area.prison/dark-cell', 'Prison / Dark cell', 1], ['enemy.bat', 'Bat', 2],
+    ['item.cellkey', 'Cell key', 1], ['weapon.club', 'Club', 1], ['thing.lightsource', 'Light source', 1]]);
   const inGroup = async group => names({ project: await projectAssets(db, project, group), onlyProject: true });
   assert.deepEqual(await inGroup('area.prison/dark-cell'), ['/Game/Ruins/M_Wood.M_Wood', '/Game/Ruins/SM_Crate.SM_Crate']);
   assert.deepEqual(await inGroup('enemy.bat'), ['/Game/Ruins/A_Fly.A_Fly', '/Game/Ruins/SK_Bat.SK_Bat']);
+  assert.deepEqual(await inGroup('weapon.club'), ['/Game/Ruins/SM_Club_1.SM_Club_1']);
   await assert.rejects(projectAssets(db, project, 'area.gone'), /Unknown project group/);
 });

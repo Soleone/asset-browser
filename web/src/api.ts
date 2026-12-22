@@ -636,7 +636,7 @@ export const changeProjects = (change: { add: string } | { remove: string }) =>
   api<Projects>("/api/projects", change);
 
 /** assets: how many catalog assets the project has; uncataloged: its other Unreal files. */
-/** An area, a place in one or an enemy, with how many of its assets are more than a texture or material. */
+/** An area, a place in one, an enemy, item, weapon or kind of thing, with how many of its assets are more than a texture or material. */
 export type ProjectGroup = { id: string; label: string; assets: number };
 export type ProjectScan = { assets: number; uncataloged: number; groups: ProjectGroup[] };
 export const scanProject = (project: string) => api<ProjectScan>("/api/projects/scan", { project });

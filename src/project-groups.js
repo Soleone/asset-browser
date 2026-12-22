@@ -5,10 +5,10 @@ import { join } from 'node:path';
 const packageTag = 0x9e2a83c1;
 const firstRead = 64 * 1024;
 
-// Where a package's header ends. It holds everything read here except an actor's own properties.
-// Follows FPackageFileSummary: Unreal 5.6 moved the size before the custom versions.
-function headerSize(head) {
-  if (head.length < 32 || head.readUInt32LE(0) !== packageTag) return 0;
+// Where a package's header ends, and where its table of names is. The header holds everything read here except an
+// actor's own properties. Follows FPackageFileSummary: Unreal 5.6 moved the size before the custom versions.
+function summary(head) {
+  if (head.length < 32 || head.readUInt32LE(0) !== packageTag) return { size: 0, names: 0, namesAt: 0 };
   const legacy = head.readInt32LE(4);
   let at = legacy === -4 ? 12 : 16;
   let engine5 = 0;
@@ -17,16 +17,23 @@ function headerSize(head) {
     at += 4;
   }
   at += 4;
-  if (engine5 >= 1016) return head.readInt32LE(at + 20);
-  return head.readInt32LE(at + 4 + 20 * head.readInt32LE(at));
+  const versions = engine5 >= 1016 ? at + 24 : at;
+  const afterVersions = versions + 4 + 20 * head.readInt32LE(versions);
+  const sizeAt = engine5 >= 1016 ? at + 20 : afterVersions;
+  const nameAt = engine5 >= 1016 ? afterVersions : afterVersions + 4;
+  const flags = nameAt + 4 + stringBytes(head.readInt32LE(nameAt));
+  return { size: head.readInt32LE(sizeAt), names: head.readInt32LE(flags + 4), namesAt: head.readInt32LE(flags + 8) };
 }
+
+// A negative length counts UTF-16 characters.
+const stringBytes = length => length < 0 ? -2 * length : length;
 
 async function readHeader(file) {
   const handle = await open(file);
   try {
     const { buffer, bytesRead } = await handle.read(Buffer.alloc(firstRead), 0, firstRead, 0);
     const head = buffer.subarray(0, bytesRead);
-    const size = headerSize(head);
+    const { size } = summary(head);
     if (size <= bytesRead) return head.subarray(0, size);
     const rest = await handle.read(Buffer.alloc(size - bytesRead), 0, size - bytesRead, bytesRead);
     return Buffer.concat([head, rest.buffer.subarray(0, rest.bytesRead)]);
@@ -42,11 +49,34 @@ function strings(buffer, pattern) {
     .map(([found]) => found.slice(0, -1));
 }
 
+const packageName = name => name.replace(/\..*$/, '').toLowerCase();
+
+// Unreal keeps the number of a name like SM_Sword_1 out of the table: each use is the name's index, then the number plus
+// one. Any such pair of integers counts, so this can also find a numbered package that isn't used.
+function numberedPackages(buffer) {
+  const { names, namesAt } = summary(buffer);
+  const found = [];
+  for (let index = 0, at = namesAt; index < names; index++) {
+    const length = buffer.readInt32LE(at);
+    const name = buffer.latin1Slice(at + 4, at + 3 + stringBytes(length));
+    // Each name is followed by its hash.
+    at += 4 + stringBytes(length) + 4;
+    if (!name.startsWith('/Game/')) continue;
+    const key = Buffer.alloc(4);
+    key.writeInt32LE(index);
+    for (let use = buffer.indexOf(key); use >= 0 && use + 8 <= buffer.length; use = buffer.indexOf(key, use + 1)) {
+      const number = buffer.readInt32LE(use + 4);
+      if (number > 0 && number < 10_000) found.push(`${packageName(name)}_${number - 1}`);
+    }
+  }
+  return found;
+}
+
 // shortcut: package names outside Latin-1 are stored as UTF-16 and not followed.
-function parse(header) {
+function parse(buffer) {
   return {
-    uses: [...new Set(strings(header, /\/Game\/[^\0]+\0/g).map(name => name.replace(/\..*$/, '').toLowerCase()))],
-    type: strings(header, /\/Script\/\w+\.\w+\0/g)[0]?.split('.')[1] ?? '',
+    uses: [...new Set([...strings(buffer, /\/Game\/[^\0]+\0/g).map(packageName), ...numberedPackages(buffer)])],
+    type: strings(buffer, /\/Script\/\w+\.\w+\0/g)[0]?.split('.')[1] ?? '',
   };
 }
 
@@ -87,27 +117,38 @@ async function outlinerFolders(content) {
   return [...folders.keys()].map(id => ({ path: path(id), bytes: Buffer.from(id, 'hex').swap32() }));
 }
 
-// Packages placed in each area.<name> outliner folder, and in each place folder right under one.
-async function areaPackages(content) {
+// Packages placed in each area.<name> outliner folder, in each place folder right under one, and by each of the game's
+// own actor classes in their things and dressing folders.
+async function placedPackages(content) {
   const areas = new Map();
+  const things = new Map();
+  const add = (groups, id, uses) => groups.set(id, [...groups.get(id) ?? [], ...uses]);
   const folders = await outlinerFolders(content);
   for (const actor of await readFolder(join(content, '__ExternalActors__'))) {
-    const [area, place] = folders.find(({ bytes }) => actor.includes(bytes))?.path ?? [];
+    const [area, place, ...inside] = folders.find(({ bytes }) => actor.includes(bytes))?.path ?? [];
     if (!area?.startsWith('area.')) continue;
     const { uses } = parse(actor);
-    for (const id of place ? [area, `${area}/${place}`] : [area]) areas.set(id, [...areas.get(id) ?? [], ...uses]);
+    add(areas, area, uses);
+    if (place) add(areas, `${area}/${place}`, uses);
+    // Of a Blueprint, this is the C++ class it is made from.
+    const [, module, type] = /^\/Script\/(\w+)\.(\w+)$/.exec(lastTag(actor.latin1Slice(), 'ActorMetaDataClass', '[^\\0]+')) ?? [];
+    const ofGame = type && existsSync(join(content, '..', 'Source', module, `${module}.Build.cs`));
+    if (ofGame && ['things', 'dressing'].includes(inside[0])) add(things, type, uses);
   }
-  return areas;
+  return { areas, things };
 }
 
 // These name a mesh only to preview themselves on.
 const previewsOnMesh = /^(?:Anim|BlendSpace|PoseAsset$|Skeleton$|PhysicsAsset$)/;
+// LightSource reads Light source.
+const nameLabel = name => name.replace(/(?<=[a-z\d])[A-Z]/g, letter => ` ${letter.toLowerCase()}`);
 const areaLabel = id => id.slice('area.'.length).split('/')
   .map(part => part === 'npcs' ? 'NPCs' : part.replaceAll('-', ' ').replace(/^./, letter => letter.toUpperCase())).join(' / ');
 
 // What belongs together in a game, read from the game itself: its areas and places are the outliner folders area.<name>
-// and area.<name>/<place>, its enemies the DA_<Name> data assets in an NPCs folder. A group has every catalog asset its
-// packages lead to. files maps each package name to its file, matched each one in the catalog to its assets' ids.
+// and area.<name>/<place>, its enemies, items and weapons the DA_<Name> data assets in an NPCs, Items or Weapons folder,
+// its things the C++ classes of its placed actors. A group has every catalog asset its packages lead to. files maps each
+// package name to its file, matched each one in the catalog to its assets' ids.
 export async function projectGroups(content, files, matched, kindOf) {
   const read = new Map(await mapInBatches([...files], async ([name, file]) => [name, await readPackage(join(content, file))]));
   const leaf = name => name.slice(name.lastIndexOf('/') + 1);
@@ -130,12 +171,15 @@ export async function projectGroups(content, files, matched, kindOf) {
     }
     return ids;
   };
-  const areas = [...await areaPackages(content)].map(([id, roots]) => ({ id, label: areaLabel(id), ids: collect(roots) }));
-  const enemies = [...files].flatMap(([name, file]) => {
-    const enemy = /(?:^|[\\/])NPCs[\\/]DA_([^\\/]+)\.uasset$/i.exec(file)?.[1];
-    return enemy ? [{ id: `enemy.${enemy.toLowerCase()}`, label: enemy, ids: collect([name]) }] : [];
+  const placed = await placedPackages(content);
+  const areas = [...placed.areas].map(([id, roots]) => ({ id, label: areaLabel(id), ids: collect(roots) }));
+  const things = [...placed.things].map(([type, roots]) => ({ id: `thing.${type.toLowerCase()}`, label: nameLabel(type), ids: collect(roots) }));
+  const dataAssets = (folder, prefix) => [...files].flatMap(([name, file]) => {
+    const found = new RegExp(`(?:^|[\\\\/])${folder}[\\\\/]DA_([^\\\\/]+)\\.uasset$`, 'i').exec(file)?.[1];
+    return found ? [{ id: `${prefix}.${found.toLowerCase()}`, label: nameLabel(found), ids: collect([name]) }] : [];
   });
-  return [areas, enemies].flatMap(groups => groups.sort((a, b) => a.id.localeCompare(b.id)))
+  return [areas, dataAssets('NPCs', 'enemy'), dataAssets('Items', 'item'), dataAssets('Weapons', 'weapon'), things]
+    .flatMap(groups => groups.sort((a, b) => a.id.localeCompare(b.id)))
     .map(group => ({ ...group, assets: [...group.ids].filter(id => !['texture', 'material'].includes(kindOf(id))).length }))
     .filter(({ assets }) => assets);
 }
