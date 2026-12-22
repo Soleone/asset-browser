@@ -15,7 +15,7 @@ import {
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { DirectionPreview } from "@/DirectionBar";
+import { DirectionPreview, DirectionProvenance } from "@/DirectionBar";
 import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
 import type { useMeshJobs } from "@/mesh-jobs";
 import { PackField, usePackTarget } from "@/PackTarget";
@@ -27,12 +27,14 @@ const guide = "https://github.com/Soleone/asset-browser/blob/main/motion/README.
 /** Describe a motion on the left; every motion made so far on the right, one of them open with its takes playing. */
 export function GenerateMotion({
   library,
+  onUpdateLibrary,
   meshes: { state, error: offline, refresh },
   visible,
   onOpen,
   onChange,
 }: {
   library: Library;
+  onUpdateLibrary: (next: Library) => void;
   meshes: ReturnType<typeof useMeshJobs>;
   /** The takes only play while they can be seen. */
   visible: boolean;
@@ -56,6 +58,7 @@ export function GenerateMotion({
     <div className="grid items-start gap-8 lg:grid-cols-[24rem_minmax(0,1fr)]">
       <MotionForm
         library={library}
+        onUpdateLibrary={onUpdateLibrary}
         onCreated={(id) => {
           setChosen(id);
           void refresh();
@@ -124,7 +127,15 @@ function status({ takes, error }: Motion, job?: MeshJob) {
 const choices = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => ({ value: `${from + i}`, label: `${from + i}` }));
 
-function MotionForm({ library, onCreated }: { library: Library; onCreated: (id: string) => void }) {
+function MotionForm({
+  library,
+  onUpdateLibrary,
+  onCreated,
+}: {
+  library: Library;
+  onUpdateLibrary: (next: Library) => void;
+  onCreated: (id: string) => void;
+}) {
   const [prompt, setPrompt] = useState("");
   const [excluded, setExcluded] = useState<Layer[]>([]);
   const [override, setOverride] = useState<string>();
@@ -198,6 +209,7 @@ function MotionForm({ library, onCreated }: { library: Library; onCreated: (id: 
             )
           }
           onOverride={setOverride}
+          onUpdateLibrary={onUpdateLibrary}
         />
         <Segments label="Seconds" items={choices(2, 6)} value={duration} onChange={setDuration} />
         <Segments label="Takes" items={choices(1, 4)} value={takes} onChange={setTakes} />
@@ -253,6 +265,7 @@ function OpenMotion({
         <div className="flex max-w-prose min-w-0 flex-col gap-1">
           <h2 className="wrap-anywhere font-medium">{motion.prompt}</h2>
           <p className="text-sm text-muted-foreground">{motion.duration} seconds</p>
+          <DirectionProvenance direction={motion.direction} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {job ? (

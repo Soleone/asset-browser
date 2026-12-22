@@ -35,11 +35,13 @@ const chosenModel = (models: GenerationModel[], id: string) =>
 export function AssetComposer({
   kind,
   library,
+  onUpdateLibrary,
   state,
   onCreated,
 }: {
   kind: MeshKind;
   library: Library;
+  onUpdateLibrary: (next: Library) => void;
   state: MeshSnapshot;
   onCreated: (draft: Draft) => void;
 }) {
@@ -156,6 +158,7 @@ export function AssetComposer({
               )
             }
             onOverride={setOverride}
+            onUpdateLibrary={onUpdateLibrary}
           />
         )}
 

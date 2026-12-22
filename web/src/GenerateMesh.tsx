@@ -16,6 +16,7 @@ export function GenerateMesh({
   asset,
   onAsset,
   library,
+  onUpdateLibrary,
   meshes: { state, error: offline, refresh },
   onOpen,
 }: {
@@ -23,6 +24,7 @@ export function GenerateMesh({
   asset: string | null;
   onAsset: (id: string | null) => void;
   library: Library;
+  onUpdateLibrary: (next: Library) => void;
   meshes: ReturnType<typeof useMeshJobs>;
   onOpen: (asset: Asset) => void;
 }) {
@@ -59,6 +61,7 @@ export function GenerateMesh({
         key={kind}
         kind={kind}
         library={library}
+        onUpdateLibrary={onUpdateLibrary}
         state={state}
         onCreated={() => void refresh()}
       />

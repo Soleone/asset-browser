@@ -120,7 +120,14 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
   return json;
 }
 
-import type { ApprovedDirection } from "@/direction";
+import type { ApprovedDirection, Layer, Snapshot } from "@/direction";
+
+export type DirectionSuggestion = { effective: string; use: Layer[] } | { hold: string };
+export const suggestDirection = (input: {
+  agent: "pi" | "claude";
+  snapshot: Snapshot;
+  confirmedPrompt: string;
+}) => api<DirectionSuggestion>("/api/direction/suggest", input);
 
 export type GeneratedSound = { prompt: string; duration: number; seed: number };
 export type GenerationInput = {
@@ -272,6 +279,7 @@ export type Draft = {
   /** Set on a skin. Its prompt is only the look then. */
   skinOf?: SkinOf;
   prompt: string;
+  direction?: ApprovedDirection;
   style: string;
   /** Meters of a prop's longest side, null until it is estimated. */
   size?: number | null;
@@ -357,6 +365,7 @@ export type MotionTake = {
 export type Motion = {
   id: string;
   prompt: string;
+  direction?: ApprovedDirection;
   duration: number;
   createdAt: number;
   takes: MotionTake[];

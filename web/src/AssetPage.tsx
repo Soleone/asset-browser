@@ -25,6 +25,7 @@ import {
 } from "@/api";
 import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
+import { DirectionProvenance } from "@/DirectionBar";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
@@ -145,9 +146,10 @@ export function AssetPage({
         <Button variant="ghost" size="icon" aria-label="Back to all assets" onClick={onClose}>
           <ArrowLeft />
         </Button>
-        <h1 className="line-clamp-2 min-w-0 flex-1 pt-0.5 text-lg font-semibold text-balance">
-          {draftTitle(draft)}
-        </h1>
+        <div className="min-w-0 flex-1 pt-0.5">
+          <h1 className="line-clamp-2 text-lg font-semibold text-balance">{draftTitle(draft)}</h1>
+          <DirectionProvenance direction={draft.direction} />
+        </div>
         {job ? (
           <Button
             variant="outline"

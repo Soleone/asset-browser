@@ -12,6 +12,7 @@ import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
 import { customPacks } from './custom-packs.js';
 import { saveMotion } from './motion.js';
+import { suggestDirection } from './direction.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { editorLock } from './queue.js';
@@ -55,6 +56,8 @@ function fetchPlan(db, previewDir, input) {
   if (!target) throw new Error(`Unknown project ${input.project}`);
   return planFetch(db, fetchChoices(db, input, previewDir), target.file, input.nanite, input.update);
 }
+
+let directing = false;
 
 async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, meshes, req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -194,6 +197,17 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (sounds && url.pathname === '/api/custom-packs') {
     if (req.method === 'GET') return sendJson(res, 200, { packs: sounds.list() });
     if (req.method === 'POST') return sendJson(res, 200, { pack: sounds.create((await readJson(req)).name) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/direction/suggest') {
+    if (directing) return sendJson(res, 409, { error: 'A direction request is already running.' });
+    directing = true;
+    try {
+      return sendJson(res, 200, await suggestDirection(await readJson(req, 16384)));
+    } catch {
+      return sendJson(res, 422, { error: 'No usable suggestion. Check CLI sign-in, usage limits and the wording. Nothing was applied.' });
+    } finally {
+      directing = false;
+    }
   }
   if (generation && req.method === 'GET' && url.pathname === '/api/generate/events') return generation.follow(res);
   if (generation && req.method === 'GET' && url.pathname === '/api/generate') {

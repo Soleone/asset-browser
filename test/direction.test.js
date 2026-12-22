@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { approvedDirection } from '../src/direction.js';
+import { approvedDirection, directorPrompt, suggestDirection } from '../src/direction.js';
 import { draftStore } from '../src/drafts.js';
 import { motionStore } from '../src/motion.js';
 
@@ -73,4 +73,49 @@ test('motionStore validates and stores frozen direction on motion records', () =
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('suggestDirection verifies confirmed prompt, passes only locked-down CLI args, and validates proposals and holds', async () => {
+  const snapshot = {
+    medium: 'Sound',
+    raw: 'Draw sidearm.',
+    resolver: 'medium-note-1',
+    effective: 'Draw sidearm.\nStone walls.\nMuted handling.',
+    layers: [
+      { layer: 'Project', id: 'fort', revision: 1, name: 'Breakwater', text: 'Stone walls.' },
+      { layer: 'Persona', id: 'vet', revision: 1, name: 'The Veteran', text: 'Muted handling.' },
+    ],
+  };
+  const confirmedPrompt = directorPrompt(snapshot);
+  assert.doesNotMatch(confirmedPrompt, /Breakwater|The Veteran/);
+
+  let seen;
+  const proposed = await suggestDirection({ agent: 'pi', snapshot, confirmedPrompt }, async (agent, args, prompt) => {
+    seen = { agent, args, prompt };
+    return JSON.stringify({ use: ['Project', 'Persona'], cue: 'Muted slide in a stone guardhouse.' });
+  });
+  assert.equal(seen.agent, 'pi');
+  assert.ok(seen.args.includes('--no-tools'));
+  assert.equal(seen.prompt, confirmedPrompt);
+  assert.deepEqual(proposed, {
+    effective: 'Draw sidearm.\nMuted slide in a stone guardhouse.',
+    use: ['Project', 'Persona'],
+  });
+
+  const held = await suggestDirection({ agent: 'claude', snapshot, confirmedPrompt }, async () =>
+    JSON.stringify({ hold: 'Right arm is in a sling.' }),
+  );
+  assert.deepEqual(held, { hold: 'Right arm is in a sling.' });
+
+  await assert.rejects(
+    () => suggestDirection({ agent: 'pi', snapshot, confirmedPrompt: 'tampered' }, async () => '{}'),
+    /Review the current direction/,
+  );
+  await assert.rejects(
+    () =>
+      suggestDirection({ agent: 'pi', snapshot, confirmedPrompt }, async () =>
+        JSON.stringify({ use: ['Project'], cue: 'ok', action: 'point' }),
+      ),
+    /Unexpected reply/,
+  );
 });

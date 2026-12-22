@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { suggestDirection } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -12,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
 import {
+  type ApprovedDirection,
   type Brief,
   type Layer,
   LAYERS,
@@ -20,6 +22,7 @@ import {
   type Medium,
   type Snapshot,
   directionError,
+  directorPrompt,
   removeBrief,
   saveBrief,
   selected,
@@ -218,7 +221,102 @@ export function DirectionBar({
   );
 }
 
-/** Shows which Project/Persona notes apply to this request, with per-job exclusion and one-off override. */
+function SuggestionPanel({
+  snapshot,
+  onApply,
+}: {
+  snapshot: Snapshot;
+  onApply: (effective: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [proposal, setProposal] = useState<{ agent: string; effective: string; use: Layer[] }>();
+  const confirmedPrompt = directorPrompt(snapshot);
+
+  const ask = async (agent: "pi" | "claude") => {
+    setBusy(true);
+    setMessage("");
+    setProposal(undefined);
+    try {
+      const result = await suggestDirection({ agent, snapshot, confirmedPrompt });
+      if ("hold" in result) setMessage(`Hold: ${result.hold}`);
+      else setProposal({ agent, effective: result.effective, use: result.use });
+    } catch (problem) {
+      setMessage((problem as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <details className="rounded-md border p-2.5 text-xs">
+      <summary className="cursor-pointer font-medium">Suggest with Pi or Claude</summary>
+      <div className="mt-2 flex flex-col gap-2">
+        <p className="text-muted-foreground">
+          Sends only the text below to the CLI you pick. Nothing is applied until you accept it.
+        </p>
+        <pre className="max-h-32 overflow-auto rounded bg-muted p-2 whitespace-pre-wrap">
+          {confirmedPrompt}
+        </pre>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void ask("pi")}
+          >
+            {busy ? "Asking…" : "Send to Pi"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void ask("claude")}
+          >
+            {busy ? "Asking…" : "Send to Claude"}
+          </Button>
+        </div>
+        {message && (
+          <p role="alert" className="text-destructive">
+            {message}
+          </p>
+        )}
+        {proposal && (
+          <div className="flex flex-col gap-2 rounded border p-2">
+            <p className="text-muted-foreground">
+              {proposal.agent} · {proposal.use.join(" + ") || "Request only"}
+            </p>
+            <p className="whitespace-pre-wrap">{proposal.effective}</p>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  onApply(proposal.effective);
+                  setProposal(undefined);
+                }}
+              >
+                Apply as one-off edit
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setProposal(undefined)}
+              >
+                Discard
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/** Shows which Project/Persona notes apply to this request, with exclusions, Pi/Claude suggestions, one-off override, and promotion. */
 export function DirectionPreview({
   library,
   medium,
@@ -227,6 +325,7 @@ export function DirectionPreview({
   override,
   onToggleLayer,
   onOverride,
+  onUpdateLibrary,
 }: {
   library: Library;
   medium: Medium;
@@ -235,7 +334,9 @@ export function DirectionPreview({
   override?: string;
   onToggleLayer: (layer: Layer, include: boolean) => void;
   onOverride: (text?: string) => void;
+  onUpdateLibrary: (next: Library) => void;
 }) {
+  const [promoting, setPromoting] = useState<{ layer: Layer; record: Brief; text: string }>();
   const activeLayers = LAYERS.flatMap((layer) => {
     const record = selected(library[layer]);
     return record ? [{ layer, record }] : [];
@@ -281,22 +382,116 @@ export function DirectionPreview({
         </div>
       )}
       {override !== undefined ? (
-        <Textarea
-          rows={3}
-          maxLength={medium === "Motion" ? 500 : 2000}
-          value={override}
-          onChange={(event) => onOverride(event.target.value)}
-        />
+        <div className="flex flex-col gap-2">
+          <Textarea
+            rows={3}
+            maxLength={medium === "Motion" ? 500 : 2000}
+            value={override}
+            onChange={(event) => onOverride(event.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">Before your edit: {snapshot.effective}</p>
+          {activeLayers.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {activeLayers.map(({ layer, record }) => (
+                <Button
+                  key={layer}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setPromoting({
+                      layer,
+                      record,
+                      text: record.cues[medium] || record.general,
+                    })
+                  }
+                >
+                  Save to {record.name}…
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
       ) : (
-        snapshot.raw.trim() && (
-          <p className="text-xs whitespace-pre-wrap text-muted-foreground">{effective}</p>
-        )
+        <>
+          {snapshot.raw.trim() && (
+            <p className="text-xs whitespace-pre-wrap text-muted-foreground">{effective}</p>
+          )}
+          {snapshot.layers.length > 0 && snapshot.raw.trim() && (
+            <SuggestionPanel
+              key={`${medium}:${snapshot.raw}:${snapshot.effective}`}
+              snapshot={snapshot}
+              onApply={(text) => onOverride(text)}
+            />
+          )}
+        </>
       )}
       {problem && (
         <p role="alert" className="text-xs text-destructive">
           {problem}
         </p>
       )}
+      {promoting && (
+        <Dialog open onOpenChange={(open) => !open && setPromoting(undefined)}>
+          <AnchoredDialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>Update {promoting.record.name}</DialogTitle>
+              <DialogDescription>
+                Save only the reusable {medium.toLowerCase()} note
+                {promoting.layer === "Persona" ? " across all projects" : " for this world"}.
+                Earlier jobs stay unchanged.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-3 text-sm">
+              {override && (
+                <p className="text-xs whitespace-pre-wrap text-muted-foreground">
+                  One-off edit: {override}
+                </p>
+              )}
+              <label className="flex flex-col gap-1">
+                <span className="font-medium">Reusable {medium.toLowerCase()} note</span>
+                <Textarea
+                  rows={3}
+                  value={promoting.text}
+                  onChange={(event) => setPromoting({ ...promoting, text: event.target.value })}
+                />
+              </label>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setPromoting(undefined)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={!promoting.text.trim()}
+                onClick={() => {
+                  const group = saveBrief(library[promoting.layer], {
+                    ...promoting.record,
+                    cues: { ...promoting.record.cues, [medium]: promoting.text.trim() },
+                  });
+                  onUpdateLibrary({ ...library, [promoting.layer]: group });
+                  setPromoting(undefined);
+                }}
+              >
+                Save preference
+              </Button>
+            </DialogFooter>
+          </AnchoredDialogContent>
+        </Dialog>
+      )}
     </div>
+  );
+}
+
+/** Frozen direction provenance shown on an existing draft or motion. */
+export function DirectionProvenance({ direction }: { direction?: ApprovedDirection }) {
+  if (!direction) return null;
+  return (
+    <details className="text-xs text-muted-foreground">
+      <summary className="cursor-pointer">
+        Directed wording{direction.overridden ? " (one-off override)" : ""}
+      </summary>
+      <p className="mt-1 whitespace-pre-wrap">{direction.effective}</p>
+    </details>
   );
 }

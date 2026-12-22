@@ -28,12 +28,14 @@ const guide =
 export function GenerateSound({
   initial,
   library,
+  onUpdateLibrary,
   waiting,
   onBrowse,
   onChange,
 }: {
   initial: Partial<GenerationInput>;
   library: Library;
+  onUpdateLibrary: (next: Library) => void;
   /** Meshes or motions are using the GPU. */
   waiting: boolean;
   onBrowse: (pack: string, kind: string) => void;
@@ -226,6 +228,7 @@ export function GenerateSound({
               )
             }
             onOverride={setOverride}
+            onUpdateLibrary={onUpdateLibrary}
           />
           <div className="grid grid-cols-3 gap-3">
             <label className="flex flex-col gap-1.5 text-sm">

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import {
   approved,
   directionError,
+  directorPrompt,
   emptyLibrary,
   removeBrief,
   resolveDirection,
@@ -98,6 +99,12 @@ describe("generate.direction", () => {
     expect(directionError({ ...badMotion, effective: "Walk forward. Turn around." })).toMatch(
       /one sentence/,
     );
+
+    // Director prompt sends only medium, raw and layer notes (never display names or IDs).
+    const prompt = directorPrompt(full);
+    expect(prompt).toContain("Stone reflections.");
+    expect(prompt).not.toContain("Breakwater");
+    expect(prompt).not.toContain("The Veteran");
 
     // Deleting a brief clears active and does not reattach by name.
     const removed = removeBrief(lib.Persona, "vet");

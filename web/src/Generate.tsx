@@ -65,6 +65,7 @@ export function Generate({
             asset={asset}
             onAsset={setAsset}
             library={library}
+            onUpdateLibrary={changeLibrary}
             meshes={meshes}
             onOpen={onOpen}
           />
@@ -72,6 +73,7 @@ export function Generate({
         <TabsContent value="motion" keepMounted>
           <GenerateMotion
             library={library}
+            onUpdateLibrary={changeLibrary}
             meshes={meshes}
             visible={tab === "motion"}
             onOpen={onOpen}
@@ -83,6 +85,7 @@ export function Generate({
             <GenerateSound
               initial={start.sound ?? {}}
               library={library}
+              onUpdateLibrary={changeLibrary}
               waiting={meshes.state?.jobs.some((job) => !job.endedAt) ?? false}
               onBrowse={onBrowse}
               onChange={onChange}
