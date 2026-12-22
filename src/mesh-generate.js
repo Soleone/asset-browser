@@ -13,6 +13,7 @@ import { linuxPath, nativePath } from './windows.js';
 import { brief, drawWithOpenAI, skinBrief } from './openai-images.js';
 import { judgeSize, validSize } from './checks.js';
 import { draftStore, steps } from './drafts.js';
+import { generationQueue } from './generation-queue.js';
 import { imageModels, modelLibrary } from './generation-models.js';
 import { asker, parseVision } from './labelers.js';
 import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
@@ -90,6 +91,18 @@ async function publish(directory, built, metadata, index) {
   }
 }
 
+// Jobs a stopped server leaves for the next one. Kept only on the way out: while a server runs, another on the same
+// catalog must not take its jobs, and a job that brings the server down must not start over with it.
+function unfinishedJobs(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS unfinished_jobs (id INTEGER PRIMARY KEY, job TEXT NOT NULL)');
+  return {
+    save(jobs) {
+      for (const { startedAt, ...job } of jobs) db.prepare('INSERT INTO unfinished_jobs (job) VALUES (?)').run(JSON.stringify(job));
+    },
+    take: () => db.prepare('DELETE FROM unfinished_jobs RETURNING id, job').all().sort((a, b) => a.id - b.id).map(({ job }) => JSON.parse(job)),
+  };
+}
+
 // Prop and character generation: reference images from a prompt, then a mesh from a picked image, cleaned up, rigged
 // for characters and saved into a custom pack. mesh/make.py stays running between jobs with the mesh model loaded, in
 // system memory unless it is generating. settings.meshModels is the folder mesh/setup.sh filled.
@@ -98,7 +111,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
   const setup = () => fake || (meshModels && hf) ? null : `In the Asset Browser config, set ${!meshModels ? 'meshModels to the WSL models directory (usually /home/<user>/.local/share/asset-gen)' : 'audioModels to the folder containing the hf cache'}. Restart Asset Browser after saving.`;
   const recent = new Map();
-  let tail = Promise.resolve();
+  const queue = sounds?.queue ?? generationQueue();
   let current;
   let saving;
   let worker;
@@ -111,6 +124,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
   const motions = motionStore(packs.motionRoot);
+  const unfinished = unfinishedJobs(db);
   addMissingSizes(db);
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
@@ -177,7 +191,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   // Codex runs beside the server, so drawing with OpenAI needs neither the GPU nor the mesh service.
   async function drawReferences(job, directory, takes) {
     if (job.imageOrigin === 'local') {
-      await sounds?.unload();
+      await sounds?.release();
       if (job.state === 'stopping') throw new Error('Stopped');
       return drawLocally(job, directory, { ...job, model: 'flux2', takes });
     }
@@ -217,7 +231,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const halt = () => { if (job.state === 'stopping') throw new Error('Stopped'); };
     const run = async args => {
       halt();
-      await sounds?.unload();
+      await sounds?.release();
       halt();
       const results = await make(job, args);
       const mapPaths = value => typeof value === 'string' ? nativePath(value)
@@ -228,7 +242,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     };
     const draw = async ({ kind, prompt, style, original, model: painter, takes, seed }) => {
       if (painter !== 'openai') {
-        await sounds?.unload();
+        await sounds?.release();
         halt();
         const files = await drawLocally(job, join(work, 'images'), { kind, prompt, style, original, model: painter, takes, seed });
         return files.map((file, i) => ({ bytes: readFileSync(file), seed: seed + i }));
@@ -271,7 +285,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const dir = drafts.folder(draft.id);
     const outDir = join(dir, 'finish', finish.id, 'metahuman');
     mkdirSync(outDir, { recursive: true });
-    await sounds?.unload();
+    await sounds?.release();
     await unload();
     if (job.state === 'stopping') throw new Error('Stopped');
     job.progress = `Rendering ${job.preset} in Unreal`;
@@ -310,7 +324,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     motions.note(job.motion, { error: undefined });
     const body = join(work, 'manny.glb');
     if (!fake) await writeManny(db, previews, body);
-    await sounds?.unload();
+    await sounds?.release();
     if (job.state === 'stopping') throw new Error('Stopped');
     const made = await make(job, ['motion', join(work, 'takes'), body, `--prompt=${effective}`, '--duration', duration, '--takes', job.takes, '--seed', job.seed, ...(loop ? ['--loop'] : [])]);
     for (const { glb, seed, warnings } of made) motions.add(job.motion, { clip: await clipOnly(readFileSync(nativePath(glb))), seed, warnings });
@@ -363,7 +377,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   async function run(job, bytes) {
     current = job;
     job.startedAt = Date.now();
-    if (job.state !== 'stopping') job.state = 'running';
+    if (job.state !== 'stopping') Object.assign(job, { state: 'running', progress: 'Starting' });
     let work;
     try {
       work = mkdtempSync(join(tmpdir(), 'asset-browser-mesh-'));
@@ -386,7 +400,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       if (job.action) {
         job.results = [await masterAction(db, packs, job, async (kind, archive) => {
           if (!fake && !meshModels) throw new Error('Set meshModels to export from a master');
-          await sounds?.unload();
+          await sounds?.release();
           if (job.state === 'stopping') throw new Error('Stopped');
           const [built] = await make(job, ['export', kind, join(work, 'export'), archive, job.triangles, job.route]);
           saving = job;
@@ -414,7 +428,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       }
       if (job.state === 'stopping') throw new Error('Stopped');
       if (job.kind === 'prop') job.size ??= await estimateSize(job, job, image);
-      await sounds?.unload();
+      await sounds?.release();
       if (job.state === 'stopping') throw new Error('Stopped');
       const [built] = await make(job, ['build', job.kind, join(work, 'build'), image, '--quality', job.quality, ...(job.kind === 'prop' ? ['--size', job.size] : []),
         ...(job.takes ? ['--takes', job.takes] : []), ...(job.triangles ? ['--triangles', job.triangles] : []), ...(job.retain ? ['--retain'] : [])]);
@@ -442,18 +456,18 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   function enqueue(job, bytes) {
     staysPut();
     if ([...recent.values()].filter(({ endedAt }) => !endedAt).length >= 32) throw new Error('The mesh queue is full');
+    Object.assign(job, { state: 'queued', progress: 'Queued', queuedAt: Date.now(), results: [] });
     recent.set(job.id, job);
     if (recent.size > 50) recent.delete([...recent.values()].find(old => old.endedAt)?.id);
-    tail = tail.then(() => run(job, bytes));
+    queue.add(() => run(job, bytes));
     return job;
   }
 
   function startDraft(id, { step, auto, pack }) {
     const missing = setup();
     if (missing) throw new Error(missing);
-    if (sounds?.busy()) throw new Error('Wait for sound generation to finish before generating meshes');
     const { prompt, kind } = drafts.get(id);
-    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, auto, pack, prompt, kind, state: 'queued', progress: 'Queued', results: [] });
+    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, auto, pack, prompt, kind });
   }
 
   // Everything but the look comes from the mesh. A skin of a skin belongs to the same original.
@@ -509,9 +523,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       const finish = drafts.picked(currentDraft, 'finish');
       if (!finish || finish.assembly !== 'metahuman-garment') throw new Error('Make the game mesh as MH Garment before rendering in Unreal');
       const { preset, hair, hairColor, motion } = validateMetahumanOptions(input);
-      if (sounds?.busy()) throw new Error('Wait for sound generation to finish before rendering in Unreal');
       enqueue({ id: randomUUID(), action: 'metahuman-preview', draft: id, step: 'finish', take: finish.id,
-        preset, hair, hairColor, motion, prompt: currentDraft.prompt, kind: currentDraft.kind, state: 'queued', progress: 'Queued', results: [] });
+        preset, hair, hairColor, motion, prompt: currentDraft.prompt, kind: currentDraft.kind });
       return drafts.get(id);
     }
     throw new Error('Choose what to do: new, run, pick, review, set, save, metahuman-preview or delete');
@@ -523,12 +536,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     if (action === 'new' || action === 'run') {
       const missing = setup() ?? (fake || models.list().motion[0].installed ? null : 'Set up Kimodo to make motion (see motion/README.md)');
       if (missing) throw new Error(missing);
-      if (sounds?.busy()) throw new Error('Wait for sound generation to finish before making a motion');
       if (working) throw new Error('Wait until its takes are done');
       if (!Number.isInteger(takes) || takes < 1 || takes > 4) throw new Error('Choose 1 to 4 takes');
       const made = action === 'new' ? motions.create(input) : motions.get(id);
       const seed = made.takes.length ? made.takes.at(-1).seed + 1 : randomInt(2 ** 31);
-      enqueue({ id: randomUUID(), action: 'motion', motion: made.id, prompt: made.prompt, takes, seed, state: 'queued', progress: 'Queued', results: [] });
+      enqueue({ id: randomUUID(), action: 'motion', motion: made.id, prompt: made.prompt, takes, seed });
       return made;
     }
     if (action === 'save') {
@@ -561,19 +573,25 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       }
       return models.change(action, id);
     },
+    // What was running or waiting when the server was last stopped goes on. Only a server does this, not a command.
+    resume() {
+      if (setup()) return;
+      for (const job of unfinished.take()) {
+        if ((job.draft ? drafts : motions).list().some(({ id }) => id === (job.draft ?? job.motion))) enqueue({ ...job, id: randomUUID() });
+      }
+    },
     busy: () => Boolean(loading) || hasJobs(),
     list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, loadedModel, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: 'drafts' }),
     enqueue(input) {
       const missing = setup();
       if (missing && !input.action) throw new Error(missing);
-      if (sounds?.busy()) throw new Error('Wait for sound generation to finish before generating meshes');
       const spec = request(input);
       if (spec.pack) spec.pack = packs.target(spec.pack).pack;
       const { bytes, ...origin } = spec.action ? {} : reference(input);
       if (!bytes && origin.imageOrigin === 'openai' && !spec.pack && spec.takes > 4) throw new Error('OpenAI draws up to 4 images at a time');
-      return enqueue({ ...spec, ...origin, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] }, bytes);
+      return enqueue({ ...spec, ...origin, id: randomUUID() }, bytes);
     },
-    wait: () => tail,
+    wait: queue.done,
     // A reference image an images-only job drew, for the page to show.
     image: (id, take) => recent.get(id)?.results[take]?.image,
     async load() {
@@ -582,7 +600,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       if (hasJobs()) throw new Error('The model loads with the running job');
       staysPut();
       loading ??= make({}, ['load']).finally(() => { loading = undefined; resetIdle(); });
-      tail = loading.catch(() => {});
+      const loaded = loading.catch(() => {});
+      queue.add(() => loaded);
       await loading;
     },
     async unload() {
@@ -600,10 +619,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       else void unload();
     },
     async shutdown() {
+      unfinished.save([...recent.values()].filter(job => job.action && (job.draft || job.motion) && !job.endedAt && job !== saving && job.state !== 'stopping'));
       for (const job of recent.values()) if (!job.endedAt && job !== saving) job.state = 'stopping';
       await models.shutdown();
       await unload();
-      await tail;
+      await queue.done();
     },
   };
 }

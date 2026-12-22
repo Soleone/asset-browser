@@ -249,7 +249,6 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (generation && req.method === 'POST' && url.pathname === '/api/generate') {
     const input = await readJson(req);
     if (importing?.busy()) throw new Error('Stop the import before generating sounds');
-    if (meshes.busy()) throw new Error('Wait for mesh generation to finish before generating sounds');
     return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace, direction: input.direction }) });
   }
   const takePreview = url.pathname.match(/^\/api\/generate\/preview\/([\w-]+)\/([\w-]+)$/);
@@ -448,6 +447,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
       if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
+      meshes?.resume();
       if (fetching) {
         const prune = () => {
           try {
@@ -461,7 +461,8 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
         const timer = setInterval(prune, 15 * 60_000).unref();
         server.once('close', () => clearInterval(timer));
       }
-      done(Object.assign(server, { imports, stopFetch: adds.shutdown, stopGeneration: async () => { await meshes?.shutdown(); await generation?.shutdown(); } }));
+      done(Object.assign(server, { imports, stopFetch: adds.shutdown, // Together, since they wait in the same line.
+        stopGeneration: () => Promise.all([meshes?.shutdown(), generation?.shutdown()]) }));
     });
   });
 }

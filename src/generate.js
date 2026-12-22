@@ -6,6 +6,7 @@ import { assetAt } from './catalog.js';
 import { startAudioWorker } from './audio-worker.js';
 import { indexFolderSound } from './folders.js';
 import { approvedDirection } from './direction.js';
+import { generationQueue } from './generation-queue.js';
 
 const model = 'stabilityai/stable-audio-3-medium';
 const maxSeed = 2 ** 32 - 1;
@@ -63,7 +64,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
   const picks = new Set();
   const pages = new Set();
   const closing = new AbortController();
-  let tail = Promise.resolve();
+  const queue = generationQueue();
   let worker;
   let idle;
   let draining;
@@ -151,6 +152,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
     try {
       if (stopped()) return;
       job.state = 'running';
+      job.startedAt = Date.now();
       clearTimeout(idle);
       if (modelState() !== 'ready') {
         job.progress = 'Loading Stable Audio 3 Medium';
@@ -200,7 +202,12 @@ export function generationJobs(db, previews, packs, configuredPython) {
 
   return {
     busy: () => Boolean(loading) || hasJobs() || picks.size > 0,
-    list, unload, warm,
+    list, unload, warm, queue,
+    // Leaves the GPU to another job, also while the model is still loading for a sound tab just opened.
+    async release() {
+      await loading?.catch(() => {});
+      await unload();
+    },
     async stopModel() {
       if (loading || hasJobs()) throw new Error('Wait until model loading or generation finishes before unloading');
       await unload();
@@ -214,7 +221,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       const spec = request(input);
       // Trusted local adapter only. Keep the original prompt for naming and never broadcast notes.
       const snapshot = direction && soundDirection(input, direction);
-      const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] };
+      const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', queuedAt: Date.now(), results: [] };
       if (draft) {
         drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'asset-browser-takes-')), takes: new Map() });
         discard(replace);
@@ -222,10 +229,10 @@ export function generationJobs(db, previews, packs, configuredPython) {
       recent.set(job.id, job);
       if (recent.size > 24) removeDraft([...recent.values()].find(job => job.endedAt).id);
       publish(job);
-      tail = tail.then(() => run(job, snapshot));
+      queue.add(() => run(job, snapshot));
       return job;
     },
-    wait: () => tail,
+    wait: queue.done,
     discard,
     preview(id, take) {
       const draft = drafts.get(id);
@@ -289,7 +296,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       for (const page of pages) page.end();
       pages.clear();
       await loading?.catch(() => {});
-      await tail;
+      await queue.done();
       await Promise.allSettled(picks);
       for (const id of drafts.keys()) removeDraft(id);
       await closed;
