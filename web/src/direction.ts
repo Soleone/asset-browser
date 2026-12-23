@@ -33,6 +33,9 @@ const STORAGE_KEY = "supplydrop.direction";
 export const MEDIA: Medium[] = ["Prop", "Character", "Creature", "Sound", "Motion"];
 export const LAYERS: Layer[] = ["Project", "Persona"];
 
+/** Tells the model which lines describe the world the asset is for and which the character behind it. */
+const NOTE_LABEL: Record<Layer, string> = { Project: "Game", Persona: "Character" };
+
 export const emptyLibrary = (): Library => ({
   Project: { active: "", records: [] },
   Persona: { active: "", records: [] },
@@ -119,13 +122,15 @@ export function resolveDirection(
       ? [{ layer, id: record.id, revision: record.revision, name: record.name, text }]
       : [];
   });
-  const cues = layers.map((l) => l.text);
-  const effective = !cues.length
+  // Motion takes one plain sentence about movement, so its notes join it without labels.
+  const effective = !layers.length
     ? raw
     : medium === "Motion"
-      ? [raw.trim().replace(/\.$/, ""), ...cues].join(", ")
-      : [raw.trim(), ...cues].join("\n");
-  return { medium, raw, layers, effective, resolver: "medium-note-1" };
+      ? [raw.trim().replace(/\.$/, ""), ...layers.map(({ text }) => text)].join(", ")
+      : [raw.trim(), ...layers.map(({ layer, text }) => `${NOTE_LABEL[layer]}: ${text}`)].join(
+          "\n",
+        );
+  return { medium, raw, layers, effective, resolver: "medium-note-2" };
 }
 
 export function directionError({
