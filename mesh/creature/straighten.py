@@ -17,22 +17,25 @@ class Reject(Exception):
 
 def flood(cells, start):
     """Distance from one cell to every other through touching cells."""
-    ix = {tuple(c): i for i, c in enumerate(cells)}
-    steps = [(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if a or b or c]
-    dist = np.full(len(cells), np.inf)
+    # Every cell gets one number, with room around the outermost ones so that no step ends up on the other side.
+    size = np.ptp(cells, 0) + 3
+    code = (np.array([size[1] * size[2], size[2], 1]) @ (cells - cells.min(0) + 1).T).tolist()
+    ix = {c: i for i, c in enumerate(code)}
+    steps = [(int((a * size[1] + b) * size[2] + c), (a * a + b * b + c * c) ** 0.5)
+        for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if a or b or c]
+    dist = [np.inf] * len(code)
     dist[start] = 0
     heap = [(0.0, start)]
     while heap:
         d, i = heapq.heappop(heap)
         if d > dist[i]:
             continue
-        for o in steps:
-            j = ix.get(tuple(cells[i] + o))
-            e = d + (o[0] ** 2 + o[1] ** 2 + o[2] ** 2) ** 0.5
-            if j is not None and e < dist[j]:
-                dist[j] = e
-                heapq.heappush(heap, (e, j))
-    return dist
+        for step, length in steps:
+            j = ix.get(code[i] + step)
+            if j is not None and d + length < dist[j]:
+                dist[j] = d + length
+                heapq.heappush(heap, (d + length, j))
+    return np.array(dist)
 
 def smooth(x, n):
     k = np.hanning(2 * n + 3)[1:-1]
