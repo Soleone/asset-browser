@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const media = new Set(['Prop', 'Character', 'Sound', 'Motion']);
+export const media = new Set(['Prop', 'Character', 'Sound', 'Motion']);
 const layersAllowed = new Set(['Project', 'Persona']);
 const focusByMedium = {
   Character: 'visible appearance, clothing and wear',

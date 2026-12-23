@@ -13,7 +13,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview } from "@/DirectionBar";
-import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
+import {
+  type Brief,
+  type Layer,
+  type Library,
+  approved,
+  directionError,
+  resolveDirection,
+} from "@/direction";
 import { chosenModel, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
@@ -30,13 +37,13 @@ const examples: Record<MeshKind, string> = {
 export function AssetComposer({
   kind,
   library,
-  onUpdateLibrary,
+  onSaveBrief,
   state,
   onCreated,
 }: {
   kind: MeshKind;
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   state: MeshSnapshot;
   onCreated: (draft: Draft) => void;
 }) {
@@ -153,7 +160,7 @@ export function AssetComposer({
               )
             }
             onOverride={setOverride}
-            onUpdateLibrary={onUpdateLibrary}
+            onSaveBrief={onSaveBrief}
           />
         )}
 

@@ -83,7 +83,7 @@ To try a correction, edit **Effective request** and compare it with **Before you
 
 Browser history keeps the original wording and applied revisions even after a persona changes or is deleted. Older text-only saves remain separate. Clearing site storage removes the library and history, not the worker requests, logs or results on D: under `Supplydrop/Motion/runs/M80/assets`. No catalog, pack or Unreal destination is changed.
 
-- **Project:** add an optional world brief to the current project. Its technical settings and the destination for Add to stay separate from creative direction.
+- **Project:** the project chosen in Browse. Choose **Notes for…** in its menu in Generate to add an optional world brief, kept in the catalog. Notes never change the Unreal project.
 - **Persona:** choose a reusable character from a global list, or None. A performance profile is the movement part of a persona, alongside optional appearance, voice and equipment notes.
 - **Request:** describe the asset, action or temporary mood. Inspect and edit what each generator would receive. A request for the character’s weapon should yield a weapon, not a picture of its owner.
 

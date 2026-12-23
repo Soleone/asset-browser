@@ -1,3 +1,5 @@
+import type { Projects } from "@/api";
+
 export type Medium = "Prop" | "Character" | "Sound" | "Motion";
 export type Layer = "Project" | "Persona";
 export type Brief = {
@@ -36,44 +38,51 @@ export const emptyLibrary = (): Library => ({
   Persona: { active: "", records: [] },
 });
 
-export function loadLibrary(): Library {
+/** The listed projects with their notes, as the layer directions are resolved from. */
+export const projectBriefs = (
+  projects: Projects["projects"],
+  active: string,
+): Library["Project"] => ({
+  active,
+  records: projects.map(({ name, brief }) => ({
+    id: name,
+    name,
+    revision: 0,
+    general: "",
+    cues: {},
+    ...brief,
+  })),
+});
+
+export function loadPersonas(): Library["Persona"] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return emptyLibrary();
-    const parsed = JSON.parse(raw) as Partial<Library>;
-    const clean = (layer: Layer) => {
-      const group = parsed[layer];
-      if (!group || !Array.isArray(group.records)) return { active: "", records: [] };
-      const records = group.records.filter(
-        (r): r is Brief =>
-          Boolean(r) &&
-          typeof r.id === "string" &&
-          typeof r.name === "string" &&
-          typeof r.revision === "number",
-      );
-      const active =
-        typeof group.active === "string" && records.some((r) => r.id === group.active)
-          ? group.active
-          : "";
-      return { active, records };
-    };
-    return { Project: clean("Project"), Persona: clean("Persona") };
+    const group = (JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Library>)
+      .Persona;
+    if (!group || !Array.isArray(group.records)) return emptyLibrary().Persona;
+    const records = group.records.filter(
+      (r): r is Brief =>
+        Boolean(r) &&
+        typeof r.id === "string" &&
+        typeof r.name === "string" &&
+        typeof r.revision === "number",
+    );
+    return { active: records.some((r) => r.id === group.active) ? group.active : "", records };
   } catch {
-    return emptyLibrary();
+    return emptyLibrary().Persona;
   }
 }
 
-export function saveLibrary(library: Library) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(library));
+export function savePersonas(personas: Library["Persona"]) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ Persona: personas }));
 }
 
 export function selected(group: Library[Layer]) {
   return group.records.find((record) => record.id === group.active);
 }
 
-export function setActive(library: Library, layer: Layer, id: string): Library {
-  return { ...library, [layer]: { ...library[layer], active: id } };
-}
+/** What a record adds to a request: its note for the medium, or else its general one. */
+export const noteFor = (record: Brief, medium: Medium) =>
+  record.cues[medium]?.trim() || record.general.trim();
 
 export function saveBrief(group: Library[Layer], draft: Brief): Library[Layer] {
   const name = draft.name.trim();
@@ -105,7 +114,7 @@ export function resolveDirection(
   const layers = LAYERS.flatMap((layer) => {
     const record = selected(library[layer]);
     if (!record || excluded.includes(layer)) return [];
-    const text = record.cues[medium]?.trim() || record.general.trim();
+    const text = noteFor(record, medium);
     return text
       ? [{ layer, id: record.id, revision: record.revision, name: record.name, text }]
       : [];

@@ -128,7 +128,7 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
   return json;
 }
 
-import type { ApprovedDirection, Layer, Snapshot } from "@/direction";
+import type { ApprovedDirection, Brief, Layer, Snapshot } from "@/direction";
 
 export type DirectionSuggestion = { effective: string; use: Layer[] } | { hold: string };
 export const suggestDirection = (input: {
@@ -641,7 +641,13 @@ export const loadPicks = (list: string, signal?: AbortSignal) =>
   );
 
 /** engine is null when the .uproject file is gone. */
-type Project = { name: string; file: string; engine: string | null };
+type Project = {
+  name: string;
+  file: string;
+  engine: string | null;
+  /** The notes Generate adds to prompts, once any were saved. */
+  brief?: Pick<Brief, "revision" | "general" | "cues">;
+};
 /** canApply: serve was started with what adding needs (stage worker, scratch and cache). */
 export type Projects = { projects: Project[]; canApply: boolean };
 
@@ -652,8 +658,12 @@ export const changeFolders = (change: { add: string } | { remove: string }) =>
   api<{ folders: Folder[] }>("/api/folders", change);
 
 export const loadProjects = () => api<Projects>("/api/projects");
-export const changeProjects = (change: { add: string } | { remove: string }) =>
-  api<Projects>("/api/projects", change);
+export const changeProjects = (
+  change:
+    | { add: string }
+    | { remove: string }
+    | { brief: { project: string } & Pick<Brief, "general" | "cues"> },
+) => api<Projects>("/api/projects", change);
 
 /** assets: how many catalog assets the project has; uncataloged: its other Unreal files. */
 /** An area, a place in one, an enemy, item, weapon, kind of thing or part of the rest, with how many of its assets are more than a texture or material. */

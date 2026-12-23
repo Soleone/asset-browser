@@ -654,6 +654,15 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   const target = { project: 'Other', pack: 'Ruins', path: '/Game/Props/SM_Pillar.SM_Pillar' };
   assert.match((await post('/api/fetch/plan', { ...target, project: 'Nope' })).error, /Unknown project/);
   assert.equal((await post('/api/projects', { add: other })).canApply, true);
+  // Generate's notes belong to the same listed projects, and outlive taking one off the list.
+  const brief = { general: 'Drowned ruins', cues: { Sound: 'Dripping stone' } };
+  assert.match((await post('/api/projects', { brief: { project: 'Nope', ...brief } })).error, /Unknown project/);
+  assert.match((await post('/api/projects', { brief: { project: 'Other', general: '', cues: { Smell: 'Moss' } } })).error, /Give a general note/);
+  await post('/api/projects', { brief: { project: 'Other', general: '', cues: {} } });
+  await post('/api/projects', { brief: { project: 'Other', ...brief } });
+  await post('/api/projects', { remove: 'Other' });
+  const noted = (await post('/api/projects', { add: other })).projects;
+  assert.deepEqual(noted.map(p => [p.name, p.brief]), [['Game', undefined], ['Other', { revision: 2, ...brief }]]);
   assert.deepEqual((await post('/api/fetch/plan', target)).blockers, []);
   assert.equal((await fetch(new URL('/api/fetch', url), { method: 'POST', body: JSON.stringify(target) })).status, 415);
   const events = (await fetch(new URL('/api/fetch/events', url), { signal: AbortSignal.timeout(10_000) }))

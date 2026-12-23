@@ -14,6 +14,7 @@ import {
   AgentSessionSwitcher,
   AgentSidebar,
 } from "@/components/soleone/agent";
+import type { Library } from "@/direction";
 
 const agent = agentClient("/api/agent/");
 /** Leaves the choice to the agent's own settings. */
@@ -45,6 +46,7 @@ export type AgentEvent =
 export function AgentDock({
   onOpenAsset,
   onEvent,
+  library,
   meshes,
   onGenerating,
   onShowGenerated,
@@ -52,6 +54,8 @@ export function AgentDock({
 }: {
   onOpenAsset: (pack: string, path: string) => void;
   onEvent: (event: AgentEvent) => void;
+  /** The project and persona notes a proposal starts with. */
+  library: Library;
   meshes: MeshSnapshot | null;
   onGenerating: (item: Proposal) => void;
   onShowGenerated: (item: Proposal) => void;
@@ -132,6 +136,7 @@ export function AgentDock({
               <GenerationCard
                 id={tool.id}
                 items={tool.arguments!.items as Proposal[]}
+                library={library}
                 state={meshes}
                 onStarted={onGenerating}
                 onShow={onShowGenerated}

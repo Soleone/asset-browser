@@ -3,7 +3,7 @@ import { type Asset, type MeshKind, setMeshModel } from "@/api";
 import { AssetComposer } from "@/AssetComposer";
 import { AssetGrid } from "@/AssetGrid";
 import { AssetPage } from "@/AssetPage";
-import type { Library } from "@/direction";
+import type { Brief, Layer, Library } from "@/direction";
 import { type useMeshJobs, activeMesh } from "@/mesh-jobs";
 import { ModelControl } from "@/ModelControl";
 import { ModelsDialog } from "@/ModelsDialog";
@@ -17,7 +17,7 @@ export function GenerateMesh({
   asset,
   onAsset,
   library,
-  onUpdateLibrary,
+  onSaveBrief,
   meshes: { state, error: offline, refresh },
   onOpen,
 }: {
@@ -26,7 +26,7 @@ export function GenerateMesh({
   asset?: string;
   onAsset: (id?: string) => void;
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   meshes: ReturnType<typeof useMeshJobs>;
   onOpen: (asset: Asset) => void;
 }) {
@@ -64,7 +64,7 @@ export function GenerateMesh({
         key={kind}
         kind={kind}
         library={library}
-        onUpdateLibrary={onUpdateLibrary}
+        onSaveBrief={onSaveBrief}
         state={state}
         onCreated={() => void refresh()}
       />

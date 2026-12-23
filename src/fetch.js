@@ -12,6 +12,7 @@ import { checkSpace, editorLock } from './queue.js';
 import { setPackPreference } from './pack-management.js';
 import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPack, retainedPack, touchRetainedPack } from './retained-packs.js';
 import { connectPython } from './unreal-mcp.js';
+import { media } from './direction.js';
 import { reviewUpdate, updateGenerated } from './mesh-update.js';
 import { linuxPath, nativePath, workerCommand } from './windows.js';
 
@@ -97,8 +98,21 @@ const placed = (name, folder) => folder ? name.replace(/^\/Game(?=\/)/, folder) 
 
 // Projects assets are fetched into, listed by hand so nothing writes to a project nobody chose.
 export function projects(db) {
-  return db.prepare('SELECT name, file FROM projects ORDER BY name COLLATE NOCASE').all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file }) => ({ name, file,
-    engine: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).EngineAssociation ?? '' : null }));
+  return db.prepare(`SELECT name, file, revision, general, cues FROM projects LEFT JOIN project_briefs ON project = name
+    ORDER BY name COLLATE NOCASE`).all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file, revision, general, cues }) => ({ name, file,
+    engine: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).EngineAssociation ?? '' : null,
+    ...(revision && { brief: { revision, general, cues: JSON.parse(cues) } }) }));
+}
+
+export function setProjectBrief(db, { project, general, cues }) {
+  const { name } = findProject(db, project);
+  if (typeof general !== 'string' || !cues || typeof cues !== 'object' || Object.entries(cues).some(([medium, note]) => !media.has(medium) || typeof note !== 'string')) {
+    throw new Error('Give a general note and notes for Prop, Character, Sound or Motion as text');
+  }
+  db.prepare(`INSERT INTO project_briefs(project, revision, general, cues) VALUES (?, 1, ?, ?)
+    ON CONFLICT(project) DO UPDATE SET revision = revision + 1, general = excluded.general, cues = excluded.cues`)
+    .run(name, general, JSON.stringify(cues));
+  return projects(db);
 }
 
 // Takes a .uproject file or its folder, as a WSL path or a Windows one such as D:\Games\Game.

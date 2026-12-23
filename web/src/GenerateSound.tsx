@@ -14,7 +14,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview } from "@/DirectionBar";
-import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
+import {
+  type Brief,
+  type Layer,
+  type Library,
+  approved,
+  directionError,
+  resolveDirection,
+} from "@/direction";
 import { ModelControl } from "@/ModelControl";
 import { PackField, usePackTarget } from "@/PackTarget";
 import type { useSoundJobs } from "@/sound-jobs";
@@ -27,7 +34,7 @@ const guide =
 export function GenerateSound({
   initial,
   library,
-  onUpdateLibrary,
+  onSaveBrief,
   sounds: { state, connected, changeJobs },
   waiting,
   onBrowse,
@@ -35,7 +42,7 @@ export function GenerateSound({
 }: {
   initial: Partial<GenerationInput>;
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   sounds: ReturnType<typeof useSoundJobs>;
   /** Meshes or motions are using the GPU. */
   waiting: boolean;
@@ -203,7 +210,7 @@ export function GenerateSound({
               )
             }
             onOverride={setOverride}
-            onUpdateLibrary={onUpdateLibrary}
+            onSaveBrief={onSaveBrief}
           />
           <div className="grid grid-cols-3 gap-3">
             <label className="flex flex-col gap-1.5 text-sm">

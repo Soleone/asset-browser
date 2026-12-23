@@ -17,7 +17,14 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview, DirectionProvenance } from "@/DirectionBar";
-import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
+import {
+  type Brief,
+  type Layer,
+  type Library,
+  approved,
+  directionError,
+  resolveDirection,
+} from "@/direction";
 import { motionStatus, type useMeshJobs } from "@/mesh-jobs";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
@@ -28,7 +35,7 @@ const guide = "https://github.com/Soleone/asset-browser/blob/main/motion/README.
 /** Describe a motion on the left; every motion made so far on the right, one of them open with its takes playing. */
 export function GenerateMotion({
   library,
-  onUpdateLibrary,
+  onSaveBrief,
   meshes: { state, error: offline, refresh },
   visible,
   chosen,
@@ -37,7 +44,7 @@ export function GenerateMotion({
   onChange,
 }: {
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   meshes: ReturnType<typeof useMeshJobs>;
   /** The takes only play while they can be seen. */
   visible: boolean;
@@ -62,7 +69,7 @@ export function GenerateMotion({
     <div className="grid items-start gap-8 lg:grid-cols-[24rem_minmax(0,1fr)]">
       <MotionForm
         library={library}
-        onUpdateLibrary={onUpdateLibrary}
+        onSaveBrief={onSaveBrief}
         onCreated={(id) => {
           onChoose(id);
           void refresh();
@@ -125,11 +132,11 @@ const choices = (from: number, to: number) =>
 
 function MotionForm({
   library,
-  onUpdateLibrary,
+  onSaveBrief,
   onCreated,
 }: {
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   onCreated: (id: string) => void;
 }) {
   const [prompt, setPrompt] = useState("");
@@ -207,7 +214,7 @@ function MotionForm({
             )
           }
           onOverride={setOverride}
-          onUpdateLibrary={onUpdateLibrary}
+          onSaveBrief={onSaveBrief}
         />
         <Segments label="Seconds" items={choices(2, 6)} value={duration} onChange={setDuration} />
         <label className="flex items-center justify-between gap-4 text-sm">

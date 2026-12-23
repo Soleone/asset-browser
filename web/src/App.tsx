@@ -33,6 +33,7 @@ import {
   loadCatalog,
   loadAsset,
   loadPicks,
+  changeProjects,
   loadProjects,
   lastProjectScan,
   scanProject,
@@ -50,6 +51,14 @@ import { useBoxSelection } from "@/box-selection";
 import { initialPreviewMode } from "@/browse-preview";
 import { referenceText, useAssetSelection } from "@/browse-selection";
 import { PackManager, packInScope, packScopeLabels } from "@/PackManager";
+import {
+  type Brief,
+  type Layer,
+  loadPersonas,
+  projectBriefs,
+  saveBrief,
+  savePersonas,
+} from "@/direction";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
 import { FetchActivity, useFetchActivity } from "@/FetchActivity";
@@ -161,6 +170,7 @@ export function App() {
   const [project, setProject] = useState<string>(
     params.get("project") ?? localStorage.project ?? "",
   );
+  const [personas, setPersonas] = useState(loadPersonas);
   const [showProject, setShowProject] = useState(!SHOWCASE && params.has("project"));
   const [group, setGroup] = useState(params.get("group") ?? "");
   const [scan, setScan] = useState<(ProjectScan & { project: string }) | null>(null);
@@ -517,6 +527,17 @@ export function App() {
     localStorage.project = name === NO_PROJECT ? "" : name;
     setProject(localStorage.project);
     setGroup("");
+  };
+  const library = { Project: projectBriefs(projects.projects, activeProject), Persona: personas };
+  const changePersonas = (next: typeof personas) => {
+    savePersonas(next);
+    setPersonas(next);
+  };
+  // A project's notes are kept in the catalog, so they are the same in every browser. Its record's id is its name.
+  const saveProjectOrPersona = async (layer: Layer, { general, cues, ...record }: Brief) => {
+    if (layer === "Project")
+      setProjects(await changeProjects({ brief: { project: record.id, general, cues } }));
+    else changePersonas(saveBrief(personas, { ...record, general, cues }));
   };
   // Without a project yet, adding opens the list of projects to add one.
   const addToProject = (target: Omit<FetchTarget, "project">, label: string) => {
@@ -937,6 +958,11 @@ export function App() {
               visible={generate}
               place={generatePlace}
               onPlace={goInGenerate}
+              library={library}
+              projectItems={projectItems}
+              onProject={chooseProject}
+              onPersonas={changePersonas}
+              onSaveBrief={saveProjectOrPersona}
               meshes={meshes}
               sounds={soundOpened ? sounds : undefined}
               onOpen={setOpen}
@@ -1249,6 +1275,7 @@ export function App() {
     <AgentDock
       onOpenAsset={(pack, path) => void loadAsset(pack, path).then(setOpen)}
       onEvent={followAgent}
+      library={library}
       meshes={meshes.state}
       onGenerating={({ type }) => {
         // Activity only follows sounds once there are any.

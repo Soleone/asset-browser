@@ -1,59 +1,32 @@
 import { describe, expect, test } from "vite-plus/test";
+import type { Projects } from "@/api";
 import {
   approved,
   directionError,
   directorPrompt,
   emptyLibrary,
+  projectBriefs,
   removeBrief,
   resolveDirection,
   saveBrief,
-  setActive,
 } from "@/direction";
 
 describe("generate.direction", () => {
-  test("generate.direction: switching projects keeps the active persona including None", () => {
-    let lib = emptyLibrary();
-    lib = {
-      ...lib,
-      Project: saveBrief(lib.Project, {
-        id: "fort",
-        revision: 0,
-        name: "Breakwater",
-        general: "Coastal fortress",
-        cues: { Character: "Waxed canvas and tarnished brass." },
-      }),
-    };
-    lib = {
-      ...lib,
-      Project: saveBrief(lib.Project, {
-        id: "station",
-        revision: 0,
-        name: "Relay",
-        general: "Orbital salvage station",
-        cues: { Character: "Patched pressure suit." },
-      }),
-    };
-    // Persona is None (""); switching project must keep it None.
-    expect(setActive(lib, "Project", "fort").Persona.active).toBe("");
+  test("generate.direction: a listed project without notes changes nothing until it has some", () => {
+    const game = { name: "SoulsLoop", file: "/games/SoulsLoop.uproject", engine: "5.9" };
+    const directed = (projects: Projects["projects"]) =>
+      resolveDirection(
+        { ...emptyLibrary(), Project: projectBriefs(projects, "SoulsLoop") },
+        "Prop",
+        "A lantern",
+        [],
+      );
+    expect(directed([game]).effective).toBe("A lantern");
 
-    // Select a persona, then switch project: persona stays active.
-    lib = {
-      ...lib,
-      Persona: saveBrief(lib.Persona, {
-        id: "vet",
-        revision: 0,
-        name: "The Veteran",
-        general: "Restrained",
-        cues: { Character: "Weathered face." },
-      }),
-    };
-    const switched = setActive(lib, "Project", "fort");
-    expect(switched.Project.active).toBe("fort");
-    expect(switched.Persona.active).toBe("vet");
-
-    // Set persona back to None, switch project again: still None.
-    const cleared = setActive(switched, "Persona", "");
-    expect(setActive(cleared, "Project", "station").Persona.active).toBe("");
+    const brief = { revision: 2, general: "Drowned ruins", cues: { Sound: "Dripping stone" } };
+    const noted = directed([{ ...game, brief }]);
+    expect(noted.effective).toBe("A lantern\nDrowned ruins");
+    expect(approved(noted).layers).toEqual([{ layer: "Project", id: "SoulsLoop", revision: 2 }]);
   });
 
   test("generate.direction: exclusions, one-off overrides, deletion and motion validation", () => {

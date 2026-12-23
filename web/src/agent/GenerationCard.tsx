@@ -9,7 +9,7 @@ import {
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { type Library, type Medium, approved, loadLibrary, resolveDirection } from "@/direction";
+import { type Library, type Medium, approved, resolveDirection } from "@/direction";
 import type { GeneratePlace } from "@/Generate";
 import { chosenModel } from "@/mesh-jobs";
 import { type Preset, qualityPreset } from "@/QualityPicker";
@@ -98,12 +98,14 @@ export function startProposal(item: Proposal, library: Library, state: MeshSnaps
 export function GenerationCard({
   id,
   items,
+  library,
   state,
   onStarted,
   onShow,
 }: {
   id: string;
   items: Proposal[];
+  library: Library;
   state: MeshSnapshot | null;
   onStarted: (item: Proposal) => void;
   onShow: (item: Proposal) => void;
@@ -115,7 +117,6 @@ export function GenerationCard({
   const [skipped, setSkipped] = useState<number[]>([]);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
-  const library = loadLibrary();
   const open = items.flatMap((_, index) =>
     started.includes(index) || skipped.includes(index) ? [] : [index],
   );

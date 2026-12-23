@@ -95,6 +95,13 @@ function migrate(db) {
       name TEXT PRIMARY KEY,
       file TEXT NOT NULL UNIQUE
     );
+    -- What Generate adds to prompts for a project: a general note, and one per medium. Outlives its project like a label.
+    CREATE TABLE IF NOT EXISTS project_briefs (
+      project TEXT PRIMARY KEY,
+      revision INTEGER NOT NULL,
+      general TEXT NOT NULL,
+      cues TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS folders (
       path TEXT PRIMARY KEY
     );
