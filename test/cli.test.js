@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, ut
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
@@ -91,6 +91,9 @@ function fixture(t, env = {}) {
     },
   };
 }
+
+// Tests mostly wait on their own processes and share no state, so a few run at once.
+describe('CLI', { concurrency: 4 }, () => {
 
 test('desktop backend exits cleanly when its parent closes stdin', { timeout: 10_000 }, async t => {
   const { dir } = fixture(t);
@@ -1446,4 +1449,6 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   assert.deepEqual(remotePick, { ...shared, list: 'remote', url: new URL('/?list=remote&only=1', url).href });
   await assert.rejects(f.cli('picks', ...remote, '--db', 'unused'), /Use --server or --db/);
   await assert.rejects(f.cli('fetch', ...remote, '--list', 'remote', '--project', 'Game', '--apply'), /Start serve with --stage-worker, --scratch and --cache/);
+});
+
 });
