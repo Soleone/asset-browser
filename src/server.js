@@ -155,7 +155,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
       canDeleteSound: sounds?.canDeleteSound(pack, path) ?? false, draft: meshes?.draftOf(pack, path) });
   }
   if (req.method === 'GET' && url.pathname === '/api/similar') {
-    const found = similar(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    const found = await similar(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
     return sendJson(res, 200, { sounds: found && found.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/scene') {

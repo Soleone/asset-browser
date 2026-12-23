@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { motionSets, openCatalog, packs, saveMotionSet, scene, search, workRevision, links } from '../src/catalog.js';
-import { redo } from '../src/steps.js';
+import { record, redo } from '../src/steps.js';
 
 function catalog(t) {
   const dir = mkdtempSync(join(tmpdir(), 'asset-catalog-'));
@@ -118,7 +118,10 @@ test('animation discovery hides stock mannequins but finds clips on their rigs a
 
 function vectors(db) {
   const update = db.prepare('UPDATE assets SET embedder = ?, embedding = ? WHERE id = ?');
-  return (id, values) => update.run('test:2', new Uint8Array(Float32Array.from(values).buffer), id);
+  return (id, values) => {
+    update.run('test:2', new Uint8Array(Float32Array.from(values).buffer), id);
+    record(db, 'embed', { id, input: '' }, 'test:2');
+  };
 }
 
 test('only scores related matches when the direct hits cannot prove the page and its next offset', async t => {
@@ -161,6 +164,20 @@ test('semantic searches see vector changes made on either catalog connection', a
   finally { other.close(); }
   assert.deepEqual(await meaning(), ['Box']);
   assert.deepEqual(await meaning('B'), ['Box']);
+});
+
+test('a filtered search by meaning never narrows the next one, and leaves out packs hidden since', async t => {
+  const { db, add } = catalog(t);
+  const write = vectors(db);
+  write(add('Jar'), [1, 0]);
+  write(add('Box', { pack: 'B' }), [1, 0]);
+  const embedder = { id: 'test:2', minScore: 0.4, embedQuery: async () => Float32Array.of(1, 0) };
+  const meaning = async pack => (await search(db, 'container', { fields: ['meaning'], limit: 5, offset: 0, pack }, 'previews', embedder))
+    .results.map(asset => asset.name);
+  assert.deepEqual(await meaning('B'), ['Box']);
+  assert.deepEqual(await meaning(), ['Jar', 'Box']);
+  db.prepare("INSERT INTO pack_preferences(pack, hidden) VALUES ('B', 1)").run();
+  assert.deepEqual(await meaning(), ['Jar']);
 });
 
 test('the work revision moves when assets arrive, their media change or a step is redone, not when labels are saved', t => {

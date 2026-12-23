@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, wri
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate as letOthersRun } from 'node:timers/promises';
 import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
@@ -459,8 +460,9 @@ export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}
 
 const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 // Composites arrange sounds or clips that already appear on their own.
-const notComposite = alias => `ifnull(json_extract(${alias}.source, '$.unrealClass'), '') NOT IN
-  ('SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite')`;
+// Only those kinds have them, and asking the kind first saves reading every other asset's source.
+const notComposite = alias => `(${alias}.kind NOT IN ('sound', 'animation') OR ifnull(json_extract(${alias}.source, '$.unrealClass'), '') NOT IN
+  ('SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite'))`;
 // Animations whose name or tags have all the given words, by their start, as "hit react" finds HitReact_Back.
 function animationMatch(phrase) {
   const terms = tokens(phrase);
@@ -546,33 +548,51 @@ function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAni
   // Hiding a pack keeps it out of the way while browsing; what a project already has from it, or what is asked for by
   // id, still counts.
   const scope = packScopeFilter(packScope ?? (onlyProject || ids ? 'including-hidden' : undefined), downloaded);
-  return { predicate: [...clauses, scope.predicate].join(' AND '), args: [...args, ...scope.args] };
+  return { narrow: clauses.length > 0, predicate: [...clauses, scope.predicate].join(' AND '), args: [...args, ...scope.args] };
 }
 
 export const searchTextFields = ['name', 'source', 'caption', 'tags'];
 const searchFields = [...searchTextFields, 'meaning'];
-const vectorCache = new WeakMap();
 const rowsPerBlock = 4096;
 
-function readVectors(db, embedder, { predicate, args }) {
+// The ids of the assets a condition holds for, in order. One JSON array reads much faster than a row for each.
+const idsWhere = (db, predicate, args = []) =>
+  JSON.parse(db.prepare(`SELECT json_group_array(a.id) AS ids FROM assets a WHERE ${predicate}`).get(...args).ids).sort((a, b) => a - b);
+
+// The vectors these assets have in a column, made by the embedder when one is given. Read in parts, since SQLite blocks
+// and other requests come in meanwhile. Vectors of another length than the first are left out.
+async function readVectors(db, column, assets, embedder = null) {
+  const read = db.prepare(`SELECT id, ${column} AS vector FROM assets WHERE id IN (SELECT value FROM json_each(?))
+    AND ${column} IS NOT NULL AND (? IS NULL OR embedder = ?) ORDER BY id`);
   const ids = [];
   const blocks = [];
   let bytes = 0;
-  let block;
-  for (const { id, embedding } of db.prepare(`SELECT id, embedding FROM assets a
-    WHERE embedder = ? AND embedding IS NOT NULL AND ${predicate} ORDER BY id`).iterate(embedder, ...args)) {
-    if (!embedding.byteLength || embedding.byteLength % Float32Array.BYTES_PER_ELEMENT) continue;
-    bytes ||= embedding.byteLength;
-    if (embedding.byteLength !== bytes) continue;
-    const row = ids.length % rowsPerBlock;
-    if (!row) {
-      block = new Uint8Array(rowsPerBlock * bytes);
-      blocks.push(new Float32Array(block.buffer));
-    }
-    block.set(embedding, row * bytes);
-    ids.push(id);
+  for (let from = 0; from < assets.length; from += rowsPerBlock) {
+    const rows = read.all(JSON.stringify(assets.slice(from, from + rowsPerBlock)), embedder, embedder);
+    bytes ||= rows[0]?.vector.byteLength ?? 0;
+    const kept = rows.filter(({ vector }) => vector.byteLength === bytes);
+    const block = new Uint8Array(kept.length * bytes);
+    kept.forEach(({ vector }, row) => block.set(vector, row * bytes));
+    ids.push(kept.map(({ id }) => id));
+    blocks.push(new Float32Array(block.buffer));
+    await letOthersRun();
   }
   return { ids, blocks, dims: bytes / Float32Array.BYTES_PER_ELEMENT };
+}
+
+// The wanted ids whose vectors score at least minScore against the target, best first. Vectors are normalized, so the dot
+// product is the cosine.
+function rank({ ids, blocks, dims }, target, minScore, wanted) {
+  if (target.length !== dims) return [];
+  const ranked = [];
+  blocks.forEach((block, n) => ids[n].forEach((id, row) => {
+    if (!wanted(id)) return;
+    const start = row * dims;
+    let score = 0;
+    for (let i = 0; i < dims; i++) score += block[start + i] * target[i];
+    if (score >= minScore) ranked.push({ id, score });
+  }));
+  return ranked.sort((a, b) => b.score - a.score).map(row => row.id);
 }
 
 // Counts assets added, media changed and steps redone, in any process: only these bring renders and sounds new work,
@@ -584,35 +604,40 @@ export function catalogRevision(db) {
   return db.prepare("SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version").get().revision;
 }
 
-function vectorsFor(db, embedder, filter) {
-  // A narrow search loads only its own vectors. Cache the common full-catalog scan until any catalog write.
-  if (filter.predicate !== '1') return readVectors(db, embedder, filter);
-  const revision = catalogRevision(db);
-  const cached = vectorCache.get(db);
-  if (cached?.embedder === embedder && cached.revision === revision) return cached.vectors;
-  vectorCache.delete(db);
-  const vectors = readVectors(db, embedder, filter);
-  vectorCache.set(db, { embedder, revision, vectors });
-  return vectors;
+// Every vector is saved together with its step, and one that is dropped comes with a new label, new media or a deleted
+// step. So unlike the catalog revision this stays the same while assets are picked, tagged or hidden.
+const vectorRevision = db => `${workRevision(db)}:${db.prepare('SELECT max(rowid) AS n FROM asset_steps').get().n}`;
+
+// All vectors in a column, kept in memory until one changes: reading them takes a second or more on a big catalog.
+const vectorCaches = new WeakMap();
+function allVectors(db, column, embedder) {
+  const caches = vectorCaches.get(db) ?? {};
+  vectorCaches.set(db, caches);
+  const revision = vectorRevision(db);
+  if (caches[column]?.revision !== revision) {
+    const vectors = readVectors(db, column, idsWhere(db, '1'), embedder);
+    caches[column] = { revision, vectors };
+    // A failed read is not kept.
+    vectors.catch(() => { if (caches[column].vectors === vectors) delete caches[column]; });
+  }
+  return caches[column].vectors;
 }
 
 async function related(db, embedder, query, filter, direct, signal) {
-  const { ids, blocks, dims } = vectorsFor(db, embedder.id, filter);
-  if (ids.every(id => direct.has(id))) return [];
+  const listed = idsWhere(db, filter.predicate, filter.args);
+  const wanted = new Set(listed);
+  for (const id of direct) wanted.delete(id);
+  // The first search on a connection may be the only one, as from the CLI, so a narrow one reads just its own vectors.
+  const once = filter.narrow && !vectorCaches.has(db);
+  if (once) vectorCaches.set(db, {});
+  const vectors = await (once
+    ? readVectors(db, 'embedding', listed, embedder.id)
+    : allVectors(db, 'embedding', embedder.id));
+  signal?.throwIfAborted();
+  if (!vectors.ids.some(block => block.some(id => wanted.has(id)))) return [];
   const target = await embedder.embedQuery(query);
   signal?.throwIfAborted();
-  if (target.length !== dims) return [];
-  const ranked = [];
-  for (let row = 0; row < ids.length; row++) {
-    const id = ids[row];
-    if (direct.has(id)) continue;
-    const block = blocks[Math.floor(row / rowsPerBlock)];
-    const start = (row % rowsPerBlock) * dims;
-    let score = 0;
-    for (let i = 0; i < dims; i++) score += block[start + i] * target[i];
-    if (score >= embedder.minScore) ranked.push({ id, score });
-  }
-  return ranked.sort((a, b) => b.score - a.score).slice(0, 200).map(row => row.id);
+  return rank(vectors, target, embedder.minScore, id => wanted.has(id)).slice(0, 200);
 }
 
 // An empty query lists everything, so packs without captions can still be browsed by eye.
@@ -736,20 +761,14 @@ export function links(db, pack, path, previewDir) {
   };
 }
 
-// The sounds whose CLAP vectors lie closest to this sound's, from any pack; null when it has none yet. The vectors are
-// normalized, so the dot product is the cosine. shortcut: reads every vector per call (about 40 MB for 10k sounds), keep
-// them in memory if this gets slow.
-export function similar(db, pack, path, previewDir, limit = 12) {
-  const floats = blob => new Float32Array(blob.slice().buffer);
-  const own = db.prepare('SELECT soundVector FROM assets WHERE pack = ? AND path = ?').get(pack, path)?.soundVector;
-  if (!own) return null;
-  const target = floats(own);
-  const nearest = db.prepare('SELECT pack, path, soundVector FROM assets WHERE soundVector IS NOT NULL').all()
-    .filter(row => !(row.pack === pack && row.path === path))
-    .map(row => ({ ...row, score: floats(row.soundVector).reduce((sum, value, i) => sum + value * target[i], 0) }))
-    .sort((a, b) => b.score - a.score).slice(0, limit);
-  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`);
-  return nearest.map(row => present(previewDir, get.get(row.pack, row.path)));
+// The sounds whose CLAP vectors lie closest to this sound's, from any pack; null when it has none yet.
+export async function similar(db, pack, path, previewDir, limit = 12) {
+  const own = db.prepare('SELECT id, soundVector FROM assets WHERE pack = ? AND path = ?').get(pack, path);
+  if (!own?.soundVector) return null;
+  const sounds = await allVectors(db, 'soundVector');
+  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
+  return rank(sounds, new Float32Array(own.soundVector.slice().buffer), -Infinity, id => id !== own.id).slice(0, limit)
+    .map(id => present(previewDir, get.get(id)));
 }
 
 // Names of the nodes a glTF file has and of those its first animation moves, read from its JSON chunk alone.
