@@ -1,8 +1,8 @@
-"""Rig and animate a generated spider, scorpion, ant or beetle: blender -b -P insect.py -- in.glb folder spider|scorpion|ant|beetle.
+"""Rig and animate a generated spider, scorpion, ant, beetle or wasp: blender -b -P insect.py -- in.glb folder spider|scorpion|ant|beetle|wasp.
 Its shell is stiff, so every part turns as one piece and only the joints bend.
 Writes mouth.blend, rigged.npz, one file per clip (M: joint matrices, P: skin, per frame) and clips.json, or reject.txt.
 Units: degrees, and body lengths for distances. The creature faces -Y, so its left is +X."""
-import bmesh, sys, json, numpy as np
+import bmesh, heapq, sys, json, numpy as np
 from pathlib import Path
 from mathutils import Vector
 from mathutils.kdtree import KDTree
@@ -16,10 +16,11 @@ from straighten import Reject, flood
 from weights import along as bone_shares, step
 SIZE = 1.5
 CELL = 0.014
-PAIRS = {'spider': 4, 'scorpion': 4, 'ant': 3, 'beetle': 3}
+PAIRS = {'spider': 4, 'scorpion': 4, 'ant': 3, 'beetle': 3, 'wasp': 3}
 # The parts that turn on the middle of the body. A spider's head is one piece with it, and so is what a beetle has under its wing cases.
 # An ant's abdomen can curl.
-PARTS = {'spider': ('Abdomen',), 'scorpion': (), 'ant': ('Head', 'Abdomen', 'AbdomenMid', 'AbdomenTip'), 'beetle': ('Head',)}
+PARTS = {'spider': ('Abdomen',), 'scorpion': (), 'ant': ('Head', 'Abdomen', 'AbdomenMid', 'AbdomenTip'), 'beetle': ('Head',),
+    'wasp': ('Head', 'Abdomen', 'AbdomenMid', 'AbdomenTip')}
 
 def tree_of(p):
     tree = KDTree(len(p))
@@ -209,6 +210,84 @@ def arms_and_tail(p, legs, arms, fingers, tail):
     parts['Tail'] = (line[k], thick[k], at[k], away)
     return parts
 
+def find_wings(p, body, others, hips, feet):
+    """Its wings, each as (joints, how thick, 0, minus how far each point is from where it joins the body)."""
+    y, wide, height = profile(body)
+    off = np.hypot(p[:, 0], p[:, 2] - np.interp(p[:, 1], y, height))
+    # they grow in front of the waist
+    middle = hips[:, 1].mean()
+    behind = (y > middle) & (y < y[np.argmax(np.where(y > middle + 0.1, wide, 0))])
+    waist = y[behind][np.argmin(wide[behind])]
+    cells, inv = np.unique(np.floor(p / CELL).astype(int), axis=0, return_inverse=True)
+    inv = inv.ravel()
+    tips = [tip for tip, _, _ in others if tip[2] > hips[:, 2].max() and abs(tip[0]) > 0.15 * SIZE and tip[1] > hips[:, 1].min()]
+    # The body is seldom round. The tightest tube around it that leaves each wing alone in the open is where the wings start.
+    ball = np.interp(p[:, 1], y, wide)
+    for k in np.arange(1.1, 2.6, 0.1):
+        out = np.bincount(inv, off > k * ball + 0.01) > 0.5 * np.bincount(inv)
+        wings = []
+        for tip in tips:
+            if any(np.linalg.norm(p[wing] - tip, axis=1).min() < 2 * CELL for wing, _ in wings):
+                continue
+            ids = np.flatnonzero(out)
+            start = np.linalg.norm((cells[ids] + 0.5) * CELL - tip, axis=1).argmin()
+            wing = np.zeros(len(cells), bool)
+            wing[ids[np.isfinite(flood(cells[ids], start))]] = True
+            wings.append((wing[inv], tip))
+        sides = [np.sign(tip[0]) for _, tip in wings]
+        if {1, -1} <= set(sides) and not any((np.sign(p[wing, 0]) != side).mean() > 0.02 or any(np.linalg.norm(p[wing] - foot, axis=1).min() < 0.1 for foot in feet)
+                for (wing, _), side in zip(wings, sides)):
+            break
+    else:
+        raise Reject('The wings of this mesh are not clear of its body and legs')
+    parts = {}
+    for side, sign in (('Left', 1), ('Right', -1)):
+        mine = sorted((w for w, way in zip(wings, sides) if way == sign), key=lambda w: p[w[0], 1].min())
+        for name, (wing, _) in zip(('Wing', 'HindWing'), mine):
+            tree = tree_of(p[~wing & (p[:, 1] < waist)])
+            q = p[wing]
+            gap = np.array([tree.find(x)[2] for x in q])
+            edge = q[gap < max(1.5 * CELL, 1.2 * gap.min())]
+            root = edge.mean(0)
+            tree = tree_of(edge)
+            far = np.full(len(p), 0.1)
+            far[wing] = [-tree.find(x)[2] for x in q]
+            tip = p[far <= np.percentile(far[wing], 2)].mean(0)
+            long = np.linalg.norm(tip - root)
+            parts[side + name] = (np.array([root, (root + tip) / 2, tip]), np.array([0.015, 0.3 * long, 0.3 * long]), 0, far)
+    return parts, waist
+
+def along_skin(v, f, wings, waist):
+    """The wings again, with how far each vertex is from where they join the body. The edge of a wing can lie so close over a fat
+    abdomen that only the skin between them tells which is which."""
+    spots, ids = np.unique(v.round(5), axis=0, return_inverse=True)
+    ids = ids.ravel()
+    near = [set() for _ in spots]
+    for a, b, c in ids[f]:
+        near[a] |= {b, c}
+        near[b] |= {a, c}
+        near[c] |= {a, b}
+    far = {name: np.zeros(len(spots)) for name in wings}
+    for name, wing in wings.items():
+        far[name][ids] = wing[3]
+    owner = np.full(len(spots), '', dtype=object)
+    owner[(spots[:, 1] < waist) | (spots[:, 2] < min(wing[0][0][2] for wing in wings.values()) - 0.06)] = 'body'
+    for name in wings:
+        owner[far[name] < -0.03] = name
+    todo = [(0.0, i) for i in np.flatnonzero(owner != '')]
+    dist = np.where(owner != '', 0, np.inf)
+    while todo:
+        d, i = heapq.heappop(todo)
+        for j in near[i] if d <= dist[i] else ():
+            if (way := d + np.linalg.norm(spots[i] - spots[j])) < dist[j]:
+                dist[j], owner[j] = way, owner[i]
+                heapq.heappush(todo, (way, j))
+    found = {}
+    for name, (joints, thick, top, _) in wings.items():
+        over = spots[:, 1] >= waist
+        found[name] = (joints, thick, top, np.where(over, np.where(owner == name, -np.linalg.norm(spots - joints[0], axis=1), 0.1), far[name])[ids])
+    return found
+
 # move: (side, back, up); turn: (pitch, yaw, roll) of the whole body, pitch + is nose down; head: pitch and yaw; belly: how far
 # the abdomen hangs and how far it points to its left. first, second: how much the front legs have left the ground,
 # and where to, seen from the body: (share, out, back, up). air: how far the body takes all feet along. curl: how far
@@ -217,7 +296,9 @@ def arms_and_tail(p, legs, arms, fingers, tail):
 # arm: how far a scorpion's arms point up and out, how far they are stretched (1 is straight, below 0 folded in) and how much
 # farther up the left than the right one. claw: how far they open, and how much farther the left one. tail: how steep each
 # of its joints is, 0 is straight back, 90 up and 180 forwards. sway: how far the tail bends to its right.
-REST = dict(move=(0.0, 0, 0), turn=(0.0, 0, 0), head=(0.0, 0), belly=(0.0, 0), first=(0.0, 0, 0, 0), second=(0.0, 0, 0, 0), air=0.0, curl=0.0, jaw=(0.0, 0), feel=(0.0, 0, 0), arm=(0.0, 0, 0, 0), claw=(0.0, 0), tail=(0.0,) * 6, sway=0.0)
+# wing: how far the wings are spread (0 is folded over the back), how far they then point back and up, and how far their front edge
+# is up. flap: how far they beat up and down. dangle: how far the legs hang down while it flies.
+REST = dict(move=(0.0, 0, 0), turn=(0.0, 0, 0), head=(0.0, 0), belly=(0.0, 0), first=(0.0, 0, 0, 0), second=(0.0, 0, 0, 0), air=0.0, curl=0.0, jaw=(0.0, 0), feel=(0.0, 0, 0), arm=(0.0, 0, 0, 0), claw=(0.0, 0), tail=(0.0,) * 6, sway=0.0, wing=(0.0, 0, 0, 0), flap=0.0, dangle=0.0)
 TAIL = 6
 HIT = dict(end=18, jaw={0:(0,0),3:(16,0),9:(4,0),18:(0,0)}, feel={0:(0,0,0),4:(18,12,6),10:(-6,0,-3),18:(0,0,0)}, move={0:(0,0,0),3:(.02,.055,-.02),9:(0,.015,.01),18:(0,0,0)}, turn={0:(0,0,0),3:(-9,-9,7),9:(3,2,-2),18:(0,0,0)}, head={0:(0,0),3:(-14,16),18:(0,0)}, belly={0:(0,0),4:(-8,8),10:(-5,-3),18:(0,0)},
   first={0:(0,0,0,0),3:(1,-.02,.06,.09),10:(0,0,0,0),18:(0,0,0,0)})
@@ -268,6 +349,28 @@ ACTIONS = {
    first={0:(0,0,0,0),10:(1,.02,-.03,.18),20:(1,.05,-.04,.13),30:(1,.02,-.03,.2),40:(1,.05,-.04,.13),48:(1,.02,-.03,.18),58:(0,0,0,0),60:(0,0,0,0)}),
  },
 }
+# In the air, a wasp is this many body lengths above where it stands.
+FLY = 0.42
+HOVER = dict(move=(0.0, 0, FLY), turn=(-20.0, 0, 0), head=(16.0, 0), belly=(26.0, 0), air=1.0, dangle=1.0, wing=(1.0, 14, 20, 0), flap=44.0)
+# One beat of the wings takes this many frames.
+BEAT = 4
+above = lambda z: FLY + z
+ACTIONS['wasp'] = {
+  'Hover': dict(still=HOVER, end=48, move={0:(0,0,FLY),12:(.015,0,above(.025)),24:(0,0,FLY),36:(-.015,0,above(.025)),48:(0,0,FLY)}, turn={0:(-20,0,0),12:(-18,2,3),24:(-21,0,0),36:(-18,-2,-3),48:(-20,0,0)}, belly={0:(26,0),14:(31,3),38:(22,-3),48:(26,0)}),
+  'Fly': dict(still=dict(HOVER, head=(0.0, 0), wing=(1.0, 12, 20, 8), flap=45.0), end=32, move={0:(0,0,FLY),8:(.01,0,above(.02)),16:(0,0,FLY),24:(-.01,0,above(.02)),32:(0,0,FLY)}, turn={0:(6,0,0),8:(8,1,4),16:(6,0,0),24:(8,-1,-4),32:(6,0,0)}, belly={0:(4,0),10:(8,0),26:(1,0),32:(4,0)}),
+  'TakeOff': dict(still=HOVER, end=32, move={0:(0,0,0),8:(0,.01,-.04),13:(0,0,.10),24:(0,0,above(.04)),32:(0,0,FLY)}, turn={0:(0,0,0),8:(4,0,0),13:(-26,0,0),24:(-24,0,0),32:(-20,0,0)}, head={0:(0,0),13:(14,0),32:(16,0)}, belly={0:(0,0),8:(-6,0),16:(12,0),32:(26,0)},
+   air={0:0,9:0,14:1,32:1}, dangle={0:0,12:0,22:1,32:1}, wing={0:(0,14,20,0),7:(1,14,30,0),12:(1,14,20,0),32:(1,14,20,0)}, flap={0:0,5:0,10:40,14:50,24:48,32:44}),
+  'Land': dict(still=HOVER, end=36, move={0:(0,0,FLY),14:(0,0,.10),18:(0,0,-.03),24:(0,0,.01),36:(0,0,0)}, turn={0:(-20,0,0),12:(-24,0,0),18:(-2,0,0),24:(2,0,0),36:(0,0,0)}, head={0:(16,0),14:(14,0),24:(0,0),36:(0,0)}, belly={0:(26,0),16:(8,0),20:(-6,0),36:(0,0)},
+   air={0:1,12:1,17:0,36:0}, dangle={0:1,5:1,14:0,36:0}, wing={0:(1,14,20,0),20:(1,14,16,0),32:(0,14,20,0),36:(0,14,20,0)}, flap={0:44,14:48,18:34,22:0,36:0}),
+  'Sting': dict(still=HOVER, end=48, jaw={0:(0,0),10:(30,0),16:(-6,0),30:(-6,0),48:(0,0)}, move={0:(0,0,FLY),10:(0,.12,above(.12)),16:(0,-.34,above(-.13)),20:(0,-.26,above(-.10)),24:(0,-.38,above(-.13)),29:(0,-.30,above(-.06)),48:(0,0,FLY)}, turn={0:(-20,0,0),10:(-34,0,0),16:(-62,0,0),20:(-52,0,0),24:(-64,0,0),30:(-40,0,0),48:(-20,0,0)},
+   head={0:(16,0),10:(20,0),16:(30,0),30:(24,0),48:(16,0)}, belly={0:(26,0),10:(8,0),16:(84,0),20:(66,0),24:(88,0),32:(40,0),48:(26,0)}),
+  'Bite': dict(still=HOVER, end=36, jaw={0:(0,0),9:(40,0),13:(36,0),15:(-9,0),19:(-9,0),36:(0,0)}, move={0:(0,0,FLY),9:(0,.10,above(.08)),14:(0,-.34,above(-.12)),19:(0,-.32,above(-.13)),36:(0,0,FLY)}, turn={0:(-20,0,0),9:(-34,0,0),14:(10,0,0),19:(6,0,0),36:(-20,0,0)}, head={0:(16,0),9:(4,0),14:(14,0),17:(8,12),20:(8,-12),24:(12,0),36:(16,0)}, belly={0:(26,0),9:(10,0),14:(30,0),36:(26,0)}),
+  'Hit': dict(still=HOVER, end=24, jaw=HIT['jaw'], move={0:(0,0,FLY),4:(.03,.15,above(-.07)),12:(.02,.08,above(-.04)),24:(0,0,FLY)}, turn={0:(-20,0,0),4:(-44,-16,24),12:(-12,6,-8),24:(-20,0,0)}, head={0:(16,0),4:(-6,16),24:(16,0)}, belly={0:(26,0),4:(50,8),12:(14,-4),24:(26,0)}, wing={0:(1,14,20,0),4:(1,-6,26,0),12:(1,14,20,0),24:(1,14,20,0)}, flap={0:44,4:16,12:50,24:44}),
+  'Threat': dict(end=60, jaw=ACTIONS['ant']['Threat']['jaw'], feel=ACTIONS['ant']['Threat']['feel'], move=ACTIONS['ant']['Threat']['move'], turn=ACTIONS['ant']['Threat']['turn'], head=ACTIONS['ant']['Threat']['head'], first=ACTIONS['ant']['Threat']['first'], belly={0:(0,0),12:(24,0),24:(30,8),36:(24,-8),48:(30,0),60:(0,0)},
+   wing={0:(0,14,34,0),10:(1,14,34,0),48:(1,14,34,0),60:(0,14,34,0)}, flap={0:0,10:0,13:20,20:20,23:0,30:0,33:20,42:20,46:0,60:0}),
+  'Death': dict(still=HOVER, end=60, jaw=DEATH['jaw'], move={0:(0,0,FLY),4:(.02,.05,above(.05)),20:(.06,.02,-.35),24:(.07,0,-.20),28:(.07,0,-.35),60:(.07,0,-.35)}, turn={0:(-20,0,0),4:(-40,-20,-20),12:(-10,60,-100),20:(0,110,-178),24:(4,116,-172),28:(0,118,-180),60:(0,118,-180)}, head={0:(16,0),20:(-6,0),60:(4,0)}, belly={0:(26,0),6:(50,0),20:(0,0),34:(24,0),60:(20,0)},
+   dangle={0:1,14:0,60:0}, curl={0:0,12:.1,24:.45,33:.3,46:.85,60:.85}, wing={0:(1,14,20,0),20:(1,24,0,0),60:(1,30,-4,0)}, flap={0:44,4:20,8:40,14:26,20:10,26:0,36:0,40:8,44:0,60:0}),
+}
 # Neighboring legs take turns, so a spider always stands on four legs and an insect on three. ripple: how much later each leg in front follows.
 GAITS = {'Walk': dict(frames=24, reach=.16, duty=.62, lift=.07, ripple=.05), 'Run': dict(frames=11, reach=.2, duty=.5, lift=.075, ripple=.02)}
 
@@ -284,7 +387,9 @@ class Rig:
         # the narrowest place between two others
         narrow = lambda a, b: (k := np.flatnonzero((y >= a) & (y <= max(b, a + 0.05))))[np.argmin(wide[k])]
         skull = y[np.argmax(np.where(y < hips[0] - 0.08, wide, 0))]
-        at = {'Head': narrow(skull, hips[0]), 'Abdomen': narrow(min(hips[1], fattest - 0.1), fattest)}
+        # the waist is behind the wings
+        roots = [joints[0][1] + 0.05 for name, (joints, *_) in front.items() if 'Wing' in name]
+        at = {'Head': narrow(skull, hips[0]), 'Abdomen': narrow(max([min(hips[1], fattest - 0.1), *roots]), fattest)}
         for part, share in (('AbdomenMid', 0.4), ('AbdomenTip', 0.7)):
             at[part] = round(at['Abdomen'] + share * (len(y) - 1 - at['Abdomen']))
         self.names, self.par = (['Root', 'Body'], [-1, 0])
@@ -309,7 +414,7 @@ class Rig:
             self.bones[name] = len(self.names)
             chain = ([name[:-3] + part for part in ('Arm', 'Forearm', 'Claw')] if 'Arm' in name
                 else [*(f'Tail{k + 1}' for k in range(TAIL - 1)), 'Stinger'] if name == 'Tail' else [name, name + 'Tip'])
-            holder = self.names.index(name[:-6] + 'Claw') if 'Finger' in name else self.cut.get('Head', 1)
+            holder = self.names.index(name[:-6] + 'Claw') if 'Finger' in name else 1 if 'Wing' in name else self.cut.get('Head', 1)
             for k in range(len(joints) - 1):
                 self.par.append(holder if k == 0 else len(self.names) - 1)
                 self.names.append(chain[k])
@@ -358,6 +463,8 @@ class Rig:
         np.put_along_axis(w, np.argsort(w, 1)[:, :-4], 0, 1)
         self.w = w / w.sum(1, keepdims=True)
         self.rest = REST
+        self.wings = {name: np.flatnonzero(self.w[:, b:b + 2].sum(1) > 0.9)[::2] for name, b in self.bones.items() if 'Wing' in name}
+        self.folded = {name: self.fold(name) for name in self.wings}
         if 'Tail' in self.front:
             way = np.diff(self.front['Tail'], axis=0)
             self.rest = dict(REST, tail=tuple(np.degrees(np.unwrap(np.arctan2(way[:, 2], way[:, 1])))))
@@ -393,7 +500,8 @@ class Rig:
                 parts = [(tip * around, away, long) for tip, away, long in parts]
             legs, arms, fingers, tail, left = sort_scorpion(parts, shift[0])
             parts = legs + left
-        found = [i for i, b in enumerate(parts) if b[0][2] < low + 0.25 * (high - low)][:2 * pairs]
+        # raised wings make it much higher
+        found = [i for i, b in enumerate(parts) if b[0][2] < low + (0.12 if kind == 'wasp' else 0.25) * (high - low)][:2 * pairs]
         others = [b for i, b in enumerate(parts) if i not in found]
         found = [parts[i] for i in found]
         if len(found) < 2 * pairs or sum(b[0][0] > shift[0] for b in found) != pairs:
@@ -415,15 +523,21 @@ class Rig:
         y, wide, _ = profile(body)
         # The fattest part is the abdomen. A scorpion already faces the right way.
         flip = np.array([-1, -1, 1] if not grown and y[np.argmax(wide)] < y.mean() else [1, 1, 1])
-        # The mesh model likes to hide a few more legs under the belly. Jaws are in front of the legs.
+        # The mesh model likes to hide a few more legs under the belly. Jaws are in front of the legs, and the end of the
+        # abdomen is farthest back.
         self.extra = []
         hips = np.array([leg[0][0] for leg in legs]) * flip
         for tip, away, _ in others:
             line, _, at = follow(p, tip - shift, away)
             root, tip = (line[0] * flip, line[-1] * flip)
-            if at[0] > 0.2 and root[2] - tip[2] > 0.06 and tip[2] < hips[:, 2].min() and tip[1] > hips[:, 1].min():
+            if at[0] > 0.2 and root[2] - tip[2] > 0.06 and tip[2] < hips[:, 2].min() and hips[:, 1].min() < tip[1] < y[-1] - 0.1:
                 self.extra.append(away[near].mean(1) < at[0])
         front = {name: (joints, thick, top, away[near].mean(1)) for name, (joints, thick, top, away) in (pairs_in_front(p * flip, [((tip - shift) * flip, away, long) for tip, away, long in others], hips) if not grown else grown).items()}
+        if kind == 'wasp':
+            placed = [((tip - shift) * flip, away, long) for tip, away, long in others]
+            wings, waist = find_wings(p * flip, body * flip, placed, hips, [leg[0][3] * flip for leg in legs])
+            front.update(along_skin(v * flip, self.f, {name: (joints, thick, top, far[near].mean(1)) for name, (joints, thick, top, far) in wings.items()}, waist))
+            body = p[np.all([far > 0 for *_, far in wings.values()] + [away > np.max(top) for _, _, top, away in legs], 0)]
         self.v = v * flip
         legs = [(joints * flip, thick, top, away[near].mean(1)) for joints, thick, top, away in legs]
         named = {}
@@ -435,6 +549,39 @@ class Rig:
     def skin(self, A, ids=slice(None)):
         T = (self.w[ids] @ A[:, :3].reshape(len(A), 12)).reshape(-1, 3, 4)
         return np.einsum('vab,vb->va', T[..., :3], self.v[ids]) + T[..., 3]
+
+    def spread(self, name, back, up, edge):
+        """Turns a wing until it points that far back and up from straight out, with its front edge that far up."""
+        joints, sign = (self.front[name], 1 if 'Left' in name else -1)
+        rest = unit(joints[2] - joints[0])
+        flat = np.linalg.svd(self.v[self.wings[name]] - self.v[self.wings[name]].mean(0), full_matrices=False)[2][2]
+        b, u = np.radians([back, up])
+        way = np.array([sign * np.cos(u) * np.cos(b), np.cos(u) * np.sin(b), np.sin(u)])
+        frame = lambda way, top: np.stack([way, x := unit(np.cross(top, way)), np.cross(way, x)], -1)
+        level = frame(way, np.array([0, 0, 1.0]))
+        return turn_about(way, -sign * edge) @ level @ frame(rest, flat * np.sign(flat[2])).T
+
+    def fold(self, name):
+        """The flattest way to lay a wing back over the body. It stays out of the body, and as far as it can on its own side."""
+        sign, root = (1 if 'Left' in name else -1, self.front[name][0])
+        far = lambda q: q[np.linalg.norm(q - root, axis=1) > 0.08 * SIZE]
+        wing = far(self.v[self.wings[name]])[::4]
+        body = far(self.v[self.w[:, [1, *self.cut.values()]].sum(1) > 0.5])
+        # how high the body is around each place
+        size = 0.02
+        top = np.full((120, 120), -9.0)
+        at = lambda q: tuple(np.clip((q[:, :2] / size + 60).astype(int), 1, 118).T)
+        for dx, dy in np.ndindex(3, 3):
+            i, j = at(body)
+            np.maximum.at(top, (i + dx - 1, j + dy - 1), body[:, 2])
+
+        def cost(way):
+            q = (wing - root) @ self.spread(name, *way).T + root
+            back, up, edge = way
+            across = max(0.004 - (sign * q[:, 0]).min(), 0)
+            inside = max((top[at(q)] + 0.01 - q[:, 2]).max(), 0)
+            return -back + 1.5 * up - 0.6 * edge + 400 * across + 3000 * inside
+        return min(((back, up, edge) for back in range(34, 78, 4) for up in range(6, 54, 4) for edge in (0, -20, -40, -60)), key=cost)
 
     def strike(self):
         """The lowest way to bring the sting over the head without touching the back."""
@@ -500,7 +647,8 @@ class Rig:
         # it rears up over its hind legs
         pitch, yaw, roll = c['turn']
         hind = np.array([0, self.hind, self.bind[1, 2, 3]])
-        A[1] = about(self.bind[1, :3, 3], turn(0, yaw, roll)) @ about(hind if pitch < 0 else self.bind[1, :3, 3], turn(pitch, 0, 0))
+        pivot = self.bind[1, :3, 3] + (pitch < 0) * (1 - c['dangle']) * (hind - self.bind[1, :3, 3])
+        A[1] = about(self.bind[1, :3, 3], turn(0, yaw, roll)) @ about(pivot, turn(pitch, 0, 0))
         A[1, :3, 3] += np.array(c['move']) * SIZE
         for part, i in self.cut.items():
             hang, aside = c['belly']
@@ -515,6 +663,17 @@ class Rig:
                 wide = max(c['jaw'][0] + sign * c['jaw'][1], -self.shut)
                 # fangs swing forward, other jaws open sideways
                 A[b] = A[self.par[b]] @ about(joints[0], turn(-wide, 0.3 * sign * wide, 0) if self.fangs and wide > 0 else turn(0, sign * wide, 0))
+                continue
+            if 'Wing' in name:
+                open_, *goal = c['wing']
+                goal[0] += 15 * ('Hind' in name)
+                beat = 2 * np.pi * c['beat'] / BEAT
+                goal[1] += c['flap'] * np.cos(beat)
+                goal[2] -= 0.4 * c['flap'] * np.sin(beat)
+                back, up, edge = open_ * np.array(goal) + (1 - open_) * np.array(self.folded[name])
+                A[b] = A[1] @ about(joints[0], self.spread(name, back, up, edge))
+                bend = unit(np.cross(joints[2] - joints[0], [0, 0, 1.0]))
+                A[b + 1] = A[b] @ about(joints[1], turn_about(bend, 0.35 * c['flap'] * np.sin(beat)))
                 continue
             for k, (up, out, more) in enumerate((c['feel'], c['trail'])):
                 A[b + k] = A[self.par[b + k]] @ about(joints[k], turn(-up - sign * more, sign * out + more, 0))
@@ -538,6 +697,13 @@ class Rig:
                 break
         if 'Tail' in self.front:
             self.reach(A, c)
+        for name, ids in self.wings.items():
+            b, (root, _, tip) = (self.bones[name], self.front[name])
+            low = self.skin(A, ids)[:, 2].min()
+            if low < 0:
+                # it lies on the ground
+                way = A[b, :3, :3] @ (tip - root)
+                A[b:b + 2] = about(A[b, :3, :3] @ root + A[b, :3, 3], turn_about(np.cross(way, [0, 0, 1.0]), np.degrees(-low / np.linalg.norm(way)))) @ A[b:b + 2]
         miss = 0
         for name, rest in self.legs.items():
             sign, row = (1 if name[0] == 'L' else -1, int(name[1]))
@@ -547,6 +713,9 @@ class Rig:
             if row < 3 and (raised := c['first' if row == 1 else 'second'])[0]:
                 held += np.array([sign * raised[1], raised[2], raised[3]]) * SIZE
                 share = max(share, raised[0])
+            if c['dangle']:
+                long = np.linalg.norm(rest[1] - rest[0]) + np.linalg.norm(rest[3] - rest[1])
+                held += c['dangle'] * (rest[0] + long * np.array([(sign * 0.32, -0.12, -0.5), (sign * 0.36, 0.22, -0.55), (sign * 0.24, 0.5, -0.5)][row - 1]) - held)
             folded = rest[0] + (rest[3] - rest[0]) * [0.3, 0.3, 0] - [0, 0, 0.55 * np.linalg.norm(rest[1] - rest[0])]
             held += c['curl'] * (folded - held)
             goal = (1 - share) * place[name] + share * (A[1, :3, :3] @ held + A[1, :3, 3])
@@ -593,7 +762,7 @@ def trailing(poses, loops=False):
     # each joint of the tail follows the one before it
     swing = np.array([p['sway'] for p in poses])
     sway = np.cumsum([before(swing, 2 * k) / TAIL for k in range(TAIL)], 0).T
-    return [dict(p, feel=a, trail=b, sway=s) for p, a, b, s in zip(poses, first, second, sway)]
+    return [dict(p, feel=a, trail=b, sway=s, beat=k) for k, (p, a, b, s) in enumerate(zip(poses, first, second, sway))]
 
 def closer(rig, share, n):
     """Steps that bring all but the front feet nearer to the body in the first frames of a clip and back out in its last ones, half of the legs at a time."""
@@ -644,11 +813,13 @@ def animate(rig, kind):
     # it breathes and feels around
     clips = {'Idle': still([dict(rig.rest, move=(0, 0, 0.006 * np.sin(x)), turn=(1.2 * np.sin(x), 0, 0), head=(3 * np.sin(2 * x), 7 * np.sin(x)), belly=(3 * np.sin(x - 0.6), 0),
         jaw=(3 - 3 * np.cos(2 * x), 2 * np.sin(x)), feel=(7 * np.sin(2 * x), 6 * np.sin(x + 1), 9 * np.sin(3 * x)),
-        arm=(2 + 2 * np.sin(x), 3 * np.sin(x + 1), 0.08 * np.sin(2 * x), 3 * np.sin(2 * x + 1)), claw=(6 - 6 * np.cos(2 * x), 6 * np.sin(x)), sway=9 * np.sin(x),
+        arm=(2 + 2 * np.sin(x), 3 * np.sin(x + 1), 0.08 * np.sin(2 * x), 3 * np.sin(2 * x + 1)), claw=(6 - 6 * np.cos(2 * x), 6 * np.sin(x)), sway=9 * np.sin(x), wing=(0.12 * max(np.sin(3 * x), 0) ** 4, 14, 20, 0),
         tail=tuple(a + 3 * np.sin(x - 0.4 * k) for k, a in enumerate(rig.rest['tail']))) for x in b])}
     toes = {side: sorted(joints[3][1] for name, joints in rig.legs.items() if name[0] == side) for side in 'LR'}
     room = min(min(np.diff(y)) for y in toes.values()) / SIZE
     for name, G in GAITS.items():
+        if kind == 'wasp' and name == 'Run':
+            continue
         # the longest step the legs can make without touching each other
         for k in (1, 0.88, 0.76, 0.64, 0.52, 0.4, 0.28):
             clips[name] = gait(rig, G, k * min(G['reach'], 0.85 * room))
@@ -658,7 +829,7 @@ def animate(rig, kind):
         if 'tail' in c:
             shapes = {None: rig.rest['tail'], STRIKE: rig.strike()}
             c = dict(c, tail={f: shapes.get(a, a) for f, a in c['tail'].items()})
-        poses = keyed(c, rig.rest, c['end'] + 1)
+        poses = keyed(c, {**rig.rest, **c.get('still', {})}, c['end'] + 1)
         # To tip far, a low body needs its feet nearer. When that isn't enough, it tips less.
         tries = [(1, 0), (1, 0.15), (1, 0.3), (1, 0.45), (0.85, 0.3), (0.7, 0.3), (0.55, 0.3), (0.4, 0.3), (0.25, 0)]
         for k, share in tries:
@@ -701,7 +872,7 @@ def main(src, folder, kind):
     for name, (A, P, speed, off) in animate(rig, kind).items():
         P = np.array(P)
         np.savez(folder / f'{name}.npz', M=np.array(A) @ rig.bind, P=P)
-        report[name] = dict(frames=len(P), loops=name in ('Idle', 'Eat', 'Walk', 'Run'), metres_per_second=round(float(speed), 3),
+        report[name] = dict(frames=len(P), loops=name in ('Idle', 'Eat', 'Walk', 'Run', 'Hover', 'Fly'), metres_per_second=round(float(speed), 3),
             slip_mm=round(float(off) * 1000, 2), stretched=round(strain(d, P), 4), lowest_mm=round(float(P[..., 2].min()) * 1000, 1))
         print(name, report[name])
     (folder / 'clips.json').write_text(json.dumps(report))

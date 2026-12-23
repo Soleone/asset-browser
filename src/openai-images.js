@@ -10,6 +10,7 @@ const creaturePose = {
   scorpion: 'its eight walking legs spread wide with clear gaps between them, every foot on the ground, its two pincer arms held forward and off the ground, and its tail raised in the same curve behind it. A single scorpion with exactly eight legs, four on each side, two pincers with two fingers each, and one tail with a stinger',
   ant: 'its six legs spread wide with clear gaps between them, every foot on the ground. A single insect with exactly six legs, three on each side, two antennae, a thin waist and one abdomen',
   beetle: 'its six legs spread wide with clear gaps between them, every foot on the ground. A single insect with exactly six legs, three on each side, and closed wing cases',
+  wasp: 'its six legs spread wide with clear gaps between them, every foot on the ground, and its wings held up and out to both sides, clear of the body and the legs. A single insect with exactly six legs, three on each side, two antennae, one abdomen, and two wings on each side that are solid thin sheets, not see-through',
 };
 
 // The full prompt every painter gets, so any of them draws what the mesh step expects: one whole object on a plain
