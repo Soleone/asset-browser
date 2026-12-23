@@ -9,7 +9,9 @@ import { planFetch } from '../src/fetch.js';
 import { publishUpdate, recoverUpdate, reviewUpdate } from '../src/mesh-update.js';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
-const names = ['chest', 'M_GeneratedPBR', 'M_winner', ...['BaseColor', 'Normal', 'Roughness', 'Metallic'].map(c => 'T_winner_' + c)];
+const names = ['chest', 'M_winner', ...['BaseColor', 'Normal', 'ORM'].map(c => 'T_winner_' + c)];
+// An import from before the shared material.
+const before = ['chest', 'M_GeneratedPBR', 'M_winner', ...['BaseColor', 'Normal', 'Roughness', 'Metallic'].map(c => 'T_winner_' + c)];
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'update-'));
@@ -22,7 +24,7 @@ function fixture(t) {
   mkdirSync(store, { recursive: true });
   const receipt = join(store, digest(item.to) + '.json');
   const pending = join(store, digest(item.to) + '.pending');
-  function delivery(dir, version) {
+  function delivery(dir, version, names) {
     mkdirSync(dir, { recursive: true });
     const packages = {};
     for (const name of names) {
@@ -30,9 +32,9 @@ function fixture(t) {
       writeFileSync(join(dir, name + '.uasset'), data);
       packages[name + '.uasset'] = digest(data);
     }
-    return { ...item, version: 1, sha256: digest(version), packages, slot: 'M_winner', mesh: 'chest', nanite: true };
+    return { ...item, version: names === before ? 1 : 2, sha256: digest(version), packages, slot: 'M_winner', mesh: 'chest', nanite: true };
   }
-  const old = delivery(folder, 'old'), next = delivery(staged, 'new');
+  const old = delivery(folder, 'old', before), next = delivery(staged, 'new', names);
   writeFileSync(receipt, JSON.stringify(old));
   return { project, item, folder, staged, pending, receipt, old, next };
 }

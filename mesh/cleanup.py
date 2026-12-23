@@ -21,6 +21,9 @@ import glow
 import tones
 from surface_fit import refit
 
+# Where the origin of a prop that doesn't just stand on its base lies between its least and greatest x, y and z. Its front faces -y.
+PIVOTS = {"hangs": (.5, .5, 1), "wall": (.5, 1, .5), "door": (0, .5, 0), "lid": (.5, 1, 0)}
+
 parser = argparse.ArgumentParser()
 parser.add_argument("input", type=Path)
 parser.add_argument("out", type=Path)
@@ -33,6 +36,7 @@ parser.add_argument("--low-resolution", type=int, default=0, help="CuMesh rebuil
 parser.add_argument("--reference", type=Path, help="front-view character cutout for detail recovery")
 parser.add_argument("--match", type=Path, help="cutout whose colors the mesh gets")
 parser.add_argument("--occlusion", action="store_true", help="bake ambient occlusion too")
+parser.add_argument("--pivot", choices=["stands", *PIVOTS], default="stands", help="how the prop is used, which decides its origin")
 parser.add_argument("--glow", type=float, default=0, help="strength of the glow, 0 for none")
 parser.add_argument("--glow-colors", nargs="+", help="colors of the parts that glow, else the brightest ones")
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
@@ -86,7 +90,7 @@ def picture(path):
     return pixels.reshape(height, width, 4)[::-1]
 
 
-# --- import as one high-poly object, in meters, origin at the base -----------------------------
+# --- import as one high-poly object, in meters, origin at the base until the export -----------------------------
 done = timed("import_s")
 bpy.ops.wm.read_factory_settings(use_empty=True)
 if args.input.suffix.lower() in (".glb", ".gltf"):
@@ -380,7 +384,49 @@ def bake_textures(low, size):
         group.node_tree = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
         group.node_tree.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
         links.new(occlusion, group.inputs["Occlusion"])
-        return occlusion
+
+
+@contextmanager
+def packed_maps(low):
+    """Occlusion, roughness and metallic in one texture's red, green and blue, which Unreal reads at the cost of one.
+    glTF keeps the separate ones, since Blender packs them itself."""
+    bsdf = low.active_material.node_tree.nodes["Principled BSDF"]
+    links = low.active_material.node_tree.links
+    maps = {}
+    for channel in ("AmbientOcclusion", *channels):
+        image = bpy.data.images.get(f"T_{low.name}_{channel}")
+        if image:
+            pixels = np.empty(len(image.pixels), np.float32)
+            image.pixels.foreach_get(pixels)
+            maps[channel] = pixels[::4]
+    if "Roughness" not in maps:
+        yield
+        return
+    values = np.ones((len(maps["Roughness"]), 4), np.float32)
+    for column, channel in enumerate(("AmbientOcclusion", "Roughness", "Metallic")):
+        if channel in maps:
+            values[:, column] = maps[channel]
+    image = bpy.data.images.new(f"T_{low.name}_ORM", args.texture, args.texture)
+    image.colorspace_settings.name = "Non-Color"
+    image.pixels.foreach_set(values.ravel())
+    image.filepath_raw = str(args.out / f"{image.name}.png")
+    image.file_format = "PNG"
+    image.save()
+    node = low.active_material.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = image
+    # FBX has no slot for it, and only textures in a slot are embedded. The importer finds it by its name.
+    sockets = {channel: bsdf.inputs[channel].links[0].from_socket for channel in channels}
+    links.new(node.outputs["Color"], bsdf.inputs["Roughness"])
+    links.remove(bsdf.inputs["Metallic"].links[0])
+    yield
+    for channel, socket in sockets.items():
+        links.new(socket, bsdf.inputs[channel])
+    low.active_material.node_tree.nodes.remove(node)
+
+
+def pivot(low):
+    points = np.array([v.co[:] for v in low.data.vertices])
+    return Vector(points.min(0) + np.array(PIVOTS[args.pivot]) * np.ptp(points, 0))
 
 
 def convex_hull(points):
@@ -477,17 +523,14 @@ def render_preview(low, path):
 for tris in args.tris:
     done = timed(f"lod{tris}_s")
     low = make_low(tris)
-    occlusion = bake_textures(low, args.texture)
-    hulls = add_collision(low)
-    if occlusion:
-        # FBX has no slot for it, and only textures in a slot are embedded. The importer finds it by its name.
-        links = low.active_material.node_tree.links
-        specular = links.new(occlusion, low.active_material.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"])
-    export_fbx([low, *hulls], args.out / f"{low.name}.fbx")
-    if occlusion:
-        links.remove(specular)
-    export_glb(low, args.out / f"{low.name}.glb")
+    bake_textures(low, args.texture)
     render_preview(low, args.out / f"{low.name}-preview.png")
+    if args.pivot in PIVOTS:
+        low.data.transform(Matrix.Translation(-pivot(low)))
+    hulls = add_collision(low)
+    with packed_maps(low):
+        export_fbx([low, *hulls], args.out / f"{low.name}.fbx")
+    export_glb(low, args.out / f"{low.name}.glb")
     stats[f"lod{tris}_tris"] = tri_count(low)
     # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
     bm = bmesh.new()

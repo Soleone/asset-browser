@@ -24,8 +24,8 @@ class ImportTest(unittest.TestCase):
             saved = Path(root) / 'Saved'
             folder = Path(root) / 'chest'
             folder.mkdir()
-            names = ['chest', 'M_GeneratedPBR', 'M_winner_5000']
-            names.extend('T_winner_5000_' + name for name in ['BaseColor', 'Normal', 'Metallic', 'Roughness', 'Emissive'])
+            names = ['chest', 'M_winner_5000']
+            names.extend('T_winner_5000_' + name for name in ['BaseColor', 'Normal', 'ORM', 'Emissive'])
             for name in names:
                 (folder / (name + '.uasset')).write_bytes(name.encode())
             item = dict(masterId='id', sha256='fbx', to='/Game/Generated/Test/chest', kind='static-mesh')

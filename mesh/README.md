@@ -60,15 +60,16 @@ Test the visibility and alignment checks with `$MESH_MODELS/trellis2/env/bin/pyt
 
 `mesh_trellis.py` saves linear roughness and metallic in `<take>.material.npy`, in the high-poly PLY's vertex
 order. Keep the pair together if re-baking. Without this file, older meshes still use the matte fallback. FBX
-embeds separate grayscale images; GLB packs roughness in green and metallic in blue. Test both exports with
+and GLB both pack occlusion in red, roughness in green and metallic in blue; the FBX texture is named `T_<name>_ORM`. Test both exports with
 `$MESH_MODELS/trellis2/env/bin/python test/mesh_materials_test.py` from the repository root.
 
 Textures don't come from the vertices: `<take>.grid.npz` keeps the mesh model's own color grid, which holds several
 times more detail. `cleanup.py` bakes where on the surface every texel lies, and `full_color.py` reads the grid there.
 Meshes made before it was kept still bake from their vertices.
 
-`cleanup.py --occlusion` also bakes ambient occlusion, which `make.py` always asks for. GLB packs it in red beside
-roughness and metallic. FBX has no slot for it, so it travels in the specular slot and the importer finds it by its name.
+`cleanup.py --occlusion` also bakes ambient occlusion, which `make.py` always asks for. It goes in the red of the packed
+texture. FBX has no slot for that one, so it travels in the roughness slot and the importer finds it by its name.
+`--pivot hangs|wall|door|lid` moves the origin from the base to where a game holds the prop (`PIVOTS` in `cleanup.py`).
 `--glow 3` bakes an emissive texture from the base color of the parts in `--glow-colors`, or the brightest ones;
 `palette` in the cleanup JSON lists the mesh's main colors to choose from (`glow.py`). A master remembers both, so a
 new export has the same textures as the one before.
@@ -82,8 +83,9 @@ from straight below, FLUX.2 klein paints over it, and the result goes back onto 
 baking. The master keeps the painted surface.
 
 Use Browse or `fetch` to import into Unreal. Dragging the FBX directly into Interchange treats roughness as
-shininess and leaves metallic disconnected. `unreal/import_generated.py` instead gives the imported instance a
-two-sided `M_GeneratedPBR` parent with explicit texture inputs, and a `GlowStrength` parameter when it glows. After changing the exporter or importer,
+shininess and leaves metallic disconnected. `unreal/import_generated.py` instead puts every import on
+one two-sided material per project, `Generated/M_Generated`, whose texture parameters, `GlowStrength` and switches the
+imported instance sets. It is made once and never overwritten, so edits to it show on all generated assets. After changing the exporter or importer,
 check the saved parent graph and linear scalar maps in a fresh project. On characters, check that the imported
 bone tree starts at `root`, not `pelvis`, and includes `ik_foot_root` and `ik_hand_root`. An assigned skeleton
 alone does not prove that Unreal merged the bone tree.

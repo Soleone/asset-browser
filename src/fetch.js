@@ -44,6 +44,9 @@ export const packsFolder = project => projectSettings(project).packsFolder;
 export const generatedFolder = (folder = '/Game', pack, path) =>
   `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, extname(path)).replace(/\W+/g, '_')}`;
 
+// The material all generated meshes of a project share.
+const sharedMaterial = (folder = '/Game') => `${folder}/Generated/M_Generated`;
+
 // Generated meshes import from their FBX into a fresh folder each: re-importing over old textures keeps stale ones.
 // A motion has no FBX until it is added.
 function planGenerated(db, picks, project, content, nanite) {
@@ -84,7 +87,7 @@ function planGenerated(db, picks, project, content, nanite) {
         metahuman: generated.metahuman ?? { preset: 'Celeste', hair: null, hairColor: null },
       };
     }
-    return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength,
+    return { pack, path, kind, fbx, to, material: sharedMaterial(folder), sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength,
       triangles: generated.delivery?.triangles, route: generated.delivery?.route,
       ...(kind === 'static-mesh' && { nanite }),
       ...(kind === 'skeletal-mesh' && !isMetahuman && { skeleton: characterSkeleton, postProcess: characterPostProcess }),
@@ -317,8 +320,8 @@ async function importGenerated(plan, { onPhase, ...options }) {
 }
 
 async function runImport(editor, generated) {
-  const items = generated.map(({ fbx, sound, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman, poses }) => ({
-    ...(fbx && { fbx: windowsPath(nativePath(fbx)) }), ...(sound && { sound: windowsPath(nativePath(sound)) }), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow,
+  const items = generated.map(({ fbx, sound, material, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman, poses }) => ({
+    ...(fbx && { fbx: windowsPath(nativePath(fbx)) }), ...(sound && { sound: windowsPath(nativePath(sound)) }), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, material,
     ...(assembly && { assembly }),
     ...(handsFbx && { handsFbx: windowsPath(nativePath(handsFbx)) }),
     ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([k, v]) => [k, windowsPath(nativePath(v))])) }),

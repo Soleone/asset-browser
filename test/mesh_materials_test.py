@@ -44,15 +44,17 @@ class MeshMaterialsTest(unittest.TestCase):
                 path.unlink()
             subprocess.run([blender, "-b", "--python-exit-code", "1", "--python-expr", '''
 import bpy, sys
+import numpy as np
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=sys.argv[-1])
 bsdf = bpy.data.materials[0].node_tree.nodes["Principled BSDF"]
-for name in ("Roughness", "Metallic"):
-    image = bsdf.inputs[name].links[0].from_node.image
-    assert image.size[0] == 256 and image.colorspace_settings.name == "Non-Color", name
+packed = bsdf.inputs["Roughness"].links[0].from_node.image
+assert packed.name.startswith("T_sphere_1000_ORM") and packed.size[0] == 256 and packed.colorspace_settings.name == "Non-Color"
+ORM = np.median(np.array(packed.pixels).reshape(-1, 4), axis=0) * 255
+assert ORM[0] > 200 and abs(ORM[1] - 73) <= 1 and abs(ORM[2] - 181) <= 1, ORM
 assert bsdf.inputs["Emission Strength"].default_value == 4
 assert "Emissive" in bsdf.inputs["Emission Color"].links[0].from_node.image.name
-assert any("AmbientOcclusion" in image.name for image in bpy.data.images)
+assert len(bpy.data.images) == 4, list(bpy.data.images)
 ''', "--", root / "sphere_1000.fbx"], check=True)
 
     def test_textures_come_from_the_color_grid(self):
@@ -96,8 +98,9 @@ assert any("AmbientOcclusion" in image.name for image in bpy.data.images)
                 key.apply_transform(trimesh.transformations.rotation_matrix(turn, [0, 0, 1]))
                 key.export(root / f"{name}.ply")
                 subprocess.run([blender, "-b", "--python-exit-code", "1", "--python", cleanup, "--", root / f"{name}.ply",
-                                root, "--size", ".18", "--texture", "64", "--tris", "1000"], check=True)
+                                root, "--size", ".18", "--pivot", "hangs", "--texture", "64", "--tris", "1000"], check=True)
                 mesh = trimesh.load(root / f"{name}_1000.glb", force="mesh", process=False)
+                self.assertAlmostEqual(mesh.bounds[1][1], 0, places=5)  # hangs from its top
                 if expected:
                     np.testing.assert_allclose(mesh.extents, expected, atol=.001)
                 else:
