@@ -1148,6 +1148,23 @@ setInterval(() => {}, 1000);
   }
 });
 
+test('asks a server that dropped the connection again, but never starts anything twice', async t => {
+  const received = [];
+  const server = createServer((req, res) => {
+    received.push(req.method);
+    if (received.length === 1 || req.method === 'POST') return req.socket.resetAndDestroy();
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ models: [] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const port = String(server.address().port);
+  await run(process.execPath, [cli, 'models', 'list', '--server', port]);
+  assert.deepEqual(received, ['GET', 'GET']);
+  await assert.rejects(run(process.execPath, [cli, 'models', 'on', 'flux2', '--server', port]), /ECONNRESET|socket/);
+  assert.deepEqual(received, ['GET', 'GET', 'POST']);
+});
+
 test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {
   const received = [];
   const server = createServer(async (req, res) => {

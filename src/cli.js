@@ -195,9 +195,16 @@ function integer(value, fallback, name, min, max) {
   return Number(value);
 }
 
-async function serverJson(port, route, body) {
-  const response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { redirect: 'error', signal: AbortSignal.timeout(60_000),
-    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+async function serverJson(port, route, body, tries = 3) {
+  let response;
+  try {
+    response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { redirect: 'error', signal: AbortSignal.timeout(60_000),
+      ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  } catch (error) {
+    // A busy computer can drop a reply. Asking again is safe, starting something again is not.
+    if (body || tries === 1 || !(error.name === 'TimeoutError' || error.cause?.code === 'ECONNRESET' || error.cause?.code === 'UND_ERR_SOCKET')) throw error;
+    return serverJson(port, route, body, tries - 1);
+  }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? `Server returned ${response.status}`);
   return result;
