@@ -6,17 +6,23 @@ import {
   InputGroupText,
 } from "@/components/ui/input-group";
 
+const either = new Intl.ListFormat("en", { type: "disjunction" });
+/** "Claude or ChatGPT", for the models that can be asked. */
+export const eitherOf = (names: string[]) => either.format(names);
+
 /** The longest side of a prop or creature, or the height of a character. Typed in centimeters, kept in meters, and null to have it estimated. */
 export function SizeField({
   kind,
   value,
   made,
+  estimatedBy,
   onChange,
 }: {
   kind: MeshKind;
   value?: number | null;
   /** Width, depth and height of the game mesh on screen. */
   made?: number[];
+  estimatedBy: string[];
   onChange: (meters: number | null) => void;
 }) {
   return (
@@ -39,7 +45,7 @@ export function SizeField({
       <span className="text-xs text-muted-foreground tabular-nums">
         {value && made
           ? `Now ${made.join(" × ")} cm: width, depth, height.`
-          : "Leave it empty to have ChatGPT estimate it from the picture."}
+          : `Leave it empty to have ${eitherOf(estimatedBy)} estimate it from the picture.`}
       </span>
     </label>
   );

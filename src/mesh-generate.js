@@ -17,7 +17,7 @@ import { creatureBuilds, draftStore, medium, steps, wanted } from './drafts.js';
 import { soundModel } from './generate.js';
 import { generationQueue, onlineQueue } from './generation-queue.js';
 import { imageModels, modelLibrary } from './generation-models.js';
-import { asker, parseVision } from './labelers.js';
+import { askFirst, askedNames, defaultLlms } from './labelers.js';
 import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
 import { meshSizeCm } from './mesh-size.js';
 import { clipOnly, motionStore, publishMotion, writeManny } from './motion.js';
@@ -25,8 +25,6 @@ import { briefStore } from './briefs.js';
 import { motionSentence } from './direction.js';
 import { metahumanMotionViews, metahumanOptions, metahumanStaticViews, renderMetahumanPreview, validateMetahumanOptions } from './ue-metahuman.js';
 
-// Looks at pictures on the ChatGPT plan, through Codex.
-const eye = 'codex:gpt-6-luna:medium';
 const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
 const windows = process.platform === 'win32';
 
@@ -95,7 +93,7 @@ function unfinishedJobs(db) {
 // Prop, character and creature generation: pictures from a prompt, then a mesh from a picked one, cleaned up, rigged
 // where it moves and saved into a custom pack. mesh/make.py stays running between jobs with the last model loaded.
 // settings.meshModels is the folder mesh/setup.sh filled.
-export function meshJobs(db, previews, packs, { meshModels, audioModels }, sounds) {
+export function meshJobs(db, previews, packs, { meshModels, audioModels, llms }, sounds) {
   const fake = process.env.ASSET_BROWSER_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
   const setup = () => fake || (meshModels && hf) ? null : `In the Asset Browser config, set ${!meshModels ? 'meshModels to the WSL models directory (usually /home/<user>/.local/share/asset-gen)' : 'audioModels to the folder containing the hf cache'}. Restart Asset Browser after saving.`;
@@ -114,6 +112,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   let worker;
   let loading;
   let draining;
+  const { small } = { ...defaultLlms, ...llms };
+  // Which of them are at their usage limit, for every job.
+  const limited = new Map();
+  const look = signal => askFirst(small, signal, limited);
   const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
   const motions = motionStore(packs.motionRoot);
@@ -204,7 +206,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   async function estimateSize(job, asset, picture) {
     begin(job, 'Estimating the size');
-    try { return await judgeSize(asker(parseVision(eye), signalOf(job)), { kind: asset.kind, prompt: wanted(asset) }, picture); }
+    try { return await judgeSize(look(signalOf(job)), { kind: asset.kind, prompt: wanted(asset) }, picture); }
     catch (error) { throw new Error(`Couldn't estimate the size: ${error.message}. Enter it instead.`, { cause: error }); }
   }
 
@@ -283,7 +285,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   async function buildChecked(job, tools) {
     const { kind, prompt, direction, pick } = drafts.get(job.draft);
     const picture = (draft, take) => readFileSync(drafts.file(draft.id, take.id, 'picture'));
-    const ask = asker(parseVision(eye), signalOf(job));
+    const ask = look(signalOf(job));
     class Unchecked extends Error {}
     const decide = () => async (...question) => {
       begin(job, 'Checking the result');
@@ -328,7 +330,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const draft = drafts.get(id);
     const asked = { ...draft, prompt: wanted(draft) };
     const picture = take => readFileSync(drafts.file(id, take.id, 'picture'));
-    const ask = asker(parseVision(eye), closing.signal);
+    const ask = look(closing.signal);
     checking.add(id);
     try {
       if (step === 'image') {
@@ -636,7 +638,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     draftFile: drafts.file,
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
-    drafts: () => ({ drafts: drafts.list(), checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds }),
+    drafts: () => ({ drafts: drafts.list(), checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), checkedBy: askedNames(small), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds }),
     modelFiles: models.files,
     async changeModel(action, id) {
       if (action === 'move') {

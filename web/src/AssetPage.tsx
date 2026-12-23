@@ -667,6 +667,7 @@ export function AssetPage({
                     kind={draft.kind}
                     value={form.size}
                     made={current?.sizeCm}
+                    estimatedBy={state.checkedBy}
                     onChange={(size) => change({ size })}
                   />
                 )}

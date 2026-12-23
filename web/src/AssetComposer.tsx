@@ -29,7 +29,7 @@ import { ModelField } from "@/ModelField";
 import { type OwnPicture, PictureInput } from "@/PictureInput";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
 import { Segments } from "@/Segments";
-import { SizeField } from "@/SizeField";
+import { SizeField, eitherOf } from "@/SizeField";
 import { IconButton } from "@/Tip";
 
 const wording: Record<
@@ -271,7 +271,7 @@ export function AssetComposer({
         )}
 
         {(kind !== "character" || assembly === "freeform") && (
-          <SizeField kind={kind} value={size} onChange={setSize} />
+          <SizeField kind={kind} value={size} estimatedBy={state.checkedBy} onChange={setSize} />
         )}
 
         <div className="flex flex-col gap-3">
@@ -288,12 +288,13 @@ export function AssetComposer({
                   localStorage.setItem("checkAssets", on ? "on" : "off");
                 }}
               />
-              Let ChatGPT check it against the description
+              Have it checked against the description
             </label>
             <p className="pl-6 text-xs text-muted-foreground">
               {auto
-                ? "It picks the picture and has others made when one is wrong. Sent to OpenAI."
-                : "You see what it thinks of each picture and the game mesh. Sent to OpenAI."}
+                ? "The check picks the picture and has others made when one is wrong."
+                : "You see what the check says about each picture and the game mesh."}{" "}
+              Sent to {eitherOf(state.checkedBy)}.
             </p>
           </div>
           <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>

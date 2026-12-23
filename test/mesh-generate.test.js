@@ -15,8 +15,9 @@ import { brief } from '../src/openai-images.js';
 import { collection } from '../src/collection.js';
 import sharp from 'sharp';
 
-// A test that forgets to choose the local painter must fail, not draw on someone's ChatGPT plan.
+// A test that forgets to choose the local painter must fail, not draw or ask on someone's plan.
 process.env.ASSET_BROWSER_CODEX = '/no-codex-in-tests';
+process.env.ASSET_BROWSER_CLAUDE = '/no-claude-in-tests';
 process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
 
 // The mesh service outlives its jobs, so each test ends the one it started.

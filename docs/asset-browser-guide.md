@@ -89,7 +89,7 @@ Choose **Generate**, then **Prop**, **Character** or **Creature**, describe the 
 
 It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh and waits there for you to save it. If the mesh has holes it builds up to three and goes on with the most closed one. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
-**Let ChatGPT check it**, in the form, compares the pictures and the game mesh with your description, through Codex on your ChatGPT plan. Step by step you see what it thinks beside each take, and decide yourself. In one go it picks the picture, has others drawn in other words when none is right (up to three rounds), and has another mesh built when the first one is wrong (up to four). A picture you picked yourself stays. What still fails is left for you to look at. It judges shape and colors apart: colors that are off show as a note. Turn it off to send nothing to OpenAI, together with a local picture model and a size you enter yourself.
+**Have it checked**, in the form, compares the pictures and the game mesh with your description. The small [language model](#language-models) does it, and the form says who that is. Step by step you see what it thinks beside each take, and decide yourself. In one go it picks the picture, has others drawn in other words when none is right (up to three rounds), and has another mesh built when the first one is wrong (up to four). A picture you picked yourself stays. What still fails is left for you to look at. It judges shape and colors apart: colors that are off show as a note. Turn it off to send nothing online, together with a local picture model and a size you enter yourself.
 
 **Glass** comes by itself: TRELLIS.2 says which parts of a prop are see-through, like the panes of a lantern, and the inside behind them is kept. In Unreal it is a pattern of dots that anti-aliasing blends together, so it works with Nanite, but it doesn't bend light. Props made before December 2026 need a new mesh for it.
 
@@ -101,7 +101,7 @@ It stops for you after Picture and Mesh. **Go on without stopping**, or **Build 
 
 **Creatures** are animals with their own skeleton and animations. **Built like a** picks the closest animal, which sets the body, the teeth and how it moves. Animals with paws (wolf, lion, bear, badger, rat) have 13 animations: idle, walk, trot, run, bite, swipe, pounce, howl, hit, death, eat, headbutt and rear. Those with hooves (horse, deer, bull, boar) gallop, and kick instead of swiping and pouncing. A lizard walks, runs, bites, whips its tail, threatens, eats, gets hit and dies; a snake slithers, dashes, strikes, rears up, eats, gets hit and dies. Spiders, ants and beetles walk, run, bite, threaten, eat, get hit and die on their back with their legs folded; a spider also stabs and leaps, an ant stings and a beetle tosses with its head. A scorpion walks, runs, grabs with its claws, stings over its head, threatens, eats, gets hit and dies. On the Game mesh step you can change it to another animal with the same body, but not from a wolf to a snake: the picture was drawn for that body. Choose what plays in the corner of the 3D view. Feet don't slide when the game moves the creature at the speed saved for each animation under `clips` in the `.glb.json`. If two legs are fused, a leg is missing or a leg is put together wrong, the Game mesh step says so: build another mesh take. **Add to project** brings its skeleton, every animation and its materials. For the animals with paws or hooves, the skeleton and some of the motion come from the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox) (CC BY 4.0), so credit it when you publish a game with them.
 
-**Longest side** is how long a prop or creature really is, however it lies: the length of a key or plank, not its thickness, and nose to tail for an animal. For a spider or insect it includes the spread legs. Leave it empty and ChatGPT estimates it through Codex from the description and the picture, with everyday sizes to compare to, after the mesh is built. Both are sent to OpenAI for that, also when a local model drew the picture. The details of every mesh show its width, depth and height.
+**Longest side** is how long a prop or creature really is, however it lies: the length of a key or plank, not its thickness, and nose to tail for an animal. For a spider or insect it includes the spread legs. Leave it empty and the small [language model](#language-models) estimates it from the description and the picture, with everyday sizes to compare to, after the mesh is built. Both are sent to it for that, also when a local model drew the picture. The details of every mesh show its width, depth and height.
 
 **Height** is how tall a character stands, estimated the same way and 1.8 m when that fails. The mesh and its bones are made that tall, so a goblin and an ogre play the same animations in their own size. Characters saved before December 2026 are all as tall as the mannequin; remake their game mesh to change that.
 
@@ -234,7 +234,7 @@ It becomes an animation in that pack, plays on Manny or any character with his b
 
 To add a saved motion to a game, set `characterSkeleton` in the project's `asset-browser.json` as above, open the project in Unreal and choose **Add to project** (or use `asset-browser fetch`). It becomes one animation in its own folder under `Generated/<pack>`. A motion that travels moves the character when the game uses root motion (a montage, or **Root Motion from Everything** in the Anim Blueprint) and stays in place when it doesn't. The skeleton has to be UE5 Manny's: Asset Browser compares every bone on every frame in the editor, and imports nothing when one is out of place. This needs the Blender in `meshModels`. Tested with Unreal 5.9.
 
-For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine. Claude Code plans the designs and checks the results, so the brief, the pictures and the renders go to Claude (`--vision` picks another lane). Pictures come from OpenAI, or from local FLUX.2 klein once Codex reaches its limit. Repeat `--images` to name your own order of models, like `--images flux3 --images flux2`, and pick the mesh model with `--mesh-model`; `asset-browser models list` has the ids. `--images local` is FLUX.2 klein and never draws with OpenAI. Do not run a second catalog writer.
+For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine. The smart [language model](#language-models) plans the designs and the small one checks the results, so the brief goes to the first, and the pictures and renders to the second. `--vision` picks another model for both. Pictures come from OpenAI, or from local FLUX.2 klein once Codex reaches its limit. Repeat `--images` to name your own order of models, like `--images flux3 --images flux2`, and pick the mesh model with `--mesh-model`; `asset-browser models list` has the ids. `--images local` is FLUX.2 klein and never draws with OpenAI. Do not run a second catalog writer.
 
 ```sh
 asset-browser generate collection 'Ten distinct medieval dungeon keys, one per faction, 15 cm tall' --kind prop --pack 'Dungeon Keys' --count 10 --server 4318 --auto
@@ -293,13 +293,30 @@ The command changes model previews by `(pack, path)` and preserves asset rows, t
   "unrealExe": "/mnt/d/path/to/UnrealEditor.exe",
   "audioModels": "/mnt/d/path/to/audio-models",
   "vision": ["codex:gpt-6-luna:medium", "claude:claude-haiku-5-5:medium"],
-  "limits": { "codex": { "windows": 2, "reserve": 10 }, "claude": { "windows": 2 } }
+  "limits": { "codex": { "windows": 2, "reserve": 10 }, "claude": { "windows": 2 } },
+  "llms": {
+    "smart": ["claude:claude-sonnet-5-5:medium", "codex:gpt-6.2-sol:medium"],
+    "small": ["claude:claude-haiku-5-5:medium", "codex:gpt-6-luna:medium"]
+  }
 }
 ```
 
 `vision` lists the labeling lanes. `limits` sets, per provider, how many 5-hour usage windows a lane may use in one run (`windows`; 1 stops at the first limit, unset waits for every reset) and the percent of each window left for other apps on the same account (`reserve`), read from the same usage numbers Codex and Claude Code show. The reserve covers the weekly window too, scaled by the time left in the week (10 with half the week left keeps 5%), so the quota of a week about to reset is used; a lane held by it stops for the run, since that reset is days away. `parallel` (default 1) is how many batches a lane sends at once: a lane mostly waits on the model's reply, so 3 labels about three times as fast until the quota runs out. Every command then uses them, so `asset-browser serve` alone opens the page ready to add assets to projects, and `import` stages with that worker. A flag still wins for one run, and `ASSET_BROWSER_DB` wins over `db`.
 
 Quota reads are shared within each `asset-browser` process and refreshed on demand per provider, after 60 seconds for Codex and 5 minutes for Claude, plus 0–10 seconds of random delay. On HTTP 429, the app waits for `Retry-After` (at least 60 seconds), or backs off from 10 minutes to an hour if the header is missing, invalid or `0`, then adds a random 5–15 seconds. During the cooldown, the last successful quota reading is used if available. The usage rings fade once a reading is over 7 minutes old and show `?` after 30 minutes; the tooltip keeps the old numbers.
+
+#### Language models
+
+Generating asks for a model by role, and `llms` says who fills it. These are the defaults:
+
+| Role | What it does | Without it |
+| --- | --- | --- |
+| `smart` | Plans a collection from its brief | No collections |
+| `small` | Checks pictures and game meshes, estimates sizes, finds the colors that glow | Pick and check yourself, enter sizes, choose the colors that glow |
+
+Each is a list of `provider:model:effort`, the first choice first. The next one is asked while the one before isn't installed, isn't signed in or is at its usage limit or out of credit; any other failure shows as it is. `codex` uses your ChatGPT plan and `claude` your Claude plan. `pi` reaches every provider Pi is signed in to, with the name from `pi --list-models`, like `pi:openrouter/particle-ai/particle-1:free:low`; it can cost money per use, and a `small` model has to see images. Restart Asset Browser after a change.
+
+Meshes, cutouts, motion and sound never use a language model, and neither do pictures drawn on this machine. Labels of imported packs use `vision`, whose lanes work side by side. The assistant panel, and suggestions from a project's notes, let you choose in the app.
 
 ### Browse and pick in a web page
 

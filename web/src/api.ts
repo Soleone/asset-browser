@@ -476,6 +476,8 @@ export type MeshSnapshot = {
   /** What a new asset's style starts as. */
   style: string;
   models: Record<"image" | "mesh" | "motion", GenerationModel[]>;
+  /** Who checks pictures and estimates sizes, the first choice first. */
+  checkedBy: string[];
   /** Moving the downloaded models to another folder. */
   move: { progress?: string; error?: string };
   setup: string | null;

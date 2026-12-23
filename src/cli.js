@@ -18,7 +18,7 @@ import { briefStore } from './briefs.js';
 import { collection } from './collection.js';
 import { draftCommand, motionCommand } from './draft-cli.js';
 import { addProject, applyFetch, fetchChoices, findProject, planFetch, planPackDownload, projectFile, projects, removeProject, setInProject } from './fetch.js';
-import { parseVision } from './labelers.js';
+import { defaultLlms, parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
 import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
 import { downloadedPackIds, packInventory, removeKeptCopy, setPackPreference } from './pack-management.js';
@@ -153,13 +153,15 @@ Pack scopes: all (excludes hidden), favorites, downloaded, pinned, hidden, inclu
 for files in the configured Fab cache; it does not guarantee offline staging. Search --in takes comma-separated
 name, caption, tags, source, meaning. Packs prints JSON with preferences, verified storage and filtered totals.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
+The settings file can also hold "llms", who plans collections ("smart") and who checks generated assets and estimates sizes
+("small"), each a list of provider:model:effort with provider codex, claude or pi, where the next is asked while one can't answer.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
 
 // Settings that would otherwise be typed on every run, by the flag each one fills in.
 const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'asset-browser', 'config.json');
 const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null, audioModels: null, generatedSounds: null, generatePython: null, meshModels: null,
-  vision: 'vision', limits: null, editors: 'editors' };
+  vision: 'vision', llms: null, limits: null, editors: 'editors' };
 
 function readConfig(file) {
   if (!existsSync(file)) return {};
@@ -169,6 +171,13 @@ function readConfig(file) {
     if (key === 'vision') {
       if (!Array.isArray(value) || !value.length) throw new Error(`vision in ${file} must list lanes like "codex:gpt-6-luna:medium"`);
       value.forEach(parseVision);
+    } else if (key === 'llms') {
+      for (const [role, specs] of Object.entries(value)) {
+        if (!Object.hasOwn(defaultLlms, role) || !Array.isArray(specs) || !specs.length) {
+          throw new Error(`llms in ${file} takes ${Object.keys(defaultLlms).join(' and ')}, each a list of models like "claude:claude-haiku-5-5:medium", the first choice first`);
+        }
+        specs.forEach(parseVision);
+      }
     } else if (key === 'limits') {
       for (const [provider, { windows, reserve, parallel, ...rest }] of Object.entries(value)) {
         if (!['codex', 'claude'].includes(provider) || Object.keys(rest).length
@@ -298,7 +307,8 @@ async function main([command, ...args]) {
   }
   if (command === 'generate' && args[0] === 'collection' && args[1] && !args[1].startsWith('--')) {
     const file = configFile();
-    const state = await collection(args.slice(1), join(file, '..', 'collections'), readConfig(file).port ?? 4317, serverJson, serverPicture);
+    const { port = 4317, llms } = readConfig(file);
+    const state = await collection(args.slice(1), join(file, '..', 'collections'), port, serverJson, serverPicture, { llms });
     console.log(JSON.stringify(state, null, 2));
     if (!args.includes('--status') && state.items.some(item => !item.done)) process.exitCode = 1;
     return;

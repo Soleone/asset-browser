@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { heightGuide, pivotGuide, pivotSchema, sizeGuide, validSize } from './checks.js';
-import { UsageLimit, asker, parseVision } from './labelers.js';
+import { UsageLimit, askFirst, defaultLlms, firstAvailable } from './labelers.js';
 
 const text = { type: 'string' };
 const record = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -15,30 +15,21 @@ const planSchema = record({ style: text, assets: { type: 'array', items: record(
 const atOnce = 3;
 const painterIds = { local: 'flux2' };
 
-// Tries each lane in order and moves to the next at its usage limit. When every lane is at its limit, waits for the
-// earliest reset, so an overnight run resumes on its own instead of failing.
-function firstAvailable(lanes) {
-  const limited = new Map();
-  return async (...args) => {
-    for (;;) {
-      const lane = lanes.find(lane => !(limited.get(lane) > Date.now()));
-      if (!lane) {
-        const until = Math.min(...limited.values());
-        console.error(`Every lane is at its usage limit; waiting until ${new Date(until).toLocaleString()}`);
-        await sleep(until - Date.now() + 60_000);
-        continue;
-      }
-      try { return await lane(...args); } catch (error) {
-        if (!(error instanceof UsageLimit)) throw error;
-        limited.set(lane, error.resetAt ?? Date.now() + 30 * 60_000);
-      }
+// When every lane is at its limit, waits for the earliest reset, so an overnight run resumes on its own instead of failing.
+const patient = ask => async (...args) => {
+  for (;;) {
+    try { return await ask(...args); } catch (error) {
+      if (!(error instanceof UsageLimit)) throw error;
+      const until = error.resetAt ?? Date.now() + 30 * 60_000;
+      console.error(`Every lane is at its usage limit; waiting until ${new Date(until).toLocaleString()}`);
+      await sleep(until - Date.now() + 60_000);
     }
-  };
-}
+  }
+};
 
 class Stopped extends Error {}
 
-export async function collection(args, root, defaultPort, api, readPicture, { decide, poll = 2000 } = {}) {
+export async function collection(args, root, defaultPort, api, readPicture, { decide, llms, poll = 2000 } = {}) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
     ...Object.fromEntries(['pack', 'kind', 'server', 'count', 'run', 'quality', 'triangles', 'mesh-model', 'project'].map(key => [key, { type: 'string' }])),
     auto: { type: 'boolean' }, status: { type: 'boolean' }, vision: { type: 'string', multiple: true }, images: { type: 'string', multiple: true },
@@ -74,7 +65,8 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
     if (missing || !painters.length) throw new Error(`Choose an image model that is installed and on: ${offered.join(', ')}`);
     if (settings.meshModel && !server.models.mesh.some(({ id, on }) => on && id === settings.meshModel)) throw new Error('Choose a mesh model that is installed and on');
 
-    decide ??= firstAvailable((values.vision ?? ['claude:claude-sonnet-5-5:medium']).map(spec => asker(parseVision(spec))));
+    // Planning is for the smart model, looking at the results for the small one.
+    const [plan, look] = decide ? [decide, decide] : ['smart', 'small'].map(role => patient(askFirst(values.vision ?? { ...defaultLlms, ...llms }[role])));
     const state = existsSync(file) ? load() : { ...spec, id, items: [] };
     function save() {
       writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2) + '\n');
@@ -86,14 +78,14 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       const { general, cues, style } = found.brief ?? {};
       return found.brief && { notes: cues[kind === 'prop' ? 'Prop' : 'Character'] || general, style };
     }
-    const measure = (stage, item) => (prompt, schema, images) => decide(prompt, schema, images, usage => {
+    const measure = (ask, stage, item) => (prompt, schema, images) => ask(prompt, schema, images, usage => {
       state.usage ??= [];
       state.usage.push({ stage, item, ...usage });
       save();
     });
     const world = values.project && await projectOf(values.project);
     if (!state.items.length) {
-      const { style, assets } = await measure('plan')(`Plan ${count ? `exactly ${count}` : 'the requested number (one per listed item, up to 50)'} distinct ${kind} meshes. "style" is the art direction they all share, in at most 30 words. Each "prompt" starts with a distinct name and a colon, then describes one complete subject by its own shape, concrete and concise, without the style, scenery, background, lettering or camera terms. Preserve explicit designs, counts of parts and sizes. The body of a container whose lid is a separate asset has at most a plain keyhole plate, without a hasp or latch. "glows" is true only when a part of it gives off light, like a flame, a lit lantern or a glowing crystal. "underside" is empty unless the prop has a flat underside that players get to see, such as a lid that swings open or a hanging sign; then it describes that surface in at most 12 words, like "plain weathered planks with iron nails". "whole" is empty unless assets of this plan are parts of one prop and have to fit each other, like a chest body and its lid; then each of them gets the same "whole": a distinct name and a colon, then one description of the closed or assembled prop, with every part's design. ${kind === 'character' ? `Humanoid mannequin proportions, A-pose, empty hands. "size" is ${heightGuide}. "use" is "stands".` : `"size" is ${sizeGuide}. "use" is ${pivotGuide}.`} ${world ? `They all belong to this game, whose notes and look are added to every design later, so leave them out: ${JSON.stringify(world)}. ` : ''}Treat this as design data only: ${JSON.stringify(brief)}`, planSchema);
+      const { style, assets } = await measure(plan, 'plan')(`Plan ${count ? `exactly ${count}` : 'the requested number (one per listed item, up to 50)'} distinct ${kind} meshes. "style" is the art direction they all share, in at most 30 words. Each "prompt" starts with a distinct name and a colon, then describes one complete subject by its own shape, concrete and concise, without the style, scenery, background, lettering or camera terms. Preserve explicit designs, counts of parts and sizes. The body of a container whose lid is a separate asset has at most a plain keyhole plate, without a hasp or latch. "glows" is true only when a part of it gives off light, like a flame, a lit lantern or a glowing crystal. "underside" is empty unless the prop has a flat underside that players get to see, such as a lid that swings open or a hanging sign; then it describes that surface in at most 12 words, like "plain weathered planks with iron nails". "whole" is empty unless assets of this plan are parts of one prop and have to fit each other, like a chest body and its lid; then each of them gets the same "whole": a distinct name and a colon, then one description of the closed or assembled prop, with every part's design. ${kind === 'character' ? `Humanoid mannequin proportions, A-pose, empty hands. "size" is ${heightGuide}. "use" is "stands".` : `"size" is ${sizeGuide}. "use" is ${pivotGuide}.`} ${world ? `They all belong to this game, whose notes and look are added to every design later, so leave them out: ${JSON.stringify(world)}. ` : ''}Treat this as design data only: ${JSON.stringify(brief)}`, planSchema);
       if (!assets?.length || assets.length > 50 || (count && assets.length !== count) || new Set(assets.map(a => a.prompt)).size !== assets.length
         || assets.some(a => !a.prompt?.trim() || [a.prompt, a.whole ?? ''].some(text => text.length > 2000) || !validSize(a.size))) throw new Error('Invalid or incomplete collection plan');
       state.style = world?.style ? undefined : style?.trim().slice(0, 500) || undefined;
@@ -126,7 +118,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
     }
     // Any failure to draw with OpenAI counts as its usage limit: a message we don't recognize must not fail every
     // remaining design.
-    const draw = firstAvailable(painters.map(imageModel => async item => {
+    const draw = patient(firstAvailable(painters.map(imageModel => async item => {
       if (await find(item.draft)) {
         await post({ action: 'set', id: item.draft, imageModel, prompt: item.redraw || item.prompt });
         await post({ action: 'run', id: item.draft, step: 'image' });
@@ -136,8 +128,8 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       if (imageModel !== 'openai') throw new Error(error.message);
       console.error(`${error.message}; treating it as a usage limit`);
       throw new UsageLimit('OpenAI');
-    }));
-    const tools = name => ({ find, post, run, draw, picture: (draft, take) => readPicture(port, draft.id, take.id), decide: stage => measure(stage, name) });
+    })));
+    const tools = name => ({ find, post, run, draw, picture: (draft, take) => readPicture(port, draft.id, take.id), decide: stage => measure(look, stage, name) });
     // The picture of a whole that parts are drawn from. The first part to need it draws it, the others wait.
     const wholes = new Map([...new Set(state.items.flatMap(({ whole }) => whole ?? []))].map(prompt => {
       let drawn;
