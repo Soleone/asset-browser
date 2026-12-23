@@ -2,12 +2,12 @@ import { expect, test } from "vite-plus/test";
 import { type Asset } from "@/api";
 import {
   actionCounts,
+  candidates,
   clipsFor,
   inOrder,
   isFree,
   openSet,
   rolesIn,
-  suggest,
   uniqueNames,
 } from "@/clips";
 
@@ -83,16 +83,22 @@ test("preview.groups: a role finds the names packs give it and not those of anot
   expect(names("Open door")).toEqual(["AS_OpenDoor"]);
 });
 
-test("preview.groups: suggestions come from the pack that has the most of a group", () => {
+test("preview.suggest: suggestions come from the pack that has the most of a group", () => {
   const clips = [
     animation("one", "Jump"),
     animation("whole", "Hero_Jump"),
     animation("whole", "Hero_Fall"),
   ];
-  expect(suggest(["Jump", "Fall", "Land"], clips)).toEqual({
-    Jump: "wholeHero_Jump",
-    Fall: "wholeHero_Fall",
-  });
+  expect(
+    candidates(["Jump", "Fall", "Land"], clips).map(({ role, found }) => [
+      role,
+      found.map(({ name }) => name),
+    ]),
+  ).toEqual([
+    ["Jump", ["Hero_Jump", "Jump"]],
+    ["Fall", ["Hero_Fall"]],
+    ["Land", []],
+  ]);
 });
 
 test("preview.groups: an action is any name the standard and the set don't have yet", () => {

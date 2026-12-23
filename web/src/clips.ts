@@ -89,20 +89,29 @@ export function clipsFor(role: string, clips: Asset[]) {
   return { matching, others: clips.filter((clip) => !matching.includes(clip)) };
 }
 
-/** The likeliest clip for each role, from the pack that has the most of them, since those were made to go together. */
-export function suggest(roles: string[], clips: Asset[]): Chosen {
-  const matching = roles.map((role) => ({ role, found: clipsFor(role, clips).matching }));
-  const packs = [...new Set(matching.flatMap(({ found }) => found.map(({ pack }) => pack)))];
-  const covers = (pack: string) =>
-    matching.filter(({ found }) => found.some((clip) => clip.pack === pack)).length;
-  const most = packs.sort((a, b) => covers(b) - covers(a))[0];
-  return Object.fromEntries(
-    matching.flatMap(({ role, found }) => {
-      const clip = found.find(({ pack }) => pack === most) ?? found[0];
-      return clip ? [[role, clipUrl(clip)]] : [];
+export type Candidates = { role: string; found: Asset[] }[];
+/** Clips with the pack that covers most of the roles first, since those were made to go together. */
+export function byCoverage(roles: Candidates): Candidates {
+  const covers = new Map<string, number>();
+  for (const { found } of roles)
+    for (const pack of new Set(found.map(({ pack }) => pack)))
+      covers.set(pack, (covers.get(pack) ?? 0) + 1);
+  return roles.map(({ role, found }) => ({
+    role,
+    found: found.toSorted((a, b) => covers.get(b.pack)! - covers.get(a.pack)!),
+  }));
+}
+
+/** The clips worth loading to see how they move: a few by name from each pack. */
+export const candidates = (roles: string[], clips: Asset[]) =>
+  byCoverage(roles.map((role) => ({ role, found: clipsFor(role, clips).matching }))).map(
+    ({ role, found }) => ({
+      role,
+      found: found
+        .filter(({ pack }, i) => found.slice(0, i).filter((clip) => clip.pack === pack).length < 3)
+        .slice(0, 12),
     }),
   );
-}
 
 export const clipUrl = (clip: Asset) => clip.media.find(({ role }) => role === "animation")!.file;
 

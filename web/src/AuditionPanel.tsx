@@ -10,7 +10,6 @@ import {
   inOrder,
   isFree,
   rolesIn,
-  suggest,
 } from "@/clips";
 import { FilterSelect } from "@/FilterSelect";
 import { Thumb } from "@/Thumb";
@@ -21,11 +20,18 @@ const AuditionView = lazy(() => import("@/viewers/AuditionView"));
 const NONE = "none";
 
 /** Picks a clip for each thing a character does and plays them, one group at a time. */
-export function AuditionPanel({ character, clips }: { character: Asset; clips: Asset[] }) {
+export function AuditionPanel({
+  character,
+  clips,
+}: {
+  character: Asset;
+  clips: Asset[];
+}) {
   const [group, setGroup] = useState<Group>("Basics");
   const [chosen, setChosen] = useState<Chosen>(() =>
     Object.fromEntries(
-      GROUPS.Basics.flatMap((role) => {
+      // Too many clips have Stop in their name to guess one.
+      ["Idle", "Walk", "Run"].flatMap((role) => {
         const [likeliest] = clipsFor(role, clips).matching;
         return likeliest ? [[role, clipUrl(likeliest)]] : [];
       }),
@@ -34,13 +40,30 @@ export function AuditionPanel({ character, clips }: { character: Asset; clips: A
   const steps = useMemo(() => inOrder(group, chosen), [group, chosen]);
   const roles = rolesIn(group, chosen);
   const empty = roles.filter((role) => !chosen[role]);
-  const found = useMemo(
-    () => (group === "Actions" ? {} : suggest(GROUPS[group], clips)),
-    [group, clips],
-  );
-  const suggested = Object.fromEntries(
-    empty.flatMap((role) => (found[role] ? [[role, found[role]]] : [])),
-  );
+  const [suggesting, setSuggesting] = useState(false);
+  const [problem, setProblem] = useState("");
+  const fill = async (roles: string[]) => {
+    setSuggesting(true);
+    setProblem("");
+    try {
+      const { suggest } = await import("@/viewers/suggest");
+      const found = await suggest(character, roles, clips, chosen.Idle);
+      // A clip picked by hand in the meantime stays.
+      setChosen((now) => ({
+        ...now,
+        ...Object.fromEntries(Object.entries(found).filter(([role]) => !now[role])),
+      }));
+      const none = roles.filter((role) => !found[role]);
+      if (none.length)
+        setProblem(
+          `No clip fits ${none.join(", ")}. You can still pick one below.`,
+        );
+    } catch (failed) {
+      setProblem((failed as Error).message);
+    } finally {
+      setSuggesting(false);
+    }
+  };
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div role="group" aria-label="Kinds of movement" className="flex flex-wrap gap-1">
@@ -52,7 +75,10 @@ export function AuditionPanel({ character, clips }: { character: Asset; clips: A
               size="sm"
               variant={name === group ? "secondary" : "ghost"}
               aria-pressed={name === group}
-              onClick={() => setGroup(name)}
+              onClick={() => {
+                setGroup(name);
+                setProblem("");
+              }}
             >
               {name}
               {all.length > 0 && (
@@ -79,15 +105,21 @@ export function AuditionPanel({ character, clips }: { character: Asset; clips: A
           {roles.length ? "Choose a clip to play." : "Name something this character does."}
         </p>
       )}
-      {Object.keys(suggested).length > 0 && (
-        <div>
+      {empty.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
           <Button
             size="sm"
             variant="outline"
-            onClick={() => setChosen({ ...chosen, ...suggested })}
+            disabled={suggesting}
+            onClick={() => void fill(empty)}
           >
-            Suggest clips
+            {suggesting ? "Checking how clips move…" : "Suggest clips"}
           </Button>
+          {problem && (
+            <p role="status" className="text-muted-foreground">
+              {problem}
+            </p>
+          )}
         </div>
       )}
       {roles.length > 0 && (
@@ -98,7 +130,7 @@ export function AuditionPanel({ character, clips }: { character: Asset; clips: A
               role={role}
               clips={clips}
               value={chosen[role]}
-              onChange={(url) => setChosen({ ...chosen, [role]: url })}
+              onChange={(url) => setChosen((now) => ({ ...now, [role]: url }))}
             />
           ))}
         </div>
@@ -106,10 +138,19 @@ export function AuditionPanel({ character, clips }: { character: Asset; clips: A
       {group === "Actions" && (
         <NewAction
           chosen={chosen}
-          onAdd={(name) => setChosen({ ...chosen, [name]: suggest([name], clips)[name] })}
+          onAdd={(name) => {
+            setChosen({ ...chosen, [name]: undefined });
+            void fill([name]);
+          }}
         />
       )}
-      {!SHOWCASE && <MotionSets clips={clips} chosen={chosen} onChoose={setChosen} />}
+      {!SHOWCASE && (
+        <MotionSets
+          clips={clips}
+          chosen={chosen}
+          onChoose={setChosen}
+        />
+      )}
     </div>
   );
 }

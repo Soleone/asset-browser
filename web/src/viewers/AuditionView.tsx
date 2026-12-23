@@ -47,6 +47,7 @@ export default function AuditionView({ character, steps }: { character: Asset; s
     return {
       clips,
       order,
+      speeds: order.map((i) => motions[i].velocity.length()),
       notes: remarks(new Map(steps.map(({ role }, i) => [role, motions[order[i]]]))),
       ...plan(order.map((i) => motions[i])),
     };
@@ -114,6 +115,11 @@ export default function AuditionView({ character, steps }: { character: Asset; s
               onClick={() => setJump({ cue: played.cues.findIndex((cue) => cue.step === i) })}
             >
               {step.role}
+              {played.speeds[i] > 0.2 && (
+                <span className="text-muted-foreground tabular-nums">
+                  {played.speeds[i].toFixed(1)} m/s
+                </span>
+              )}
             </Button>
           </li>
         ))}
