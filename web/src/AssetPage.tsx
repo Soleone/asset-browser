@@ -11,6 +11,7 @@ import {
   type MetahumanOptions,
   type MetahumanPreview,
   type MetahumanPreviewView,
+  type Pivot,
   changeDraft,
   changePicture,
   createPart,
@@ -59,6 +60,13 @@ const sameGlow = (asked: Glow | null | undefined, made: DraftTake["glow"]) =>
     ? asked.strength === made.strength &&
       (!asked.colors || asked.colors.toSorted().join() === made.colors.toSorted().join())
     : !asked && !made;
+const uses: { value: Pivot; label: string; origin: string }[] = [
+  { value: "stands", label: "Stands or is held", origin: "the middle of its base" },
+  { value: "hangs", label: "Hangs", origin: "the middle of its top" },
+  { value: "wall", label: "On a wall", origin: "the middle of its back" },
+  { value: "door", label: "Door", origin: "the bottom of its left side, seen from the front" },
+  { value: "lid", label: "Lid", origin: "the bottom of its back, where the hinges are" },
+];
 const details: Record<MeshQuality, string> = { draft: "Rough", standard: "Full" };
 const metahumanViewLabels: [MetahumanPreviewView, string][] = [
   ["full_front", "Full front"],
@@ -139,6 +147,7 @@ export function AssetPage({
     (form.triangles !== current?.triangles ||
       (form.size ?? null) !== (current.size ?? null) ||
       (form.underside ?? "") !== (current.underside ?? "") ||
+      (form.pivot ?? "stands") !== (current.pivot ?? "stands") ||
       Boolean(form.match) !== Boolean(current.match) ||
       (draft.kind === "character" &&
         (form.assembly ?? "freeform") !== (current?.assembly ?? "freeform")) ||
@@ -618,12 +627,28 @@ export function AssetPage({
                     onChange={(assembly) => change({ assembly })}
                   />
                 )}
-                {draft.kind === "prop" && (
+                {(draft.kind === "prop" || form.assembly !== "metahuman-garment") && (
                   <SizeField
+                    kind={draft.kind}
                     value={form.size}
                     made={current?.sizeCm}
                     onChange={(size) => change({ size })}
                   />
+                )}
+                {draft.kind === "prop" && (
+                  <div className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-medium">Used as</span>
+                    <FilterSelect
+                      label="Used as"
+                      items={uses}
+                      value={form.pivot ?? "stands"}
+                      onChange={(pivot) => change({ pivot: pivot as Pivot })}
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      Its origin is{" "}
+                      {uses.find(({ value }) => value === (form.pivot ?? "stands"))?.origin}.
+                    </span>
+                  </div>
                 )}
                 {draft.kind === "prop" && (
                   <label className="flex flex-col gap-1.5 text-sm">

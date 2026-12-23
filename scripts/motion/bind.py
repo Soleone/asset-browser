@@ -39,7 +39,7 @@ bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 # Simple before it and fits the fingers its own way after it. Neither is valid here.
 source = Path(__file__).resolve().parents[2] / 'mesh/rig.py'
 code = source.read_bytes()
-if hashlib.sha256(code).hexdigest() != '533a478529eef06ece23ede31ca81199696edf795b3a76cd9304e2128fd383ee':
+if hashlib.sha256(code).hexdigest() != '50740b887199679878ed3aaa2098a47a4090aa9ee7343a46ad9eabdf6cfa057b':
     raise ValueError('Review changes to donor fitting before use')
 text = code.decode()
 exec(compile(text[text.index('def bounds'):text.index('def hand_frame')], str(source), 'exec'))

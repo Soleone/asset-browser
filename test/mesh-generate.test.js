@@ -230,7 +230,7 @@ fs.writeFileSync('answer.json', JSON.stringify(answer));`, { mode: 0o755 });
 }
 const seen = (usable, more) => ({ pictures: [{ image: 1, shows: '', usable, reason: usable ? 'whole' : 'cropped' }], pick: Number(usable), redraw: usable ? '' : 'a flat slab', glows: false, ...more });
 const mesh = (usable, colors = '') => ({ usable, reason: usable ? 'fine' : 'a hole', colors });
-const lid = { action: 'new', kind: 'prop', prompt: 'Chest Lid', size: 1, imageModel: 'flux2', takes: 1, check: true };
+const lid = { action: 'new', kind: 'prop', prompt: 'Chest Lid', size: 1, pivot: 'lid', imageModel: 'flux2', takes: 1, check: true };
 
 test('generate.check: in one go, a wrong picture is drawn again and a wrong mesh is built again', async t => {
   const { directory, meshes, pack } = fixture(t);
@@ -544,7 +544,7 @@ test('generate.steps: stop after the pictures and the mesh, keep every take, and
   assert.deepEqual(meshes.drafts().drafts.map(({ id }) => id), [next.id]);
 });
 
-test('generate.size: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {
+test('generate.size, generate.pivot: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {
   const { db, directory, meshes, packs, previews } = fixture(t);
   const env = process.env.ASSET_BROWSER_CODEX;
   t.after(() => { process.env.ASSET_BROWSER_CODEX = env; });
@@ -552,15 +552,15 @@ test('generate.size: a prop without a size is estimated once, and one made with 
   const { id } = await meshes.draft({ action: 'new', ...prop, auto: true });
   await meshes.wait();
   const asset = () => meshes.drafts().drafts.find(draft => draft.id === id);
-  assert.match(asset().error.message, /Enter its longest side/);
+  assert.match(asset().error.message, /Couldn't estimate the size/);
 
   process.env.ASSET_BROWSER_CODEX = join(directory, 'codex-size');
   writeFileSync(process.env.ASSET_BROWSER_CODEX, `#!/usr/bin/env node
 if (process.argv[2] === 'login') console.log('Logged in using ChatGPT');
-else require('node:fs').writeFileSync('answer.json', JSON.stringify({ object: 'door key', longest: 'shaft', meters: 0.1 }));`, { mode: 0o755 });
+else require('node:fs').writeFileSync('answer.json', JSON.stringify({ object: 'door key', longest: 'shaft', meters: 0.1, use: 'hangs' }));`, { mode: 0o755 });
   await meshes.draft({ action: 'run', id });
   await meshes.wait();
-  assert.deepEqual([asset().size, asset().takes.finish[0].size, asset().error], [0.1, 0.1, undefined]);
+  assert.deepEqual([asset().size, asset().takes.finish[0].size, asset().settings.pivot, asset().takes.finish[0].pivot, asset().error], [0.1, 0.1, 'hangs', 'hangs', undefined]);
   await meshes.draft({ action: 'set', id, size: 0.2 });
   assert.equal(asset().size, 0.2);
 
@@ -770,7 +770,7 @@ test('mesh.publish: an existing file is never overwritten', async t => {
 
 test('mesh.request: rejects impossible sizes and unknown kinds; reports pipeline failures', async t => {
   const { meshes, pack } = fixture(t);
-  await assert.rejects(run(meshes, { kind: 'prop', prompt: 'A stool', pack: pack.title, size: 0 }), /longest side/);
+  await assert.rejects(run(meshes, { kind: 'prop', prompt: 'A stool', pack: pack.title, size: 0 }), /up to 100 meters/);
   await assert.rejects(run(meshes, { kind: 'vehicle', prompt: 'A cart' }), /kind/);
   await assert.rejects(run(meshes, { kind: 'prop', prompt: 'An urn', quality: 'ultra' }), /draft or standard/);
   await assert.rejects(run(meshes, { kind: 'prop', prompt: 'An urn', triangles: 100 }), /5000 to 75000/);

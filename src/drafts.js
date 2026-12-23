@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { imageModels, meshModels } from './generation-models.js';
-import { validSize } from './checks.js';
+import { pivots, validSize } from './checks.js';
 import { meshSizeCm } from './mesh-size.js';
 import { triangleLimits } from './mesh-master.js';
 import { defaultStyle, isGarment } from './openai-images.js';
@@ -40,7 +40,7 @@ function checked(draft) {
   oneOf('a kind', kind, ['prop', 'character']);
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a description of 1 to 2000 characters');
   if (typeof draft.style !== 'string' || !draft.style.trim() || draft.style.length > 500) throw new Error('Enter a style of 1 to 500 characters');
-  if (size != null && !validSize(size)) throw new Error('Choose a longest side of up to 100 meters, or none to have it estimated');
+  if (size != null && !validSize(size)) throw new Error('Choose a size of up to 100 meters, or none to have it estimated');
   // A skin's picture must keep the outline, which only FLUX.2 klein is known to do.
   oneOf('an image model', settings.imageModel, draft.skinOf ? ['flux2'] : Object.keys(imageModels));
   const { most } = imageModels[settings.imageModel];
@@ -50,11 +50,12 @@ function checked(draft) {
   if (settings.quality === 'draft' && !meshModels[settings.meshModel].rough) throw new Error(`${meshModels[settings.meshModel].label} has no rough detail. Choose Standard or another mesh model`);
   const [least, limit] = triangleLimits[kind];
   if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
-  const { glow, underside, assembly, match, check, back } = settings;
+  const { glow, underside, assembly, match, check, back, pivot } = settings;
   if (match !== undefined && typeof match !== 'boolean') throw new Error('Match the colors of the picture: true or false');
   if (check !== undefined && typeof check !== 'boolean') throw new Error('Check the results: true or false');
   if (back !== undefined && typeof back !== 'boolean') throw new Error('Draw the back too: true or false');
   if (assembly && (kind !== 'character' || !humanAssemblies.includes(assembly))) throw new Error(`Choose a character assembly: ${humanAssemblies.join(', ')}`);
+  if (pivot) oneOf('a use', pivot, kind === 'prop' ? pivots : ['stands']);
   if (underside && (kind !== 'prop' || typeof underside !== 'string' || underside.length > 300)) throw new Error('Describe the underside of a prop in up to 300 characters');
   if (glow && (!Number.isFinite(glow.strength) || glow.strength < glowStrength[0] || glow.strength > glowStrength[1])) throw new Error(`Choose a glow strength from ${glowStrength.join(' to ')}`);
   if (glow?.colors && !(Array.isArray(glow.colors) && glow.colors.length && glow.colors.length <= 10 && glow.colors.every(color => /^#[a-f0-9]{6}$/.test(color)))) throw new Error('Choose 1 to 10 glowing colors, like #40e0d0');
@@ -72,12 +73,12 @@ function redirected({ direction, prompt: before }, prompt) {
   return { ...direction, raw: prompt, effective: prompt.trim() + direction.effective.slice(old.length) };
 }
 
-function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly, match, check, back }) {
+function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly, match, check, back, pivot }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
   return checked({ ...draft, ...given({ prompt, style, size }), direction: redirected(draft, prompt),
-    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, match, check, back,
+    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, match, check, back, pivot,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }
 
@@ -196,26 +197,33 @@ export function draftStore(root) {
       const mesh = picked(draft, 'mesh');
       const { triangles, glow, underside, assembly, match = false } = draft.settings;
       const mode = draft.kind === 'character' ? (assembly || 'freeform') : undefined;
-      let size = draft.kind === 'prop' ? draft.size : undefined;
-      if (draft.kind === 'prop' && !size) {
-        size = await estimateSize(draft, join(dir, picked(draft, 'image').picture));
-        save({ ...get(draft.id), size });
+      let { size } = draft;
+      let { pivot } = draft.settings;
+      if (mode === 'metahuman-garment') size = undefined; // it fits the MetaHuman's body
+      else if (!size || (draft.kind === 'prop' && !pivot)) {
+        const guess = await estimateSize(draft, join(dir, picked(draft, 'image').picture))
+          .catch(error => { if (draft.kind === 'prop' && !size) throw error; return { size: 1.8, pivot: 'stands' }; });
+        size ||= guess.size;
+        pivot ||= guess.pivot;
+        const latest = get(draft.id);
+        save({ ...latest, size, settings: { ...latest.settings, pivot } });
       }
+      pivot ??= 'stands';
       const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.size === size
-        && sameGlow(glow, take.glow) && (take.underside || '') === (underside || '') && (take.match ?? false) === match
+        && sameGlow(glow, take.glow) && (take.underside || '') === (underside || '') && (take.match ?? false) === match && (take.pivot ?? 'stands') === pivot
         && (draft.kind !== 'character' || (take.assembly || 'freeform') === mode));
       if (done) return [done];
       const id = randomUUID();
       const started = Date.now();
       const [built] = await run(['finish', draft.kind, join(dir, 'finish', id), join(dir, 'mesh', mesh.id),
         join(dir, picked(draft, 'image').picture), join(dir, picked(draft, 'cutout').picture),
-        ...(size ? ['--size', size] : []), '--triangles', triangles, ...(underside ? [`--underside=${underside}`] : []), ...(match ? ['--match'] : []),
+        ...(size ? ['--size', size] : []), '--pivot', pivot, '--triangles', triangles, ...(underside ? [`--underside=${underside}`] : []), ...(match ? ['--match'] : []),
         ...(mode && mode !== 'freeform' ? ['--assembly', mode] : []),
         ...(glow ? ['--glow', glow.strength, ...(glow.colors ? ['--glow-colors', ...glow.colors] : [])] : [])]);
       const inside = file => relative(dir, file).replaceAll('\\', '/');
       const files = Object.fromEntries(['glb', 'fbx', 'hands', 'preview', 'stats', 'rig', 'master'].flatMap(key => built[key] ? [[key, inside(built[key])]] : []));
       const textures = built.textures ? Object.fromEntries(Object.entries(built.textures).map(([k, v]) => [k, inside(v)])) : undefined;
-      return [{ id, from: mesh.id, triangles, size, sizeCm: built.delivery.sizeCm, underside: underside || undefined, ...(match && { match }), ...(mode && { assembly: mode }), glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
+      return [{ id, from: mesh.id, triangles, size, pivot, sizeCm: built.delivery.sizeCm, underside: underside || undefined, ...(match && { match }), ...(mode && { assembly: mode }), glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
         files, ...(textures && { textures }), warnings: built.delivery.warnings, built: { ...built, ...files, image: undefined } }];
     },
   };

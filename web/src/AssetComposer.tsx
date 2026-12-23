@@ -95,7 +95,7 @@ export function AssetComposer({
         auto,
         check,
         ...(kind === "character" && { assembly }),
-        ...(kind === "prop" && { size }),
+        ...(assembly === "freeform" || kind === "prop" ? { size } : {}),
         ...(picture
           ? { imageData: picture.data }
           : {
@@ -241,7 +241,9 @@ export function AssetComposer({
           />
         )}
 
-        {kind === "prop" && <SizeField value={size} onChange={setSize} />}
+        {(kind === "prop" || assembly === "freeform") && (
+          <SizeField kind={kind} value={size} onChange={setSize} />
+        )}
 
         <div className="flex flex-col gap-3">
           <label className="flex items-center gap-2 text-sm">

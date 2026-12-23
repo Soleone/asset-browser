@@ -1,7 +1,7 @@
 """Stage 4: put a generated character mesh on the UE mannequin skeleton by copying the mannequin's skin weights.
 
 usage: blender -b --python rig.py -- SKM_Manny_Simple.fbx character.fbx out_dir
-character.fbx is a cleanup.py result (meters, feet at the origin, facing -Y like the mannequin). Writes
+character.fbx is a cleanup.py result (meters, feet at the origin, facing -Y like the mannequin). It keeps its height. Writes
 <out_dir>/<name>_rigged.fbx (armature + mesh, for import onto SK_Mannequin), <name>-poses.png (rest pose and a
 test pose from the front and side) and <name>.json.
 """
@@ -557,11 +557,22 @@ armature.name = "Armature" if "root" in armature.data.bones else "root"
 bpy.ops.object.select_all(action="DESELECT")
 armature.select_set(True)
 character.select_set(True)
+
+
+def resize(factor):
+    # The bones themselves, not a scale on the root: animations set that one back to 1.
+    for data in (armature.data, character.data):
+        data.transform(Matrix.Scale(factor, 4))
+
+
+# Delivered at its own height. The checks after it look at every character at the mannequin's.
+resize(1 / scale)
 bpy.ops.export_scene.fbx(
     filepath=str(out / f"{name}_rigged.fbx"), use_selection=True, object_types={"ARMATURE", "MESH"},
     add_leaf_bones=False, bake_anim=False, mesh_smooth_type="FACE", path_mode="COPY", embed_textures=True,
     armature_nodetype="NULL", primary_bone_axis="Y", secondary_bone_axis="X",
 )
+resize(scale)
 stats["armature_scale"] = [round(s, 4) for s in armature.scale]
 
 # Preview: rest pose, then a test pose that bends arms, legs and spine, each from the front and the side.

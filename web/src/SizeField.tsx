@@ -1,3 +1,4 @@
+import type { MeshKind } from "@/api";
 import {
   InputGroup,
   InputGroupAddon,
@@ -5,12 +6,14 @@ import {
   InputGroupText,
 } from "@/components/ui/input-group";
 
-/** The longest side of a prop. Typed in centimeters, kept in meters, and null to have it estimated. */
+/** The longest side of a prop or the height of a character. Typed in centimeters, kept in meters, and null to have it estimated. */
 export function SizeField({
+  kind,
   value,
   made,
   onChange,
 }: {
+  kind: MeshKind;
   value?: number | null;
   /** Width, depth and height of the game mesh on screen. */
   made?: number[];
@@ -18,7 +21,7 @@ export function SizeField({
 }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm">
-      <span className="font-medium">Longest side</span>
+      <span className="font-medium">{kind === "prop" ? "Longest side" : "Height"}</span>
       <InputGroup>
         <InputGroupInput
           type="number"

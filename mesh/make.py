@@ -6,6 +6,7 @@ usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] 
                                      [--back cutout] [--skin-of m]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
                                      [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"] [--match]
+                                     [--pivot stands|hangs|wall|door|lid]
        python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] [--loop] --seed n
        python3 make.py serve
 kind is prop or character. Props need --size, the real length of their longest side in meters. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
@@ -54,7 +55,7 @@ def metahuman_base_paths():
     return head, body
 
 # Props keep thin walls solid on a coarse grid and need few triangles; characters need a fine grid, 30k triangles and
-# 4K textures for faces to survive up close. Character height is rescaled to the mannequin when rigging.
+# 4K textures for faces to survive up close. Characters are this tall unless --size says otherwise.
 KINDS = {
     "prop": {"tris": 5000, "max_tris": 75000, "low_resolution": 192, "texture": 2048},
     "character": {"tris": 30000, "max_tris": 120000, "low_resolution": 512, "texture": 4096, "height": 1.8},
@@ -217,11 +218,11 @@ def paint_underside(mesh, look):
     run(*tool, "paint", mesh, folder / "painted-0.png")
 
 
-def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly, match):
+def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly, match, pivot):
     if assembly != "freeform" and kind != "character":
         raise ValueError("MetaHuman assembly only applies to characters")
     settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow, assembly=assembly,
-                    match=match)
+                    match=match, pivot=pivot)
     check_triangles(kind, settings["tris"])
     measure = real_size(kind, size)
     notes_file = stem.with_name(f"{stem.name}.json")
@@ -256,7 +257,7 @@ def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside
 
 def real_size(kind, size):
     if kind == "character":
-        return ("--height", KINDS[kind]["height"])
+        return ("--height", size or KINDS[kind]["height"])
     if not size:
         raise ValueError("Props need --size, the length of their longest side in meters")
     return ("--size", size)
@@ -280,7 +281,8 @@ def replay(kind, out, archive, target, route):
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
                 "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow"),
-                "assembly": recipe.get("assembly", "freeform"), "match": recipe.get("match")}
+                "assembly": recipe.get("assembly", "freeform"), "match": recipe.get("match"),
+                "pivot": recipe.get("pivot", "stands")}
     cutout = out / "winner.png"
     take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings)
     result = deliver(kind, out, "winner", take, cutout, settings, route)
@@ -301,6 +303,7 @@ def clean(kind, out, take, cutout, measure, settings):
         options.append("--occlusion")
     if settings.get("match"):
         options += ["--match", cutout]
+    options += ["--pivot", settings["pivot"]]
     if glow := settings.get("glow"):
         options += ["--glow", glow["strength"]]
         if glow.get("colors"):
@@ -350,7 +353,7 @@ def deliver(kind, out, pick, measured, cutout, settings, route):
                            "sizeCm": [round(side * 100, 1) for side in stats["size_m"]],
                            "textureSize": settings["texture"], "grid": settings["low_resolution"],
                            "route": route, "recipe": 1, "refit": stats.get(f"{lod}_refit", False),
-                           "glow": stats.get("glow"), "warnings": warnings}}
+                           "pivot": settings["pivot"], "glow": stats.get("glow"), "warnings": warnings}}
     if kind == "character":
         if not measured["reference_detail"]:
             warnings.append("Reference alignment failed; kept baked color.")
@@ -409,7 +412,7 @@ def execute(argv):
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
                     {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
-                    args.assembly, args.match)
+                    args.assembly, args.match, args.pivot)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -480,6 +483,7 @@ p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
 p.add_argument("--match", action="store_true", help="give the mesh the colors of the cutout")
+p.add_argument("--pivot", choices=["stands", "hangs", "wall", "door", "lid"], default="stands", help="how the prop is used, which decides its origin")
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)

@@ -208,8 +208,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   async function estimateSize(job, asset, picture) {
     begin(job, 'Estimating the size');
-    try { return await judgeSize(asker(parseVision(eye), signalOf(job)), { prompt: wanted(asset) }, picture); }
-    catch (error) { throw new Error(`Couldn't estimate the size: ${error.message}. Enter its longest side instead.`, { cause: error }); }
+    try { return await judgeSize(asker(parseVision(eye), signalOf(job)), { kind: asset.kind, prompt: wanted(asset) }, picture); }
+    catch (error) { throw new Error(`Couldn't estimate the size: ${error.message}. Enter it instead.`, { cause: error }); }
   }
 
   async function drawLocally(job, directory, { model: painter, takes, seed = 0, ...asked }) {
@@ -506,7 +506,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const { delivery } = meta;
     const original = meta.skinOf ?? { master: meta.master.id, name: skinOf.path.replace(/_\d+\.glb$/, ''), prompt: meta.prompt };
     return drafts.create({ id, kind: meta.kind, prompt, style: meta.style, takes, imageModel: 'flux2',
-      size: meta.kind === 'prop' ? Math.round(Math.max(...meshSizeCm(file)) * 10) / 1000 : undefined,
+      size: meta.kind === 'prop' ? Math.round(Math.max(...meshSizeCm(file)) * 10) / 1000 : meta.size ?? 1.8, pivot: delivery.pivot ?? undefined,
       triangles: delivery.requestedTriangles, underside: delivery.underside ?? undefined,
       // Its colors are new, so the ones that glow have to be found again.
       glow: delivery.glow ? { strength: delivery.glow.strength } : undefined,

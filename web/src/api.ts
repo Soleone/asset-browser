@@ -236,6 +236,7 @@ export type DraftTake = {
   sizeCm?: number[];
   glow?: Required<Glow> | null;
   underside?: string;
+  pivot?: Pivot;
   /** It has the colors of its picture instead of the mesh model's. */
   match?: boolean;
   assembly?: HumanAssembly;
@@ -257,6 +258,7 @@ export type DraftTake = {
   scene?: string;
   warnings?: string[];
 };
+export type Pivot = "stands" | "hangs" | "wall" | "door" | "lid";
 type DraftSettings = {
   imageModel: string;
   takes: number;
@@ -266,6 +268,8 @@ type DraftSettings = {
   glow?: Glow | null;
   /** What a prop looks like from below, to paint it; without it, it keeps the mesh model's guess. */
   underside?: string;
+  /** How a game places a prop, which decides where its origin is. */
+  pivot?: Pivot;
   /** Correct its colors toward the picture. */
   match?: boolean;
   /** Draw the back of the picture too, for the mesh model. */
@@ -286,7 +290,7 @@ export type Draft = {
   prompt: string;
   direction?: ApprovedDirection;
   style: string;
-  /** Meters of a prop's longest side, null until it is estimated. */
+  /** Meters of a prop's longest side or a character's height, null until it is estimated. */
   size?: number | null;
   createdAt: number;
   settings: DraftSettings;
