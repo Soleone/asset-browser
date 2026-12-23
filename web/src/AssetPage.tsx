@@ -1,5 +1,5 @@
 import { ArrowLeft, Box, Check, ChevronRight, LoaderCircle, TriangleAlert } from "lucide-react";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import {
   type Asset,
   type Draft,
@@ -30,6 +30,7 @@ import { DirectionProvenance } from "@/DirectionBar";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
+import { useNow } from "@/hooks/use-now";
 import { GlowField } from "@/GlowField";
 import { FilterSelect } from "@/FilterSelect";
 import { draftState, draftTitle, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
@@ -793,11 +794,7 @@ function madeWith(take: DraftTake, { models }: MeshSnapshot) {
 }
 
 function Progress({ text, since }: { text: string; since?: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow();
   return (
     <p role="status" className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
       <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />

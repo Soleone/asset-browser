@@ -26,6 +26,7 @@ import {
   resolveDirection,
 } from "@/direction";
 import { motionStatus, type useMeshJobs } from "@/mesh-jobs";
+import { MotionProgress } from "@/MotionProgress";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
 
@@ -87,6 +88,7 @@ export function GenerateMotion({
               <OpenMotion
                 key={open.id}
                 motion={open}
+                motions={state.motions}
                 job={state.jobs.find((job) => job.motion === open.id && !job.endedAt)}
                 refresh={refresh}
                 onOpen={onOpen}
@@ -243,12 +245,15 @@ function MotionForm({
 /** Every take of a motion playing side by side, each saved on its own. */
 function OpenMotion({
   motion,
+  motions,
   job,
   refresh,
   onOpen,
   onChange,
 }: {
   motion: Motion;
+  /** Every motion, for how long they usually take. */
+  motions: Motion[];
   job?: MeshJob;
   refresh: () => Promise<void>;
   onOpen: (asset: Asset) => void;
@@ -288,7 +293,11 @@ function OpenMotion({
             <>
               <p
                 role="status"
-                className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums"
+                className={
+                  job.phases
+                    ? "sr-only"
+                    : "flex items-center gap-2 text-sm text-muted-foreground tabular-nums"
+                }
               >
                 <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
                 {job.progress}
@@ -323,6 +332,7 @@ function OpenMotion({
           )}
         </div>
       </header>
+      {job?.phases && <MotionProgress job={job} phases={job.phases} motions={motions} />}
       {problem && (
         <p role="alert" className="wrap-anywhere text-sm text-destructive">
           {problem}

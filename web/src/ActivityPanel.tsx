@@ -8,13 +8,14 @@ import {
   Waves,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { stopFetch, stopGeneration, stopMesh } from "@/api";
 import { AssetPicture } from "@/AssetGrid";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { elapsed } from "@/FetchActivity";
 import type { ActivityEntry, activity } from "@/activity";
+import { useNow } from "@/hooks/use-now";
 import { IconButton, Tip } from "@/Tip";
 
 const icons = {
@@ -185,10 +186,6 @@ function ActivityRow({
 }
 
 function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow();
   return <span className="tabular-nums"> · {elapsed(since, now)}</span>;
 }

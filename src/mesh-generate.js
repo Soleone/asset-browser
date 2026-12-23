@@ -97,7 +97,7 @@ function unfinishedJobs(db) {
   db.exec('CREATE TABLE IF NOT EXISTS unfinished_jobs (id INTEGER PRIMARY KEY, job TEXT NOT NULL)');
   return {
     save(jobs) {
-      for (const { startedAt, ...job } of jobs) db.prepare('INSERT INTO unfinished_jobs (job) VALUES (?)').run(JSON.stringify(job));
+      for (const { startedAt, phases, ...job } of jobs) db.prepare('INSERT INTO unfinished_jobs (job) VALUES (?)').run(JSON.stringify(job));
     },
     take: () => db.prepare('DELETE FROM unfinished_jobs RETURNING id, job').all().sort((a, b) => a.id - b.id).map(({ job }) => JSON.parse(job)),
   };
@@ -142,6 +142,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     child.stdin.on('error', () => {});
     createInterface({ input: child.stdout }).on('line', line => {
       if (line.startsWith('step: ')) started.request?.onStep(line.slice(6));
+      else if (line.startsWith('phase: ')) started.request?.onPhase(line.slice(7));
       else if (line.startsWith('model: ')) [, model, loadedModel = loadedModel] = line.split(' ');
       else if (line.startsWith('{')) started.request?.onAnswer(line);
     });
@@ -154,17 +155,18 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   }
 
   // Runs one make.py command in the service, showing its steps as the job's progress; resolves the JSON lines it printed.
-  async function make(job, args) {
+  // Results that shouldn't wait for the rest go to onResult as they come.
+  async function make(job, args, onResult) {
     clearTimeout(idle);
     await draining;
     const service = worker ??= startWorker();
     service.stderr = '';
     const results = [];
     return new Promise((resolve, reject) => {
-      service.request = { reject, onStep: text => { job.progress = text; }, onAnswer: line => {
+      service.request = { reject, onStep: text => { job.progress = text; }, onPhase: name => { job.phases[name] = Date.now(); }, onAnswer: line => {
         let answer;
         try { answer = JSON.parse(line); } catch { return reject(new Error('Invalid mesh worker response')); }
-        if (!('end' in answer)) results.push(answer);
+        if (!('end' in answer)) onResult ? onResult(answer) : results.push(answer);
         else if (answer.end) reject(new Error([answer.end, ...service.stderr.trim().split('\n').slice(-20)].join('\n').trim()));
         else resolve(results);
       } };
@@ -322,12 +324,25 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const { prompt, duration, loop, direction } = motions.get(job.motion);
     const effective = direction ? motionSentence(direction.effective) : prompt;
     motions.note(job.motion, { error: undefined });
+    job.phases = { load: Date.now() };
     const body = join(work, 'manny.glb');
     if (!fake) await writeManny(db, previews, body);
     await sounds?.release();
     if (job.state === 'stopping') throw new Error('Stopped');
-    const made = await make(job, ['motion', join(work, 'takes'), body, `--prompt=${effective}`, '--duration', duration, '--takes', job.takes, '--seed', job.seed, ...(loop ? ['--loop'] : [])]);
-    for (const { glb, seed, warnings } of made) motions.add(job.motion, { clip: await clipOnly(readFileSync(nativePath(glb))), seed, warnings });
+    // After a restart the job makes its takes again, also those it already added.
+    const had = new Set(motions.get(job.motion).takes.map(({ seed }) => seed));
+    const adding = [];
+    let failure;
+    const add = async ({ glb, seed, warnings }) => {
+      if (!had.has(seed)) motions.add(job.motion, { clip: await clipOnly(readFileSync(nativePath(glb))), seed, warnings });
+    };
+    try {
+      await make(job, ['motion', join(work, 'takes'), body, `--prompt=${effective}`, '--duration', duration, '--takes', job.takes, '--seed', job.seed, ...(loop ? ['--loop'] : [])],
+        take => adding.push(add(take).catch(error => { failure ??= error; })));
+    } finally { await Promise.all(adding); }
+    if (failure) throw failure;
+    const { load, generate, fit } = job.phases;
+    motions.note(job.motion, { seconds: { load: (generate - load) / 1000, take: (fit - generate) / 1000 / job.takes, fit: (Date.now() - fit) / 1000 } });
   }
 
   // What characters and creatures are painted over. Only WSL can read the mesh models folder, so Windows asks it for the
@@ -543,7 +558,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       if (working) throw new Error('Wait until its takes are done');
       if (!Number.isInteger(takes) || takes < 1 || takes > 4) throw new Error('Choose 1 to 4 takes');
       const made = action === 'new' ? motions.create(input) : motions.get(id);
-      const seed = made.takes.length ? made.takes.at(-1).seed + 1 : randomInt(2 ** 31);
+      const seed = made.takes.length ? Math.max(...made.takes.map(({ seed }) => seed)) + 1 : randomInt(2 ** 31);
       enqueue({ id: randomUUID(), action: 'motion', motion: made.id, prompt: made.prompt, takes, seed });
       return made;
     }

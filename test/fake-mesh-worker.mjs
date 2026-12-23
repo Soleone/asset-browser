@@ -39,11 +39,14 @@ async function motion(out, options) {
   doc.createAnimation('0').addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(root).setTargetPath('translation').setSampler(sampler));
   mkdirSync(out, { recursive: true });
   const option = name => Number(options[options.indexOf(name) + 1]);
+  console.log('phase: generate');
   for (let i = 0; i < option('--takes'); i++) {
+    if (i && options.includes('--prompt=wait after one')) { console.log('step: Waiting'); await new Promise(() => {}); }
     const glb = join(out, `${i}.glb`);
     writeFileSync(glb, await new NodeIO().writeBinary(doc));
     console.log(JSON.stringify({ seed: option('--seed') + i, warnings: i ? ['Barely moves.'] : [], glb }));
   }
+  console.log('phase: fit');
 }
 
 async function execute([step, kind, out, ...rest]) {

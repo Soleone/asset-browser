@@ -213,6 +213,8 @@ export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
     draft?: string;
     motion?: string;
     step?: DraftStep | "save";
+    /** When each phase of a motion began. */
+    phases?: Partial<Record<MotionPhase, number>>;
     results: MeshResult[];
   };
 /** Parts in these colors give off light. Without colors, the brightest parts do. */
@@ -372,6 +374,8 @@ export const metahumanPreviewUrl = (
   updatedAt?: number,
 ) => `/api/drafts/${draft}/${take}/metahuman/${view}${updatedAt ? `?v=${updatedAt}` : ""}`;
 
+export const motionPhases = ["load", "generate", "fit"] as const;
+type MotionPhase = (typeof motionPhases)[number];
 export type MotionTake = {
   id: string;
   seed: number;
@@ -388,6 +392,8 @@ export type Motion = {
   loop?: boolean;
   createdAt: number;
   takes: MotionTake[];
+  /** How long its last job took: the model to load, each take, and the rest on Manny. */
+  seconds?: { load: number; take: number; fit: number };
   error?: string;
 };
 const motionAction = (body: Record<string, unknown>) =>

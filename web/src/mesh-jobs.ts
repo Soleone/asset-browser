@@ -100,10 +100,24 @@ export function motionStatus({ takes, error }: Motion, job?: MeshJob) {
 
 /** The middle time of earlier takes like this one, in seconds. */
 export function usualSeconds(drafts: Draft[], step: DraftStep, like: Partial<DraftTake>) {
-  const times = drafts
-    .flatMap((draft) => draft.takes[step])
-    .filter((take) => take.model === like.model && take.quality === like.quality)
-    .flatMap((take) => take.seconds ?? [])
-    .sort((a, b) => a - b);
-  return times[Math.floor(times.length / 2)];
+  return middle(
+    drafts
+      .flatMap((draft) => draft.takes[step])
+      .filter((take) => take.model === like.model && take.quality === like.quality)
+      .flatMap((take) => take.seconds ?? []),
+  );
 }
+
+/** The middle time of each phase in earlier motions, in seconds, or nothing before the first one. */
+export function usualMotionSeconds(motions: Motion[], takes: number) {
+  const times = motions.flatMap(({ seconds }) => seconds ?? []);
+  if (!times.length) return;
+  return {
+    load: middle(times.map(({ load }) => load))!,
+    generate: middle(times.map(({ take }) => take))! * takes,
+    fit: middle(times.map(({ fit }) => fit))!,
+  };
+}
+
+const middle = (times: number[]): number | undefined =>
+  times.toSorted((a, b) => a - b)[Math.floor(times.length / 2)];

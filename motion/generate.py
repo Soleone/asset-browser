@@ -1,6 +1,6 @@
 """Text to raw motion with Kimodo, in its own Python env: generate.py <out> --prompt <text> --duration s --takes n --seed n
-Writes each take to <out>: <n>.npz and .bvh on Kimodo's own skeleton, and <n>.json with its seed and warnings. Needs
-HF_HOME. The model loads once and stays for every take, since loading takes most of the time."""
+Writes each take to <out>: <n>.npz and .bvh on Kimodo's own skeleton, and <n>.json with its seed and warnings, then prints
+"take: <n>". Needs HF_HOME. The model loads once and stays for every take, since loading takes most of the time."""
 import argparse
 import json
 import os
@@ -32,8 +32,8 @@ out = sys.stdout
 sys.stdout = sys.stderr
 
 
-def step(text):
-    print(f'step: {text}', file=out, flush=True)
+def tell(kind, text):
+    print(f'{kind}: {text}', file=out, flush=True)
 
 
 def warnings(issues):
@@ -68,19 +68,21 @@ def main():
     parser.add_argument('--takes', type=int, required=True)
     parser.add_argument('--seed', type=int, required=True)
     options = parser.parse_args()
-    step('Loading the motion model')
+    tell('step', 'Loading the motion model')
     import torch
     from kimodo import load_model
     if not torch.cuda.is_available():
         sys.exit('Motion needs an NVIDIA GPU')
     model = load_model(MODEL, device='cuda:0', default_family='Kimodo')
+    tell('phase', 'generate')
     for i in range(options.takes):
-        step(f'Generating take {i + 1} of {options.takes}')
+        tell('step', f'Generating take {i + 1} of {options.takes}')
         stem = options.out / str(i)
         seed = options.seed + i
         write_take(model, stem, options.prompt, options.duration, seed)
         checked = warnings(score_take_file(stem, options.prompt)['issues'])
         stem.with_suffix('.json').write_text(json.dumps({'seed': seed, 'warnings': checked}))
+        tell('take', i)
 
 
 if __name__ == '__main__':

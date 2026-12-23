@@ -18,7 +18,8 @@ open edges and the pick. Characters also report pose and reference checks for ea
 serve keeps the mesh model loaded between jobs: it takes the arguments of one command per stdin line, as a JSON array,
 and ends each with a JSON line holding "end" (null, or the error). ["load"] only loads the model. "model: loading
 <name>", "model: ready <name>" and "model: off" lines follow its state. Closing stdin stops everything, even mid-job.
-motion writes takes of an animation for UE5 Manny, whose mesh it needs, with the scripts in ../motion.
+motion writes takes of an animation for UE5 Manny, whose mesh it needs, with the scripts in ../motion. Each take's result
+comes as soon as it is on Manny, in any order. "phase: generate" and "phase: fit" lines mark when those parts start.
 cutout, mesh and finish are build's steps one at a time, for a pipeline that stops between them.
 --skin-of takes the retained inputs of a finished asset: images paints over its picture, cutout keeps its outline and
 mesh keeps its shape, with new colors and materials.
@@ -463,16 +464,33 @@ def motion(out, body, prompt, duration, takes, seed, loop):
     mesh_model.close()  # the text encoder needs its system memory
     scripts = HERE.parent / "motion"
     out.mkdir(parents=True)
-    # It prints its own steps, unlike the other stages.
-    subprocess.run([MODELS / "kimodo/.venv/bin/python", scripts / "generate.py", out, f"--prompt={prompt}", "--duration", str(duration),
-                    "--takes", str(takes), "--seed", str(seed)], check=True, stdin=subprocess.DEVNULL)
-    step("Putting it on Manny")
-    stems = [out / str(index) for index in range(takes)]
+
+    def fit(stem):
+        run(BLENDER, "-b", "-t", 4, "--factory-startup", "--python-exit-code", 1, "--python", scripts / "fit.py", "--",
+            stem, body, *["--loop"] * loop)
+        result = {**json.loads(stem.with_suffix(".json").read_text()), "glb": f"{stem}.glb"}
+        # One write, since print adds the line break in a second one that another take could get in between.
+        sys.stdout.write(json.dumps(result) + "\n")
+        sys.stdout.flush()
+
+    command = [MODELS / "kimodo/.venv/bin/python", scripts / "generate.py", out, f"--prompt={prompt}", "--duration", str(duration),
+               "--takes", str(takes), "--seed", str(seed)]
+    fits = []
+    # Takes go on Manny while the next ones are generated: that needs the CPU, not the GPU.
     with ThreadPoolExecutor(takes) as pool:
-        list(pool.map(lambda stem: run(BLENDER, "-b", "-t", 4, "--factory-startup", "--python-exit-code", 1, "--python",
-                                       scripts / "fit.py", "--", stem, body, *["--loop"] * loop), stems))
-    for stem in stems:
-        print(json.dumps({**json.loads(stem.with_suffix(".json").read_text()), "glb": f"{stem}.glb"}), flush=True)
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True) as generator:
+            for line in generator.stdout:
+                if line.startswith("take: "):
+                    fits.append(pool.submit(fit, out / line.removeprefix("take: ").strip()))
+                else:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+        if generator.returncode:
+            raise subprocess.CalledProcessError(generator.returncode, command)
+        print("phase: fit", flush=True)
+        step("Putting it on Manny")
+    for done in fits:
+        done.result()
 
 
 def finish(out, name, result):

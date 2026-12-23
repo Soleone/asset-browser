@@ -25,11 +25,28 @@ for line in sys.stdin:
     else: out.write_text('x')
     print(json.dumps({'done': str(out)}), flush=True)
 '''
+# The second take waits until the first is on Manny, so it only gets there when takes don't wait for each other.
+KIMODO = '''#!/usr/bin/env python3
+import json, sys, time
+from pathlib import Path
+out = Path(sys.argv[2])
+print('phase: generate', flush=True)
+for take in range(2):
+    (out / f'{take}.json').write_text(json.dumps({'seed': take, 'warnings': []}))
+    print(f'take: {take}', flush=True)
+    deadline = time.monotonic() + 10
+    while not (out / f'{take}.glb').exists():
+        if '--prompt=fail' in sys.argv or time.monotonic() > deadline: sys.exit(1)
+        time.sleep(.01)
+'''
 # The take from seed 2 comes out closed, the rest with three open edges.
 BLENDER = '''#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
 args = sys.argv[sys.argv.index('--') + 1:]
+if 'fit.py' in ' '.join(sys.argv):
+    Path(args[0] + '.glb').write_text('x')
+    sys.exit()
 mesh, out = map(Path, args[:2])
 tris = args[args.index('--tris') + 1]
 out.mkdir(parents=True)
@@ -44,7 +61,8 @@ class ServiceTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for path, text in [('trellis2/env/bin/python', TRELLIS), ('pixal3d/env/bin/python', TRELLIS), ('blender', BLENDER)]:
+        for path, text in [('trellis2/env/bin/python', TRELLIS), ('pixal3d/env/bin/python', TRELLIS), ('blender', BLENDER),
+                           ('kimodo/.venv/bin/python', KIMODO)]:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text)
             (self.root / path).chmod(0o700)
@@ -111,6 +129,16 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(Path(result['master']).exists())
         self.assertTrue(stem.with_suffix('.ply').exists())
         self.assertFalse((out / 'mesh').exists())
+
+    def test_a_motion_take_does_not_wait_for_the_next(self):
+        def motion(prompt):
+            return self.ask('motion', self.root / prompt, 'manny.glb', f'--prompt={prompt}', '--takes', 2, '--seed', 0)
+        *takes, end = motion('walk')
+        self.assertIsNone(end['end'])
+        self.assertEqual([Path(take['glb']).name for take in takes], ['0.glb', '1.glb'])
+        first, end = motion('fail')
+        self.assertEqual(Path(first['glb']).name, '0.glb')
+        self.assertIn('exit status 1', end['end'])
 
     def test_errors_leave_the_service_running(self):
         self.assertIn('5000 to 75000', self.build('urn', '--triangles', 10)[-1]['end'])
