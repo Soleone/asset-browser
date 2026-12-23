@@ -2,6 +2,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { catalogAgent } from './agent.js';
 import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
@@ -43,6 +44,14 @@ function sendJson(res, status, body, catalogTiming) {
   res.end(payload);
 }
 
+const forever = 'max-age=31536000, immutable';
+
+// Closes the file also when the page goes on before it has all of it, as when scrolling fast past many pictures.
+function sendFile(res, file, type, caching) {
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': caching });
+  pipeline(createReadStream(file), res, () => {});
+}
+
 async function readJson(req, limit = Infinity) {
   const chunks = [];
   let size = 0;
@@ -79,16 +88,15 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp|\.glb|\.ogg)$/);
   const asset = url.pathname === '/' ? 'index.html' : url.pathname.match(/^\/((?:assets\/)?[\w.-]+)$/)?.[1];
   if (req.method === 'GET' && asset && siteTypes[extname(asset)] && existsSync(join(site, asset))) {
-    res.writeHead(200, { 'Content-Type': siteTypes[extname(asset)] });
-    return createReadStream(join(site, asset)).pipe(res);
+    // A built file is named after its content; the page that names them is always asked for.
+    return sendFile(res, join(site, asset), siteTypes[extname(asset)], asset.startsWith('assets/') ? forever : 'no-cache');
   }
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(503, { 'Content-Type': 'text/plain' });
     return res.end('The Asset Browser page is not built. Run pnpm build in the asset-browser checkout.');
   }
   if (req.method === 'GET' && preview) {
-    res.writeHead(200, { 'Content-Type': mediaTypes[preview[2]], 'Cache-Control': 'max-age=31536000, immutable' });
-    return createReadStream(join(previewDir, preview[1] + preview[2])).on('error', () => res.end()).pipe(res);
+    return sendFile(res, join(previewDir, preview[1] + preview[2]), mediaTypes[preview[2]], forever);
   }
   if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), folderRoots: folders(db).map(f => f.path), generatedRoot: sounds?.registeredRoot(), kinds, lists: pickLists(db), tags: tagCounts(db), labels: usedLabels(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(db, fetching?.cache, fetching?.scratch) });
   if (req.method === 'GET' && url.pathname === '/api/packs/inventory') {
@@ -329,30 +337,26 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   const motionTake = url.pathname.match(/^\/api\/motions\/([\w-]+)\/([\w-]+)$/);
   if (meshes && req.method === 'GET' && motionTake) {
     const file = meshes.motionFile(motionTake[1], motionTake[2]);
-    res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'max-age=31536000, immutable' });
-    return createReadStream(file).on('error', () => res.end()).pipe(res);
+    return sendFile(res, file, 'model/gltf-binary', forever);
   }
   const draftMetahuman = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/metahuman\/(full_front|full_34|head_front|head_34|motion_[0-3])$/);
   if (meshes && req.method === 'GET' && draftMetahuman) {
     const file = meshes.draftMetahumanFile(...draftMetahuman.slice(1));
     if (!file) return sendJson(res, 404, { error: 'That MetaHuman render is no longer available' });
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
-    return createReadStream(file).on('error', () => res.end()).pipe(res);
+    return sendFile(res, file, 'image/png', 'no-store');
   }
   const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene)$/);
   if (meshes && req.method === 'GET' && draftFile) {
     const file = meshes.draftFile(...draftFile.slice(1));
     if (!file) return sendJson(res, 404, { error: 'That take no longer exists' });
     // A take never changes once made.
-    res.writeHead(200, { 'Content-Type': draftFile[3] === 'scene' ? 'model/gltf-binary' : 'image/png', 'Cache-Control': 'max-age=31536000, immutable' });
-    return createReadStream(file).on('error', () => res.end()).pipe(res);
+    return sendFile(res, file, draftFile[3] === 'scene' ? 'model/gltf-binary' : 'image/png', forever);
   }
   const meshImage = url.pathname.match(/^\/api\/meshes\/image\/([\w-]+)\/(\d+)$/);
   if (meshes && req.method === 'GET' && meshImage) {
     const file = meshes.image(meshImage[1], Number(meshImage[2]));
     if (!file) return sendJson(res, 404, { error: 'That image is no longer available' });
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
-    return createReadStream(file).on('error', () => res.end()).pipe(res);
+    return sendFile(res, file, 'image/png', 'no-store');
   }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/model') {
     const { load } = await readJson(req);
