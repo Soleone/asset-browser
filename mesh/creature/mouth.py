@@ -12,9 +12,15 @@ out, kind = sys.argv[sys.argv.index('--') + 1:]
 bpy.ops.wm.open_mainfile(filepath=out + '/shape.blend')
 m = np.load(out + '/shape.npz')
 v, f = (m['v'].astype(float), m['f'])
-J, info = fit(v, f)
-head = J['b_Head_05']
-H = info['height']
+if (Path(out) / 'spine.npz').exists():
+    # a snake or lizard, measured by straighten.py
+    head = np.load(out + '/spine.npz')['head']
+    k = v[:, 1] < head[1]
+    H = 2.5 * np.ptp(v[k, 2])
+else:
+    J, info = fit(v, f)
+    head = J['b_Head_05']
+    H = info['height']
 
 # loose whiskers must not count
 l = pieces(v, f)

@@ -48,14 +48,22 @@ POSE = MODELS / "mannequin/pose.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
 MESH_MODELS = ("trellis2", "pixal3d")
 # Creatures are drawn over a grey four-legged model, so every one stands the way its rig expects.
-POSES = {"character": POSE, "creature": HERE / "creature/pose.png"}
+POSES = {"character": POSE, "legs": HERE / "creature/pose-legs.png",
+         "lizard": HERE / "creature/pose-lizard.png", "snake": HERE / "creature/pose-snake.png"}
 # What an animal is built like: its legs and tail as shares of the ones in that picture, how many degrees the tail
 # hangs, and its teeth.
 BUILDS = {
-    "wolf": (0.95, 1, 45, "fangs"), "lion": (0.88, 1, 45, "fangs"), "bear": (0.78, 0.22, 20, "fangs"),
-    "horse": (1, 0.9, 40, "flat"), "deer": (1, 0.3, 20, "flat"), "bull": (0.85, 0.8, 60, "flat"),
-    "boar": (0.72, 0.55, 20, "flat"), "badger": (0.6, 0.35, 20, "fangs"), "rat": (0.72, 1.25, 25, "fangs"),
+    "wolf": (0.95, 1, 45, "fangs", "paws"),
+    "lion": (0.88, 1, 45, "fangs", "paws"),
+    "bear": (0.78, 0.22, 20, "fangs", "paws"),
+    "horse": (1, 0.9, 40, "flat", "hooves"),
+    "deer": (1, 0.3, 20, "flat", "hooves"),
+    "bull": (0.85, 0.8, 60, "flat", "hooves"),
+    "boar": (0.72, 0.55, 20, "flat", "hooves"),
+    "badger": (0.6, 0.35, 20, "fangs", "paws"),
+    "rat": (0.72, 1.25, 25, "fangs", "paws"),
 }
+REPTILES = ("lizard", "snake")
 HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 
 
@@ -209,10 +217,11 @@ def free_gpu():
         loaded.close()
 
 
-def images(kind, out, prompt, model, takes, seed, skin_of):
+def images(kind, out, prompt, model, takes, seed, skin_of, animal):
     name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
     seeds = range(seed, seed + takes)
-    with original(skin_of, "reference.png") if skin_of else nullcontext([POSES.get(kind)]) as [pose]:
+    figure = (animal if animal in REPTILES else "legs") if kind == "creature" else kind
+    with original(skin_of, "reference.png") if skin_of else nullcontext([POSES.get(figure)]) as [pose]:
         draw(model, on_line=relay, out=out, prompts={name: prompt}, seeds=list(seeds), pose=pose)
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in seeds]}), flush=True)
 
@@ -413,22 +422,34 @@ def clean(kind, out, take, cutout, measure, settings, of):
 
 
 def animate(mesh, folder, build, size):
-    """Rigs a four-legged mesh and gives it its clips, as rigged.* in folder. Its longest side becomes size meters."""
-    *shape, teeth = BUILDS[build]
+    """Rigs a creature's mesh and gives it its clips, as rigged.* in folder. Its longest side becomes size meters."""
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
-        step("Checking the legs")
-        blender("creature/prep.py", mesh, work)
-        if (work / "reject.txt").exists():
-            raise ValueError(f"{(work / 'reject.txt').read_text()}, so it can't be animated. Try another mesh take.")
-        step("Giving it its own proportions")
-        blender("creature/shape.py", work, *shape)
-        blender("creature/mouth.py", work, teeth)
-        step("Rigging")
-        blender("creature/rig.py", work)
-        step("Animating")
-        blender("creature/plant.py", work)
-        blender("creature/clips.py", work)
+        def check():
+            if (work / "reject.txt").exists():
+                raise ValueError(f"{(work / 'reject.txt').read_text()}, so it can't be animated. Try another mesh take.")
+
+        if build in REPTILES:
+            step("Straightening it out")
+            blender("creature/straighten.py", mesh, work, build)
+            check()
+            blender("creature/mouth.py", work, "fangs")
+            step("Rigging and animating")
+            blender("creature/reptile.py", work, build)
+            check()
+        else:
+            *shape, teeth, feet = BUILDS[build]
+            step("Checking the legs")
+            blender("creature/prep.py", mesh, work)
+            check()
+            step("Giving it its own proportions")
+            blender("creature/shape.py", work, *shape)
+            blender("creature/mouth.py", work, teeth)
+            step("Rigging")
+            blender("creature/rig.py", work, feet)
+            step("Animating")
+            blender("creature/plant.py", work, feet)
+            blender("creature/clips.py", work, feet)
         blender("creature/bake.py", work, size)
         for file in work.glob("rigged*"):
             if file.suffix != ".npz":
@@ -533,7 +554,7 @@ def finish(out, name, result):
 def execute(argv):
     args = parser.parse_args(argv)
     if args.step == "images":
-        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of)
+        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of, args.build)
     elif args.step == "cutout":
         cut_out(args.image, args.out, args.skin_of)
     elif args.step == "mesh" and args.skin_of:
@@ -588,6 +609,7 @@ p.add_argument("--model", choices=IMAGE_PY, default="flux2")
 p.add_argument("--takes", type=int, default=4)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--skin-of", type=Path)
+p.add_argument("--build", choices=(*BUILDS, *REPTILES))
 p = sub.add_parser("cutout")
 p.add_argument("image", type=Path)
 p.add_argument("out", type=Path)
@@ -613,7 +635,7 @@ p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
-p.add_argument("--build", choices=BUILDS, help="the animal a creature is built like")
+p.add_argument("--build", choices=(*BUILDS, *REPTILES), help="the animal a creature is built like")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)
 p.add_argument("body", type=Path)

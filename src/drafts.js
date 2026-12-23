@@ -18,8 +18,9 @@ const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
 const glowStrength = [0.1, 100];
 const humanAssemblies = ['freeform', 'metahuman-garment'];
-// What an animal is built like: legs, tail and teeth. mesh/make.py knows the proportions.
-export const creatureBuilds = ['wolf', 'lion', 'bear', 'horse', 'deer', 'bull', 'boar', 'badger', 'rat'];
+// What a creature can be built like, and the body that goes with it: how it is drawn, rigged and animated.
+// mesh/make.py knows the proportions.
+export const creatureBuilds = { wolf: 'legs', lion: 'legs', bear: 'legs', horse: 'legs', deer: 'legs', bull: 'legs', boar: 'legs', badger: 'legs', rat: 'legs', lizard: 'lizard', snake: 'snake' };
 const medium = { prop: 'Prop', character: 'Character', creature: 'Creature' };
 
 const oneOf = (name, value, allowed) => {
@@ -42,7 +43,7 @@ function checked(draft) {
   const [least, limit] = triangleLimits[kind];
   if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
   const { glow, underside, assembly, build } = settings;
-  if (kind === 'creature') oneOf('what the creature is built like', build, creatureBuilds);
+  if (kind === 'creature') oneOf('what the creature is built like', build, Object.keys(creatureBuilds));
   else if (build) throw new Error('Only creatures are built like an animal');
   if (assembly && (kind !== 'character' || !humanAssemblies.includes(assembly))) throw new Error(`Choose a character assembly: ${humanAssemblies.join(', ')}`);
   if (underside && (kind !== 'prop' || typeof underside !== 'string' || underside.length > 300)) throw new Error('Describe the underside of a prop in up to 300 characters');
@@ -58,6 +59,9 @@ function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel,
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
+  if (build && draft.takes.image.length && creatureBuilds[build] !== creatureBuilds[draft.settings.build]) {
+    throw new Error(`Its picture was drawn with the body of a ${draft.settings.build}. Make a new creature that is built like a ${build}`);
+  }
   return checked({ ...draft, ...given({ prompt, style, size }),
     settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, build,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });

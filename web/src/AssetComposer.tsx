@@ -83,7 +83,7 @@ export function AssetComposer({
       ? "metahuman-garment"
       : "freeform",
   );
-  const [build, setBuild] = useState(state.creatureBuilds[0]);
+  const [build, setBuild] = useState(Object.keys(state.creatureBuilds)[0]);
   const [size, setSize] = useState<number | null>(null);
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
@@ -272,7 +272,11 @@ export function AssetComposer({
         )}
 
         {kind === "creature" && (
-          <BuildField builds={state.creatureBuilds} value={build} onChange={setBuild} />
+          <BuildField
+            builds={Object.keys(state.creatureBuilds)}
+            value={build}
+            onChange={setBuild}
+          />
         )}
 
         {kind !== "character" && <SizeField value={size} onChange={setSize} />}

@@ -3,8 +3,7 @@ import numpy as np
 from collections import defaultdict
 from fit import fit
 
-def problem(v, f):
-    """Why not, or None."""
+def torn(v, f):
     # Holes: the longest open rim, as a share of body length. Ragged fur has many short ones; a missing patch of skin has one long one.
     _, w = np.unique(np.round(v, 5), axis=0, return_inverse=True)
     w = w.ravel()
@@ -36,6 +35,11 @@ def problem(v, f):
     worst /= np.ptp(v, 0).max()
     if worst > 1:
         return 'The skin of this mesh has a large hole'
+
+def problem(v, f):
+    """Why not, or None."""
+    if reason := torn(v, f):
+        return reason
     # Legs: each must stay separate from everything else most of the way to the belly; a tail fused to a hind leg fails this too.
     try:
         _, i = fit(v, f)

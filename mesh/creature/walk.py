@@ -1,10 +1,22 @@
 """An even four-beat walk and a trot, built per creature. The Fox's own walk limps: one hind leg barely lifts and the head dips once per stride.
 The trunk keeps the Fox's motion, made the same for the left and the right step. The paws follow one path, a quarter stride apart."""
 import numpy as np
-# stride in hip heights; duty: share of it each paw spends on the ground; start: when each paw leaves it; bounce: trunk rise in hip heights, twice a stride; sway: share of the Fox trunk motion kept
-GAITS = {'Walk': dict(frames=24, stride=1.2, duty=0.63, start={'FR': 0.12, 'FL': 0.62, 'HL': 0.3, 'HR': 0.8},
-    lift={'F': 0.19, 'H': 0.17}, bounce=0, sway=1), 'Trot': dict(frames=16, stride=1.75, duty=0.44, start={'FR':
-    0.03, 'FL': 0.53, 'HL': 0.0, 'HR': 0.5}, lift={'F': 0.24, 'H': 0.19}, bounce=0.035, sway=0.5)}
+# stride in hip heights; duty: share of it each paw spends on the ground; start: when each paw leaves it; bounce: trunk
+# rise in hip heights, so many times a stride and highest at top; rock: degrees the trunk pitches once a stride;
+# tuck: degrees a lifted foot tips; sway: share of the Fox trunk motion kept
+WALK = dict(frames=24, stride=1.2, duty=0.63, start={'FR': 0.12, 'FL': 0.62, 'HL': 0.3, 'HR': 0.8},
+    lift={'F': 0.19, 'H': 0.17}, tuck={'F': 55, 'H': 42}, bounce=0, beats=2, top=0, rock=0, sway=1)
+TROT = dict(WALK, frames=16, stride=1.75, duty=0.44, start={'FR': 0.03, 'FL': 0.53, 'HL': 0.0, 'HR': 0.5},
+    lift={'F': 0.24, 'H': 0.19}, bounce=0.035, sway=0.5)
+# One hind hoof lands after the other, then the front ones, then all four are in the air. The Fox bounds instead.
+GALLOP = dict(WALK, frames=14, stride=3, duty=0.27, start={'HL': 0.27, 'HR': 0.39, 'FL': 0.59, 'FR': 0.73},
+    lift={'F': 0.34, 'H': 0.26}, tuck={'F': 85, 'H': 60}, bounce=0.04, beats=1, top=0.87, rock=6, sway=0)
+
+def gaits(hooves):
+    """The gaits that are built here. The others come from the Fox."""
+    if not hooves:
+        return {'Walk': WALK, 'Trot': TROT}
+    return {'Walk': dict(WALK, tuck={'F': 70, 'H': 42}), 'Trot': dict(TROT, tuck={'F': 85, 'H': 50}), 'Run': GALLOP}
 # middle of the step, behind the shoulder or hip
 MIDDLE = {'F': 0.04, 'H': 0.05}
 
@@ -62,14 +74,22 @@ def even_trunk(d, FRAMES, sway):
                 :3] @ np.linalg.inv(bind[k, :3, :3]) @ (bind[j, :3, 3] - bind[k, :3, 3])
     return B
 
-def make(d, base, gait, drop, legs, wrists, paw, solve, fold):
-    """base: the standing pose. Returns the clip, lift per paw in hip heights, which frames each paw stands, ground speed, worst miss in mm."""
-    G = GAITS[gait]
+def make(d, base, G, drop, legs, wrists, paw, solve, fold):
+    """G: one of the gaits, base: the standing pose. Returns the clip, lift per paw in hip heights, which frames each paw stands, ground speed, worst miss in mm."""
     FRAMES, STRIDE, DUTY, START, LIFT = (G[k] for k in ('frames', 'stride', 'duty', 'start', 'lift'))
     H = d['bind'][2][2, 3]
     M = even_trunk(d, FRAMES, G['sway'])
-    M[:, 2:, 2, 3] += (G['bounce'] * -np.cos(4 * np.pi *
-        (np.arange(FRAMES) / FRAMES - START['FR'] - (1 - DUTY) - DUTY / 2)) - drop)[:, None] * H
+    t = np.arange(FRAMES) / FRAMES
+    # twice a stride the trunk is lowest over the middle of a step
+    top = G['top'] if G['beats'] == 1 else START['FR'] + 0.75 - DUTY / 2
+    M[:, 2:, 2, 3] += (G['bounce'] * np.cos(2 * np.pi * G['beats'] * (t - top)) - drop)[:, None] * H
+    # nose down over the front feet; the neck gives back most of it
+    for j, share in ((2, 1), (5, -0.7)):
+        R = tip(-G['rock'] * share * np.cos(2 * np.pi * (t - 0.05)))
+        o = M[:, j, :3, 3].copy()
+        for k in (5, 6, 26) if j == 5 else (2, 3, 4, 5, 6, 13, 14, 15, 26):
+            M[:, k, :3, :3] = R @ M[:, k, :3, :3]
+            M[:, k, :3, 3] = o + np.einsum('fab,fb->fa', R, M[:, k, :3, 3] - o)
     travel = STRIDE * DUTY * H
     mid = np.median(d['bind'][2:6, 0, 3])
     goals = {}
@@ -90,7 +110,7 @@ def make(d, base, gait, drop, legs, wrists, paw, solve, fold):
         swing = travel * (0.5 - (3 * u * u - 2 * u ** 3)) + slow * (u * (1 - u) ** 2 + u * u * (u - 1))
         y = np.where(fly, swing, travel * (s - 0.5))
         up = np.where(fly, LIFT[side] * np.sin(np.pi * u ** 0.85) ** 1.3, 0.0)
-        toe = np.where(fly, curve({0: 0, 0.3: 55 if side == 'F' else 42, 0.8: -8, 1: 0}, u)[:, 0], 0.0)
+        toe = np.where(fly, curve({0: 0, 0.3: G['tuck'][side], 0.8: -8, 1: 0}, u)[:, 0], 0.0)
         e, c = (l[3], l[2])
         flat = base[e]
         R = tip(toe)

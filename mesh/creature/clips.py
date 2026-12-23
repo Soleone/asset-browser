@@ -1,12 +1,13 @@
-"""Hand-keyed combat clips on the fitted rig: blender -b -P clips.py -- folder. Starts from the first idle frame, so every clip blends from idle.
+"""Hand-keyed combat clips on the fitted rig: blender -b -P clips.py -- folder paws|hooves. Starts from the first idle frame, so every clip blends from idle.
 Units: degrees, and hip heights for distances. Creature faces -Y. Pitch + is nose down, yaw + is to its left, roll + falls on its left side."""
 import sys, json, numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
-from plant import solve, strain, LEGS, WRIST
+from plant import fold_knees, solve, strain, LEGS, WRIST
 from walk import curve
 TRUNK = {'spine': (3, 4), 'neck': (5,), 'head': (6,), 'tail': (13, 14, 15), 'jaw': (26,)}
 # channel -> {frame: value}. Trunk parts take (pitch, yaw, roll) shared over their joints; feet take (side, back, up) from where they stand.
+# whip: how far the hind feet swing back from the hock.
 CLIPS={
  'Bite':dict(end=26,
   jaw={0:(0,0,0),6:(26,0,0),9:(32,0,0),11:(3,0,0),13:(7,0,0),15:(2,0,0),17:(6,0,0),20:(0,0,0)},
@@ -54,6 +55,16 @@ CLIPS={
   FL={0:(0,0,0),8:(0,0,0),13:(0,-.05,.60),17:(0,-.02,1.05),21:(0,-.22,1.22),25:(0,.0,1.0),29:(0,-.14,1.0),33:(0,-.12,.30),36:(0,0,0)},
   FR={0:(0,0,0),8:(0,0,0),13:(0,.02,.55),17:(0,-.2,1.12),21:(0,.0,1.0),25:(0,-.22,1.2),29:(0,-.06,.9),33:(0,-.05,.25),36:(0,0,0)}),
 }
+# Hooves can't swipe or pounce.
+HOOVES = {
+ 'Kick':dict(end=30,
+  move={0:(0,0,0),7:(0,-.10,-.06),12:(0,-.22,.02),15:(0,-.20,.04),21:(0,-.08,-.04),30:(0,0,0)},turn={0:(0,0,0),7:(-3,0,0),12:(18,0,0),15:(21,0,0),21:(5,0,0),30:(0,0,0)},
+  spine={0:(0,0,0),7:(4,0,0),13:(-6,0,0),21:(3,0,0),30:(0,0,0)},neck={0:(0,0,0),7:(6,0,0),13:(12,8,0),21:(-6,0,0),30:(0,0,0)},head={0:(0,0,0),7:(0,0,0),13:(4,14,6),21:(0,0,0),30:(0,0,0)},
+  tail={0:(0,0,0),7:(-8,0,0),14:(34,0,0),22:(-10,0,0),30:(0,0,0)},jaw={0:(0,0,0),10:(4,0,0),14:(14,0,0),22:(0,0,0),30:(0,0,0)},
+  whip={0:(0,0,0),7:(0,0,0),10:(20,0,0),13:(88,0,0),15:(95,0,0),18:(45,0,0),22:(0,0,0),30:(0,0,0)},
+  HL={0:(0,0,0),6:(0,0,0),10:(0,-.10,.52),13:(0,.46,.84),15:(0,.56,.90),18:(0,.30,.50),22:(0,-.04,.10),24:(0,0,0)},
+  HR={0:(0,0,0),6:(0,0,0),10:(0,-.06,.50),13:(0,.40,.78),15:(0,.50,.84),18:(0,.28,.48),23:(0,-.04,.10),25:(0,0,0)}),
+}
 
 def turn(pyr):
     p, y, r = np.radians(pyr)
@@ -91,13 +102,13 @@ def settle(M, joints, below, lowest):
             hi = a
     return (bent, lo)
 
-def make(c, base, d, below, parts):
+def make(c, base, d, below, parts, hooves):
     trunk, core, torso, face, tail, limbs = parts
     H = base[2, 2, 3]
     n = c['end'] + 1
     t = np.arange(n)
     zero = {0: (0, 0, 0), 1: (0, 0, 0)}
-    ch = {k: curve(c.get(k, zero), t - (2 if k == 'tail' else 0)) for k in ('move', 'turn', *TRUNK, *LEGS)}
+    ch = {k: curve(c.get(k, zero), t - (2 if k == 'tail' else 0)) for k in ('move', 'turn', 'whip', *TRUNK, *LEGS)}
     loose = curve(c.get('loose', {0: 0, 1: 0}), t)[:, 0]
     inv = np.linalg.inv(d['bind'])
     rest = np.c_[d['skin_v'], np.ones(len(d['skin_v']))]
@@ -140,6 +151,8 @@ def make(c, base, d, below, parts):
                 lying[2] = (0.05 if p[1] == 'L' else 0.16) * H
                 air = np.clip(ch[p][f][2] / 0.5, 0, 1)
                 R = between(base[l[2], :3, :3], hung[:3, :3], max(w, 0.7 * air))
+                if p[0] == 'H':
+                    R = turn(ch['whip'][f]) @ R
                 spun = R @ base[l[2], :3, :3].T
                 want = (1 - w) * goal + w * lying
                 M[l[2], :3, :3] = R
@@ -150,6 +163,8 @@ def make(c, base, d, below, parts):
                 M = N[0]
                 if w == 0 and ch[p][f][2] < 0.001:
                     miss[f] = max(miss[f], e[0])
+            if hooves and loose[f] == 0:
+                M = fold_knees(M[None], {p: ch[p][f:f + 1, 2] for p in ('FL', 'FR')}, base)[0]
             sunk = -skin(M, limbs)[:, 2].min()
             if sunk < 0.001 or loose[f] > 0 or again == 11:
                 break
@@ -168,7 +183,7 @@ def make(c, base, d, below, parts):
     P = np.array([skin(M, slice(None)) for M in out])
     return (out, P, miss)
 
-def main(folder):
+def main(folder, hooves):
     d = np.load(folder / 'rigged.npz')
     base = np.load(folder / 'Idle.npz')['M'][0].astype(float)
     report = json.loads((folder / 'clips.json').read_text())
@@ -192,8 +207,9 @@ def main(folder):
     loin = w[:, legs].sum(1) < 0.05
     parts = (np.flatnonzero(loin), np.flatnonzero(loin & ends), np.flatnonzero(ends), face, tail,
         np.flatnonzero(w[:, [7, 8, 24, 10, 11, 25, 16, 17, 18, 20, 21, 22]].sum(1) > 0.5))
-    for name, c in CLIPS.items():
-        M, P, miss = make(c, base, d, below, parts)
+    clips = {k: c for k, c in CLIPS.items() if k not in ('Swipe', 'Pounce')} | HOOVES if hooves else CLIPS
+    for name, c in clips.items():
+        M, P, miss = make(c, base, d, below, parts, hooves)
         np.savez(folder / f'{name}.npz', M=M, P=P)
         report[name] = dict(frames=len(M), loops=name == 'Eat', metres_per_second=0, slip_mm=round(float(miss.max()), 2),
             stretched=round(strain(d, P), 4), lowest_mm=round(float(P[..., 2].min()) * 1000, 1))
@@ -201,4 +217,5 @@ def main(folder):
     (folder / 'clips.json').write_text(json.dumps(report))
 
 if __name__ == '__main__':
-    main(Path(sys.argv[sys.argv.index('--') + 1]))
+    folder, feet = sys.argv[sys.argv.index('--') + 1:]
+    main(Path(folder), feet == 'hooves')

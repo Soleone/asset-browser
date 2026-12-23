@@ -533,7 +533,7 @@ test('generate.steps: stop after the pictures and the mesh, keep every take, and
 });
 
 test('generate.creature: a creature is drawn over its own pose, rigged by its build, and saved with its clips', async t => {
-  const { db, meshes, pack, packs } = fixture(t);
+  const { db, directory, meshes, pack, packs } = fixture(t);
   const creature = { kind: 'creature', prompt: 'a gaunt wolf', size: 1.6, imageModel: 'flux2' };
   await assert.rejects(meshes.draft({ action: 'new', ...creature, build: 'dragon' }), /built like/);
   await assert.rejects(meshes.draft({ action: 'new', ...creature, kind: 'prop', build: 'bear' }), /Only creatures/);
@@ -543,7 +543,8 @@ test('generate.creature: a creature is drawn over its own pose, rigged by its bu
   assert.equal(asset().error, undefined);
   assert.deepEqual([asset().takes.finish[0].build, asset().takes.finish[0].clips], ['bear', ['Idle', 'Walk']]);
 
-  // Another build only redoes the game mesh.
+  // Another build only redoes the game mesh, unless it has a body the picture wasn't drawn for.
+  await assert.rejects(meshes.draft({ action: 'set', id, build: 'snake' }), /Make a new creature/);
   await meshes.draft({ action: 'set', id, build: 'horse' });
   await meshes.draft({ action: 'run', id, step: 'finish' });
   await meshes.wait();
@@ -555,6 +556,19 @@ test('generate.creature: a creature is drawn over its own pose, rigged by its bu
   assert.deepEqual([saved.kind, saved.delivery.build, Object.keys(saved.clips)], ['creature', 'horse', ['Idle', 'Walk']]);
   assert.match(saved.credit, /CC BY 4\.0/);
   assert.equal(db.prepare('SELECT kind FROM assets').get().kind, 'skeletal-mesh');
+
+  // A snake's skeleton and movements are our own, so nobody needs credit.
+  const { id: snake } = await meshes.draft({ action: 'new', ...creature, prompt: 'a viper', build: 'snake', auto: true, pack: pack.pack });
+  await meshes.wait();
+  const [viper] = meshes.drafts().drafts.find(draft => draft.id === snake).saved;
+  assert.equal(JSON.parse(readFileSync(join(packs.target(pack.pack).directory, `${viper.path}.json`), 'utf8')).credit, undefined);
+
+  // Unreal gets its skeleton and clips from its own FBX, so the project needs no character skeleton.
+  mkdirSync(join(directory, 'Game', 'Content'), { recursive: true });
+  const project = join(directory, 'Game', 'Game.uproject');
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  const plan = planFetch(db, [{ pack: pack.pack, path }], project);
+  assert.deepEqual([plan.blockers, plan.generated[0].clips, plan.generated[0].skeleton], [[], ['Idle', 'Walk'], undefined]);
 });
 
 test('generate.size: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {

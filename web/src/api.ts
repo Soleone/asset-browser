@@ -449,8 +449,8 @@ export type MeshSnapshot = {
   loaded: LoadedState;
   triangleLimits: Record<MeshKind, [number, number]>;
   metahuman?: MetahumanOptions;
-  /** The animals a creature can be built like. */
-  creatureBuilds: string[];
+  /** The animals a creature can be built like, and the body each has. */
+  creatureBuilds: Record<string, string>;
 };
 
 // Generated meshes and motions are folder files Unreal can import.

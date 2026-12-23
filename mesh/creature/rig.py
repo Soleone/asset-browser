@@ -1,10 +1,12 @@
-"""Surface -> automatic joints -> Fox-family rig, cage weights, three clips. blender -b -P rig.py -- folder. Writes rigged.npz."""
+"""Surface -> automatic joints -> Fox-family rig, cage weights, three clips. blender -b -P rig.py -- folder paws|hooves.
+Writes rigged.npz."""
 import sys, numpy as np
 from pathlib import Path
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import barycentric_transform
-folder = Path(sys.argv[sys.argv.index('--') + 1])
+folder, feet = sys.argv[sys.argv.index('--') + 1:]
+folder = Path(folder)
 sys.path.insert(0, str(Path(__file__).parent))
 from fit import fit
 from weights import along as bone_shares, muscle
@@ -17,6 +19,10 @@ old = F['bind'].astype(float)
 nf = len(names)
 J, info = fit(mesh['closed_v'], mesh['closed_f'])
 J['b_Jaw'] = mesh['hinge']
+if feet == 'hooves':
+    # what looks like the front knee of a horse is its wrist, halfway up the leg
+    for side, arm, hand in (('Right', '07', '08'), ('Left', '010', '011')):
+        J[f'b_{side}Wrist'] = 0.45 * J[f'b_{side}Hand_{hand}'] + 0.55 * J[f'b_{side}ForeArm_{arm}']
 # The Fox has no wrist. Add one per front leg, between forearm and hand: indices 24 and 25.
 for side, arm, hand in (('Right', 8, 9), ('Left', 11, 12)):
     names.append(f'b_{side}Wrist')

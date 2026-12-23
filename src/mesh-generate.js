@@ -216,9 +216,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     finally { drawing = undefined; }
   }
 
-  async function drawLocally(job, directory, { kind, prompt, style, original, model: painter, takes, seed = 0 }) {
-    const [{ images }] = await make(job, ['images', kind, directory, original ? skinBrief(kind, prompt) : brief[kind](prompt, style),
-      '--model', painter, '--takes', takes, '--seed', seed, ...(original ? ['--skin-of', original] : [])]);
+  async function drawLocally(job, directory, { kind, prompt, style, build, original, model: painter, takes, seed = 0 }) {
+    const [{ images }] = await make(job, ['images', kind, directory, original ? skinBrief(kind, prompt) : brief[kind](prompt, style, creatureBuilds[build]),
+      '--model', painter, '--takes', takes, '--seed', seed, ...(original ? ['--skin-of', original] : []), ...(build ? ['--build', build] : [])]);
     return images.map(nativePath);
   }
 
@@ -236,17 +236,17 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
           : value;
       return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, mapPaths(value)])));
     };
-    const draw = async ({ kind, prompt, style, original, model: painter, takes, seed }) => {
+    const draw = async ({ kind, prompt, style, settings: { build }, original, model: painter, takes, seed }) => {
       if (painter !== 'openai') {
         await sounds?.release();
         halt();
-        const files = await drawLocally(job, join(work, 'images'), { kind, prompt, style, original, model: painter, takes, seed });
+        const files = await drawLocally(job, join(work, 'images'), { kind, prompt, style, build, original, model: painter, takes, seed });
         return files.map((file, i) => ({ bytes: readFileSync(file), seed: seed + i }));
       }
       job.progress = 'Drawing with OpenAI';
       drawing = new AbortController();
       try {
-        return (await drawWithOpenAI({ kind, prompt, style, takes, signal: drawing.signal, pose: posePicture(kind) }))
+        return (await drawWithOpenAI({ kind, prompt, style, body: creatureBuilds[build], takes, signal: drawing.signal, pose: posePicture(kind, build) }))
           .map(bytes => ({ bytes }));
       } catch (error) {
         throw new Error(`OpenAI drew no image: ${error.message}`, { cause: error });
@@ -341,9 +341,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   // What characters and creatures are painted over. Only WSL can read the mesh models folder, so Windows asks it for the
   // mannequin.
-  function posePicture(kind) {
+  function posePicture(kind, build) {
     if (kind === 'prop') return;
-    if (kind === 'creature') return readFileSync(script('creature/pose.png'));
+    if (kind === 'creature') return readFileSync(script(`creature/pose-${creatureBuilds[build]}.png`));
     const path = `${meshModels}/mannequin/pose.png`;
     return windows ? execFileSync('wsl.exe', ['-e', 'cat', path], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }) : readFileSync(path);
   }
@@ -375,7 +375,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       imageOrigin: asset.imageOrigin, imageModel: asset.imageModel, imageSeed: asset.imageSeed, delivery: built.delivery,
       model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
       referenceDetail: built.reference_detail, candidates: built.candidates,
-      ...(built.clips && { clips: built.clips, credit: 'Skeleton, idle, walk and run based on the Khronos Fox by PixelMannen (CC0), tomkranis, AsoboStudio and scurest (CC BY 4.0)' }),
+      ...(built.clips && { clips: built.clips }),
+      // Lizards and snakes have a skeleton and movements of their own.
+      ...(built.clips && creatureBuilds[built.delivery.build] === 'legs' && { credit: 'Skeleton, idle, walk and run based on the Khronos Fox by PixelMannen (CC0), tomkranis, AsoboStudio and scurest (CC BY 4.0)' }),
       ...(asset.metahuman && { metahuman: asset.metahuman }),
       ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };
     saving = job;

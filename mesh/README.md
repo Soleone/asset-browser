@@ -83,9 +83,9 @@ alone does not prove that Unreal merged the bone tree.
 
 ## Creatures
 
-`make.py finish creature --build wolf` rigs and animates a four-legged mesh with the scripts in `creature/`, on the CPU, in
-about a minute after the bake. FLUX paints over `creature/pose.png`, a neutral grey animal, so every mesh stands the
-way the rig expects: four separate legs and a raised tail. In order:
+`make.py finish creature --build wolf` rigs and animates a mesh with the scripts in `creature/`, on the CPU, in about a
+minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-legs.png`, `pose-lizard.png` or
+`pose-snake.png`), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
 
 | Script | What it does |
 | --- | --- |
@@ -93,16 +93,20 @@ way the rig expects: four separate legs and a raised tail. In order:
 | `shape.py` | Gives it the legs and tail of its build, since the pose picture gives every animal the same ones. `BUILDS` in `make.py` lists them. |
 | `mouth.py` | Cuts the closed muzzle open and adds a lining, teeth and a tongue, each small enough to stay hidden in the closed mouth. |
 | `rig.py` | Finds the joints from the surface (`fit.py`) and weights the skin (`weights.py`). |
-| `plant.py` | Idle, Walk, Trot (`walk.py`) and Run, with paws locked to the ground at one speed. |
-| `clips.py` | The other nine clips, keyed by hand in degrees and hip heights in `CLIPS`. |
+| `plant.py` | Idle, Walk, Trot (`walk.py`) and Run, with feet locked to the ground at one speed. Hooves gallop and keep their front knees straight under load. |
+| `clips.py` | The other clips, keyed by hand in degrees and hip heights in `CLIPS`. Hooves kick instead of swiping and pouncing. |
 | `bake.py` | Back to the asked size; writes GLB, FBX, the preview and `rigged.json` with each clip's length and speed. |
+
+Lizards and snakes share only `mouth.py` and `bake.py` with those. `straighten.py` finds the line through the middle of the
+body and lays it out straight, whatever curve it was drawn in; `reptile.py` puts a chain of joints along it, finds a
+lizard's legs by flooding up from the toes, and makes all clips by bending that line, so a snake follows its own track.
 
 `stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
 the take gets a warning, mostly for Run on bulky bodies. `fox.npz` holds the skeleton, the coarse skin and three clips of
 the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox): model by PixelMannen (CC0),
 rig and animation by tomkranis, glTF conversion by AsoboStudio and scurest
 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). What is made from it needs that credit; it is saved with each
-creature.
+creature except lizards and snakes, which use none of it.
 
 ## Timing
 

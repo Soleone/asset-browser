@@ -551,7 +551,9 @@ export function AssetPage({
                 )}
                 {draft.kind === "creature" && form.build && (
                   <BuildField
-                    builds={state.creatureBuilds}
+                    builds={Object.keys(state.creatureBuilds).filter(
+                      (build) => state.creatureBuilds[build] === state.creatureBuilds[form.build!],
+                    )}
                     value={form.build}
                     onChange={(build) => change({ build })}
                   />

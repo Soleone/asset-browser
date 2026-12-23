@@ -23,7 +23,7 @@ export function BuildField({
         }))}
       />
       <span className="text-xs text-muted-foreground">
-        Sets the length of its legs and tail, and its teeth. Pick the closest one.
+        Sets its body, teeth and how it moves. Pick the closest one.
       </span>
     </div>
   );

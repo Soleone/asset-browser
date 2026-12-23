@@ -1,30 +1,15 @@
 """Turn a generated GLB to face -Y with soles at Z=0, at the length every later step is tuned for.
 blender -b -P prep.py -- in.glb folder. Writes prep.blend and prep.npz, or reject.txt when the mesh is not worth rigging."""
-import bpy, sys, numpy as np
+import sys, numpy as np
 from pathlib import Path
-from mathutils import Matrix
 sys.path.insert(0, str(Path(__file__).parent))
+from body import load, save
 from fit import surface_points, legs
 from gate import problem
 # Meters. Distances in the later steps assume about this size; bake.py gives the creature its own back.
 LENGTH = 1.5
 src, out = sys.argv[sys.argv.index('--') + 1:][:2]
-bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=src)
-ms = [o for o in bpy.data.objects if o.type == 'MESH' and (not o.name.startswith('UCX'))]
-body = max(ms, key=lambda o: len(o.data.polygons))
-for o in ms:
-    if o is not body:
-        bpy.data.objects.remove(o, do_unlink=True)
-body.data.transform(body.matrix_world)
-body.parent = None
-body.matrix_world = Matrix()
-for o in list(bpy.data.objects):
-    if o is not body:
-        bpy.data.objects.remove(o, do_unlink=True)
-body.data.calc_loop_triangles()
-v = np.array([x.co for x in body.data.vertices])
-f = np.array([t.vertices[:] for t in body.data.loop_triangles])
+body, v, f = load(src)
 p = surface_points(v, f, 20000)
 xy = p[:, :2] - p[:, :2].mean(0)
 w, e = np.linalg.eigh(xy.T @ xy)
@@ -87,18 +72,7 @@ v *= LENGTH / np.ptp(v, 0).max()
 if reason := problem(v, f):
     (Path(out) / 'reject.txt').write_text(reason)
     sys.exit()
-body.data.vertices.foreach_set('co', v.astype(np.float32).ravel())
-body.data.update()
-body.name = 'Creature'
-# shortcut: the mesh model paints fur as metal, which renders black. Armour loses its shine too, until parts are told apart.
-for m in body.data.materials:
-    n = m.node_tree
-    p = next((x for x in n.nodes if x.type == 'BSDF_PRINCIPLED')).inputs['Metallic']
-    for l in list(p.links):
-        n.links.remove(l)
-    p.default_value = 0
 print('turned deg', round(float(np.degrees(-np.pi / 2 - a)), 1), 'mirror match', round(max(score), 2), 'toe offset',
     round(float(toe), 3), 'size', np.ptp(v, 0).round(3), len(v), len(f))
 np.savez(out + '/prep.npz', v=v, f=f)
-bpy.ops.file.pack_all()
-bpy.ops.wm.save_as_mainfile(filepath=out + '/prep.blend')
+save(body, v, out + '/prep.blend')

@@ -1,4 +1,4 @@
-"""Idle, Walk, Trot and Run with paws that stay where they stand. blender -b -P plant.py -- folder.
+"""Idle, Walk, Trot and Run with paws that stay where they stand. blender -b -P plant.py -- folder paws|hooves
 Writes one file per clip (M: joint matrices, P: skin, per frame) and clips.json."""
 import sys, json, numpy as np
 from pathlib import Path
@@ -89,6 +89,39 @@ def fold_wrists(M, z, full=None):
         for i in (w, l[3]):
             M[:, i, :3, :3] = R @ M[:, i, :3, :3]
         M[:, l[3], :3, 3] = o + np.einsum('fab,fb->fa', R, C - o)
+    return M
+
+def fold_knees(M, z, base):
+    """A lifted front hoof hangs from a knee that points forward. The elbow stays by the chest, where a paw would lift it."""
+    M = M.copy()
+    for p in ('FL', 'FR'):
+        a, b, c, _ = LEGS[p]
+        w = WRIST[b]
+        trunk = M[:, 4, :3, :3] @ np.linalg.inv(base[4, :3, :3])
+        S, B, W, C = (M[:, i, :3, 3].copy() for i in (a, b, w, c))
+        hang, whole = (np.einsum('fab,b->fa', trunk, unit(base[i, :3, 3] - base[a, :3, 3])) for i in (b, c))
+        l1, l2, l3 = (np.linalg.norm(x, axis=1) for x in (B - S, W - B, C - W))
+        side = square(np.einsum('fab,b->fa', trunk, np.array([1.0, 0, 0])), unit(C - S))
+        want = unit(hang + 0.4 * (unit(C - S) - whole))
+        share = np.clip(z[p] / 0.08, 0, 1)
+        share = share * share * (3 - 2 * share)
+        for _ in range(20):
+            E = S + l1[:, None] * unit((1 - share[:, None]) * unit(B - S) + share[:, None] * want)
+            far = np.linalg.norm(C - E, axis=1) > 0.9995 * (l2 + l3)
+            share = np.where(far, 0.8 * share, share)
+        r = C - E
+        d = np.clip(np.linalg.norm(r, axis=1), abs(l2 - l3) * 1.001, l2 + l3)
+        r = unit(r)
+        x = (l2 ** 2 - l3 ** 2 + d ** 2) / (2 * d)
+        ahead = np.cross(square(side, r), r)
+        ahead *= np.where(ahead[:, 1] > 0, -1, 1)[:, None]
+        K = E + r * x[:, None] + ahead * np.sqrt(np.maximum(l2 ** 2 - x ** 2, 0))[:, None]
+        lifted = share > 1e-3
+        for i, o, q, o2, q2 in ((a, S, B, S, E), (b, B, W, E, K), (w, W, C, K, C)):
+            u, u2 = (unit(q - o), unit(q2 - o2))
+            R = frame(u2, square(side, u2)) @ frame(u, square(side, u)).transpose(0, 2, 1)
+            M[lifted, i, :3, :3] = (R @ M[:, i, :3, :3])[lifted]
+            M[lifted, i, :3, 3] = o2[lifted]
     return M
 
 def trail(M, z):
@@ -194,12 +227,12 @@ def slide(P, on, v, paws):
                 slip.append(np.linalg.norm(patch_step(q, t, len(q)) - [0, v / FPS]))
     return max(slip) * 1000
 
-def planted(d, clip, stand, drop, paws):
+def planted(d, clip, stand, drop, paws, hooves):
     """One clip with its paws held to the ground and the body lowered by a share of the hip height, so that they reach."""
     hip = d['bind'][2][2, 3]
-    if clip in walk.GAITS:
-        M, _, on, v, miss = walk.make(d, stand, clip, drop, LEGS, WRIST, paws.get, solve,
-            lambda M, z: fold_wrists(M, z, 0.19))
+    if gait := walk.gaits(hooves).get(clip):
+        fold = (lambda M, z: fold_knees(M, z, stand)) if hooves else lambda M, z: fold_wrists(M, z, 0.19)
+        M, _, on, v, miss = walk.make(d, stand, gait, drop, LEGS, WRIST, paws.get, solve, fold)
         return (M, on, v, miss)
     z, on, v = support(clip)
     s = hip / HIP
@@ -219,7 +252,7 @@ def planted(d, clip, stand, drop, paws):
         M, _ = solve(M, l, move)
     return (M, on, v * s, 0)
 
-def main(folder):
+def main(folder, hooves):
     d = np.load(folder / 'rigged.npz')
     W = d['skin_w'] / d['skin_w'].sum(1, keepdims=True)
     rest = np.c_[d['skin_v'], np.ones(len(d['skin_v']))]
@@ -227,11 +260,11 @@ def main(folder):
     stand = None
     report = {}
     for clip in ('Idle', 'Walk', 'Trot', 'Run'):
-        gait = clip in walk.GAITS
+        gait = clip in walk.gaits(hooves)
         tries = []
         # the least crouch that keeps the paws still and in reach, or the stillest one
         for drop in range(11) if gait else range(0, 15, 2):
-            M, on, v, miss = planted(d, clip, stand, drop / 100, paws)
+            M, on, v, miss = planted(d, clip, stand, drop / 100, paws, hooves)
             P = np.einsum('vj,fjab,vb->fva', W, M @ np.linalg.inv(d['bind']), rest, optimize=True)[..., :3]
             best = (slide(P, on, v, paws), drop, M, P, v)
             if best[0] <= (0.8 if clip == 'Run' else 0.4) and miss < 0.5:
@@ -250,4 +283,5 @@ def main(folder):
     (folder / 'clips.json').write_text(json.dumps(report))
 
 if __name__ == '__main__':
-    main(Path(sys.argv[sys.argv.index('--') + 1]))
+    folder, feet = sys.argv[sys.argv.index('--') + 1:]
+    main(Path(folder), feet == 'hooves')
