@@ -313,9 +313,11 @@ export function App() {
   }, [page, load]);
   useEffect(() => {
     if (!more.current) return;
-    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && loadMore(), {
-      rootMargin: "800px",
-    });
+    // A busy page can report leaving and coming back at once; only the last says where the end is now.
+    const observer = new IntersectionObserver(
+      (entries) => entries.at(-1)!.isIntersecting && loadMore(),
+      { rootMargin: "800px" },
+    );
     observer.observe(more.current);
     return () => observer.disconnect();
   }, [loadMore]);
