@@ -1,11 +1,8 @@
 import {
   Bone,
   Bot,
-  Check,
   Copy,
-  FolderCheck,
   FolderMinus,
-  FolderPlus,
   Import,
   Layers,
   NotebookPen,
@@ -29,8 +26,6 @@ import {
   type TagChange,
   SHOWCASE,
   addPicks,
-  assetCopyPath,
-  canAddToProject,
   assetKey,
   changeTags,
   createList,
@@ -48,19 +43,19 @@ import {
   undoRemoval,
 } from "@/api";
 import { AgentDock, type AgentEvent } from "@/agent/AgentDock";
+import { AssetCard, useCardHandlers } from "@/AssetCard";
 import { AssetDetail } from "@/AssetDetail";
-import { BrowseThumb, has3d, useBrowsePreviews } from "@/BrowsePreview";
+import { useBrowsePreviews } from "@/BrowsePreview";
 import { useBoxSelection } from "@/box-selection";
 import { initialPreviewMode } from "@/browse-preview";
 import { referenceText, useAssetSelection } from "@/browse-selection";
-import { KindIcon } from "@/KindIcon";
 import { PackManager, packInScope, packScopeLabels } from "@/PackManager";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
 import { FetchActivity, useFetchActivity } from "@/FetchActivity";
 import { FloatingBar } from "@/FloatingBar";
 import { GroupParts } from "@/GroupParts";
-import { LabelsDialog, type NewLabel, shownLabel } from "@/Labels";
+import { LabelsDialog, type NewLabel } from "@/Labels";
 import { ListControl, ListMenu } from "@/ListControl";
 import { partsOf } from "@/project-nav";
 import { RemoveDialog } from "@/RemoveDialog";
@@ -73,9 +68,8 @@ import { DEFAULT_IN, SEARCH_ALL, SearchIn } from "@/SearchIn";
 import { Sidebar } from "@/Sidebar";
 import { ImportDialog } from "@/Import";
 import { ViewMenu } from "@/ViewMenu";
-import { StepDot } from "@/Steps";
 import { TagFilter, TagsDialog } from "@/Tags";
-import { Clipped, IconButton, Tip } from "@/Tip";
+import { IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -430,8 +424,15 @@ export function App() {
     chooseList(name);
   };
   const togglePick = async (asset: Asset) => {
-    await setPick(list, asset, !picked.has(assetKey(asset)));
-    await Promise.all([refreshPicks(), showPicks && load()]);
+    const key = assetKey(asset);
+    const add = !picked.has(key);
+    // The star changes at once; the list as saved follows, also when saving failed.
+    setPicked((now) => new Set(add ? [...now, key] : [...now].filter((other) => other !== key)));
+    try {
+      await setPick(list, asset, add);
+    } finally {
+      await Promise.all([refreshPicks(), showPicks && load()]);
+    }
   };
 
   const addToList = async (name: string, assets: { pack: string; path: string }[]) => {
@@ -595,6 +596,37 @@ export function App() {
     ...projects.projects.map((p) => ({ value: p.name, label: p.name })),
     { value: MANAGE_PROJECTS, label: "Manage projects…" },
   ];
+  const highlighted = box?.keys ?? selection.keys;
+  const cardHandlers = useCardHandlers({
+    open: (asset, from) => {
+      selection.setAnchor(asset);
+      hover(null);
+      setOpenedFrom(from);
+      setClips([]);
+      setOpen(asset);
+    },
+    select: selection.select,
+    startDrag: (asset) => {
+      const inSelection = selection.keys.has(assetKey(asset));
+      dragged.current = inSelection ? selection.assets : [asset];
+      return inSelection ? selection.text : referenceText([asset]);
+    },
+    endDrag: () => {
+      dragged.current = [];
+    },
+    hover,
+    playSound: (asset) => {
+      const audio = asset.media.find((entry) => entry.role === "audio");
+      if (!audio || !autoplay) return;
+      hoverSound.current = new Audio(audio.file);
+      // The browser blocks sound until the page's first click; hovering then stays silent.
+      hoverSound.current.play().catch(() => {});
+    },
+    stopSound: () => hoverSound.current?.pause(),
+    togglePick: (asset) => void togglePick(asset),
+    addToProject: (asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name),
+    removeFromProject: (asset) => setRemoving([asset]),
+  });
   const resultCount = `${page.results.length}${page.nextOffset ? "+" : ""} ${page.results.length === 1 && !page.nextOffset ? "asset" : "assets"}`;
   const reading = showProject && !inProject && !page.error;
   const place = activeGroup?.name ?? (showProject ? project : "");
@@ -948,118 +980,24 @@ export function App() {
                 )}
               </div>
             )}
-            {page.results.map((asset) => (
-              <div key={assetKey(asset)} className="group relative">
-                <button
-                  type="button"
-                  aria-pressed={selection.keys.has(assetKey(asset))}
-                  data-box-asset={assetKey(asset)}
-                  data-highlighted={(box?.keys ?? selection.keys).has(assetKey(asset)) || undefined}
-                  draggable
-                  onDragStart={(event) => {
-                    dragged.current = selection.keys.has(assetKey(asset))
-                      ? selection.assets
-                      : [asset];
-                    event.dataTransfer.clearData();
-                    event.dataTransfer.effectAllowed = "copy";
-                    event.dataTransfer.setData(
-                      "text/plain",
-                      selection.keys.has(assetKey(asset)) ? selection.text : referenceText([asset]),
-                    );
-                  }}
-                  onDragEnd={() => {
-                    dragged.current = [];
-                  }}
-                  onClick={(event) => {
-                    if (event.shiftKey || event.ctrlKey || event.metaKey) {
-                      selection.select(asset, event.shiftKey);
-                      return;
-                    }
-                    selection.setAnchor(asset);
-                    hover(null);
-                    setOpenedFrom(event.currentTarget.getBoundingClientRect());
-                    setClips([]);
-                    setOpen(asset);
-                  }}
-                  onPointerEnter={(event) => {
-                    if (event.pointerType !== "touch" && has3d(asset)) hover(assetKey(asset));
-                  }}
-                  onPointerLeave={() => hover(null)}
-                  onMouseEnter={() => {
-                    const audio = asset.media.find((entry) => entry.role === "audio");
-                    if (!audio || !autoplay) return;
-                    hoverSound.current = new Audio(audio.file);
-                    // The browser blocks sound until the page's first click; hovering then stays silent.
-                    hoverSound.current.play().catch(() => {});
-                  }}
-                  onMouseLeave={() => hoverSound.current?.pause()}
-                  className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? `flex items-center gap-3 p-2 ${SHOWCASE ? "pr-10" : "pr-28"}` : ""}`}
-                >
-                  <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
-                    <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />
-                    {asset.inProject && !showProject && (
-                      <span className="size-5 rounded bg-background/80 p-0.5">
-                        <FolderCheck aria-label={`In ${activeProject}`} className="size-full" />
-                      </span>
-                    )}
-                  </span>
-                  <div
-                    className={
-                      view === "list" ? "w-16 shrink-0 overflow-hidden rounded-md" : undefined
-                    }
-                  >
-                    <BrowseThumb asset={asset} />
-                  </div>
-                  {view === "grid" ? (
-                    <>
-                      <Clipped text={asset.name} className="block px-2 pt-1.5 text-sm" />
-                      <div className="truncate px-2 pb-2 text-xs text-muted-foreground">
-                        <StepDot asset={asset} className="mr-1.5" />
-                        {asset.match === "related" ? "Related · " : ""}
-                        {packTitle(asset.pack)}
-                      </div>
-                      <CardLabel asset={asset} project={activeProject} className="px-2 pb-2" />
-                    </>
-                  ) : (
-                    <>
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="font-medium break-all">{asset.name}</span>
-                        <CardLabel asset={asset} project={activeProject} />
-                        <span className="line-clamp-2 text-sm text-muted-foreground">
-                          {asset.caption || "Not analyzed yet."}
-                        </span>
-                      </div>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        <StepDot asset={asset} className="mr-1.5" />
-                        {asset.match === "related" ? "Related · " : ""}
-                        {packTitle(asset.pack)}
-                      </span>
-                    </>
-                  )}
-                </button>
-                <SelectBox
-                  name={asset.name}
-                  selected={selection.keys.has(assetKey(asset))}
-                  onSelect={(range) => selection.select(asset, range)}
-                />
-                <CardActions
-                  picked={picked.has(assetKey(asset))}
+            {page.results.map((asset) => {
+              const key = assetKey(asset);
+              return (
+                <AssetCard
+                  key={key}
+                  asset={asset}
+                  view={view}
+                  packTitle={packTitle(asset.pack)}
+                  selected={selection.keys.has(key)}
+                  highlighted={highlighted.has(key)}
+                  picked={picked.has(key)}
                   list={list}
-                  project={project}
-                  path={assetCopyPath(asset)}
-                  className={
-                    view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-2 -translate-y-1/2"
-                  }
-                  onTogglePick={() => void togglePick(asset)}
-                  onAddToProject={
-                    canAddToProject(asset)
-                      ? () => addToProject({ pack: asset.pack, path: asset.path }, asset.name)
-                      : undefined
-                  }
-                  onRemoveFromProject={asset.inProject ? () => setRemoving([asset]) : undefined}
+                  project={activeProject}
+                  markInProject={!showProject}
+                  handlers={cardHandlers}
                 />
-              </div>
-            ))}
+              );
+            })}
           </main>
           <div ref={more} />
           {!generate && (selection.count > 0 || undoable || listed) && (
@@ -1328,139 +1266,6 @@ export function App() {
 
 // A Skeleton value reads "/Script/Engine.Skeleton'/Game/Hero/Hero_Skeleton.Hero_Skeleton'".
 const skeletonName = (value: string) => value.replace(/'$/, "").split(".").at(-1);
-
-// Covers the kind icon while hovering a card and while the asset is selected.
-function SelectBox({
-  name,
-  selected,
-  onSelect,
-}: {
-  name: string;
-  selected: boolean;
-  onSelect: (range: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={selected}
-      aria-label={`Select ${name}`}
-      onClick={(event) => onSelect(event.shiftKey)}
-      className={`absolute top-1.5 left-1.5 z-10 size-5 rounded border p-0.5 ${
-        selected
-          ? "border-primary bg-primary text-primary-foreground"
-          : "border-muted-foreground bg-background text-transparent opacity-0 group-hover:opacity-100 hover:text-muted-foreground focus-visible:opacity-100"
-      }`}
-    >
-      <Check className="size-full" />
-    </button>
-  );
-}
-
-// What an asset is for in the chosen project. A label from another project is muted and names it.
-function CardLabel({
-  asset,
-  project,
-  className = "",
-}: {
-  asset: Asset;
-  project: string;
-  className?: string;
-}) {
-  const shown = shownLabel(asset, project);
-  if (!shown) return null;
-  const own = shown.project === project;
-  return (
-    <span
-      className={`flex min-w-0 items-center gap-1 text-xs ${own ? "" : "text-muted-foreground"} ${className}`}
-    >
-      <NotebookPen aria-label="Label" className="size-3 shrink-0" />
-      <Clipped text={own ? shown.label : `${shown.project}: ${shown.label}`} />
-    </span>
-  );
-}
-
-// Icon buttons that show while hovering a card, so common actions need no detour through the details.
-// The star stays visible while the asset is in the active list.
-function CardActions({
-  picked,
-  list,
-  project,
-  path,
-  className,
-  onTogglePick,
-  onAddToProject,
-  onRemoveFromProject,
-}: {
-  picked: boolean;
-  list: string;
-  project: string;
-  path: string;
-  className: string;
-  onTogglePick: () => void;
-  onAddToProject?: () => void;
-  /** Given for what the project has, in place of adding it. */
-  onRemoveFromProject?: () => void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const hover =
-    "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
-  const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
-  const action = "rounded bg-background/80 p-0.5 hover:bg-background";
-  return (
-    <span className={`absolute z-10 flex gap-1 ${className}`}>
-      <Tip label={copied ? "Copied" : "Copy path"}>
-        <button
-          type="button"
-          aria-label="Copy path"
-          className={`${action} ${hover}`}
-          onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true))}
-          onMouseLeave={() => setCopied(false)}
-        >
-          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-        </button>
-      </Tip>
-      {!SHOWCASE && (
-        <>
-          {onRemoveFromProject && (
-            <Tip label={`Remove from ${project}…`}>
-              <button
-                type="button"
-                aria-label={`Remove from ${project}`}
-                className={`${action} ${hover}`}
-                onClick={onRemoveFromProject}
-              >
-                <FolderMinus className="size-4" />
-              </button>
-            </Tip>
-          )}
-          {onAddToProject && !onRemoveFromProject && (
-            <Tip label={`Add to ${project || "a project"}…`}>
-              <button
-                type="button"
-                aria-label={`Add to ${project || "a project"}`}
-                className={`${action} ${hover}`}
-                onClick={onAddToProject}
-              >
-                <FolderPlus className="size-4" />
-              </button>
-            </Tip>
-          )}
-          <Tip label={pickLabel}>
-            <button
-              type="button"
-              aria-label={pickLabel}
-              className={`${action} ${picked ? "" : hover}`}
-              onClick={onTogglePick}
-            >
-              <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
-            </button>
-          </Tip>
-        </>
-      )}
-    </span>
-  );
-}
 
 function NewListDialog({
   open,
