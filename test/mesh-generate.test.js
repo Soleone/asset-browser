@@ -573,6 +573,38 @@ test('generate.skins: a new look goes through the same steps, also after its mes
   }
 });
 
+test('generate.change: one thing about the picked picture is changed, as another take', async t => {
+  const { directory, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const { id } = await meshes.draft({ ...lid, check: false });
+  await meshes.wait();
+  for (const [imageModel, change] of [['flux2', 'a flatter lid'], ['openai', 'gold bands ']]) {
+    await meshes.draft({ action: 'set', id, imageModel });
+    await meshes.draft({ action: 'change', id, change });
+    await meshes.wait();
+  }
+  const [{ error, takes, pick }] = meshes.drafts().drafts;
+  assert.equal(error, undefined);
+  assert.deepEqual(takes.image.map(({ prompt, changes }) => [prompt, changes]), [['Chest Lid', undefined], ['Chest Lid', ['a flatter lid']], ['Chest Lid', ['a flatter lid', 'gold bands']]]);
+  assert.equal(pick.image, takes.image[2].id);
+  await assert.rejects(meshes.draft({ action: 'change', id, change: ' ' }), /Say what to change/);
+});
+
+test('generate.cutout: a cutout made by hand replaces the automatic one', async t => {
+  const { meshes } = fixture(t);
+  const { id } = await meshes.draft({ ...lid, check: false });
+  await meshes.wait();
+  const png = background => sharp({ create: { width: 8, height: 8, channels: 4, background } }).png().toBuffer();
+  await assert.rejects(meshes.draft({ action: 'cutout', id, imageData: (await png('#fff')).toString('base64') }), /transparent background/);
+  const own = await png({ r: 0, g: 0, b: 0, alpha: 0.5 });
+  await meshes.draft({ action: 'cutout', id, imageData: own.toString('base64') });
+  await meshes.draft({ action: 'run', id });
+  await meshes.wait();
+  const [{ takes, pick }] = meshes.drafts().drafts;
+  assert.deepEqual(readFileSync(meshes.draftFile(id, pick.cutout, 'picture')), own);
+  assert.deepEqual([takes.cutout.length, takes.mesh[0].from], [1, pick.cutout]);
+});
+
 test('generate.steps: a failed step says where, and running again goes on from there', async t => {
   const { meshes } = fixture(t);
   const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'fail', size: 1, imageModel: 'openai' });

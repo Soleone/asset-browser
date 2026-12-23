@@ -71,7 +71,7 @@ Choose **Generate**, then **Prop** or **Character**, describe the asset and pres
 
 | Step | What you do there |
 | --- | --- |
-| Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. |
+| Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. **Change this picture** redraws it with one thing changed, like "make the lid flatter". |
 | Cutout | Check that nothing is missing. Only this part becomes a mesh. |
 | Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
 | Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, size, underside, colors or glow without building the mesh again. Then choose a pack and **Save**. |
@@ -109,6 +109,7 @@ From the CLI, with the app running:
 
 ```sh
 asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop
+asset-browser draft change <id> 'make the lid flatter'
 asset-browser draft pick <id> image <take>      # ids are in the JSON each command prints
 asset-browser draft run <id>                    # cutout and mesh; again for the game mesh
 asset-browser draft set <id> --triangles 20000 && asset-browser draft run <id> --step finish

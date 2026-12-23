@@ -242,6 +242,8 @@ export type DraftTake = {
   seed?: number;
   /** What a picture was drawn from, when its asset's description was put in other words. */
   prompt?: string;
+  /** What was changed about the picture it was drawn over, oldest first. */
+  changes?: string[];
   /** What a check said about it. colors says what is off about them, if anything. */
   review?: { ok: boolean; reason: string; colors?: string };
   picture?: string;
@@ -335,6 +337,11 @@ export const runDraft = (id: string, step?: DraftStep, auto?: boolean) =>
   draftAction({ action: "run", id, step, auto });
 export const pickTake = (id: string, step: DraftStep, take: string) =>
   draftAction({ action: "pick", id, step, take });
+/** Draws the picked picture again with one thing changed, as another take. */
+export const changePicture = (id: string, change: string) =>
+  draftAction({ action: "change", id, change });
+export const giveCutout = (id: string, imageData: string) =>
+  draftAction({ action: "cutout", id, imageData });
 export const saveDraft = (id: string, pack: string) => draftAction({ action: "save", id, pack });
 export const previewMetahuman = (
   id: string,

@@ -12,6 +12,7 @@ import {
   type MetahumanPreview,
   type MetahumanPreviewView,
   changeDraft,
+  changePicture,
   deleteDraft,
   draftSteps,
   loadAsset,
@@ -22,6 +23,7 @@ import {
   saveDraft,
   stopMesh,
   takeUrl,
+  giveCutout,
 } from "@/api";
 import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
@@ -35,6 +37,7 @@ import { FilterSelect } from "@/FilterSelect";
 import { draftState, draftTitle, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
+import { PictureInput } from "@/PictureInput";
 import { Segments } from "@/Segments";
 import { SizeField } from "@/SizeField";
 
@@ -415,6 +418,13 @@ export function AssetPage({
             </div>
           )}
 
+          {step === "image" && current && (
+            <ChangePicture
+              key={current.id}
+              disabled={locked}
+              onChange={(text) => void act(() => changePicture(draft.id, text))}
+            />
+          )}
           <fieldset
             disabled={locked}
             className="flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-4"
@@ -483,8 +493,16 @@ export function AssetPage({
               <p className="text-sm text-muted-foreground">
                 {draft.skinOf
                   ? "The outline is the original's, so the colors land in the right place."
-                  : "Only this part becomes a mesh. If a piece is missing, pick or draw another picture."}
+                  : "Only this part becomes a mesh. If a piece is missing, use another picture or cut it out yourself."}
               </p>
+            )}
+            {step === "cutout" && !draft.skinOf && (
+              <PictureInput
+                onChoose={({ data }) => void act(() => giveCutout(draft.id, data))}
+                onError={setError}
+              >
+                Use my own cutout
+              </PictureInput>
             )}
             {step === "mesh" && (
               <>
@@ -641,6 +659,44 @@ export function AssetPage({
   );
 }
 
+function ChangePicture({
+  disabled,
+  onChange,
+}: {
+  disabled: boolean;
+  onChange: (text: string) => void;
+}) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onChange(text);
+      }}
+    >
+      <fieldset
+        disabled={disabled}
+        className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4"
+      >
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="font-medium">Change this picture</span>
+          <Textarea
+            required
+            rows={2}
+            maxLength={500}
+            value={text}
+            placeholder="Make the lid flatter"
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        <Button type="submit" variant="outline" disabled={!text.trim()}>
+          Change
+        </Button>
+      </fieldset>
+    </form>
+  );
+}
+
 function MetahumanPreviewPanel({
   options,
   current,
@@ -787,7 +843,7 @@ function takeLabels(takes: DraftTake[], step: DraftStep, state: MeshSnapshot) {
   return takes.map((take, index) =>
     [
       step === "mesh" && `Take ${index + 1}`,
-      varies("model") && madeWith({ ...take, quality: undefined }, state),
+      take.changes?.at(-1) ?? (varies("model") && madeWith({ ...take, quality: undefined }, state)),
       varies("quality") && take.quality && `${details[take.quality].toLowerCase()} detail`,
     ]
       .filter(Boolean)

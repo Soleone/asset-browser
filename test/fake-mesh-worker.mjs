@@ -1,6 +1,6 @@
 // Stands in for mesh/make.py serve: same commands, steps and JSON lines, tiny files instead of models.
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -68,6 +68,7 @@ async function execute([step, kind, out, ...rest]) {
   mkdirSync(out, { recursive: true });
   if (step === 'images') {
     const [description] = rest;
+    if (rest.includes('--over')) { readFileSync(rest[rest.indexOf('--over') + 1]); console.log(`step: ${description}`); }
     if (/(^|into )wait\./.test(description)) { console.log('step: Waiting'); await new Promise(() => {}); }
     if (/(^|into )fail\./.test(description)) throw new Error('Fake model failure');
     const takes = Number(rest[rest.indexOf('--takes') + 1]);

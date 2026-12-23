@@ -23,6 +23,12 @@ const ragged = (kind, triangles) => kind === 'character' ? 400 : triangles >= 20
 const mostBuilds = 3;
 const humanAssemblies = ['freeform', 'metahuman-garment'];
 
+// What an asset has to show: its description, and what was changed about the picture it is built from.
+export function wanted({ prompt, takes, pick }) {
+  const { changes = [] } = takes.image.find(({ id }) => id === pick.image) ?? {};
+  return [prompt, ...changes.map(change => `Changed afterwards: ${change}`)].join('\n');
+}
+
 const oneOf = (name, value, allowed) => {
   if (!allowed.includes(value)) throw new Error(`Choose ${name}: ${allowed.join(' or ')}`);
   return value;
@@ -133,17 +139,19 @@ export function draftStore(root) {
 
   // Each step makes its takes in the draft's folder with the tools the mesh queue lends it.
   const make = {
-    async image(draft, dir, { draw, wording }) {
-      const { imageModel, takes } = draft.settings;
+    async image(draft, dir, { draw, wording, change }) {
+      const { imageModel } = draft.settings;
+      const takes = change ? 1 : draft.settings.takes;
+      const before = change && picked(draft, 'image');
       const effective = wording || (draft.direction?.effective ?? draft.prompt);
       const started = Date.now();
-      const drawn = await draw({ ...draft, prompt: effective, original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
+      const drawn = await draw({ ...draft, prompt: change || effective, over: before && join(dir, before.picture), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
       const seconds = (Date.now() - started) / 1000 / drawn.length;
       mkdirSync(join(dir, 'image'), { recursive: true });
       return drawn.map(({ bytes, seed }) => {
         const id = randomUUID();
         writeFileSync(join(dir, 'image', `${id}.png`), bytes);
-        return { id, model: imageModel, prompt: effective, seed, seconds, picture: `image/${id}.png` };
+        return { id, model: imageModel, prompt: before ? before.prompt : effective, ...(change && { changes: [...(before.changes ?? []), change] }), seed, seconds, picture: `image/${id}.png` };
       });
     },
     async cutout(draft, dir, { run }) {
@@ -202,6 +210,16 @@ export function draftStore(root) {
 
   return {
     list, get, lastStyle, folder, review,
+    // A cutout someone made of the picked picture, when the automatic one lost a part.
+    addCutout(id, bytes) {
+      const draft = get(id);
+      if (draft.skinOf) throw new Error("A skin keeps the outline of its original");
+      const take = { id: randomUUID(), from: draft.pick.image, model: 'supplied' };
+      take.picture = `cutout/${take.id}.png`;
+      mkdirSync(join(folder(id), 'cutout'), { recursive: true });
+      writeFileSync(join(folder(id), take.picture), bytes);
+      return add(id, 'cutout', [take]);
+    },
     savedAs: (pack, path) => list().find(draft => draft.saved.some(saved => saved.pack === pack && saved.path === path)),
     next: draft => steps.find(step => !draft.pick[step]),
     // A caller that may lose the answer names the asset itself, so it can find it again. A skin brings the working files

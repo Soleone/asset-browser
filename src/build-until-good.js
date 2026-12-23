@@ -1,4 +1,5 @@
 import { judgeGlow, judgeMesh, judgePictures } from './checks.js';
+import { wanted } from './drafts.js';
 
 // How often a design is tried before it is left for the user: rounds of pictures, meshes from one picture, meshes in all.
 const most = { rounds: 3, meshesPerPicture: 2, meshes: 4 };
@@ -12,7 +13,6 @@ const picked = (draft, step) => draft.takes[step].find(take => take.id === draft
 // its takes and their reviews alone, so an interrupted run goes on where it was. item.approved is a picture the user
 // chose, which is neither checked nor replaced.
 export async function buildUntilGood(item, kind, { find, post, run, draw, picture, decide, pack }) {
-  const subject = { kind, prompt: item.prompt };
   // Every mesh has main colors of its own, so which of them glow is chosen again after each build.
   const build = async (draft, step) => {
     if (item.glows) await post({ action: 'set', id: draft.id, glow: { strength: glowStrength } });
@@ -31,13 +31,13 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
     }
     const { glow } = draft.settings;
     if (finish && !finish.review && glow && !glow.colors && finish.palette) {
-      const colors = await judgeGlow(decide('glow'), subject, await picture(draft, image), await picture(draft, finish), finish.palette);
+      const colors = await judgeGlow(decide('glow'), { kind, prompt: wanted(draft) }, await picture(draft, image), await picture(draft, finish), finish.palette);
       await post({ action: 'set', id: draft.id, glow: colors.length ? { strength: glow.strength, colors } : null });
       continue;
     }
     if (finish && !finish.review && (glow?.colors ?? []).join() !== (finish.glow?.colors ?? []).join()) { await run(draft, { action: 'run', step: 'finish' }); continue; }
     if (finish && !finish.review) {
-      const { usable, reason, colors } = await judgeMesh(decide('mesh'), subject, await picture(draft, image), await picture(draft, finish));
+      const { usable, reason, colors } = await judgeMesh(decide('mesh'), { kind, prompt: wanted(draft) }, await picture(draft, image), await picture(draft, finish));
       console.error(`${usable ? 'Passed' : 'Rejected'}: ${reason}`);
       await review(draft, finish, usable, reason, colors);
       continue;
@@ -59,7 +59,7 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
     if (item.approved) throw new Error(`No mesh of this picture passed the check. The last one: ${rejected?.reason}`);
     const fresh = draft.takes.image.filter(take => !take.review);
     if (fresh.length) {
-      const { verdicts, pick, redraw, glows } = await judgePictures(decide('picture'), subject, await Promise.all(fresh.map(take => picture(draft, take))));
+      const { verdicts, pick, redraw, glows } = await judgePictures(decide('picture'), { kind, prompt: item.prompt }, await Promise.all(fresh.map(take => picture(draft, take))));
       item.redraw = redraw;
       if (glows && draft.settings.glow === undefined) item.glows = true;
       // The best one is picked first, so an interruption between the reviews doesn't lose the choice.

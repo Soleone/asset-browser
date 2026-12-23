@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { assetAt } from './catalog.js';
 import { useUnrealBones } from './mesh-preview.js';
 import { addMissingSizes, indexFolderGlb } from './folders.js';
-import { uploadedPicture } from './mesh-reference.js';
+import { uploadedCutout, uploadedPicture } from './mesh-reference.js';
 import { linuxPath, nativePath } from './windows.js';
-import { brief, drawWithOpenAI, skinBrief } from './openai-images.js';
+import { brief, changeBrief, drawWithOpenAI, skinBrief } from './openai-images.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { judgeMesh, judgePictures, judgeSize } from './checks.js';
-import { draftStore, steps } from './drafts.js';
+import { draftStore, steps, wanted } from './drafts.js';
 import { imageModels, modelLibrary } from './generation-models.js';
 import { asker, parseVision } from './labelers.js';
 import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
@@ -206,13 +206,13 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   async function estimateSize(job, asset, picture) {
     begin(job, 'Estimating the size');
-    try { return await judgeSize(asker(parseVision(eye), signalOf(job)), asset, picture); }
+    try { return await judgeSize(asker(parseVision(eye), signalOf(job)), { prompt: wanted(asset) }, picture); }
     catch (error) { throw new Error(`Couldn't estimate the size: ${error.message}. Enter its longest side instead.`, { cause: error }); }
   }
 
-  async function drawLocally(job, directory, { kind, prompt, style, original, model: painter, takes, seed = 0 }) {
-    const [{ images }] = await make(job, ['images', kind, directory, original ? skinBrief(kind, prompt) : brief[kind](prompt, style),
-      '--model', painter, '--takes', takes, '--seed', seed, ...(original ? ['--skin-of', original] : [])]);
+  async function drawLocally(job, directory, { kind, prompt, style, original, over, model: painter, takes, seed = 0 }) {
+    const [{ images }] = await make(job, ['images', kind, directory, over ? changeBrief(prompt) : original ? skinBrief(kind, prompt) : brief[kind](prompt, style),
+      '--model', painter, '--takes', takes, '--seed', seed, ...(over ? ['--over', over] : original ? ['--skin-of', original] : [])]);
     return images.map(nativePath);
   }
 
@@ -226,15 +226,15 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
           : value;
       return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, mapPaths(value)])));
     };
-    const draw = async ({ kind, prompt, style, original, model: painter, takes, seed }) => {
+    const draw = async ({ kind, prompt, style, original, over, model: painter, takes, seed }) => {
       if (painter !== 'openai') {
-        const files = await useGpu(job, () => drawLocally(job, join(work, 'images'), { kind, prompt, style, original, model: painter, takes, seed }));
+        const files = await useGpu(job, () => drawLocally(job, join(work, 'images'), { kind, prompt, style, original, over, model: painter, takes, seed }));
         return files.map((file, i) => ({ bytes: readFileSync(file), seed: seed + i }));
       }
       return online(signalOf(job), async () => {
         begin(job, 'Drawing with OpenAI');
         try {
-          return (await drawWithOpenAI({ kind, prompt, style, takes, signal: signalOf(job), pose: kind === 'character' ? mannequinPose() : undefined }))
+          return (await drawWithOpenAI({ kind, prompt, style, takes, over, signal: signalOf(job), pose: kind === 'character' ? mannequinPose() : undefined }))
             .map(bytes => ({ bytes }));
         } catch (error) {
           throw new Error(`OpenAI drew no image: ${error.message}`, { cause: error });
@@ -242,7 +242,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       });
     };
     if (job.step !== 'save') {
-      const tools = { run, draw, estimateSize: (draft, picture) => estimateSize(job, draft, picture), onStep: step => { job.step = step; } };
+      const tools = { run, draw, change: job.change, estimateSize: (draft, picture) => estimateSize(job, draft, picture), onStep: step => { job.step = step; } };
       if (job.check && job.auto) await buildChecked(job, tools);
       else {
         await drafts.run(job.draft, job.step, job.auto, tools);
@@ -311,18 +311,20 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   // wait for it and nothing happens when it fails.
   async function hint({ draft: id, step }) {
     const draft = drafts.get(id);
+    const asked = { ...draft, prompt: wanted(draft) };
     const picture = take => readFileSync(drafts.file(id, take.id, 'picture'));
     const ask = asker(parseVision(eye), closing.signal);
     checking.add(id);
     try {
       if (step === 'image') {
+        // A changed picture is drawn by itself, and picked.
         const fresh = draft.takes.image.filter(take => !take.review && take.model !== 'supplied');
-        const { verdicts, glows } = await judgePictures(ask, draft, fresh.map(picture));
+        const { verdicts, glows } = await judgePictures(ask, asked, fresh.map(picture));
         verdicts.forEach((verdict, i) => drafts.review(id, fresh[i].id, { ok: verdict.usable, reason: verdict.reason }));
         if (glows && drafts.get(id).settings.glow === undefined) drafts.update(id, { glow: { strength: glowStrength } });
       } else {
         const finish = drafts.picked(draft, 'finish');
-        const { usable, reason, colors } = await judgeMesh(ask, draft, picture(drafts.picked(draft, 'image')), picture(finish));
+        const { usable, reason, colors } = await judgeMesh(ask, asked, picture(drafts.picked(draft, 'image')), picture(finish));
         drafts.review(id, finish.id, { ok: usable, reason, colors });
       }
     } catch (error) { console.error(`No check: ${error.message}`); }
@@ -479,13 +481,13 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     return job;
   }
 
-  function startDraft(id, { step, auto, pack }) {
+  function startDraft(id, { step, auto, pack, change }) {
     const missing = setup();
     if (missing) throw new Error(missing);
     if (sounds?.busy()) throw new Error('Wait for sound generation to finish before generating meshes');
     const { prompt, kind, skinOf, settings } = drafts.get(id);
     // A skin is painted over a shape that is known to be right.
-    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, auto, pack, check: settings.check && !skinOf, prompt, kind, state: 'queued', progress: 'Queued', results: [] });
+    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, auto, pack, change, check: settings.check && !skinOf, prompt, kind, state: 'queued', progress: 'Queued', results: [] });
   }
 
   // Everything but the look comes from the mesh. A skin of a skin belongs to the same original.
@@ -503,7 +505,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   }
 
   // Everything the page and the CLI can do with an asset in progress.
-  async function draft({ action, id, step, take, auto, ok, reason, colors, ...input }) {
+  async function draft({ action, id, step, take, auto, ok, reason, colors, change, ...input }) {
     const pack = input.pack === undefined ? undefined : packs.target(input.pack).pack;
     if (pack && !auto && action !== 'save') throw new Error('Choose the pack when saving, or when nothing stops before it');
     if (action === 'new' && input.skinOf) {
@@ -523,6 +525,16 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     if (action === 'review') return drafts.review(id, take, { ok, reason, colors });
     if (action === 'set') return drafts.update(id, input);
     if (action === 'delete') { drafts.remove(id); return { deleted: true }; }
+    if (action === 'cutout') {
+      if (!drafts.get(id).pick.image) throw new Error('The image step comes first');
+      return drafts.addCutout(id, await uploadedCutout(input.imageData));
+    }
+    if (action === 'change') {
+      if (typeof change !== 'string' || !change.trim() || change.length > 500) throw new Error('Say what to change in 1 to 500 characters');
+      if (!drafts.get(id).pick.image) throw new Error('The image step comes first');
+      startDraft(id, { step: 'image', change: change.trim() });
+      return drafts.get(id);
+    }
     if (action === 'run') {
       const before = steps.slice(0, step ? steps.indexOf(step) : 0).find(earlier => !drafts.get(id).pick[earlier]);
       if (before) throw new Error(`The ${before} step comes first`);
@@ -545,7 +557,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         preset, hair, hairColor, motion, prompt: currentDraft.prompt, kind: currentDraft.kind, state: 'queued', progress: 'Queued', results: [] });
       return drafts.get(id);
     }
-    throw new Error('Choose what to do: new, run, pick, review, set, save, metahuman-preview or delete');
+    throw new Error('Choose what to do: new, run, change, cutout, pick, review, set, save, metahuman-preview or delete');
   }
 
   // Everything the page can do with a described motion.

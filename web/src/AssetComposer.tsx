@@ -1,4 +1,4 @@
-import { ImageUp, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useState } from "react";
 import {
   type Draft,
@@ -7,7 +7,6 @@ import {
   type MeshKind,
   type MeshSnapshot,
   createDraft,
-  uploadedReference,
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,6 +16,7 @@ import { DirectionPreview } from "@/DirectionBar";
 import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
 import { usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
+import { type OwnPicture, PictureInput } from "@/PictureInput";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
 import { Segments } from "@/Segments";
 import { SizeField } from "@/SizeField";
@@ -50,7 +50,7 @@ export function AssetComposer({
   const [prompt, setPrompt] = useState("");
   const [excluded, setExcluded] = useState<Layer[]>([]);
   const [override, setOverride] = useState<string>();
-  const [picture, setPicture] = useState<{ src: string; data: string; name: string } | null>(null);
+  const [picture, setPicture] = useState<OwnPicture | null>(null);
   const [imageModel, setImageModel] = useState(localStorage.getItem("imageModel") ?? "openai");
   const [meshModel, setMeshModel] = useState(localStorage.getItem("meshModel") ?? "trellis2");
   const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
@@ -107,21 +107,6 @@ export function AssetComposer({
     } finally {
       setSubmitting(false);
     }
-  };
-  const choosePicture = (file?: File) => {
-    if (!file) return;
-    if (file.size > 16 * 1024 * 1024) return setError("Choose a PNG up to 16 MiB.");
-    setError("");
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const src = typeof reader.result === "string" ? reader.result : "";
-      try {
-        setPicture({ src, data: uploadedReference(src), name: file.name });
-      } catch (problem) {
-        setError((problem as Error).message);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   return (
@@ -198,16 +183,9 @@ export function AssetComposer({
                 localStorage.setItem("imageModel", next);
               }}
             />
-            <label className="flex w-fit cursor-pointer items-center gap-1.5 rounded-md text-sm underline-offset-4 hover:underline has-focus-visible:ring-3 has-focus-visible:ring-ring/50">
-              <ImageUp className="size-4 text-muted-foreground" aria-hidden />
+            <PictureInput onChoose={setPicture} onError={setError}>
               Use my own picture instead
-              <input
-                type="file"
-                accept="image/png"
-                className="sr-only"
-                onChange={(event) => choosePicture(event.target.files?.[0])}
-              />
-            </label>
+            </PictureInput>
           </div>
         )}
 

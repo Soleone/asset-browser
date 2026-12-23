@@ -22,3 +22,9 @@ export async function uploadedPicture(imageData) {
   catch (cause) { throw new Error(invalid, { cause }); }
   return bytes;
 }
+
+export async function uploadedCutout(imageData) {
+  const bytes = await uploadedPicture(imageData);
+  if ((await sharp(bytes).stats()).isOpaque) throw new Error('Choose a PNG with a transparent background');
+  return bytes;
+}

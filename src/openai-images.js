@@ -15,13 +15,17 @@ export const skinBrief = (kind, look) => {
   return `Repaint this ${thing} as: ${look}. Change only the colors and materials. Keep the exact same ${thing}, outline, position, size, camera angle and every shape detail. Plain light grey background, flat even lighting.`;
 };
 
+// Another version of a picture that is right except for one thing.
+export const changeBrief = change => `Change this picture: ${change}. Keep everything else exactly as it is: the same subject, shapes, colors, materials, pose, position, size in the frame, camera angle and light. The whole subject stays in frame on its plain light grey background. No text.`;
+
 // Draws reference images with the ChatGPT plan's image model and returns their PNG bytes. pose is the mannequin picture
-// characters are drawn over.
-export async function drawWithOpenAI({ kind, prompt, style, takes, pose, signal }) {
+// characters are drawn over. over is a picture to change as the prompt says.
+export async function drawWithOpenAI({ kind, prompt, style, takes, pose, over, signal }) {
   const paint = codexPainter(signal);
-  const ask = `Use your built-in image_gen tool once to draw one square image of this brief, then stop: ${pose ? 'Image 1 is a grey mannequin. ' : ''}${brief[kind](prompt, style)}`;
+  const ask = `Use your built-in image_gen tool once to draw one square image of this brief, then stop: ${over ? changeBrief(prompt) : `${pose ? 'Image 1 is a grey mannequin. ' : ''}${brief[kind](prompt, style)}`}`;
+  const shown = [over ?? pose].filter(Boolean);
   // One request per picture, so a slow or refused one doesn't take the others with it.
-  const drawn = await Promise.allSettled(Array.from({ length: takes }, () => paint(ask, pose ? [pose] : [])));
+  const drawn = await Promise.allSettled(Array.from({ length: takes }, () => paint(ask, shown)));
   const pictures = drawn.flatMap(({ value }) => value?.slice(0, 1) ?? []);
   if (!pictures.length) throw drawn[0].reason;
   return pictures;

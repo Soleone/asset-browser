@@ -144,7 +144,7 @@ def original(master, *names):
         yield [Path(folder) / name for name in names]
 
 
-def images(kind, out, prompt, model, takes, seed, skin_of):
+def images(kind, out, prompt, model, takes, seed, skin_of, over):
     name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
     prompts = out / f".{name}.json"
     out.mkdir(parents=True, exist_ok=True)
@@ -152,7 +152,7 @@ def images(kind, out, prompt, model, takes, seed, skin_of):
     if model != "flux2":
         mesh_model.close()  # the larger painters need its system memory too
     step(f"Drawing {takes} reference image{'s' if takes > 1 else ''}")
-    poses = [POSE] if kind == "character" else []
+    poses = [over] if over else [POSE] if kind == "character" else []
     try:
         with original(skin_of, "reference.png") if skin_of else nullcontext(poses) as pose:
             run(IMAGE_PY[model], HERE / "image.py", model, MODELS / model / "model", out, prompts,
@@ -398,7 +398,7 @@ def finish(out, name, result):
 def execute(argv):
     args = parser.parse_args(argv)
     if args.step == "images":
-        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of)
+        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of, args.over)
     elif args.step == "cutout":
         cut_out(args.image, args.out, args.skin_of)
     elif args.step == "mesh" and args.skin_of:
@@ -451,6 +451,7 @@ p.add_argument("--model", choices=IMAGE_PY, default="flux2")
 p.add_argument("--takes", type=int, default=4)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--skin-of", type=Path)
+p.add_argument("--over", type=Path, help="a picture to change as the prompt says")
 p = sub.add_parser("cutout")
 p.add_argument("image", type=Path)
 p.add_argument("out", type=Path)
