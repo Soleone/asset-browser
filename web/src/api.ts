@@ -453,10 +453,10 @@ export type MeshSnapshot = {
   creatureBuilds: string[];
 };
 
-// Generated meshes and motions are folder files Unreal can import. Creatures have no importer yet.
+// Generated meshes and motions are folder files Unreal can import.
 export const canAddToProject = (asset: Pick<Asset, "kind" | "metadata">) =>
   typeof asset.metadata.file !== "string" ||
-  (masterLimits(asset) !== null && generatedMesh(asset)?.kind !== "creature") ||
+  masterLimits(asset) !== null ||
   (asset.kind === "animation" && Boolean(asset.metadata.generated));
 
 export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {

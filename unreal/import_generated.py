@@ -1,7 +1,7 @@
 """Imports generated meshes (asset-browser generate --kind) into the open editor, ready to place.
 
 fetch sends this file with a call to run(items) appended; each item is {"fbx", "to", "kind"} plus "skeleton" and
-"postProcess" for characters, or "skeleton" and "poses" for motions. Runs inside the project's editor through MCP and saves what it imports.
+"postProcess" for characters, "clips" for creatures, or "skeleton" and "poses" for motions. Runs inside the project's editor through MCP and saves what it imports.
 """
 from contextlib import contextmanager
 from hashlib import sha256
@@ -61,8 +61,34 @@ def pbr_material(folder, textures, mesh, glow):
     return material
 
 
+def plain_material(folder):
+    """The parent of a creature's mouth, teeth and tongue, which have a color and no textures."""
+    material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+        "M_GeneratedPlain", folder, unreal.Material, unreal.MaterialFactoryNew())
+    material.set_editor_property("used_with_skeletal_mesh", True)
+    edit = unreal.MaterialEditingLibrary
+    for name, node, target in (("Color", unreal.MaterialExpressionVectorParameter, unreal.MaterialProperty.MP_BASE_COLOR),
+                               ("Roughness", unreal.MaterialExpressionScalarParameter, unreal.MaterialProperty.MP_ROUGHNESS)):
+        value = edit.create_material_expression(material, node, -400, 0 if name == "Color" else 300)
+        value.set_editor_property("parameter_name", name)
+        edit.connect_material_property(value, "", target)
+    if errors := edit.recompile_material(material):
+        raise RuntimeError(f"Could not compile {folder}/M_GeneratedPlain: {errors}")
+    return material
+
+
+def recolor(instance, parent):
+    values = {str(v.parameter_info.name): v.parameter_value
+              for kind in ("vector", "scalar") for v in instance.get_editor_property(f"{kind}_parameter_values")}
+    edit = unreal.MaterialEditingLibrary
+    edit.set_material_instance_parent(instance, parent)
+    edit.set_material_instance_vector_parameter_value(instance, "Color", values["DiffuseColor"])
+    # Blender writes roughness as shininess.
+    edit.set_material_instance_scalar_parameter_value(instance, "Roughness", 1 - math.sqrt(values["Shininess"]) / 10)
+
+
 def fix_materials(folder, mesh, reuse_parent=False, glow=1):
-    # Each generated mesh imports into its own fresh folder with one material and one set of textures.
+    # Each generated mesh imports into its own fresh folder with one textured material and one set of textures.
     assets = [unreal.EditorAssetLibrary.load_asset(p) for p in unreal.EditorAssetLibrary.list_assets(folder, recursive=True)]
     textures = {a.get_name().rsplit("_", 1)[-1]: a for a in assets if isinstance(a, unreal.Texture2D)}
     if "Normal" in textures:
@@ -77,9 +103,13 @@ def fix_materials(folder, mesh, reuse_parent=False, glow=1):
         material = pbr_material(folder, textures, mesh, glow)
     else:
         material = None  # Older exports have just base color and normals. Keep their Phong parent.
+    plain = None
     for asset in assets:
         if isinstance(asset, unreal.MaterialInstanceConstant):
-            if material:
+            if not asset.get_editor_property("texture_parameter_values"):
+                plain = plain or plain_material(folder)
+                recolor(asset, plain)
+            elif material:
                 unreal.MaterialEditingLibrary.set_material_instance_parent(asset, material)
             # Generated shells keep small gaps, which one-sided materials show as holes.
             overrides = asset.get_editor_property("base_property_overrides")
@@ -241,6 +271,17 @@ def import_motion(item):
     return {"to": item["to"], "assets": imported, "warnings": []}
 
 
+def name_clips(item, mesh):
+    """Names every sequence that came in after its mesh and clip, or fails when one is missing."""
+    library = unreal.EditorAssetLibrary
+    found = [a for a in map(library.load_asset, library.list_assets(item["to"])) if isinstance(a, unreal.AnimSequence)]
+    clips = {clip: next((a for a in found if a.get_name() == mesh.get_name() + clip), None) for clip in item["clips"]}
+    if missing := [clip for clip, asset in clips.items() if not asset]:
+        raise RuntimeError(f"Unreal did not import {', '.join(missing)} from {item['fbx']}; see the Output Log")
+    for clip, asset in clips.items():
+        library.rename_loaded_asset(asset, f"{item['to']}/{mesh.get_name()}_{clip}")
+
+
 def import_metahuman_garment(item):
     """Import a UE 5.9 MetaHuman preset + AI-generated garment/hands onto metahuman_base_skel."""
     to = item["to"]
@@ -370,10 +411,12 @@ def import_one(item, *, reuse_parent=False):
         ui.import_mesh = True
         ui.import_as_skeletal = True
         ui.mesh_type_to_import = unreal.FBXImportType.FBXIT_SKELETAL_MESH
-        ui.skeleton = unreal.load_asset(item["skeleton"])
-        if not ui.skeleton:
-            raise RuntimeError(f"Could not load character skeleton {item['skeleton']}")
-        ui.import_animations = False
+        # A creature brings a skeleton of its own.
+        ui.import_animations = "clips" in item
+        if not ui.import_animations:
+            ui.skeleton = unreal.load_asset(item["skeleton"])
+            if not ui.skeleton:
+                raise RuntimeError(f"Could not load character skeleton {item['skeleton']}")
         ui.import_materials = True
         ui.import_textures = True
         ui.create_physics_asset = False
@@ -404,6 +447,9 @@ def import_one(item, *, reuse_parent=False):
     pbr = fix_materials(item["to"], mesh, reuse_parent, item.get("glow") or 1)
     if not pbr:
         warnings.append("Missing PBR textures; kept the imported material parent.")
+    if "clips" in item:
+        name_clips(item, mesh)
+        imported = unreal.EditorAssetLibrary.list_assets(item["to"])
     if item.get("postProcess"):
         # Imported meshes get no post-process graph, so wrist rolls in clips twist the forearms into a ribbon.
         post = unreal.load_asset(item["postProcess"]).generated_class()
@@ -415,7 +461,8 @@ def import_one(item, *, reuse_parent=False):
         if warning:
             warnings.append(warning)
     nanite = mesh.get_editor_property("nanite_settings").get_editor_property("enabled")
-    if pbr and item.get('masterId') and item.get('sha256'):
+    # shortcut: the baseline fits a mesh with one material, so a creature can't be updated in place yet.
+    if pbr and "clips" not in item and item.get('masterId') and item.get('sha256'):
         try:
             slots = mesh.get_editor_property('static_materials' if isinstance(mesh, unreal.StaticMesh) else 'materials')
             if len(slots) != 1:

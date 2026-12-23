@@ -56,8 +56,6 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
   const items = picks.map(({ pack, path }) => {
     const { kind, source } = get.get(pack, path);
     const { file, generated } = JSON.parse(source);
-    // shortcut: its own skeleton and clips need an importer, so until then its FBX is imported by hand.
-    if (generated.kind === 'creature') blockers.push(`${path}: creatures can't be added yet. Import the FBX beside it, ${file.replace(/\.glb$/i, '.fbx')}`);
     const assembly = generated.delivery?.assembly;
     const isMetahuman = assembly === 'metahuman-garment';
     const to = generatedFolder(folder, pack, path);
@@ -86,14 +84,14 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
     }
     return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength,
       triangles: generated.delivery?.triangles, route: generated.delivery?.route,
-      ...(generated.kind === 'creature' && { creature: true }),
       ...(kind === 'static-mesh' && { nanite }),
-      ...(kind === 'skeletal-mesh' && !isMetahuman && { skeleton: characterSkeleton, postProcess: characterPostProcess }),
+      ...(generated.kind === 'creature' && { clips: Object.keys(generated.clips) }),
+      ...(generated.kind === 'character' && !isMetahuman && { skeleton: characterSkeleton, postProcess: characterPostProcess }),
       ...extra };
   });
   if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
   if (nanite !== 'inherit' && !items.some(item => item.kind === 'static-mesh')) throw new Error('Nanite overrides need a generated static mesh');
-  if (items.some(item => item.kind !== 'static-mesh' && !item.creature && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
+  if (items.some(item => item.kind !== 'static-mesh' && !item.clips && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
     blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters and motions`);
   }
   return { items, blockers, conflicts };
@@ -223,7 +221,7 @@ export function planFetch(db, chosen, project, nanite = 'inherit', update, { kee
   const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated.kind') IS NOT NULL");
   const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content, nanite, keepExisting);
   let review;
-  if (chosen.length === 1 && generated.items.length && generated.items[0].kind !== 'animation' && engine === '5.9') {
+  if (chosen.length === 1 && generated.items.length && generated.items[0].kind !== 'animation' && !generated.items[0].clips && engine === '5.9') {
     try {
       const candidate = reviewUpdate(project, generated.items[0]);
       if (candidate.recover || !generated.blockers.length) review = candidate;
@@ -364,13 +362,14 @@ async function importGenerated(plan, { onPhase, ...options }) {
 }
 
 async function runImport(editor, generated) {
-  const items = generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman, poses }) => ({
+  const items = generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman, poses, clips }) => ({
     fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow,
     ...(assembly && { assembly }),
     ...(handsFbx && { handsFbx: windowsPath(nativePath(handsFbx)) }),
     ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([k, v]) => [k, windowsPath(nativePath(v))])) }),
     ...(metahuman && { metahuman }),
     ...(poses && { poses: windowsPath(poses) }),
+    ...(clips && { clips }),
   }));
   const script = readFileSync(importScript, 'utf8') + `\nrun(${JSON.stringify(items)})\n`;
   return (await editor.python(script, 30 * 60_000)).imported;

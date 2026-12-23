@@ -80,13 +80,13 @@ test("browse.update: normal adds never send approval; updates send the reviewed 
   }
 });
 
-test("generate.creature: a saved creature can be exported, but not added to a project", () => {
+test("generate.creature: a saved creature can be exported and added to a project", () => {
   const creature = {
     kind: "skeletal-mesh",
     metadata: { file: "a.glb", generated: { kind: "creature" } },
   };
   expect(masterLimits(creature)).toEqual({ min: 10000, max: 40000 });
-  expect(canAddToProject(creature)).toBe(false);
+  expect(canAddToProject(creature)).toBe(true);
 });
 
 test("generate.master: limit targets by generated kind and leave normal assets alone", () => {

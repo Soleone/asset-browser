@@ -106,7 +106,38 @@ for track in tracks:
     track.mute = False
 bpy.ops.export_scene.gltf(filepath=str(folder / 'rigged.glb'), export_animation_mode='NLA_TRACKS',
     export_force_sampling=True, export_optimize_animation_size=False)
+
+def fbx_maps(material):
+    """FBX can't read the packed maps of a GLB, and Unreal only finds a map as a PNG named after its channel."""
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    bsdf = next(x for x in nodes if x.type == 'BSDF_PRINCIPLED')
+    images = {x.image for x in nodes if x.type == 'TEX_IMAGE' and x.image}
+    stem = next(i.name for i in images if i.name.endswith('_BaseColor')).removesuffix('_BaseColor')
+    # the GLB export joins the names of the maps it packs into one image
+    packed = next(i for i in images if '-T_' in i.name)
+    pixels = np.empty(len(packed.pixels), np.float32)
+    packed.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(-1, 4)
+    # Occlusion has no slot of its own. The importer goes by the names, so any free one will do.
+    for channel, socket, column in (('AmbientOcclusion', 'Specular IOR Level', 0), ('Roughness', 'Roughness', 1),
+        ('Metallic', 'Metallic', None)):
+        values = np.ones_like(pixels)
+        values[:, :3] = 0 if column is None else pixels[:, column, None]
+        image = bpy.data.images.new(f'{stem}_{channel}', *packed.size)
+        image.colorspace_settings.name = 'Non-Color'
+        image.pixels.foreach_set(values.ravel())
+        node = nodes.new('ShaderNodeTexImage')
+        node.image = image
+        links.new(node.outputs['Color'], bsdf.inputs[socket])
+        images.add(image)
+    for image in images - {packed}:
+        image.filepath_raw = str(folder / f'{image.name}.png')
+        image.file_format = 'PNG'
+        image.save()
+        if image.packed_file:
+            image.unpack(method='REMOVE')
 bpy.ops.object.mode_set(mode='OBJECT')
+fbx_maps(body.data.materials[0])
 bpy.ops.export_scene.fbx(filepath=str(folder / 'rigged.fbx'), object_types={'ARMATURE', 'MESH'},
     apply_scale_options='FBX_SCALE_UNITS', axis_forward='-Y', axis_up='Z', mesh_smooth_type='FACE', path_mode='COPY',
     embed_textures=True, add_leaf_bones=False, bake_anim_use_all_actions=False, bake_anim_simplify_factor=0)
