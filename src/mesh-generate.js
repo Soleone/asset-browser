@@ -509,11 +509,19 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   }
 
   // Everything the page and the CLI can do with an asset in progress.
-  async function draft({ action, id, step, take, auto, ok, reason, colors, change, project, persona, ...input }) {
+  async function draft({ action, id, step, take, auto, ok, reason, colors, change, partOf, project, persona, ...input }) {
     const pack = input.pack === undefined ? undefined : packs.target(input.pack).pack;
     if (pack && !auto && action !== 'save') throw new Error('Choose the pack when saving, or when nothing stops before it');
     if (action === 'new' && input.skinOf) {
       const created = createSkin(id, input);
+      startDraft(created.id, { auto, pack });
+      return created;
+    }
+    if (action === 'new' && partOf) {
+      const whole = drafts.get(partOf);
+      if (whole.kind !== 'prop' || whole.skinOf || !whole.pick.image) throw new Error('A part needs a prop with a picture');
+      const { imageModel, meshModel, quality, triangles } = whole.settings;
+      const created = drafts.create({ size: whole.size, style: whole.style, imageModel, meshModel, quality, triangles, ...input, id, partOf, kind: 'prop' });
       startDraft(created.id, { auto, pack });
       return created;
     }

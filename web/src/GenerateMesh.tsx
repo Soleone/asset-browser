@@ -49,6 +49,7 @@ export function GenerateMesh({
         state={state}
         refresh={refresh}
         onClose={() => onAsset(null)}
+        onPart={onAsset}
         onOpen={onOpen}
       />
     );

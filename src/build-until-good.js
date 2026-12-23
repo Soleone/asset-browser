@@ -11,7 +11,7 @@ const picked = (draft, step) => draft.takes[step].find(take => take.id === draft
 // Takes one design from its description to a game mesh that passed its check, and into the pack if there is one. The
 // draft is on the server; find, post, run and draw work on it from there or from the CLI. What to do next follows from
 // its takes and their reviews alone, so an interrupted run goes on where it was. item.approved is a picture the user
-// chose, which is neither checked nor replaced.
+// chose, which is neither checked nor replaced. With item.pictureOnly it ends at a picture that passed.
 export async function buildUntilGood(item, kind, { find, post, run, draw, picture, decide, pack }) {
   // Every mesh has main colors of its own, so which of them glow is chosen again after each build.
   const build = async (draft, step) => {
@@ -51,6 +51,7 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
       await run(draft, { action: 'save', pack });
       continue;
     }
+    if (item.pictureOnly && image?.review?.ok) return;
     const rejected = finish?.review ?? mesh?.review;
     if ((image?.review?.ok || (image && image.id === item.approved)) && !rejected) { await build(draft); continue; }
     // One build can try a few meshes and go on with the best, so only those that went on count.

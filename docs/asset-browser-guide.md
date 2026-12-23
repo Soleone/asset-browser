@@ -112,6 +112,7 @@ From the CLI, with the app running:
 ```sh
 asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop
 asset-browser draft change <id> 'make the lid flatter'
+asset-browser draft part <id> 'the lid'          # a new asset, drawn from the same picture so it fits the rest
 asset-browser draft pick <id> image <take>      # ids are in the JSON each command prints
 asset-browser draft run <id>                    # cutout and mesh; again for the game mesh
 asset-browser draft set <id> --triangles 20000 && asset-browser draft run <id> --step finish
@@ -206,7 +207,7 @@ For an unattended collection, keep the updated Browse server open on the GPU mac
 asset-browser generate collection 'Ten distinct medieval dungeon keys, one per faction, 15 cm tall' --kind prop --pack 'Dungeon Keys' --count 10 --server 4318 --auto
 ```
 
-Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50). The server creates the pack if needed. Every design is an asset on the Generate page, with all its steps, and only reaches the pack once it passes two checks: each picture must show exactly what was asked for (the right part, the right number of legs or hooks, open or closed), and the game mesh must match its picture, without holes or loose pieces. A design that gives off light also gets a glow: Claude picks which of the mesh's colors are on the glowing parts. A lid or another prop whose flat underside shows in the game gets it painted. If no picture passes, it is drawn again in other words, up to three rounds. If a mesh fails, another is built from the same picture, then from the next good one, up to four. A design that never passes is left on the Generate page with the reason at each take, where you can change it, go on from any step or save it anyway. No automatic Unreal import.
+Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50). The server creates the pack if needed. Every design is an asset on the Generate page, with all its steps, and only reaches the pack once it passes two checks: each picture must show exactly what was asked for (the right part, the right number of legs or hooks, open or closed), and the game mesh must match its picture, without holes or loose pieces. Parts of one prop, like a chest and its lid, are drawn from the same picture of the whole, so they fit. A design that gives off light also gets a glow: Claude picks which of the mesh's colors are on the glowing parts. A lid or another prop whose flat underside shows in the game gets it painted. If no picture passes, it is drawn again in other words, up to three rounds. If a mesh fails, another is built from the same picture, then from the next good one, up to four. A design that never passes is left on the Generate page with the reason at each take, where you can change it, go on from any step or save it anyway. No automatic Unreal import.
 
 The collection report's `usage` array records completed vision turns by stage (`plan`, `picture`, `glow` or `mesh`) and item. Cached input tokens are part of input tokens, not extra tokens. These counts exclude drawing with OpenAI, Factory, unrelated sessions and local GPU work; they are not subscription percentages.
 

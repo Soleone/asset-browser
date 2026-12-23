@@ -347,6 +347,9 @@ export const pickTake = (id: string, step: DraftStep, take: string) =>
 /** Draws the picked picture again with one thing changed, as another take. */
 export const changePicture = (id: string, change: string) =>
   draftAction({ action: "change", id, change });
+/** Draws one part of the picked picture as an asset of its own, that fits the others. */
+export const createPart = (partOf: string, prompt: string) =>
+  draftAction({ action: "new", partOf, prompt });
 export const giveCutout = (id: string, imageData: string) =>
   draftAction({ action: "cutout", id, imageData });
 export const saveDraft = (id: string, pack: string) => draftAction({ action: "save", id, pack });

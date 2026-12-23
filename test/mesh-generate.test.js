@@ -109,6 +109,23 @@ test('collection: a rejected mesh stays out of the pack, another is tried, and a
   assert.deepEqual(await invoke(), second);
 });
 
+test('collection: parts of one prop are drawn from the same picture of the whole', async t => {
+  const { directory, packs, meshes } = fixture(t);
+  const [api, picture] = collectionServer(() => meshes, packs);
+  const others = judge({ prompts: ['Lid: an oak lid', 'Body: an oak body'] });
+  const decide = (...question) => {
+    const answer = others(...question);
+    answer.assets?.forEach(asset => { asset.whole = 'Chest: a closed oak chest'; });
+    return answer;
+  };
+  await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
+  const [chest, lid, body] = named(meshes, 'Chest', 'Lid', 'Body');
+  assert.equal(chest.takes.cutout.length, 0, 'the whole is only drawn');
+  assert.deepEqual([lid, body].map(({ partOf, saved }) => [partOf, saved.length]), [[chest.id, 1], [chest.id, 1]]);
+  const wholes = [chest, lid, body].map(draft => readFileSync(join(directory, 'generated.drafts', draft.id, draft.whole ?? draft.takes.image[0].picture)));
+  assert.ok(wholes.every(bytes => bytes.equals(wholes[0])));
+});
+
 test('collection: pictures that miss the design are redrawn in other words, then the design is left for the user', async t => {
   const { directory, packs, meshes } = fixture(t);
   const [api, picture] = collectionServer(() => meshes, packs);
@@ -590,6 +607,19 @@ test('generate.change: one thing about the picked picture is changed, as another
   assert.deepEqual(takes.image.map(({ prompt, changes }) => [prompt, changes]), [['Chest Lid', undefined], ['Chest Lid', ['a flatter lid']], ['Chest Lid', ['a flatter lid', 'gold bands']]]);
   assert.equal(pick.image, takes.image[2].id);
   await assert.rejects(meshes.draft({ action: 'change', id, change: ' ' }), /Say what to change/);
+});
+
+test('generate.part: a part of a picture becomes an asset of its own, in the size and style of the whole', async t => {
+  const { directory, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const { id } = await meshes.draft({ ...lid, check: false, size: 0.9, style: 'Hand-painted' });
+  await assert.rejects(meshes.draft({ action: 'new', partOf: id, prompt: 'the lid' }), /needs a prop with a picture/);
+  await meshes.wait();
+  const part = await meshes.draft({ action: 'new', partOf: id, prompt: 'the lid' });
+  await meshes.wait();
+  const { error, takes, ...made } = meshes.drafts().drafts.find(draft => draft.id === part.id);
+  assert.equal(error, undefined);
+  assert.deepEqual([made.partOf, made.size, made.style, takes.image[0].prompt], [id, 0.9, 'Hand-painted', 'the lid']);
 });
 
 test('generate.project: a project draws its assets in its style, with its notes and beside its examples', async t => {

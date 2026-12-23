@@ -53,6 +53,9 @@ export async function draftCommand(args, defaultPort, api) {
     if (!found) throw new Error('That asset no longer exists');
     return found;
   }
+  if (action === 'part' && rest.length === 2) {
+    return follow(await post({ action: 'new', partOf: id, prompt: rest[1], auto: values.auto, pack: values.pack, check: !values.unchecked, ...settings }));
+  }
   if (action === 'change' && rest.length === 2) return follow(await post({ action, id, change: rest[1] }));
   if (action === 'cutout' && rest.length === 2) return post({ action, id, imageData: readPicture(resolve(rest[1])) });
   if (action === 'pick' && rest.length === 3) return post({ action, id, step, take });

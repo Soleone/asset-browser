@@ -13,6 +13,7 @@ import {
   type MetahumanPreviewView,
   changeDraft,
   changePicture,
+  createPart,
   deleteDraft,
   draftSteps,
   loadAsset,
@@ -78,12 +79,14 @@ export function AssetPage({
   state,
   refresh,
   onClose,
+  onPart,
   onOpen,
 }: {
   draft: Draft;
   state: MeshSnapshot;
   refresh: () => Promise<void>;
   onClose: () => void;
+  onPart: (id: string) => void;
   onOpen: (asset: Asset) => void;
 }) {
   const job = state.jobs.find((entry) => entry.draft === draft.id && !entry.endedAt);
@@ -419,10 +422,28 @@ export function AssetPage({
           )}
 
           {step === "image" && current && (
-            <ChangePicture
+            <PictureRequest
               key={current.id}
+              label="Change this picture"
+              example="Make the lid flatter"
+              action="Change"
               disabled={locked}
-              onChange={(text) => void act(() => changePicture(draft.id, text))}
+              onSend={(text) => void act(() => changePicture(draft.id, text))}
+            />
+          )}
+          {step === "image" && current && draft.kind === "prop" && !draft.skinOf && (
+            <PictureRequest
+              label="Make a part its own asset"
+              example="The lid"
+              action="Make the part"
+              disabled={locked}
+              onSend={(text) =>
+                void act(async () => {
+                  const { draft: part } = await createPart(draft.id, text);
+                  await refresh();
+                  onPart(part.id);
+                })
+              }
             />
           )}
           <fieldset
@@ -659,19 +680,25 @@ export function AssetPage({
   );
 }
 
-function ChangePicture({
+function PictureRequest({
+  label,
+  example,
+  action,
   disabled,
-  onChange,
+  onSend,
 }: {
+  label: string;
+  example: string;
+  action: string;
   disabled: boolean;
-  onChange: (text: string) => void;
+  onSend: (text: string) => void;
 }) {
   const [text, setText] = useState("");
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        onChange(text);
+        onSend(text);
       }}
     >
       <fieldset
@@ -679,18 +706,18 @@ function ChangePicture({
         className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4"
       >
         <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Change this picture</span>
+          <span className="font-medium">{label}</span>
           <Textarea
             required
             rows={2}
             maxLength={500}
             value={text}
-            placeholder="Make the lid flatter"
+            placeholder={example}
             onChange={(event) => setText(event.target.value)}
           />
         </label>
         <Button type="submit" variant="outline" disabled={!text.trim()}>
-          Change
+          {action}
         </Button>
       </fieldset>
     </form>
