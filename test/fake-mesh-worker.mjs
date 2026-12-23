@@ -104,6 +104,10 @@ async function execute([step, kind, out, ...rest]) {
       result.delivery.route = rest[2];
       writeFileSync(result.fbx, `export ${rest[1]} ${rest[2]}`);
     }
+    if (kind === 'creature') {
+      result.clips = { Idle: { frames: 82, metres_per_second: 0 }, Walk: { frames: 24, metres_per_second: 0.8 } };
+      result.delivery.build = option('--build');
+    }
     if (kind === 'character') {
       result.reference_detail = false;
       result.candidates = { 'fake-s42': { open_edges: 3, reference_detail: false, forearm_cm: 0.8, max_stretch_mm: 31, stretched_edges: 16 } };

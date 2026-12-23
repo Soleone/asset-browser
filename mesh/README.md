@@ -28,6 +28,7 @@ that take is skipped and the model starts again for the next one. Settings per k
 | --- | ---: | ---: | ---: |
 | Prop | 5,000 | 192 | 2048 |
 | Character | 30,000 | 512 | 4096 |
+| Creature | 10,000 | 192 | 2048 |
 
 Props stay low because the baked normal map carries the detail. Characters need more triangles and a finer grid,
 or faces turn to mush up close.
@@ -79,6 +80,29 @@ two-sided `M_GeneratedPBR` parent with explicit texture inputs, and a `GlowStren
 check the saved parent graph and linear scalar maps in a fresh project. On characters, check that the imported
 bone tree starts at `root`, not `pelvis`, and includes `ik_foot_root` and `ik_hand_root`. An assigned skeleton
 alone does not prove that Unreal merged the bone tree.
+
+## Creatures
+
+`make.py finish creature --build wolf` rigs and animates a four-legged mesh with the scripts in `creature/`, on the CPU, in
+about a minute after the bake. FLUX paints over `creature/pose.png`, a neutral grey animal, so every mesh stands the
+way the rig expects: four separate legs and a raised tail. In order:
+
+| Script | What it does |
+| --- | --- |
+| `prep.py` | Turns the mesh to face -Y at 1.5 m, the length every later step is tuned for. `gate.py` refuses fused legs and large holes. |
+| `shape.py` | Gives it the legs and tail of its build, since the pose picture gives every animal the same ones. `BUILDS` in `make.py` lists them. |
+| `mouth.py` | Cuts the closed muzzle open and adds a lining, teeth and a tongue, each small enough to stay hidden in the closed mouth. |
+| `rig.py` | Finds the joints from the surface (`fit.py`) and weights the skin (`weights.py`). |
+| `plant.py` | Idle, Walk, Trot (`walk.py`) and Run, with paws locked to the ground at one speed. |
+| `clips.py` | The other nine clips, keyed by hand in degrees and hip heights in `CLIPS`. |
+| `bake.py` | Back to the asked size; writes GLB, FBX, the preview and `rigged.json` with each clip's length and speed. |
+
+`stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
+the take gets a warning, mostly for Run on bulky bodies. `fox.npz` holds the skeleton, the coarse skin and three clips of
+the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox): model by PixelMannen (CC0),
+rig and animation by tomkranis, glTF conversion by AsoboStudio and scurest
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). What is made from it needs that credit; it is saved with each
+creature.
 
 ## Timing
 

@@ -6,7 +6,7 @@ import { draftState, draftStatus, draftTitle, motionStatus } from "@/mesh-jobs";
 /** One line of the Activity panel. */
 export type ActivityEntry = {
   id: string;
-  medium: "prop" | "character" | "motion" | "sound" | "fetch";
+  medium: "prop" | "character" | "creature" | "motion" | "sound" | "fetch";
   title: string;
   /** Its progress, or once ended what it needs from the user. */
   status: string;

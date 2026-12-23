@@ -1,15 +1,17 @@
-"""Text to game-ready FBX in WSL: reference images, then mesh, cleanup and (characters) a rig on the UE mannequin.
+"""Text to game-ready FBX in WSL: reference images, then mesh, cleanup and (characters) a rig on the UE mannequin, or
+(creatures) a four-legged rig with its animations.
 
 usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0] [--skin-of m]
        python3 make.py cutout <image> <out.png> [--skin-of m]
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
                                      [--skin-of m]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
-                                     [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"]
+                                     [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"] [--build wolf]
        python3 make.py build <kind> <out> <image> [--size m] [--quality standard] [--takes n] [--triangles n]
        python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] [--loop] --seed n
        python3 make.py serve
-kind is prop or character. Props need --size, the real length of their longest side in meters. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
+kind is prop, character or creature. Props and creatures need --size, the real length of their longest side in meters.
+build only makes props and characters. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
 Python env, so this file needs only the standard library. Progress goes to stdout as "step: ..." lines and each result
 as one JSON line. build writes <out>/{cutout,mesh,clean/<take>,rig} and <out>/<image>.json, which lists every take's
 open edges and the pick. Characters also report pose and reference checks for each take.
@@ -42,6 +44,15 @@ BLENDER = MODELS / "blender"
 # setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
 POSE = MODELS / "mannequin/pose.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
+# Creatures are drawn over a grey four-legged model, so every one stands the way its rig expects.
+POSES = {"character": POSE, "creature": HERE / "creature/pose.png"}
+# What an animal is built like: its legs and tail as shares of the ones in that picture, how many degrees the tail
+# hangs, and its teeth.
+BUILDS = {
+    "wolf": (0.95, 1, 45, "fangs"), "lion": (0.88, 1, 45, "fangs"), "bear": (0.78, 0.22, 20, "fangs"),
+    "horse": (1, 0.9, 40, "flat"), "deer": (1, 0.3, 20, "flat"), "bull": (0.85, 0.8, 60, "flat"),
+    "boar": (0.72, 0.55, 20, "flat"), "badger": (0.6, 0.35, 20, "fangs"), "rat": (0.72, 1.25, 25, "fangs"),
+}
 HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 
 
@@ -61,6 +72,7 @@ def metahuman_base_paths():
 KINDS = {
     "prop": {"tris": 5000, "max_tris": 75000, "low_resolution": 192, "texture": 2048},
     "character": {"tris": 30000, "max_tris": 120000, "low_resolution": 512, "texture": 4096, "height": 1.8},
+    "creature": {"tris": 10000, "max_tris": 40000, "low_resolution": 192, "texture": 2048},
 }
 # What TRELLIS spends on the surface every later step copies. Most of the time goes here, not into triangles.
 QUALITIES = {
@@ -159,7 +171,7 @@ def images(kind, out, prompt, model, takes, seed, skin_of):
     if model != "flux2":
         mesh_model.close()  # the larger painters need its system memory too
     step(f"Drawing {takes} reference image{'s' if takes > 1 else ''}")
-    poses = [POSE] if kind == "character" else []
+    poses = [POSES[kind]] if kind in POSES else []
     try:
         with original(skin_of, "reference.png") if skin_of else nullcontext(poses) as pose:
             run(IMAGE_PY[model], HERE / "image.py", model, MODELS / model / "model", out, prompts,
@@ -253,10 +265,13 @@ def paint_underside(mesh, look):
     run(*tool, "paint", mesh, folder / "painted-0.png")
 
 
-def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly="freeform"):
+def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly="freeform", animal=None):
     if assembly != "freeform" and kind != "character":
         raise ValueError("MetaHuman assembly only applies to characters")
-    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow, assembly=assembly)
+    if (kind == "creature") != bool(animal):
+        raise ValueError("Creatures need --build, and only they have one")
+    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow, assembly=assembly,
+                    build=animal, size=size)
     check_triangles(kind, settings["tris"])
     measure = real_size(kind, size)
     if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
@@ -288,7 +303,7 @@ def real_size(kind, size):
     if kind == "character":
         return ("--height", KINDS[kind]["height"])
     if not size:
-        raise ValueError("Props need --size, the length of their longest side in meters")
+        raise ValueError(f"A {kind} needs --size, the length of its longest side in meters")
     return ("--size", size)
 
 
@@ -310,11 +325,12 @@ def replay(kind, out, archive, target, route):
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
                 "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow"),
-                "assembly": recipe.get("assembly", "freeform")}
+                "assembly": recipe.get("assembly", "freeform"), "build": recipe.get("build"), "size": recipe.get("size")}
     cutout = out / "winner.png"
     take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings, "the winning take")
     result = deliver(kind, out, {"winner": take}, cutout, settings, route)
-    if not 0 < result["delivery"]["triangles"] <= target * 1.05:
+    mouth = 3000 if kind == "creature" else 0  # up to 32 teeth, a tongue and a lining come on top
+    if not 0 < result["delivery"]["triangles"] <= target * 1.05 + mouth:
         raise ValueError("Invalid export triangle count")
     if kind == "character" and (take["forearm_cm"] > 2 or take["max_stretch_mm"] > 100):
         raise ValueError("Unsafe character deformation; keeping previous delivery")
@@ -339,6 +355,9 @@ def clean(kind, out, take, cutout, measure, settings, of):
     edges = stats[f"lod{tris}_open_edges"]
     if kind == "prop":
         return {"open_edges": edges, "height": stats["height_m"]}
+    if kind == "creature":
+        animate(folder / f"{take}_{tris}.glb", folder, settings["build"], settings["size"])
+        return {"open_edges": edges, "height": stats["height_m"]}
     assembly = settings.get("assembly", "freeform")
     step(f"Assembling {of}" if assembly != "freeform" else f"Rigging and checking {of}")
     try:
@@ -355,6 +374,29 @@ def clean(kind, out, take, cutout, measure, settings, of):
     return {"open_edges": edges, "height": stats["height_m"], "reference_detail": stats["reference_detail"],
             "forearm_cm": max(rig["limb_offset_cm"][f"lowerarm_{s}"] for s in ("l", "r")),
             "max_stretch_mm": rig["max_stretch_mm"], "stretched_edges": rig["stretched_edges"]}
+
+
+def animate(mesh, folder, build, size):
+    """Rigs a four-legged mesh and gives it its clips, as rigged.* in folder. Its longest side becomes size meters."""
+    *shape, teeth = BUILDS[build]
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        step("Checking the legs")
+        blender("creature/prep.py", mesh, work)
+        if (work / "reject.txt").exists():
+            raise ValueError(f"{(work / 'reject.txt').read_text()}, so it can't be animated. Try another mesh take.")
+        step("Giving it its own proportions")
+        blender("creature/shape.py", work, *shape)
+        blender("creature/mouth.py", work, teeth)
+        step("Rigging")
+        blender("creature/rig.py", work)
+        step("Animating")
+        blender("creature/plant.py", work)
+        blender("creature/clips.py", work)
+        blender("creature/bake.py", work, size)
+        for file in work.glob("rigged*"):
+            if file.suffix != ".npz":
+                shutil.copyfile(file, folder / file.name)
 
 
 def deliver(kind, out, candidates, cutout, settings, route):
@@ -383,6 +425,15 @@ def deliver(kind, out, candidates, cutout, settings, route):
                            "textureSize": settings["texture"], "grid": settings["low_resolution"],
                            "route": route, "recipe": 1, "refit": stats.get(f"{lod}_refit", False),
                            "glow": stats.get("glow"), "warnings": warnings}}
+    if kind == "creature":
+        rigged = low.with_name("rigged")
+        made = json.loads(rigged.with_suffix(".json").read_text())
+        pulled = [clip for clip, facts in made["clips"].items() if facts["stretched"] > 0.01]
+        if pulled:
+            warnings.append(f"The skin stretches in {', '.join(pulled)}.")
+        result.update(glb=f"{rigged}.glb", fbx=f"{rigged}.fbx", preview=f"{rigged}-preview.png", clips=made["clips"])
+        result["delivery"].update(triangles=made["triangles"], build=settings["build"],
+                                  sizeCm=[round(side * 100, 1) for side in made["size_m"]])
     if kind == "character":
         picked = candidates[pick]
         if not picked["reference_detail"]:
@@ -442,7 +493,7 @@ def execute(argv):
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
                     {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
-                    args.assembly)
+                    args.assembly, args.build)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -512,6 +563,7 @@ p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
+p.add_argument("--build", choices=BUILDS, help="the animal a creature is built like")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)
 p.add_argument("body", type=Path)
@@ -523,7 +575,7 @@ p.add_argument("--loop", action="store_true", help="keep the part that repeats, 
 sub.add_parser("load")
 sub.add_parser("serve")
 p = sub.add_parser("build")
-p.add_argument("kind", choices=KINDS)
+p.add_argument("kind", choices=["prop", "character"])
 p.add_argument("out", type=Path)
 p.add_argument("image", type=Path)
 p.add_argument("--size", type=float)

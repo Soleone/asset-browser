@@ -12,7 +12,7 @@ import { reference, referenceFile, validateReference } from './mesh-reference.js
 import { linuxPath, nativePath } from './windows.js';
 import { brief, drawWithOpenAI, skinBrief } from './openai-images.js';
 import { judgeSize, validSize } from './checks.js';
-import { draftStore, steps } from './drafts.js';
+import { creatureBuilds, draftStore, steps } from './drafts.js';
 import { generationQueue } from './generation-queue.js';
 import { imageModels, modelLibrary } from './generation-models.js';
 import { asker, parseVision } from './labelers.js';
@@ -165,7 +165,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         let answer;
         try { answer = JSON.parse(line); } catch { return reject(new Error('Invalid mesh worker response')); }
         if (!('end' in answer)) results.push(answer);
-        else if (answer.end) reject(new Error([...service.stderr.trim().split('\n').slice(-20), answer.end].join('\n').trim()));
+        else if (answer.end) reject(new Error([answer.end, ...service.stderr.trim().split('\n').slice(-20)].join('\n').trim()));
         else resolve(results);
       } };
       service.child.stdin.write(JSON.stringify(args.map(arg => linuxPath(String(arg)))) + '\n');
@@ -199,7 +199,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     drawing = new AbortController();
     try {
       const drawn = await drawWithOpenAI({ kind: job.kind, prompt: job.prompt, takes, signal: drawing.signal,
-        pose: job.kind === 'character' ? mannequinPose() : undefined });
+        pose: posePicture(job.kind) });
       mkdirSync(directory);
       return drawn.map((bytes, i) => {
         const path = join(directory, `openai-${i + 1}.png`);
@@ -250,7 +250,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       job.progress = 'Drawing with OpenAI';
       drawing = new AbortController();
       try {
-        return (await drawWithOpenAI({ kind, prompt, style, takes, signal: drawing.signal, pose: kind === 'character' ? mannequinPose() : undefined }))
+        return (await drawWithOpenAI({ kind, prompt, style, takes, signal: drawing.signal, pose: posePicture(kind) }))
           .map(bytes => ({ bytes }));
       } catch (error) {
         throw new Error(`OpenAI drew no image: ${error.message}`, { cause: error });
@@ -330,8 +330,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     for (const { glb, seed, warnings } of made) motions.add(job.motion, { clip: await clipOnly(readFileSync(nativePath(glb))), seed, warnings });
   }
 
-  // Only WSL can read the mesh models folder, so Windows asks it for the picture.
-  function mannequinPose() {
+  // What characters and creatures are painted over. Only WSL can read the mesh models folder, so Windows asks it for the
+  // mannequin.
+  function posePicture(kind) {
+    if (kind === 'prop') return;
+    if (kind === 'creature') return readFileSync(script('creature/pose.png'));
     const path = `${meshModels}/mannequin/pose.png`;
     return windows ? execFileSync('wsl.exe', ['-e', 'cat', path], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }) : readFileSync(path);
   }
@@ -363,6 +366,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       imageOrigin: asset.imageOrigin, imageModel: asset.imageModel, imageSeed: asset.imageSeed, delivery: built.delivery,
       model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
       referenceDetail: built.reference_detail, candidates: built.candidates,
+      ...(built.clips && { clips: built.clips, credit: 'Skeleton, idle, walk and run based on the Khronos Fox by PixelMannen (CC0), tomkranis, AsoboStudio and scurest (CC BY 4.0)' }),
       ...(asset.metahuman && { metahuman: asset.metahuman }),
       ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };
     saving = job;
@@ -477,8 +481,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     const { delivery } = meta;
     const original = meta.skinOf ?? { master: meta.master.id, name: skinOf.path.replace(/_\d+\.glb$/, ''), prompt: meta.prompt };
     return drafts.create({ id, kind: meta.kind, prompt, style: meta.style, takes, imageModel: 'flux2',
-      size: meta.kind === 'prop' ? Math.round(Math.max(...meshSizeCm(file)) * 10) / 1000 : undefined,
-      triangles: delivery.requestedTriangles, underside: delivery.underside ?? undefined,
+      size: meta.kind !== 'character' ? Math.round(Math.max(...meshSizeCm(file)) * 10) / 1000 : undefined,
+      triangles: delivery.requestedTriangles, build: delivery.build, underside: delivery.underside ?? undefined,
       // Its colors are new, so the ones that glow have to be found again.
       glow: delivery.glow ? { strength: delivery.glow.strength } : undefined,
       skinOf: { master: original.master, name: original.name, prompt: original.prompt, pack } }, undefined, inputs);
@@ -564,7 +568,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     draftFile: drafts.file,
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
-    drafts: () => ({ drafts: drafts.list(), motions: motions.list(), style: drafts.lastStyle(), models: models.list(), move: models.move(), metahuman: metahumanOptions() }),
+    drafts: () => ({ drafts: drafts.list(), motions: motions.list(), style: drafts.lastStyle(), models: models.list(), move: models.move(), metahuman: metahumanOptions(), creatureBuilds }),
     modelFiles: models.files,
     async changeModel(action, id) {
       if (action === 'move') {

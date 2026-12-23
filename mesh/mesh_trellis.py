@@ -174,7 +174,7 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
     # merges them into solid shapes; cleanup.py bakes the lost detail back as a normal map.
     low, high = vertices.min(0).values, vertices.max(0).values
     coarse = remesh(vertices, faces, low_resolution, (low + high) / 2, float((high - low).max()))
-    if kind == "prop":
+    if kind != "character":
         drop_hidden(coarse)
     for tris in sorted(lows, reverse=True):
         vertices, faces = simplify(coarse, tris)

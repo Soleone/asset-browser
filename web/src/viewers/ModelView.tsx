@@ -31,6 +31,7 @@ import {
   type Asset,
   type Scene,
   assetKey,
+  generatedMesh,
   loadMannequin,
   loadScene,
   animationCandidates,
@@ -42,6 +43,7 @@ import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
 import { AnchoredSelectContent, OverlaySelectTrigger } from "@/components/variants/select";
 import { Select, SelectItem, SelectValue } from "@/components/ui/select";
+import { ClipSelect } from "@/viewers/ClipSelect";
 import { fitClip, onTheSpot } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
@@ -78,6 +80,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
   const [ahead, setAhead] = useState<Scene[]>([]);
   const [chosen, setChosen] = useState(0);
   const [candidates, setCandidates] = useState(animationCandidates);
+  const [clip, setClip] = useState<string>();
   const [wireframe, setWireframe] = useState(false);
   const [person, setPerson] = useState(false);
   // The mannequin's model once it has loaded; until then, or when no pack has one, a capsule stands in.
@@ -104,6 +107,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
   const sphere = shown !== null && !shown.model && !shown.animation;
   const bare = sphere && plain(shown);
   const url = shown?.model ?? shown?.animation;
+  const ownClips = Object.keys(generatedMesh(asset)?.clips ?? {});
   const meshes = pending?.meshes ?? [];
   return (
     <div className="relative">
@@ -142,6 +146,7 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
                       <Model
                         url={url}
                         clipUrl={shown.animation ?? url}
+                        clipName={ownClips.length ? clip : undefined}
                         materials={materials}
                         wireframe={wireframe}
                         person={person}
@@ -197,6 +202,9 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
               </IconButton>
             )}
         </div>
+      )}
+      {ownClips.length > 0 && (
+        <ClipSelect clips={ownClips} value={clip ?? ownClips[0]} onChange={setClip} />
       )}
       {pending?.mesh && (
         <Select
@@ -433,6 +441,7 @@ function Mannequin({ url, beside }: { url: string; beside: Box3 }) {
 function Model({
   url,
   clipUrl,
+  clipName,
   materials,
   wireframe,
   person,
@@ -440,6 +449,8 @@ function Model({
 }: {
   url: string;
   clipUrl: string;
+  /** Which of its animations plays, the first without. */
+  clipName?: string;
   materials: Materials;
   wireframe: boolean;
   person: boolean;
@@ -450,10 +461,11 @@ function Model({
   // An animation plays on its mesh; without one, clipUrl is url itself and the clip plays on the bare skeleton.
   const clipFile = useGLTF(clipUrl, false, true);
   // A new array on every render would make drei stop the clip on the next render.
-  const clips = useMemo(
-    () => clipFile.animations.slice(0, 1).map((clip) => onTheSpot(fitClip(clip, clipFile, file))),
-    [clipFile, file],
-  );
+  const clips = useMemo(() => {
+    const { animations } = clipFile;
+    const clip = animations.find(({ name }) => name === clipName) ?? animations[0];
+    return clip ? [onTheSpot(fitClip(clip, clipFile, file))] : [];
+  }, [clipFile, clipName, file]);
   const [clip] = clips;
   const { mixer } = useAnimations(clips, scene);
   useEffect(() => {

@@ -18,6 +18,9 @@ const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
 const glowStrength = [0.1, 100];
 const humanAssemblies = ['freeform', 'metahuman-garment'];
+// What an animal is built like: legs, tail and teeth. mesh/make.py knows the proportions.
+export const creatureBuilds = ['wolf', 'lion', 'bear', 'horse', 'deer', 'bull', 'boar', 'badger', 'rat'];
+const medium = { prop: 'Prop', character: 'Character', creature: 'Creature' };
 
 const oneOf = (name, value, allowed) => {
   if (!allowed.includes(value)) throw new Error(`Choose ${name}: ${allowed.join(' or ')}`);
@@ -26,7 +29,7 @@ const oneOf = (name, value, allowed) => {
 
 function checked(draft) {
   const { kind, prompt, size, settings } = draft;
-  oneOf('a kind', kind, ['prop', 'character']);
+  oneOf('a kind', kind, Object.keys(medium));
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a description of 1 to 2000 characters');
   if (typeof draft.style !== 'string' || !draft.style.trim() || draft.style.length > 500) throw new Error('Enter a style of 1 to 500 characters');
   if (size != null && !validSize(size)) throw new Error('Choose a longest side of up to 100 meters, or none to have it estimated');
@@ -38,7 +41,9 @@ function checked(draft) {
   oneOf('a quality', settings.quality, ['draft', 'standard']);
   const [least, limit] = triangleLimits[kind];
   if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
-  const { glow, underside, assembly } = settings;
+  const { glow, underside, assembly, build } = settings;
+  if (kind === 'creature') oneOf('what the creature is built like', build, creatureBuilds);
+  else if (build) throw new Error('Only creatures are built like an animal');
   if (assembly && (kind !== 'character' || !humanAssemblies.includes(assembly))) throw new Error(`Choose a character assembly: ${humanAssemblies.join(', ')}`);
   if (underside && (kind !== 'prop' || typeof underside !== 'string' || underside.length > 300)) throw new Error('Describe the underside of a prop in up to 300 characters');
   if (glow && (!Number.isFinite(glow.strength) || glow.strength < glowStrength[0] || glow.strength > glowStrength[1])) throw new Error(`Choose a glow strength from ${glowStrength.join(' to ')}`);
@@ -49,12 +54,12 @@ function checked(draft) {
 const sameGlow = (asked, made) => !asked === !made && (!asked || (asked.strength === made.strength
   && (!asked.colors || [...asked.colors].sort().join() === [...made.colors].sort().join())));
 
-function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly }) {
+function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly, build }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
   return checked({ ...draft, ...given({ prompt, style, size }),
-    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly,
+    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, build,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }
 
@@ -151,15 +156,15 @@ export function draftStore(root) {
     },
     async finish(draft, dir, { run, estimateSize }) {
       const mesh = picked(draft, 'mesh');
-      const { triangles, glow, underside, assembly } = draft.settings;
+      const { triangles, glow, underside, assembly, build } = draft.settings;
       const mode = draft.kind === 'character' ? (assembly || 'freeform') : undefined;
-      let size = draft.kind === 'prop' ? draft.size : undefined;
-      if (draft.kind === 'prop' && !size) {
+      let size = draft.kind === 'character' ? undefined : draft.size;
+      if (draft.kind !== 'character' && !size) {
         size = await estimateSize(draft, join(dir, picked(draft, 'image').picture));
         save({ ...get(draft.id), size });
       }
       const done = draft.takes.finish.find(take => take.from === mesh.id && take.triangles === triangles && take.size === size
-        && sameGlow(glow, take.glow) && (take.underside || '') === (underside || '')
+        && take.build === build && sameGlow(glow, take.glow) && (take.underside || '') === (underside || '')
         && (draft.kind !== 'character' || (take.assembly || 'freeform') === mode));
       if (done) return [done];
       const id = randomUUID();
@@ -168,11 +173,12 @@ export function draftStore(root) {
         join(dir, picked(draft, 'image').picture), join(dir, picked(draft, 'cutout').picture),
         ...(size ? ['--size', size] : []), '--triangles', triangles, ...(underside ? [`--underside=${underside}`] : []),
         ...(mode && mode !== 'freeform' ? ['--assembly', mode] : []),
+        ...(build ? ['--build', build] : []),
         ...(glow ? ['--glow', glow.strength, ...(glow.colors ? ['--glow-colors', ...glow.colors] : [])] : [])]);
       const inside = file => relative(dir, file).replaceAll('\\', '/');
       const files = Object.fromEntries(['glb', 'fbx', 'hands', 'preview', 'stats', 'rig', 'master'].flatMap(key => built[key] ? [[key, inside(built[key])]] : []));
       const textures = built.textures ? Object.fromEntries(Object.entries(built.textures).map(([k, v]) => [k, inside(v)])) : undefined;
-      return [{ id, from: mesh.id, triangles, size, sizeCm: built.delivery.sizeCm, underside: underside || undefined, ...(mode && { assembly: mode }), glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
+      return [{ id, from: mesh.id, triangles, size, sizeCm: built.delivery.sizeCm, underside: underside || undefined, ...(mode && { assembly: mode }), build, clips: built.clips && Object.keys(built.clips), glow: built.delivery.glow ?? null, palette: built.palette, seconds: (Date.now() - started) / 1000, scene: files.glb, picture: files.preview,
         files, ...(textures && { textures }), warnings: built.delivery.warnings, built: { ...built, ...files, image: undefined } }];
     },
   };
@@ -186,9 +192,9 @@ export function draftStore(root) {
     create({ id = randomUUID(), skinOf, direction, ...input }, reference, original) {
       const { kind } = input;
       if (!uuid.test(id) || existsSync(join(root, id))) throw new Error('Choose a new id');
-      const approved = reference || skinOf ? undefined : approvedDirection(kind === 'prop' ? 'Prop' : 'Character', input.prompt, direction);
+      const approved = reference || skinOf ? undefined : approvedDirection(medium[kind], input.prompt, direction);
       const draft = withChanges({ id, kind, skinOf, ...(approved && { direction: approved }), createdAt: Date.now(), style: lastStyle(),
-        settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2) },
+        settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2), ...(kind === 'creature' && { build: 'wolf' }) },
         takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
       const dir = join(root, draft.id);
       mkdirSync(join(dir, 'image'), { recursive: true });

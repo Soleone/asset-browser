@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   type Asset,
   type MasterResult,
+  generatedMesh,
   loadMaster,
   startMaster,
   stopMesh,
@@ -87,7 +88,7 @@ export function MeshDelivery({
   return (
     <section className="flex min-w-0 flex-col gap-2 rounded-lg border p-3 text-sm">
       <h3 className="font-medium">Game mesh</h3>
-      {asset.kind === "skeletal-mesh" && asset.metadata.previewRig !== "manny" && (
+      {generatedMesh(asset)?.kind === "character" && asset.metadata.previewRig !== "manny" && (
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void start("preview")}>
           Prepare animation preview
         </Button>

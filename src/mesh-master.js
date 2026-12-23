@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { nativePath } from './windows.js';
 
 // The triangles a build or an export can have; the first number is also what a build gets by default.
-export const triangleLimits = { prop: [5000, 75000], character: [30000, 120000] };
+export const triangleLimits = { prop: [5000, 75000], character: [30000, 120000], creature: [10000, 40000] };
 
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const json = file => JSON.parse(readFileSync(file, 'utf8'));
@@ -55,7 +55,7 @@ function locate(db, packs, { pack, path }) {
   const meta = json(sidecar);
   const id = meta.master?.id;
   if (id && (!/^[a-f0-9-]{36}$/.test(id) || id !== source.generated.master?.id)) throw new Error('Master ID changed; rescan the pack');
-  if (!['prop', 'character'].includes(meta.kind) || meta.kind !== source.generated.kind) throw new Error('Mesh kind changed; rescan the pack');
+  if (!Object.hasOwn(triangleLimits, meta.kind) || meta.kind !== source.generated.kind) throw new Error('Mesh kind changed; rescan the pack');
   const dir = id && join(packs.masterRoot, id);
   const available = Boolean(dir && lstatSync(packs.masterRoot, { throwIfNoEntry: false })?.isDirectory()
     && lstatSync(dir, { throwIfNoEntry: false })?.isDirectory());

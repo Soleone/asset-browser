@@ -60,7 +60,7 @@ def replay(path, target, grid, kind):
     else:
         surface = cumesh.CuMesh()
         surface.init(v, f)
-    if kind == "prop":
+    if kind != "character":
         drop_hidden(surface)
     points, triangles = simplify(surface, target)
     if not len(triangles) or not points.isfinite().all() or triangles.min() < 0 or triangles.max() >= len(points):

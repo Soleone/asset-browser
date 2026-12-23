@@ -56,6 +56,8 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
   const items = picks.map(({ pack, path }) => {
     const { kind, source } = get.get(pack, path);
     const { file, generated } = JSON.parse(source);
+    // shortcut: its own skeleton and clips need an importer, so until then its FBX is imported by hand.
+    if (generated.kind === 'creature') blockers.push(`${path}: creatures can't be added yet. Import the FBX beside it, ${file.replace(/\.glb$/i, '.fbx')}`);
     const assembly = generated.delivery?.assembly;
     const isMetahuman = assembly === 'metahuman-garment';
     const to = generatedFolder(folder, pack, path);
@@ -84,13 +86,14 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
     }
     return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength,
       triangles: generated.delivery?.triangles, route: generated.delivery?.route,
+      ...(generated.kind === 'creature' && { creature: true }),
       ...(kind === 'static-mesh' && { nanite }),
       ...(kind === 'skeletal-mesh' && !isMetahuman && { skeleton: characterSkeleton, postProcess: characterPostProcess }),
       ...extra };
   });
   if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
   if (nanite !== 'inherit' && !items.some(item => item.kind === 'static-mesh')) throw new Error('Nanite overrides need a generated static mesh');
-  if (items.some(item => item.kind !== 'static-mesh' && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
+  if (items.some(item => item.kind !== 'static-mesh' && !item.creature && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
     blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters and motions`);
   }
   return { items, blockers, conflicts };

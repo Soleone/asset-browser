@@ -23,6 +23,7 @@ import {
   stopMesh,
   takeUrl,
 } from "@/api";
+import { BuildField } from "@/BuildField";
 import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
 import { DirectionProvenance } from "@/DirectionBar";
@@ -132,6 +133,7 @@ export function AssetPage({
     (form.triangles !== current?.triangles ||
       (form.size ?? null) !== (current.size ?? null) ||
       (form.underside ?? "") !== (current.underside ?? "") ||
+      form.build !== current.build ||
       (draft.kind === "character" &&
         (form.assembly ?? "freeform") !== (current?.assembly ?? "freeform")) ||
       !sameGlow(form.glow, current.glow));
@@ -308,7 +310,11 @@ export function AssetPage({
                   {current?.scene ? (
                     visible && (
                       <Suspense fallback={<LoaderCircle className="motion-safe:animate-spin" />}>
-                        <TakeView url={takeUrl(draft.id, current.id, "scene")} />
+                        <TakeView
+                          key={current.id}
+                          url={takeUrl(draft.id, current.id, "scene")}
+                          clips={current.clips}
+                        />
                       </Suspense>
                     )
                   ) : current ? (
@@ -545,7 +551,14 @@ export function AssetPage({
                     onChange={(assembly) => change({ assembly })}
                   />
                 )}
-                {draft.kind === "prop" && (
+                {draft.kind === "creature" && form.build && (
+                  <BuildField
+                    builds={state.creatureBuilds}
+                    value={form.build}
+                    onChange={(build) => change({ build })}
+                  />
+                )}
+                {draft.kind !== "character" && (
                   <SizeField
                     value={form.size}
                     made={current?.sizeCm}
@@ -578,7 +591,7 @@ export function AssetPage({
                   </Button>
                   <p className="text-xs text-muted-foreground">
                     {outdated
-                      ? "Uses the full mesh you already have, so it takes under a minute."
+                      ? `Uses the full mesh you already have, so it takes ${draft.kind === "creature" ? "a minute or two" : "under a minute"}.`
                       : "Change something above first. A wrong shape needs another mesh instead."}
                   </p>
                 </div>

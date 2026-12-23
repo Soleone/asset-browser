@@ -13,6 +13,7 @@
     "src",
     "audio/*.py",
     "mesh/*.py",
+    "mesh/creature/*.{py,npz,png}",
     "mesh/setup.sh",
     "mesh/README.md",
     "motion/*.py",

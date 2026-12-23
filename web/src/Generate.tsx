@@ -10,7 +10,7 @@ import type { useMeshJobs } from "@/mesh-jobs";
 import type { useSoundJobs } from "@/sound-jobs";
 
 export type GeneratePlace = {
-  tab: "prop" | "character" | "motion" | "sound";
+  tab: "prop" | "character" | "creature" | "motion" | "sound";
   /** An asset or motion in progress that is open. */
   asset?: string;
   motion?: string;
@@ -52,7 +52,7 @@ export function Generate({
   const { tab, asset } = place;
   // Motion and Sound keep the last mesh form mounted.
   const [kind, setKind] = useState<MeshKind>("prop");
-  if ((tab === "prop" || tab === "character") && tab !== kind) setKind(tab);
+  if (tab !== "motion" && tab !== "sound" && tab !== kind) setKind(tab);
   return (
     <main hidden={!visible} className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
       <Tabs value={tab} onValueChange={(next) => onPlace({ tab: next as GeneratePlace["tab"] })}>
@@ -62,6 +62,7 @@ export function Generate({
           <TabsList aria-label="What to generate">
             <TabsTrigger value="prop">Prop</TabsTrigger>
             <TabsTrigger value="character">Character</TabsTrigger>
+            <TabsTrigger value="creature">Creature</TabsTrigger>
             <TabsTrigger value="motion">Motion</TabsTrigger>
             <TabsTrigger value="sound">Sound</TabsTrigger>
           </TabsList>

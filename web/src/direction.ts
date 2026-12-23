@@ -1,6 +1,6 @@
 import type { Projects } from "@/api";
 
-export type Medium = "Prop" | "Character" | "Sound" | "Motion";
+export type Medium = "Prop" | "Character" | "Creature" | "Sound" | "Motion";
 export type Layer = "Project" | "Persona";
 export type Brief = {
   id: string;
@@ -30,7 +30,7 @@ export type ApprovedDirection = {
 };
 
 const STORAGE_KEY = "supplydrop.direction";
-export const MEDIA: Medium[] = ["Prop", "Character", "Sound", "Motion"];
+export const MEDIA: Medium[] = ["Prop", "Character", "Creature", "Sound", "Motion"];
 export const LAYERS: Layer[] = ["Project", "Persona"];
 
 export const emptyLibrary = (): Library => ({
@@ -164,6 +164,7 @@ export function approved(snapshot: Snapshot): ApprovedDirection {
 export function directorPrompt({ medium, raw, layers }: Snapshot) {
   const focus: Record<Medium, string> = {
     Character: "visible appearance, clothing and wear",
+    Creature: "visible fur, skin, build and wear of the animal",
     Prop: "materials, shape and wear of the object, not a portrait of the owner",
     Sound: "audible sources, timbre, space and timing, not visual details",
     Motion: "visible body movement, posture, weight and timing, no dialogue, no periods",

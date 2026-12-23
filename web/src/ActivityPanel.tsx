@@ -1,4 +1,13 @@
-import { Activity, AudioLines, Box, FolderDown, PersonStanding, Waves, X } from "lucide-react";
+import {
+  Activity,
+  AudioLines,
+  Box,
+  FolderDown,
+  PawPrint,
+  PersonStanding,
+  Waves,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { stopFetch, stopGeneration, stopMesh } from "@/api";
 import { AssetPicture } from "@/AssetGrid";
@@ -11,6 +20,7 @@ import { IconButton, Tip } from "@/Tip";
 const icons = {
   prop: Box,
   character: PersonStanding,
+  creature: PawPrint,
   motion: Waves,
   sound: AudioLines,
   fetch: FolderDown,

@@ -78,14 +78,14 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 [Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack, one step at a time.
 
-Choose **Generate**, then **Prop** or **Character**, describe the asset and press **Create**. It appears beside the form and starts drawing. You can add more meanwhile; they wait in line. Open an asset to see its steps:
+Choose **Generate**, then **Prop**, **Character** or **Creature**, describe the asset and press **Create**. It appears beside the form and starts drawing. You can add more meanwhile; they wait in line. Open an asset to see its steps:
 
 | Step | What you do there |
 | --- | --- |
 | Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. |
 | Cutout | Check that nothing is missing. Only this part becomes a mesh. |
 | Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
-| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, size, underside or glow without building the mesh again. Then choose a pack and **Save**. |
+| Game mesh | Cleaned up, unwrapped and textured, rigged for characters, and rigged and animated for creatures. Change the triangles, size, underside or glow without building the mesh again. Then choose a pack and **Save**. |
 
 It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh with one mesh take, and waits there for you to save it. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
@@ -93,15 +93,17 @@ It stops for you after Picture and Mesh. **Go on without stopping**, or **Build 
 
 **Underside** on the Game mesh step paints what a prop looks like from below. The mesh models only see the picture, usually from above, so a flat lid or sign gets a dull guess there. Describe the surface, like "plain weathered planks", and FLUX.2 klein paints it on your GPU, in the colors of the mesh. It adds under half a minute. Leave it empty for things that already look right from below, such as a stool: parts hidden behind legs keep their old color.
 
-**Longest side** is how long a prop really is, however it lies: the length of a key or plank, not its thickness. Leave it empty and ChatGPT estimates it through Codex from the description and the picture, with everyday sizes to compare to, after the mesh is built. Both are sent to OpenAI for that, also when a local model drew the picture. The details of every mesh show its width, depth and height.
+**Creatures** are four-legged animals, from rats to bulls, with their own skeleton and 13 animations: idle, walk, trot, run, bite, swipe, pounce, howl, hit, death, eat, headbutt and rear. **Built like a** picks the closest animal, which sets the length of the legs and tail and the teeth; you can change it on the Game mesh step. Choose what plays in the corner of the 3D view. Paws don't slide when the game moves the creature at the speed saved for each animation under `clips` in the `.glb.json`. If two legs are fused, the Game mesh step says so: build another mesh take. Every animal moves like a dog or cat, so hooved ones bend their legs a little wrong. **Add to project** doesn't take creatures yet; the FBX with all animations is saved beside the GLB. The skeleton and some of the motion come from the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox) (CC BY 4.0), so credit it when you publish a game with them.
+
+**Longest side** is how long a prop or creature really is, however it lies: the length of a key or plank, not its thickness, and nose to tail for an animal. Leave it empty and ChatGPT estimates it through Codex from the description and the picture, with everyday sizes to compare to, after the mesh is built. Both are sent to OpenAI for that, also when a local model drew the picture. The details of every mesh show its width, depth and height.
 
 **Skins** are other looks for a mesh you saved: the same key in gold, the same goblin in blue. Open the mesh, press **New skin** and describe the look. FLUX.2 klein paints over its picture, then TRELLIS.2 paints the mesh to match, all on your GPU, in two to three minutes. The shape, size and triangles stay. Pick a picture, look at the result and save it like any asset; it becomes a mesh of its own, and the details of each show all the looks to switch between. Sides the picture doesn't show are made up, so paint another take if the back is wrong. If the original glows, check **Glow** on the Game mesh step, since the colors are new. It needs a mesh made by TRELLIS.2 that still has its local master.
 
-**Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail. A prop starts with 5,000, 10,000 or 20,000 triangles, a character with 30,000, 60,000 or 90,000. The detailed mesh everything is baked from always has up to a million triangles.
+**Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail. A prop starts with 5,000, 10,000 or 20,000 triangles, a character with 30,000, 60,000 or 90,000, a creature with 10,000, 20,000 or 30,000. The detailed mesh everything is baked from always has up to a million triangles.
 
 | Model | Draws or builds | Good to know |
 | --- | --- | --- |
-| OpenAI | Pictures | The default. Sends the description, and for characters the mannequin pose, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Asset Browser, and uses that plan's limits. |
+| OpenAI | Pictures | The default. Sends the description, and for characters and creatures the pose picture, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Asset Browser, and uses that plan's limits. |
 | FLUX 3 Klein, HiDream-O1, FLUX.2 klein | Pictures | Run on your GPU and send nothing. The first two need about 20 GB of free GPU memory. |
 | TRELLIS.2 | Meshes | The default. |
 | Pixal3D | Meshes | Follows the image more closely. |
@@ -116,6 +118,7 @@ From the CLI, with the app running:
 
 ```sh
 asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop
+asset-browser draft new "A gaunt grey wolf" --kind creature --build wolf --size 1.6
 asset-browser draft pick <id> image <take>      # ids are in the JSON each command prints
 asset-browser draft run <id>                    # cutout and mesh; again for the game mesh
 asset-browser draft set <id> --triangles 20000 && asset-browser draft run <id> --step finish

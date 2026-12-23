@@ -184,7 +184,7 @@ export const discardGeneration = (id: string) =>
     keepalive: true,
   });
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
-export type MeshKind = "prop" | "character";
+export type MeshKind = "prop" | "character" | "creature";
 export type MeshQuality = "draft" | "standard";
 export type HumanAssembly = "freeform" | "metahuman-garment";
 export type ModelState = "off" | "loading" | "ready" | "unloading";
@@ -256,6 +256,10 @@ export type DraftTake = {
   glow?: Required<Glow> | null;
   underside?: string;
   assembly?: HumanAssembly;
+  /** The animal a creature is built like. */
+  build?: string;
+  /** The animations in its file. */
+  clips?: string[];
   /** Latest Unreal 5.9 MetaHuman preview rendered for an MH Garment take. */
   metahuman?: MetahumanPreview;
   /** The main colors of a game mesh, most common first. */
@@ -281,6 +285,8 @@ type DraftSettings = {
   underside?: string;
   /** How a character's head, hands and body are assembled. */
   assembly?: HumanAssembly;
+  /** The animal a creature is built like, for its legs, tail and teeth. */
+  build?: string;
 };
 /** An asset on its way to a pack, with every take of every step. */
 /** The mesh a skin was made for. Its master holds all looks of a mesh together. */
@@ -293,7 +299,7 @@ export type Draft = {
   prompt: string;
   direction?: ApprovedDirection;
   style: string;
-  /** Meters of a prop's longest side, null until it is estimated. */
+  /** Meters of a prop's or creature's longest side, null until it is estimated. */
   size?: number | null;
   createdAt: number;
   settings: DraftSettings;
@@ -416,12 +422,14 @@ export type MeshSnapshot = {
   idleMinutes: number;
   triangleLimits: Record<MeshKind, [number, number]>;
   metahuman?: MetahumanOptions;
+  /** The animals a creature can be built like. */
+  creatureBuilds: string[];
 };
 
-// Generated meshes and motions are folder files Unreal can import.
+// Generated meshes and motions are folder files Unreal can import. Creatures have no importer yet.
 export const canAddToProject = (asset: Pick<Asset, "kind" | "metadata">) =>
   typeof asset.metadata.file !== "string" ||
-  masterLimits(asset) !== null ||
+  (masterLimits(asset) !== null && generatedMesh(asset)?.kind !== "creature") ||
   (asset.kind === "animation" && Boolean(asset.metadata.generated));
 
 export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
@@ -429,6 +437,8 @@ export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
   if (asset.kind === "static-mesh" && meta?.kind === "prop") return { min: 5000, max: 75000 };
   if (asset.kind === "skeletal-mesh" && meta?.kind === "character")
     return { min: 30000, max: 120000 };
+  if (asset.kind === "skeletal-mesh" && meta?.kind === "creature")
+    return { min: 10000, max: 40000 };
   return null;
 }
 
@@ -498,10 +508,14 @@ export type GeneratedMesh = {
   imageModel?: string | null;
   imageSeed?: number;
   model?: string;
+  /** A creature's animations by name. */
+  clips?: Record<string, { frames: number; metres_per_second: number }>;
   createdAt?: string;
+  /** Whose work the animations build on, which has to be named wherever the model is used. */
+  credit?: string;
   delivery?: { seed?: number; quality?: MeshQuality; triangles?: number; sourceTriangles?: number };
 };
-export const generatedMesh = (asset: Asset) =>
+export const generatedMesh = (asset: Pick<Asset, "kind" | "metadata">) =>
   masterLimits(asset) && (asset.metadata.generated as GeneratedMesh);
 
 export const loadCatalog = () => api<Catalog>("/api/packs");

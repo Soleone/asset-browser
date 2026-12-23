@@ -3,10 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-export const media = new Set(['Prop', 'Character', 'Sound', 'Motion']);
+export const media = new Set(['Prop', 'Character', 'Creature', 'Sound', 'Motion']);
 const layersAllowed = new Set(['Project', 'Persona']);
 const focusByMedium = {
   Character: 'visible appearance, clothing and wear',
+  Creature: 'visible fur, skin, build and wear of the animal',
   Prop: 'materials, shape and wear of the object, not a portrait of the owner',
   Sound: 'audible sources, timbre, space and timing, not visual details',
   Motion: 'visible body movement, posture, weight and timing, no dialogue, no periods',
@@ -140,7 +141,7 @@ export function approvedDirection(expectedMedium, rawPrompt, direction) {
     throw new Error(`Expected approved ${expectedMedium.toLowerCase()} direction`);
   }
   const { medium, raw, effective, resolver, overridden, layers } = direction;
-  const meshMatch = (expectedMedium === 'Prop' || expectedMedium === 'Character') && effective === rawPrompt;
+  const meshMatch = ['Prop', 'Character', 'Creature'].includes(expectedMedium) && effective === rawPrompt;
   if (raw !== rawPrompt && !meshMatch) throw new Error('Direction belongs to a different request');
   if (
     medium !== expectedMedium ||

@@ -530,6 +530,31 @@ test('generate.steps: stop after the pictures and the mesh, keep every take, and
   assert.deepEqual(meshes.drafts().drafts.map(({ id }) => id), [next.id]);
 });
 
+test('generate.creature: a creature is drawn over its own pose, rigged by its build, and saved with its clips', async t => {
+  const { db, meshes, pack, packs } = fixture(t);
+  const creature = { kind: 'creature', prompt: 'a gaunt wolf', size: 1.6, imageModel: 'flux2' };
+  await assert.rejects(meshes.draft({ action: 'new', ...creature, build: 'dragon' }), /built like/);
+  await assert.rejects(meshes.draft({ action: 'new', ...creature, kind: 'prop', build: 'bear' }), /Only creatures/);
+  const { id } = await meshes.draft({ action: 'new', ...creature, build: 'bear', auto: true });
+  await meshes.wait();
+  const asset = () => meshes.drafts().drafts.find(draft => draft.id === id);
+  assert.equal(asset().error, undefined);
+  assert.deepEqual([asset().takes.finish[0].build, asset().takes.finish[0].clips], ['bear', ['Idle', 'Walk']]);
+
+  // Another build only redoes the game mesh.
+  await meshes.draft({ action: 'set', id, build: 'horse' });
+  await meshes.draft({ action: 'run', id, step: 'finish' });
+  await meshes.wait();
+  assert.deepEqual(Object.values(asset().takes).map(takes => takes.length), [asset().takes.image.length, 1, 1, 2]);
+  await meshes.draft({ action: 'save', id, pack: pack.pack });
+  await meshes.wait();
+  const [{ path }] = asset().saved;
+  const saved = JSON.parse(readFileSync(join(packs.target(pack.pack).directory, `${path}.json`), 'utf8'));
+  assert.deepEqual([saved.kind, saved.delivery.build, Object.keys(saved.clips)], ['creature', 'horse', ['Idle', 'Walk']]);
+  assert.match(saved.credit, /CC BY 4\.0/);
+  assert.equal(db.prepare('SELECT kind FROM assets').get().kind, 'skeletal-mesh');
+});
+
 test('generate.size: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {
   const { db, directory, meshes, packs, previews } = fixture(t);
   const env = process.env.ASSET_BROWSER_CODEX;

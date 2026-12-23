@@ -45,6 +45,7 @@ export function MeshHistory({
         `${delivery.triangles.toLocaleString()}${delivery.sourceTriangles ? ` from ${delivery.sourceTriangles.toLocaleString()}` : ""}`,
     ],
     ["Style", made.style],
+    ["Credit", made.credit],
     ["Made", made.createdAt && new Date(made.createdAt).toLocaleString()],
   ].filter(([, value]) => value);
   return (

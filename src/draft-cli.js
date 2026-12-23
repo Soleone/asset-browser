@@ -8,11 +8,11 @@ const number = value => value === undefined ? undefined : Number(value);
 // asset-browser draft ...: the same steps as the Generate page, on the running server.
 export async function draftCommand(args, defaultPort, api) {
   const { values, positionals: [action = 'list', ...rest] } = parseArgs({ args, allowPositionals: true, options: {
-    ...Object.fromEntries(['server', 'kind', 'pack', 'size', 'style', 'image', 'images', 'takes', 'mesh-model', 'quality', 'triangles', 'step', 'prompt', 'glow', 'glow-colors', 'underside', 'skin-of']
+    ...Object.fromEntries(['server', 'kind', 'pack', 'size', 'style', 'image', 'images', 'takes', 'mesh-model', 'quality', 'triangles', 'step', 'prompt', 'glow', 'glow-colors', 'underside', 'build', 'skin-of']
       .map(name => [name, { type: 'string' }])), auto: { type: 'boolean' } } });
   const port = number(values.server) ?? defaultPort;
   const settings = { kind: values.kind, size: values.size === 'auto' ? null : number(values.size), style: values.style, imageModel: values.images,
-    takes: number(values.takes), meshModel: values['mesh-model'], quality: values.quality, triangles: number(values.triangles), underside: values.underside,
+    takes: number(values.takes), meshModel: values['mesh-model'], quality: values.quality, triangles: number(values.triangles), underside: values.underside, build: values.build,
     // 0 turns it off. Colors alone can't be changed, since the server takes the glow as one setting.
     glow: values.glow === undefined ? undefined : values.glow === '0' ? null : { strength: number(values.glow), colors: values['glow-colors']?.split(',') } };
   if (values['glow-colors'] && !settings.glow) throw new Error('--glow-colors needs --glow with its strength');
