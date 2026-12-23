@@ -615,6 +615,19 @@ test('generate.project: a project draws its assets in its style, with its notes 
   assert.equal(args[args.indexOf('-i') + 1], 'image-1.png');
 });
 
+test('generate.human-assembly: an outfit for a MetaHuman is drawn on a bare mannequin', async t => {
+  const { meshes } = fixture(t);
+  const knight = { action: 'new', kind: 'character', prompt: 'a knight', imageModel: 'flux2', takes: 1, check: false };
+  const drawn = [];
+  for (const assembly of ['freeform', 'metahuman-garment']) {
+    const { id } = await meshes.draft({ ...knight, prompt: 'tell. a knight', assembly });
+    await meshes.wait();
+    drawn.push(meshes.drafts().drafts.find(draft => draft.id === id).error.message);
+  }
+  assert.match(drawn[0], /Turn the grey mannequin into tell. a knight.*all five fingers/);
+  assert.match(drawn[1], /Dress the grey mannequin in the outfit of tell. a knight.*no face, hair/);
+});
+
 test('generate.cutout: a cutout made by hand replaces the automatic one', async t => {
   const { meshes } = fixture(t);
   const { id } = await meshes.draft({ ...lid, check: false });

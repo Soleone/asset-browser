@@ -16,6 +16,9 @@ from mathutils.bvhtree import BVHTree
 from mathutils.interpolate import poly_3d_calc
 from mathutils.kdtree import KDTree
 
+sys.path.insert(0, str(Path(__file__).parent))
+from open_hands import open_hands
+
 mannequin_path, character_path, out = (Path(a) for a in sys.argv[sys.argv.index("--") + 1:])
 out.mkdir(parents=True, exist_ok=True)
 name = character_path.stem.rsplit("_", 1)[0]
@@ -323,32 +326,184 @@ def dominant_groups(obj):
 
 body_dominant, char_dominant = dominant_groups(body), dominant_groups(character)
 char_points = np.array([v.co[:] for v in character.data.vertices])
-stats["pose_fit_deg"] = {}
-for bone, stop in LIMBS:
-    if bone.startswith("thigh"):
-        # A coat counts as thigh here, so aiming at it folds the leg. Characters are drawn over the mannequin's stance,
-        # and the calves still follow it.
-        continue
-    names = segment(bone, stop)
-    mesh = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
-    posed_body = np.array([(body.matrix_world @ v.co)[:] for v in mesh.vertices])
-    body.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh_clear()
-    pose_bone = armature.pose.bones[bone]
-    head = armature.matrix_world @ pose_bone.head
-    current = direction(posed_body[np.isin(body_dominant, names)], head, stop is not None)
-    target = direction(char_points[np.isin(char_dominant, names)], head, stop is not None)
-    turn = current.rotation_difference(target)
-    stats["pose_fit_deg"][bone] = round(math.degrees(turn.angle))
-    world_turn = Matrix.Translation(head) @ turn.to_matrix().to_4x4() @ Matrix.Translation(-head)
-    pose_bone.matrix = armature.matrix_world.inverted() @ world_turn @ armature.matrix_world @ pose_bone.matrix
+
+
+def posed_mannequin():
+    posed = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    points = np.array([(body.matrix_world @ v.co)[:] for v in posed.to_mesh().vertices])
+    posed.to_mesh_clear()
+    return points
+
+
+def fit_limbs():
+    turns = {}
+    for bone, stop in LIMBS:
+        if bone.startswith("thigh"):
+            # A coat counts as thigh here, so aiming at it folds the leg. Characters are drawn over the mannequin's stance,
+            # and the calves still follow it.
+            continue
+        names = segment(bone, stop)
+        posed_body = posed_mannequin()
+        pose_bone = armature.pose.bones[bone]
+        head = armature.matrix_world @ pose_bone.head
+        current = direction(posed_body[np.isin(body_dominant, names)], head, stop is not None)
+        target = direction(char_points[np.isin(char_dominant, names)], head, stop is not None)
+        turn = current.rotation_difference(target)
+        turns[bone] = round(math.degrees(turn.angle))
+        world_turn = Matrix.Translation(head) @ turn.to_matrix().to_4x4() @ Matrix.Translation(-head)
+        pose_bone.matrix = armature.matrix_world.inverted() @ world_turn @ armature.matrix_world @ pose_bone.matrix
+        bpy.context.view_layer.update()
+    return turns
+
+
+stats["pose_fit_deg"] = fit_limbs()
+
+
+def hand_frame(side):
+    """The wrist, the way the fingers point and the way from the index finger to the little one."""
+    wrist, middle, index, pinky = (np.array((armature.matrix_world @ armature.pose.bones[f"{bone}_{side}"].head)[:])
+                                   for bone in ("hand", "middle_01", "index_01", "pinky_01"))
+    forward = (middle - wrist) / np.linalg.norm(middle - wrist)
+    across = pinky - index
+    across -= (across @ forward) * forward
+    return wrist, forward, across / np.linalg.norm(across)
+
+
+def hand_misfit():
+    """How far the character's hands lie from the mannequin's, as it is posed now, wherever they are and however large."""
+    posed = posed_mannequin()
+    apart = []
+    for side in ("l", "r"):
+        names = segment(f"hand_{side}", None)
+        ours, theirs = (points[np.isin(groups, names)] for points, groups in ((char_points, char_dominant), (posed, body_dominant)))
+        ours, theirs = ((points - points.mean(0)) / points.std() for points in (ours, theirs))
+        for some, others in ((ours, theirs), (theirs, ours)):
+            tree = point_tree([Vector(p) for p in others])
+            apart += [tree.find(Vector(p))[2] for p in some[::max(1, len(some) // 500)]]
+    return float(np.mean(apart))
+
+
+# Characters are drawn with the open hands of open_hands.py, older ones with the mannequin's own.
+closed = hand_misfit()
+closed_pose = {bone: bone.matrix_basis.copy() for bone in armature.pose.bones}
+for bone in armature.pose.bones:
+    bone.matrix_basis = Matrix.Identity(4)
+bpy.context.view_layer.update()
+open_hands(armature)
+turns = fit_limbs()
+open_handed = hand_misfit() < closed
+if open_handed:
+    stats["pose_fit_deg"] = turns
+else:
+    for bone, pose in closed_pose.items():
+        bone.matrix_basis = pose
     bpy.context.view_layer.update()
 
+
+FINGERS = ("thumb", "index", "middle", "ring", "pinky")
+
+
+def find_fingers(points, triangles, side):
+    """Where each finger of an open hand parts from its neighbours and where it ends, by name. With four, the thumb is
+    missing or fused with the index finger; with fewer there are none. Cuts the hand at growing distances from the wrist,
+    so it doesn't matter how many shells it is made of."""
+    wrist, forward, across = hand_frame(side)
+    away = np.linalg.norm(points - wrist, axis=1)
+    angle = np.arctan2((points - wrist) @ across, (points - wrist) @ forward)
+    cuts = []
+    for level in np.arange(.04, away[triangles].max(), .002):
+        pieces = []
+        for face in triangles[(away[triangles].min(1) < level) & (away[triangles].max(1) > level)]:
+            ends = [(a, b, (level - away[a]) / (away[b] - away[a]))
+                    for a, b in zip(face, np.roll(face, 1)) if (away[a] < level) != (away[b] < level)]
+            turns = [angle[a] + t * (angle[b] - angle[a]) for a, b, t in ends]
+            pieces.append((min(turns), max(turns), np.mean([points[a] + t * (points[b] - points[a]) for a, b, t in ends], 0)))
+        fingers = []
+        for low, high, middle in sorted(pieces, key=lambda piece: piece[0]):
+            if fingers and low < fingers[-1][1] + .001 / level:
+                fingers[-1][1] = max(fingers[-1][1], high)
+                fingers[-1][2].append(middle)
+            else:
+                fingers.append([low, high, [middle]])
+        cuts.append([(low, high, np.mean(middles, 0)) for low, high, middles in fingers if (high - low) * level > .004])
+    # The outermost cuts with that many, away from straps and cuffs around the wrist.
+    last = next((i for count in (5, 4) for i in reversed(range(len(cuts))) if len(cuts[i]) == count), None)
+    if last is None:
+        return {}
+    first = last
+    while len(cuts[first - 1]) == len(cuts[last]):
+        first -= 1
+    middle = (first + last) // 2
+
+    def follow(finger, order):
+        """The same finger in the cuts further in or out, until it ends or joins another."""
+        for i in order:
+            touching = [cut for cut in cuts[i] if cut[0] < finger[1] and cut[1] > finger[0]]
+            if len(touching) != 1 or (touching[0][1] - touching[0][0]) > 1.6 * (finger[1] - finger[0]):
+                break
+            finger = touching[0]
+        return finger[2]
+
+    return {name: (follow(finger, range(middle - 1, -1, -1)), follow(finger, range(middle + 1, len(cuts))))
+            for name, finger in zip(FINGERS[-len(cuts[middle]):], cuts[middle])}
+
+
+def fit_fingers(side):
+    """Turns the mannequin's fingers the way the character's point and moves the character's hand onto them, so every
+    joint bends where the shared skeleton has it. Returns how many it found."""
+    hand = segment(f"hand_{side}", None)
+    found = []
+    for obj, points, groups in ((body, posed_mannequin(), body_dominant), (character, char_points, char_dominant)):
+        obj.data.calc_loop_triangles()
+        triangles = np.array([t.vertices[:] for t in obj.data.loop_triangles])
+        found.append(find_fingers(points, triangles[np.isin(groups, hand)[triangles].all(1)], side))
+    ours, theirs = found
+    if not theirs:
+        return 0
+    wrist, forward, _ = hand_frame(side)
+    moves = []
+    for finger, (char_gap, char_tip) in theirs.items():
+        gap, tip = ours[finger]
+        # The thumb's first bone lies inside the palm.
+        bone = armature.pose.bones[f"{finger}_0{2 if finger == 'thumb' else 1}_{side}"]
+        knuckle = np.array((armature.matrix_world @ bone.head)[:])
+        # The knuckle hides in the palm, as far behind the gap between the fingers as on the mannequin.
+        char_knuckle = char_tip + (char_gap - char_tip) * np.linalg.norm(knuckle - tip) / np.linalg.norm(gap - tip)
+        turn = Vector(tip - knuckle).rotation_difference(Vector(char_tip - char_knuckle))
+        pivot = Matrix.Translation(Vector(knuckle))
+        bone.matrix = armature.matrix_world.inverted() @ pivot @ turn.to_matrix().to_4x4() @ pivot.inverted() @ armature.matrix_world @ bone.matrix
+        tip = knuckle + np.array((turn @ Vector(tip - knuckle))[:])
+        moves.append((char_knuckle, char_tip, knuckle - char_knuckle, tip - char_tip))
+    bpy.context.view_layer.update()
+
+    # Each point moves with the fingers nearest to it, fading out over the palm and the last 12 cm of the forearm. Over the
+    # palm alone, short hands get stretched into paddles.
+    chosen = np.flatnonzero(np.isin(char_dominant, segment(f"lowerarm_{side}", None)))
+    points = char_points[chosen]
+    total, shares = np.zeros_like(points), np.zeros(len(points))
+    for start, end, first, last in moves:
+        t = np.clip((points - start) @ (end - start) / ((end - start) @ (end - start)), 0, 1)[:, None]
+        share = 1 / (np.linalg.norm(points - start - t * (end - start), axis=1) + .002) ** 4
+        total += share[:, None] * (first + t * (last - first))
+        shares += share
+    palm = np.mean([(start - wrist) @ forward for start, *_ in moves[-4:]])
+    fade = np.clip(((points - wrist) @ forward + .12) / (palm + .12), 0, 1)
+    char_points[chosen] += (fade * fade * (3 - 2 * fade) / shares)[:, None] * total
+    for index in chosen:
+        character.data.vertices[index].co = char_points[index]
+    character.data.update()
+    return len(theirs)
+
+
+stats["fingers"] = {side: fit_fingers(side) if open_handed else 0 for side in ("l", "r")}
 transfer_weights()
 keep_clothing_off_arms()
 
-# Generated hands are mitts without separate fingers, so the mannequin's finger weights tear them apart when an
-# animation curls the fingers around a grip. The whole hand follows the hand bone instead.
+# On a mitt without separate fingers, the mannequin's finger weights tear it apart when an animation curls the fingers
+# around a grip. The whole hand follows the hand bone instead.
 for side in ("l", "r"):
+    if stats["fingers"][side]:
+        continue
     hand = character.vertex_groups[f"hand_{side}"]
     fingers = {character.vertex_groups[b.name].index for b in armature.data.bones[f"hand_{side}"].children_recursive
                if b.name in character.vertex_groups}

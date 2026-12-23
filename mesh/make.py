@@ -36,7 +36,7 @@ TRELLIS = MODELS / "trellis2"
 PIXAL = MODELS / "pixal3d"
 BLENDER = MODELS / "blender"
 # setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
-POSE = MODELS / "mannequin/pose.png"
+POSE = MODELS / "mannequin/pose-open.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
 HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 

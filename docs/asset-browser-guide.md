@@ -126,7 +126,7 @@ asset-browser draft new "a wooden stool" --kind prop --style "Bright cartoon" --
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
 
-For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
+For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose-open.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
 
 > Match this front-facing A-pose and joint positions. One full-body [character], [distinctive silhouette and materials]. Show both feet and hands, with clear space between limbs and torso. Neutral diffuse light, plain contrasting backdrop, no floor shadow, no text or props. Leave a narrow margin all around.
 

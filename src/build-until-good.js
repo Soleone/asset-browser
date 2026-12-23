@@ -23,7 +23,10 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
     const draft = await find(item.draft);
     if (!draft || draft.error?.step === 'image') { await draw(item); continue; }
     // A picture drawn from another wording is still of this design.
-    if (draft.prompt !== item.prompt) await post({ action: 'set', id: draft.id, prompt: item.prompt });
+    if (draft.prompt !== item.prompt) {
+      await post({ action: 'set', id: draft.id, prompt: item.prompt });
+      draft.prompt = item.prompt;
+    }
     const [image, mesh, finish] = ['image', 'mesh', 'finish'].map(step => picked(draft, step));
     if (draft.error?.step === 'finish') {
       await review(draft, mesh, false, draft.error.message);
@@ -59,7 +62,7 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
     if (item.approved) throw new Error(`No mesh of this picture passed the check. The last one: ${rejected?.reason}`);
     const fresh = draft.takes.image.filter(take => !take.review);
     if (fresh.length) {
-      const { verdicts, pick, redraw, glows } = await judgePictures(decide('picture'), { kind, prompt: item.prompt }, await Promise.all(fresh.map(take => picture(draft, take))));
+      const { verdicts, pick, redraw, glows } = await judgePictures(decide('picture'), { kind, prompt: wanted(draft) }, await Promise.all(fresh.map(take => picture(draft, take))));
       item.redraw = redraw;
       if (glows && draft.settings.glow === undefined) item.glows = true;
       // The best one is picked first, so an interruption between the reviews doesn't lose the choice.

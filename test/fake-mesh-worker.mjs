@@ -70,6 +70,7 @@ async function execute([step, kind, out, ...rest]) {
     const [description] = rest;
     if (rest.includes('--over')) { readFileSync(rest[rest.indexOf('--over') + 1]); console.log(`step: ${description}`); }
     if (/(^|into )wait\./.test(description)) { console.log('step: Waiting'); await new Promise(() => {}); }
+    if (description.includes('tell.')) throw new Error(description);
     if (/(^|into )fail\./.test(description)) throw new Error('Fake model failure');
     const takes = Number(rest[rest.indexOf('--takes') + 1]);
     console.log('step: Drawing images');

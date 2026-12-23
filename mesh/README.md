@@ -3,6 +3,7 @@
 The Generate page and `asset-browser draft` turn a description into a game-ready mesh in a custom pack:
 
 1. An image model draws pictures. Characters are drawn over the UE5 mannequin's A-pose, so they fit its skeleton.
+   `open_hands.py` straightens and spreads the mannequin's fingers first: over its own curled hands, characters got mittens.
 2. [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) (MIT) cuts the object out.
 3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds the mesh.
 4. Blender unwraps the low-poly mesh with xatlas and bakes base color, normal, roughness and metallic maps.
@@ -13,6 +14,8 @@ The Generate page and `asset-browser draft` turn a description into a game-ready
    These are heuristics, not a cloth or animation simulation. The published `.glb.json` keeps them under `pose`.
    Bulky coats stay on the body when an arm lifts, while wide sleeves and shoulder plates follow the arm.
    `clothing_vertices` in the rig JSON counts what was moved off the arms. A sleeve the mesh model fused to the coat still stretches.
+   Where a hand has four or five separate fingers, they are moved onto the mannequin's joints and bend with animations;
+   `fingers` counts them. Other hands, and those of characters made before open hands, move as one piece.
 
 A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over the retained picture, the retained cutout lends its outline, and TRELLIS.2's texture stage paints the retained surface. Its shape encoder reads that surface in, so the mesh itself never changes.
 
@@ -111,6 +114,7 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
    `$MESH_MODELS/mannequin/SKM_Manny_Simple.fbx`.
 4. Run `mesh/setup.sh`. It builds the image and TRELLIS environments (the TRELLIS extensions compile for a few
    minutes), installs xatlas into Blender and renders the mannequin pose.
+   If you set this up before open hands, run only the last command of `setup.sh` once to get `pose-open.png`.
 5. Accept the FLUX.2 klein terms on Hugging Face and log in with `hf auth login`.
 6. Optional: copy the TRELLIS weights to WSL's own disk, in `$MESH_MODELS/trellis2/hf`, laid out like `HF_HOME`
    (`hub/models--microsoft--TRELLIS.2-4B`, `--TRELLIS-image-large`, `--facebook--dinov3-vitl16-pretrain-lvd1689m` and

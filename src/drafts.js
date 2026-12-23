@@ -5,7 +5,7 @@ import { imageModels, meshModels } from './generation-models.js';
 import { validSize } from './checks.js';
 import { meshSizeCm } from './mesh-size.js';
 import { triangleLimits } from './mesh-master.js';
-import { defaultStyle } from './openai-images.js';
+import { defaultStyle, isGarment } from './openai-images.js';
 import { approvedDirection } from './direction.js';
 
 // An asset on its way to a pack is a folder: draft.json and every take of every step. Each take names the take it was
@@ -24,9 +24,10 @@ const mostBuilds = 3;
 const humanAssemblies = ['freeform', 'metahuman-garment'];
 
 // What an asset has to show: its description, and what was changed about the picture it is built from.
-export function wanted({ prompt, takes, pick }) {
+export function wanted({ kind, prompt, settings: { assembly }, takes, pick }) {
   const { changes = [] } = takes.image.find(({ id }) => id === pick.image) ?? {};
-  return [prompt, ...changes.map(change => `Changed afterwards: ${change}`)].join('\n');
+  const subject = isGarment({ kind, assembly }) ? `Only the outfit of this character, on a plain grey mannequin whose head and hands stay bare: ${prompt}` : prompt;
+  return [subject, ...changes.map(change => `Changed afterwards: ${change}`)].join('\n');
 }
 
 const oneOf = (name, value, allowed) => {
@@ -145,7 +146,7 @@ export function draftStore(root) {
       const before = change && picked(draft, 'image');
       const effective = wording || (draft.direction?.effective ?? draft.prompt);
       const started = Date.now();
-      const drawn = await draw({ ...draft, prompt: change || effective, over: before && join(dir, before.picture), examples: draft.examples?.map(file => join(dir, file)), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
+      const drawn = await draw({ kind: draft.kind, style: draft.style, assembly: draft.settings.assembly, prompt: change || effective, over: before && join(dir, before.picture), examples: draft.examples?.map(file => join(dir, file)), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
       const seconds = (Date.now() - started) / 1000 / drawn.length;
       mkdirSync(join(dir, 'image'), { recursive: true });
       return drawn.map(({ bytes, seed }) => {

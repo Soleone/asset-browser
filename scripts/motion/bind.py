@@ -36,13 +36,13 @@ bpy.context.view_layer.objects.active = character
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
 # Only the pinned geometry/weight transfer portion. The production script loads
-# Simple before it and collapses digit groups after it. Neither is valid here.
+# Simple before it and fits the fingers its own way after it. Neither is valid here.
 source = Path(__file__).resolve().parents[2] / 'mesh/rig.py'
 code = source.read_bytes()
-if hashlib.sha256(code).hexdigest() != '43b98ccaca074cbb40de39c4a20bd32c48f1e84c93873d67a189637db638ea60':
+if hashlib.sha256(code).hexdigest() != '533a478529eef06ece23ede31ca81199696edf795b3a76cd9304e2128fd383ee':
     raise ValueError('Review changes to donor fitting before use')
 text = code.decode()
-exec(compile(text[text.index('def bounds'):text.index('transfer_weights()\nkeep_clothing_off_arms()\n')], str(source), 'exec'))
+exec(compile(text[text.index('def bounds'):text.index('def hand_frame')], str(source), 'exec'))
 
 
 def lay_over(moving, fixed):

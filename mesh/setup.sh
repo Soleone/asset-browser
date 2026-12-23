@@ -44,4 +44,4 @@ fi
 "$MESH_MODELS/blender" -b --python-expr "import subprocess, sys; subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'xatlas'])"
 
 # The A-pose that character images are drawn over.
-"$MESH_MODELS/blender" -b --python "$HERE/render_pose.py" -- "$MESH_MODELS/mannequin/SKM_Manny_Simple.fbx" "$MESH_MODELS/mannequin/pose.png"
+"$MESH_MODELS/blender" -b --python "$HERE/render_pose.py" -- "$MESH_MODELS/mannequin/SKM_Manny_Simple.fbx" "$MESH_MODELS/mannequin/pose-open.png"

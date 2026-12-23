@@ -10,7 +10,7 @@ import { useUnrealBones } from './mesh-preview.js';
 import { addMissingSizes, indexFolderGlb } from './folders.js';
 import { uploadedCutout, uploadedPicture } from './mesh-reference.js';
 import { linuxPath, nativePath } from './windows.js';
-import { brief, changeBrief, drawWithOpenAI, exampleBrief, skinBrief } from './openai-images.js';
+import { drawWithOpenAI, pictureBrief } from './openai-images.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { judgeMesh, judgePictures, judgeSize } from './checks.js';
 import { draftStore, steps, wanted } from './drafts.js';
@@ -212,9 +212,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     catch (error) { throw new Error(`Couldn't estimate the size: ${error.message}. Enter its longest side instead.`, { cause: error }); }
   }
 
-  async function drawLocally(job, directory, { kind, prompt, style, original, over, examples = [], model: painter, takes, seed = 0 }) {
-    const [{ images }] = await make(job, ['images', kind, directory, over ? changeBrief(prompt) : original ? skinBrief(kind, prompt) : exampleBrief(examples.length, kind === 'character' ? 2 : 1) + brief[kind](prompt, style),
-      '--model', painter, '--takes', takes, '--seed', seed, ...(over ? ['--over', over] : original ? ['--skin-of', original] : examples.length ? ['--examples', ...examples] : [])]);
+  async function drawLocally(job, directory, { model: painter, takes, seed = 0, ...asked }) {
+    const { kind, over, original, examples = [] } = asked;
+    const [{ images }] = await make(job, ['images', kind, directory, pictureBrief(asked), '--model', painter, '--takes', takes, '--seed', seed,
+      ...(over ? ['--over', over] : original ? ['--skin-of', original] : examples.length ? ['--examples', ...examples] : [])]);
     return images.map(nativePath);
   }
 
@@ -228,15 +229,16 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
           : value;
       return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, mapPaths(value)])));
     };
-    const draw = async ({ kind, prompt, style, original, over, examples, model: painter, takes, seed }) => {
+    const draw = async asked => {
+      const { kind, model: painter, seed } = asked;
       if (painter !== 'openai') {
-        const files = await useGpu(job, () => drawLocally(job, join(work, 'images'), { kind, prompt, style, original, over, examples, model: painter, takes, seed }));
+        const files = await useGpu(job, () => drawLocally(job, join(work, 'images'), asked));
         return files.map((file, i) => ({ bytes: readFileSync(file), seed: seed + i }));
       }
       return online(signalOf(job), async () => {
         begin(job, 'Drawing with OpenAI');
         try {
-          return (await drawWithOpenAI({ kind, prompt, style, takes, over, examples, signal: signalOf(job), pose: kind === 'character' ? mannequinPose() : undefined }))
+          return (await drawWithOpenAI({ ...asked, signal: signalOf(job), pose: kind === 'character' ? mannequinPose() : undefined }))
             .map(bytes => ({ bytes }));
         } catch (error) {
           throw new Error(`OpenAI drew no image: ${error.message}`, { cause: error });
@@ -379,7 +381,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   // Only WSL can read the mesh models folder, so Windows asks it for the picture.
   function mannequinPose() {
-    const path = `${meshModels}/mannequin/pose.png`;
+    const path = `${meshModels}/mannequin/pose-open.png`;
     return windows ? execFileSync('wsl.exe', ['-e', 'cat', path], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }) : readFileSync(path);
   }
 
