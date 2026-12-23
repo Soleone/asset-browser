@@ -15,7 +15,7 @@
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@shadcn/react": "^0.3.1",
-    "@soleone/agent-host": "file:../vendor/soleone-agent-host-0.1.0.tgz",
+    "@soleone/agent-host": "^0.1.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.82.0",

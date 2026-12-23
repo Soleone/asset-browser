@@ -213,8 +213,8 @@ importers:
         specifier: ^0.3.1
         version: 0.3.1(@types/react@19.3.3)(react@19.3.1)
       '@soleone/agent-host':
-        specifier: file:../vendor/soleone-agent-host-0.1.0.tgz
-        version: file:../vendor/soleone-agent-host-0.1.0.tgz
+        specifier: ^0.1.1
+        version: 0.1.1
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -1260,9 +1260,8 @@ packages:
     resolution: {integrity: sha512-tlqY9xq5ukxTUZBmoOp+m61cqwQD5pHJtFY3Mn8CA8ps6yghLH/Hw8UPdqg4OLmFW3IFlcXnQNmo/dh8HzXYIQ==}
     engines: {node: '>=18'}
 
-  '@soleone/agent-host@file:../vendor/soleone-agent-host-0.1.0.tgz':
-    resolution: {integrity: sha512-rIALSZ+aKNNyu+SqD1awJ+/soXwSRHtV5+sjCYOiYQ7VdVlQc1MU0v63DtKf4cgNX8kCf+yJppmIKLqdXOL+EQ==, tarball: file:../vendor/soleone-agent-host-0.1.0.tgz}
-    version: 0.1.0
+  '@soleone/agent-host@0.1.1':
+    resolution: {integrity: sha512-P+3sKbW+b9Ylbqls4fCrZ8Tj56yy6bSoktSxz3sLoJSNhBn+vAwM3oBVes4tAkgpGNNkJRZcqOqvISv3aVheYA==}
     engines: {node: '>=22'}
 
   '@standard-schema/spec@1.1.0':
@@ -4196,7 +4195,7 @@ snapshots:
 
   '@sindresorhus/merge-streams@4.0.0': {}
 
-  '@soleone/agent-host@file:../vendor/soleone-agent-host-0.1.0.tgz': {}
+  '@soleone/agent-host@0.1.1': {}
 
   '@standard-schema/spec@1.1.0': {}
 

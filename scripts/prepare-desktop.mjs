@@ -9,14 +9,13 @@ const backend = 'src-tauri/backend';
 rmSync(backend, { recursive: true, force: true });
 mkdirSync(backend, { recursive: true });
 for (const file of ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) copyFileSync(file, `${backend}/${file}`);
-cpSync('vendor', `${backend}/vendor`, { recursive: true });
 execSync(`pnpm --dir ${backend} --config.node-linker=hoisted install --prod --frozen-lockfile --ignore-scripts`, { stdio: 'inherit' });
 // Ship the prebuilt CPU engine. The optional GPU variants multiply the installer size.
 for (const variant of ['win-arm64', 'win-x64-cuda', 'win-x64-cuda-ext', 'win-x64-vulkan']) {
   rmSync(`${backend}/node_modules/@node-llama-cpp/${variant}`, { recursive: true, force: true });
 }
 for (const directory of ['audio', 'mesh', 'motion', 'src', 'unreal', 'web/dist']) cpSync(directory, `${backend}/${directory}`, { recursive: true });
-for (const file of ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vendor']) rmSync(`${backend}/${file}`, { recursive: true });
+for (const file of ['pnpm-lock.yaml', 'pnpm-workspace.yaml']) rmSync(`${backend}/${file}`, { recursive: true });
 copyFileSync(process.execPath, `${backend}/node.exe`);
 const license = join(dirname(process.execPath), 'LICENSE');
 if (existsSync(license)) copyFileSync(license, `${backend}/NODE-LICENSE.txt`);

@@ -1,6 +1,5 @@
 node_modules/
 *.tgz
-!/vendor/*.tgz
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

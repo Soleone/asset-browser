@@ -1,2 +1,4 @@
 allowBuilds:
   node-llama-cpp: true
+minimumReleaseAgeExclude:
+  - '@soleone/agent-host@0.1.1'
