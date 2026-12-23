@@ -16,6 +16,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import glow
+import tones
 from surface_fit import refit
 
 parser = argparse.ArgumentParser()
@@ -28,6 +29,7 @@ parser.add_argument("--tris", type=int, nargs="+", default=[5000, 20000])
 parser.add_argument("--texture", type=int, default=2048)
 parser.add_argument("--low-resolution", type=int, default=0, help="CuMesh rebuild grid, for one-cell surface refitting")
 parser.add_argument("--reference", type=Path, help="front-view character cutout for detail recovery")
+parser.add_argument("--match", type=Path, help="cutout whose colors the mesh gets")
 parser.add_argument("--occlusion", action="store_true", help="bake ambient occlusion too")
 parser.add_argument("--glow", type=float, default=0, help="strength of the glow, 0 for none")
 parser.add_argument("--glow-colors", nargs="+", help="colors of the parts that glow, else the brightest ones")
@@ -70,6 +72,15 @@ def longest_side(points):
     centered = points - points.mean(0)
     own = centered @ np.linalg.svd(centered.T @ centered)[0]
     return max(min((np.ptp(points, 0), np.ptp(own, 0)), key=np.prod))
+
+
+def picture(path):
+    image = bpy.data.images.load(str(path))
+    width, height = image.size
+    pixels = np.empty(width * height * 4, np.float32)
+    image.pixels.foreach_get(pixels)
+    bpy.data.images.remove(image)
+    return pixels.reshape(height, width, 4)[::-1]
 
 
 # --- import as one high-poly object, in meters, origin at the base -----------------------------
@@ -138,7 +149,12 @@ if high.data.color_attributes:
     attribute = high.data.color_attributes[0]
     colors = np.empty(len(attribute.data) * 4, np.float32)
     attribute.data.foreach_get("color_srgb", colors)
-    stats["palette"] = glow.palette(np.clip(colors.reshape(-1, 4)[:, :3], 0, 1))
+    colors = colors.reshape(-1, 4)
+    if args.match:
+        points = np.array([v.co[:] for v in high.data.vertices])
+        colors[:, :3] = tones.matching(points, colors[:, :3], picture(args.match))(colors[:, :3])
+        attribute.data.foreach_set("color_srgb", colors.ravel())
+    stats["palette"] = glow.palette(np.clip(colors[:, :3], 0, 1))
     if args.glow:
         stats["glow"] = {"strength": args.glow, "colors": args.glow_colors or glow.brightest(stats["palette"])}
 done()

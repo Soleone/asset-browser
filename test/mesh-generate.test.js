@@ -162,6 +162,16 @@ test('collection: the underside in the plan is painted, and the game mesh is onl
   assert.deepEqual(await finish(''), ['plain planks', undefined]);
 });
 
+test('generate.colors: a new asset gets the colors of its picture until they are turned off', async t => {
+  const { meshes } = fixture(t);
+  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'Stool', size: 0.5, imageModel: 'flux2', auto: true });
+  await meshes.wait();
+  await meshes.draft({ action: 'set', id, match: false });
+  for (let i = 0; i < 2; i++) { await meshes.draft({ action: 'run', id, step: 'finish' }); await meshes.wait(); }
+  assert.deepEqual(meshes.drafts().drafts[0].takes.finish.map(take => take.match), [true, undefined]);
+  await assert.rejects(meshes.draft({ action: 'set', id, match: 'yes' }), /true or false/);
+});
+
 test('collection: meshes that never pass are given up after four, from two pictures', async t => {
   const { directory, packs, meshes } = fixture(t);
   const [api, picture] = collectionServer(() => meshes, packs);

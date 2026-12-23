@@ -65,6 +65,10 @@ roughness and metallic. FBX has no slot for it, so it travels in the specular sl
 `palette` in the cleanup JSON lists the mesh's main colors to choose from (`glow.py`). A master remembers both, so a
 new export has the same textures as the one before.
 
+`make.py finish --match` gives the mesh the colors of its cutout (`tones.py`): it looks for the view where both
+overlap best and learns from there how far each color is off. Below 70% overlap only brightness and strength follow.
+Test it with `$MESH_MODELS/trellis2/env/bin/python test/mesh_tones_test.py`.
+
 `make.py finish --underside "plain planks"` paints the side the mesh model never saw: `underside.py` renders the shape
 from straight below, FLUX.2 klein paints over it, and the result goes back onto the high-poly's vertex colors before
 baking. The master keeps the painted surface.

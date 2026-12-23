@@ -5,7 +5,7 @@ usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] 
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
                                      [--skin-of m]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
-                                     [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"]
+                                     [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"] [--match]
        python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] [--loop] --seed n
        python3 make.py serve
 kind is prop or character. Props need --size, the real length of their longest side in meters. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
@@ -204,10 +204,11 @@ def paint_underside(mesh, look):
     run(*tool, "paint", mesh, folder / "painted-0.png")
 
 
-def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly="freeform"):
+def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly, match):
     if assembly != "freeform" and kind != "character":
         raise ValueError("MetaHuman assembly only applies to characters")
-    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow, assembly=assembly)
+    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow, assembly=assembly,
+                    match=match)
     check_triangles(kind, settings["tris"])
     measure = real_size(kind, size)
     if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
@@ -259,7 +260,7 @@ def replay(kind, out, archive, target, route):
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
                 "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow"),
-                "assembly": recipe.get("assembly", "freeform")}
+                "assembly": recipe.get("assembly", "freeform"), "match": recipe.get("match")}
     cutout = out / "winner.png"
     take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings)
     result = deliver(kind, out, "winner", take, cutout, settings, route)
@@ -278,6 +279,8 @@ def clean(kind, out, take, cutout, measure, settings):
     options = ["--reference", cutout] if kind == "character" else []
     if settings.get("occlusion"):
         options.append("--occlusion")
+    if settings.get("match"):
+        options += ["--match", cutout]
     if glow := settings.get("glow"):
         options += ["--glow", glow["strength"]]
         if glow.get("colors"):
@@ -386,7 +389,7 @@ def execute(argv):
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
                     {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
-                    args.assembly)
+                    args.assembly, args.match)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -453,6 +456,7 @@ p.add_argument("--triangles", type=int)
 p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
+p.add_argument("--match", action="store_true", help="give the mesh the colors of the cutout")
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)

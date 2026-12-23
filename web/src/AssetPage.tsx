@@ -27,6 +27,7 @@ import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
 import { DirectionProvenance } from "@/DirectionBar";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
 import { GlowField } from "@/GlowField";
@@ -131,6 +132,7 @@ export function AssetPage({
     (form.triangles !== current?.triangles ||
       (form.size ?? null) !== (current.size ?? null) ||
       (form.underside ?? "") !== (current.underside ?? "") ||
+      Boolean(form.match) !== Boolean(current.match) ||
       (draft.kind === "character" &&
         (form.assembly ?? "freeform") !== (current?.assembly ?? "freeform")) ||
       !sameGlow(form.glow, current.glow));
@@ -570,6 +572,18 @@ export function AssetPage({
                     </span>
                   </label>
                 )}
+                <div className="flex flex-col gap-1.5 text-sm">
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="font-medium">Colors of the picture</span>
+                    <Switch
+                      checked={Boolean(form.match)}
+                      onCheckedChange={(match) => change({ match })}
+                    />
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    Mesh models drift to darker and other colors. This corrects them.
+                  </p>
+                </div>
                 <GlowField value={form.glow} made={current} onChange={(glow) => change({ glow })} />
                 <div className="flex flex-col gap-2">
                   <Button

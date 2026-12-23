@@ -231,6 +231,8 @@ export type DraftTake = {
   sizeCm?: number[];
   glow?: Required<Glow> | null;
   underside?: string;
+  /** It has the colors of its picture instead of the mesh model's. */
+  match?: boolean;
   assembly?: HumanAssembly;
   /** Latest Unreal 5.9 MetaHuman preview rendered for an MH Garment take. */
   metahuman?: MetahumanPreview;
@@ -255,6 +257,8 @@ type DraftSettings = {
   glow?: Glow | null;
   /** What a prop looks like from below, to paint it; without it, it keeps the mesh model's guess. */
   underside?: string;
+  /** Correct its colors toward the picture. */
+  match?: boolean;
   /** How a character's head, hands and body are assembled. */
   assembly?: HumanAssembly;
 };
