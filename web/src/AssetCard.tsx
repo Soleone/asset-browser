@@ -77,7 +77,8 @@ export const AssetCard = memo(function AssetCard({
     </>
   );
   return (
-    <div className="group relative">
+    // Cards off screen are skipped, so coming back to thousands of them stays quick.
+    <div className="group relative [contain-intrinsic-size:auto_14rem] [content-visibility:auto]">
       <button
         type="button"
         aria-pressed={selected}

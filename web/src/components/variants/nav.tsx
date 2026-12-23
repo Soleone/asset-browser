@@ -21,12 +21,18 @@ export function NavButton({
   );
 }
 
-/** A project's name as the heading of its rows. */
-export function NavSelectTrigger(props: ComponentProps<typeof FixedSelectTrigger>) {
+/** A project's name as the heading of its rows, or just its icon. */
+export function NavSelectTrigger({
+  iconOnly,
+  ...props
+}: ComponentProps<typeof FixedSelectTrigger> & { iconOnly?: boolean }) {
   return (
     <FixedSelectTrigger
       {...props}
-      className="w-full border-transparent bg-transparent px-2 font-medium hover:bg-muted dark:bg-transparent dark:hover:bg-muted"
+      className={cn(
+        "w-full border-transparent bg-transparent px-2 font-medium hover:bg-muted dark:bg-transparent dark:hover:bg-muted",
+        iconOnly && "*:data-[slot=select-value]:sr-only [&>svg:last-child]:hidden",
+      )}
     />
   );
 }

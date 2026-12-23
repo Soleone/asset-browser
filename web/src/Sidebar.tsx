@@ -1,4 +1,4 @@
-import { ChevronRight, Folder, LibraryBig } from "lucide-react";
+import { Backpack, Boxes, ChevronRight, Folder, LibraryBig, MapPin, PanelLeft } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { ProjectGroup } from "@/api";
 import { Popover, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
@@ -6,6 +6,7 @@ import { Select, SelectGroup, SelectItem, SelectValue } from "@/components/ui/se
 import { NavButton, NavMenuContent, NavSelectTrigger } from "@/components/variants/nav";
 import { AnchoredSelectContent } from "@/components/variants/select";
 import { fitSidebar, wholeGroups } from "@/project-nav";
+import { IconButton, Tip } from "@/Tip";
 
 export const Count = ({ children }: { children: ReactNode }) => (
   <span className="ml-auto pl-2 text-xs text-muted-foreground tabular-nums">{children}</span>
@@ -38,21 +39,25 @@ export function GroupMenu({
   current,
   side,
   trigger,
+  tip,
   children,
   onChoose,
 }: {
   title: string;
   groups: ProjectGroup[];
-  current: string;
+  current?: string;
   side: "right" | "bottom";
   trigger: React.ReactElement;
+  /** Names a button that is only an icon. */
+  tip?: boolean;
   children: ReactNode;
   onChoose: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const button = <PopoverTrigger render={trigger}>{children}</PopoverTrigger>;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={trigger}>{children}</PopoverTrigger>
+      {tip ? <Tip label={title}>{button}</Tip> : button}
       <NavMenuContent
         side={side}
         align={side === "right" ? "start" : "end"}
@@ -81,8 +86,13 @@ const Heading = ({ children }: { children: ReactNode }) => (
   </h2>
 );
 
-/** Where to browse: the whole library, or the chosen project and its parts. It fits its height instead of scrolling. */
+/**
+ * Where to browse: the whole library, or the chosen project and its parts. It fits its height instead of scrolling.
+ * Closed, it is a column of icons for the same places.
+ */
 export function Sidebar({
+  open,
+  onToggle,
   projects,
   project,
   assets,
@@ -93,6 +103,8 @@ export function Sidebar({
   onProject,
   onGroup,
 }: {
+  open: boolean;
+  onToggle: () => void;
   projects: { value: string; label: string }[];
   project: string;
   assets?: number;
@@ -124,33 +136,20 @@ export function Sidebar({
       onChoose={onGroup}
     />
   );
-  return (
-    <nav ref={nav} aria-label="Where to browse" className="size-full overflow-y-auto p-2">
-      <NavButton current={!showProject} onClick={onEverything}>
-        <LibraryBig />
-        Everything
-      </NavButton>
-      <div className="mt-2">
-        <Select
-          items={projects}
-          value={project}
-          onValueChange={(next) => next !== null && onProject(next)}
-        >
-          <NavSelectTrigger aria-label="Project">
-            <Folder />
-            <SelectValue />
-          </NavSelectTrigger>
-          <AnchoredSelectContent>
-            <SelectGroup>
-              {projects.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </AnchoredSelectContent>
-        </Select>
-      </div>
+  const projectTrigger = (
+    <NavSelectTrigger aria-label="Project" iconOnly={!open}>
+      <Folder />
+      <SelectValue />
+    </NavSelectTrigger>
+  );
+  const everything = (
+    <NavButton current={!showProject} aria-label="Everything" onClick={onEverything}>
+      <LibraryBig />
+      {open && "Everything"}
+    </NavButton>
+  );
+  const rows = (
+    <>
       {assets !== undefined && (
         <NavButton current={showProject && !whole} onClick={() => onGroup("")}>
           Whole project
@@ -193,6 +192,86 @@ export function Sidebar({
       ) : (
         inventory.map(row)
       )}
-    </nav>
+    </>
+  );
+  const menus = [
+    {
+      title: "In the project",
+      icon: <Boxes />,
+      groups:
+        assets === undefined
+          ? []
+          : [
+              { id: "", label: "Whole project", name: "Whole project", assets },
+              ...wholeGroups(groups, "rest"),
+            ],
+    },
+    { title: "Places", icon: <MapPin />, groups: wholeGroups(groups, "places") },
+    { title: "Inventory", icon: <Backpack />, groups: inventory },
+  ].filter((menu) => menu.groups.length > 0);
+  return (
+    <div className="flex size-full flex-col">
+      <nav
+        ref={nav}
+        aria-label="Where to browse"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-2"
+      >
+        {open ? everything : <Tip label="Everything">{everything}</Tip>}
+        <div className="mt-2">
+          <Select
+            items={projects}
+            value={project}
+            onValueChange={(next) => next !== null && onProject(next)}
+          >
+            {open ? (
+              projectTrigger
+            ) : (
+              <Tip label={projects.find(({ value }) => value === project)?.label}>
+                {projectTrigger}
+              </Tip>
+            )}
+            <AnchoredSelectContent>
+              <SelectGroup>
+                {projects.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </AnchoredSelectContent>
+          </Select>
+        </div>
+        {open
+          ? rows
+          : menus.map(({ title, icon, groups: choices }) => (
+              <GroupMenu
+                key={title}
+                title={title}
+                tip
+                groups={choices}
+                current={showProject ? whole : undefined}
+                side="right"
+                trigger={
+                  <NavButton
+                    aria-label={title}
+                    current={showProject && choices.some(({ id }) => id === whole)}
+                  />
+                }
+                onChoose={onGroup}
+              >
+                {icon}
+              </GroupMenu>
+            ))}
+      </nav>
+      <div className="border-t p-2">
+        <IconButton
+          label={open ? "Hide the sidebar" : "Show the sidebar"}
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          <PanelLeft />
+        </IconButton>
+      </div>
+    </div>
   );
 }

@@ -119,6 +119,17 @@ const lastGenerateTab = () =>
   (localStorage.getItem("generateTab") ?? "prop") as GeneratePlace["tab"];
 const showcaseRepo = (showcase as { repo?: string }).repo;
 
+type Page = {
+  results: Asset[];
+  nextOffset: number | null;
+  kindCounts?: Record<string, number>;
+  error?: string;
+};
+/** The counts cover every result, so they also tell of one added or gone further down. */
+const startsWith = (page: Page, first: Omit<Page, "error">) =>
+  JSON.stringify([page.results.slice(0, first.results.length), page.kindCounts]) ===
+  JSON.stringify([first.results, first.kindCounts]);
+
 export function App() {
   const [catalog, setCatalog] = useState<Catalog>({
     packs: [],
@@ -149,12 +160,7 @@ export function App() {
   const [sidebar, setSidebar] = useState(sidebarAtStart);
   const [naming, setNaming] = useState(false);
   const [showPicks, setShowPicks] = useState(!SHOWCASE && params.get("only") === "1");
-  const [page, setPage] = useState<{
-    results: Asset[];
-    nextOffset: number | null;
-    kindCounts?: Record<string, number>;
-    error?: string;
-  }>({ results: [], nextOffset: null });
+  const [page, setPage] = useState<Page>({ results: [], nextOffset: null });
   const selection = useAssetSelection(page.results);
   const { box, pointerHandlers } = useBoxSelection(selection.replace);
   const [listed, setListed] = useState("");
@@ -197,7 +203,15 @@ export function App() {
     if (change.tab) localStorage.setItem("generateTab", change.tab);
     setGeneratePlace((place) => ({ tab: lastGenerateTab(), ...place, ...change }));
   };
+  // Both views scroll the page, so each switch puts Browse back where it was left.
+  const browsedTo = useRef(0);
+  useLayoutEffect(() => scrollTo(0, generate ? 0 : browsedTo.current), [generate]);
+  const browseAnew = () => {
+    browsedTo.current = 0;
+    setGenerate(false);
+  };
   const openGenerate = (change: Partial<GeneratePlace> = {}) => {
+    if (!generate) browsedTo.current = scrollY;
     goInGenerate(change);
     setGenerate(true);
   };
@@ -284,7 +298,7 @@ export function App() {
   );
 
   const load = useCallback(
-    async (offset = 0, limit?: number) => {
+    async (offset = 0, { limit, keepSame }: { limit?: number; keepSame?: boolean } = {}) => {
       requested.current = offset;
       pendingPage.current?.abort();
       const request = new AbortController();
@@ -304,11 +318,16 @@ export function App() {
           request.signal,
         );
         if (request.signal.aborted) return;
-        setPage((prev) => ({
-          results: offset ? [...prev.results, ...next.results] : next.results,
-          nextOffset: next.nextOffset,
-          kindCounts: offset ? prev.kindCounts : next.kindCounts,
-        }));
+        setPage((prev) =>
+          // A new page object, so the end is watched again if this aborted loading more.
+          keepSame && startsWith(prev, next)
+            ? { ...prev }
+            : {
+                results: offset ? [...prev.results, ...next.results] : next.results,
+                nextOffset: next.nextOffset,
+                kindCounts: offset ? prev.kindCounts : next.kindCounts,
+              },
+        );
         return next;
       } catch (error) {
         if (!request.signal.aborted)
@@ -325,7 +344,8 @@ export function App() {
       void load(page.nextOffset);
   }, [page, load]);
   useEffect(() => {
-    if (!more.current) return;
+    // Hidden results leave the end in view, which would load the whole catalog behind Generate.
+    if (generate || !more.current) return;
     // A busy page can report leaving and coming back at once; only the last says where the end is now.
     const observer = new IntersectionObserver(
       (entries) => entries.at(-1)!.isIntersecting && loadMore(),
@@ -333,7 +353,7 @@ export function App() {
     );
     observer.observe(more.current);
     return () => observer.disconnect();
-  }, [loadMore]);
+  }, [loadMore, generate]);
   const index = open ? page.results.findIndex((a) => assetKey(a) === assetKey(open)) : -1;
   useEffect(() => {
     if (index >= 0 && index >= page.results.length - 2) loadMore();
@@ -489,7 +509,7 @@ export function App() {
       return;
     }
     setOpen(null);
-    setGenerate(false);
+    browseAnew();
     setShowProject(false);
     setTyped(event.query.q);
     // The agent's search also looks for similar meaning, which the search field leaves out by default.
@@ -500,7 +520,7 @@ export function App() {
   const selectAll = async () => {
     const all = [...page.results];
     for (let offset = page.nextOffset; offset !== null;) {
-      const next = await load(offset, 1000);
+      const next = await load(offset, { limit: 1000 });
       if (!next) return;
       all.push(...next.results);
       offset = next.nextOffset;
@@ -603,10 +623,10 @@ export function App() {
       .then(applyCatalog)
       .catch(() => {});
     void refreshPicks().catch(() => {});
-    void load();
+    void load(0, { keepSame: true });
   };
   const browseGenerated = (pack: string, kind = "sound") => {
-    setGenerate(false);
+    browseAnew();
     setTyped("");
     setShowPicks(false);
     setShowProject(false);
@@ -667,23 +687,14 @@ export function App() {
     <div className="flex min-h-svh flex-col">
       <header
         ref={header}
-        className="sticky top-0 z-30 flex min-h-12 flex-wrap items-center gap-2 border-b bg-background px-2 py-1.5"
+        className="sticky top-0 z-30 flex flex-wrap items-start gap-2 border-b bg-background p-2"
       >
-        {!SHOWCASE && !generate && (
-          <IconButton
-            label={sidebar ? "Hide the sidebar" : "Show the sidebar"}
-            aria-pressed={sidebar}
-            onClick={toggleSidebar}
-          >
-            <PanelLeft />
-          </IconButton>
-        )}
         <button
           type="button"
-          className={`px-1 font-heading font-medium ${SHOWCASE ? "" : "max-2xl:hidden"}`}
+          className={`h-8 px-1 font-heading font-medium ${SHOWCASE ? "" : "max-2xl:hidden"}`}
           onClick={() => {
             setOpen(null);
-            setGenerate(false);
+            browseAnew();
             setTyped("");
             setShowPicks(false);
             setShowProject(false);
@@ -693,7 +704,7 @@ export function App() {
           Asset Browser
         </button>
         {SHOWCASE && (
-          <p className="text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
+          <p className="self-center text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
             Read-only showcase · Original sample assets and hand-written labels
           </p>
         )}
@@ -717,6 +728,13 @@ export function App() {
           aria-label="Asset filters"
           className={`min-w-0 flex-1 flex-wrap items-center gap-2 max-md:order-last max-md:w-full max-md:flex-none ${generate ? "hidden" : "flex"}`}
         >
+          {!SHOWCASE && (
+            <div className="sm:hidden">
+              <IconButton label="Show the sidebar" aria-expanded={sidebar} onClick={toggleSidebar}>
+                <PanelLeft />
+              </IconButton>
+            </div>
+          )}
           <ButtonGroup className="min-w-40 flex-1 sm:max-w-96" aria-label="Asset search">
             <Input
               ref={search}
@@ -899,15 +917,22 @@ export function App() {
       )}
       {!SHOWCASE && <FetchActivity jobs={jobs} open={fetchOpen} onOpenChange={setFetchOpen} />}
       <div className="flex flex-1">
-        {!SHOWCASE && !generate && sidebar && (
-          <>
-            <div
-              aria-hidden="true"
-              className="fixed inset-0 z-20 bg-background/60 lg:hidden"
-              onClick={() => setSidebar(false)}
-            />
-            <aside className="sticky top-(--header-height) z-20 h-[calc(100svh-var(--header-height))] w-60 shrink-0 border-r bg-background max-lg:fixed max-lg:bottom-0 max-lg:left-0 max-lg:shadow-lg">
+        {!SHOWCASE && !generate && (
+          // In a narrow window the results keep the room of the closed sidebar, and on phones all of it.
+          <div className={`w-12 shrink-0 max-sm:w-0 ${sidebar ? "lg:w-60" : ""}`}>
+            {sidebar && (
+              <div
+                aria-hidden="true"
+                className="fixed inset-0 z-20 bg-background/60 lg:hidden"
+                onClick={() => setSidebar(false)}
+              />
+            )}
+            <aside
+              className={`sticky top-(--header-height) z-20 h-[calc(100svh-var(--header-height))] border-r bg-background ${sidebar ? "w-60 max-lg:shadow-lg" : "w-12 max-sm:hidden"}`}
+            >
               <Sidebar
+                open={sidebar}
+                onToggle={toggleSidebar}
                 projects={projectItems}
                 project={activeProject || NO_PROJECT}
                 assets={inProject?.assets}
@@ -919,7 +944,7 @@ export function App() {
                 onGroup={(id) => browseProject(true, id)}
               />
             </aside>
-          </>
+          </div>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
           {parted && !generate && (
