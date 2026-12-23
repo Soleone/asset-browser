@@ -11,6 +11,8 @@ import { UsageLimit, asker, parseVision } from './labelers.js';
 const text = { type: 'string' };
 const record = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const planSchema = record({ style: text, assets: { type: 'array', items: record({ prompt: text, size: { type: 'number' }, glows: { type: 'boolean' }, underside: text }) } });
+// One is drawn while the GPU builds another and a third is checked.
+const atOnce = 3;
 const painterIds = { local: 'flux2' };
 
 // Tries each lane in order and moves to the next at its usage limit. When every lane is at its limit, waits for the
@@ -106,7 +108,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
         const job = jobs.find(job => job.draft === id);
         if (job?.state === 'stopped' && job.endedAt > began) throw new Stopped('Stopped');
         if (!job || job.endedAt) return drafts.find(draft => draft.id === id);
-        if (job.progress !== last) console.error(last = job.progress);
+        if (job.progress !== last) console.error(`[${state.items.findIndex(({ draft }) => draft === id) + 1}] ${last = job.progress}`);
       }
     }
     async function run({ id }, step) {
@@ -128,8 +130,11 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       console.error(`${error.message}; treating it as a usage limit`);
       throw new UsageLimit('OpenAI');
     }));
-    for (const [index, item] of state.items.entries()) {
-      if (item.done) continue;
+    let stopped = false;
+    const open = [...state.items.entries()].filter(([, item]) => !item.done);
+    async function work() {
+      if (stopped || !open.length) return;
+      const [index, item] = open.shift();
       console.error(`[${index + 1}/${state.items.length}] ${item.prompt}`);
       item.draft ??= randomUUID();
       delete item.error;
@@ -140,11 +145,13 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
         item.done = true;
       } catch (error) {
         item.error = error.message;
-        console.error(item.error);
-        if (error instanceof Stopped) { save(); return state; }
+        console.error(`[${index + 1}] ${item.error}`);
+        stopped ||= error instanceof Stopped;
       }
       save();
+      return work();
     }
+    await Promise.all(Array.from({ length: atOnce }, work));
     return state;
   } finally { lock.close(); }
 }

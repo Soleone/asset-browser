@@ -67,11 +67,13 @@ function collectionServer(meshes, packs) {
     : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
   return [api, (_, draft, take) => readFileSync(meshes().draftFile(draft, take, 'picture'))];
 }
+// Several designs are made at once, so they are found by name.
+const named = (meshes, ...names) => names.map(name => meshes.drafts().drafts.find(({ prompt }) => prompt.startsWith(name)));
 // Passes everything unless told otherwise.
-const judge = ({ picture = () => true, mesh = () => true, prompts = ['Silver: a key', 'Gold: a key'] } = {}) => (_, schema, images) => {
+const judge = ({ picture = () => true, mesh = () => true, prompts = ['Silver: a key', 'Gold: a key'] } = {}) => (question, schema, images) => {
   if (!images) return { style: 'Worn metal', assets: prompts.map(prompt => ({ prompt, size: 0.1 })) };
   if (!schema.properties.pick) { const usable = mesh(); return { usable, reason: usable ? 'fine' : 'a hole' }; }
-  const usable = picture();
+  const usable = picture(question);
   return { pictures: images.map((_, i) => ({ image: i + 1, usable, reason: usable ? 'whole' : 'wrong part' })), pick: usable ? 1 : 0, redraw: usable ? '' : 'a flat slab' };
 };
 const offered = { collections: 'drafts', models: { image: [{ id: 'openai', on: true }, { id: 'flux2', on: true }], mesh: [] } };
@@ -97,7 +99,7 @@ test('collection: a rejected mesh stays out of the pack, another is tried, and a
   const second = await invoke();
   assert.ok(second.items.every(item => item.done));
   assert.deepEqual(savedMeshes(packs, 'Keys'), ['gold_1.glb', 'silver_1.glb']);
-  const [gold, silver] = meshes.drafts().drafts;
+  const [gold, silver] = named(meshes, 'Gold', 'Silver');
   assert.deepEqual([silver, gold].map(draft => draft.takes.mesh.length), [1, 2], 'the lost run went on, and the rejected mesh was redone');
   assert.deepEqual(gold.takes.finish.map(take => take.review), [{ ok: false, reason: 'a hole' }, { ok: true, reason: 'fine' }]);
   assert.equal(gold.style, 'Worn metal');
@@ -109,11 +111,11 @@ test('collection: pictures that miss the design are redrawn in other words, then
   const { directory, packs, meshes } = fixture(t);
   const [api, picture] = collectionServer(() => meshes, packs);
   let rounds = 0;
-  const decide = judge({ picture: () => ++rounds === 2 || rounds > 5, prompts: ['Chest Lid: only a lid', 'Stool: three legs'] });
+  const decide = judge({ picture: question => question.includes('Chest Lid') && ++rounds === 2, prompts: ['Chest Lid: only a lid', 'Stool: three legs'] });
   const state = await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
   assert.equal(state.items[0].done, true);
   assert.match(state.items[1].error, /No picture passed.*wrong part/);
-  const [stool, lid] = meshes.drafts().drafts;
+  const [stool, lid] = named(meshes, 'Stool', 'Chest Lid');
   assert.equal(lid.prompt, 'Chest Lid: only a lid');
   assert.deepEqual([...new Set(lid.takes.image.map(take => take.prompt))], ['Chest Lid: only a lid', 'a flat slab']);
   assert.equal(stool.takes.image.length, 12);
@@ -133,7 +135,7 @@ test('collection: what glows is chosen from the colors of each mesh, and the gam
   };
   const state = await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
   assert.ok(state.items.every(item => item.done));
-  const [orb, torch] = meshes.drafts().drafts;
+  const [orb, torch] = named(meshes, 'Orb', 'Torch');
   assert.deepEqual(torch.takes.finish.map(take => take.glow.colors), [['#40e0d0'], ['#202020']]);
   assert.deepEqual(orb.takes.finish.map(take => take.glow?.colors), [['#40e0d0'], undefined]);
   assert.deepEqual([torch, orb].map(draft => draft.saved[0].take), [torch, orb].map(draft => draft.takes.finish[1].id));
@@ -150,7 +152,7 @@ test('collection: the underside in the plan is painted, and the game mesh is onl
     return answer;
   };
   await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
-  const [stool, lid] = meshes.drafts().drafts;
+  const [stool, lid] = named(meshes, 'Stool', 'Lid');
   assert.deepEqual([lid, stool].map(draft => draft.takes.finish[0].built.delivery.underside), ['plain planks', undefined]);
   const finish = async underside => {
     await meshes.draft({ action: 'set', id: lid.id, underside });
@@ -257,8 +259,8 @@ test('generate.lanes: a picture is drawn online while the GPU builds another ass
   const { directory, meshes } = fixture(t);
   await fakeCodex(t, directory);
   await meshes.draft({ ...lid, check: false, prompt: 'wait. forever' });
-  await meshes.draft({ ...lid, check: false, imageModel: 'openai' });
-  while (!meshes.drafts().drafts[0].takes.image.length) await new Promise(done => setTimeout(done, 10));
+  const { id } = await meshes.draft({ ...lid, check: false, imageModel: 'openai' });
+  while (!meshes.drafts().drafts.find(draft => draft.id === id).takes.image.length) await new Promise(done => setTimeout(done, 10));
   const [drawn, stuck] = meshes.list().jobs;
   assert.equal(stuck.state, 'running');
   meshes.stop(stuck.id);
@@ -316,8 +318,7 @@ test('collection: draw with OpenAI, then locally once it is at its usage limit',
   const state = await collection([...keys, '--images', 'openai', '--images', 'local'].filter((arg, i) => i !== 7 && i !== 8),
     directory, 4318, api, picture, { decide: judge(), poll: 5 });
   assert.ok(state.items.every(item => item.done));
-  const [gold, silver] = meshes.drafts().drafts;
-  assert.deepEqual([silver, gold].map(draft => draft.takes.image[0].model), ['openai', 'flux2']);
+  assert.deepEqual(meshes.drafts().drafts.map(draft => draft.takes.image[0].model).sort(), ['flux2', 'openai']);
 });
 
 test('mesh.master: switch one delivery, restore after failure, reuse after restart and purge privately', async t => {
