@@ -21,7 +21,8 @@ for line in sys.stdin:
     if request['seed'] == 1: os.abort()
     for suffix in ['.ply', '.material.npy', f"_{request['lows'][0]}.ply"]: out.with_name(out.name + suffix).write_text('x')
     out.with_name(out.name + '.json').write_text(json.dumps(dict(seed=request['seed'], pipeline_type=request['type'], model='fake',
-                                                                open_edges={request['lows'][0]: 3})))
+                                                                open_edges={request['lows'][0]: 3},
+                                                                grids={request['lows'][0]: request['low_resolution']})))
     print(json.dumps({'done': str(out)}), flush=True)
 '''
 BLENDER = '''#!/usr/bin/env python3
@@ -94,6 +95,15 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(Path(result['master']).exists())
         self.assertTrue(stem.with_suffix('.ply').exists())
         self.assertFalse((out / 'mesh').exists())
+
+    def test_a_dense_prop_is_rebuilt_on_a_finer_grid_that_its_game_mesh_knows(self):
+        image, stem = self.root / 'urn.png', self.root / 'mesh/take'
+        finish = lambda name, tris: self.ask('finish', 'prop', self.root / name, stem, image, image, '--size', 1, '--triangles', tris)[0]['delivery']['grid']
+        self.mesh('--triangles', 20000)
+        self.assertEqual(finish('fine', 20000), 384)
+        # Built before there was a finer grid.
+        stem.with_suffix('.json').write_text(json.dumps(dict(seed=1, pipeline_type='x', model='fake')))
+        self.assertEqual(finish('old', 20000), 192)
 
     def test_errors_leave_the_service_running(self):
         self.assertIn('5000 to 75000', self.mesh('--triangles', 10)[-1]['end'])

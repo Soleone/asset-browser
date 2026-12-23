@@ -184,6 +184,7 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
         drop_hidden(coarse)
     # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
     stats["open_edges"] = {}
+    stats["grids"] = {tris: low_resolution for tris in lows}
     for tris in sorted(lows, reverse=True):
         vertices, faces = simplify(coarse, tris)
         edges = torch.sort(torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1).values

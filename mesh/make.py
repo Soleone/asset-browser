@@ -58,6 +58,8 @@ KINDS = {
     "prop": {"tris": 5000, "max_tris": 75000, "low_resolution": 192, "texture": 2048},
     "character": {"tris": 30000, "max_tris": 120000, "low_resolution": 512, "texture": 4096, "height": 1.8},
 }
+# A prop with enough triangles to show it is rebuilt finer, which keeps carved grooves and straps clean up close.
+FINE_PROP = {"tris": 20000, "low_resolution": 384}
 # What TRELLIS spends on the surface every later step copies. Most of the time goes here, not into triangles.
 QUALITIES = {
     "draft": "512",
@@ -175,6 +177,14 @@ def build_skin(cutout, stem, seed, master):
         mesh_model.ask(skin_of=mesh / "winner.ply", image=cutout, out=stem, seed=seed)
         for low in mesh.glob("winner_*.ply"):
             shutil.copyfile(low, stem.with_name(low.name.replace("winner", stem.name)))
+        notes_file = stem.with_name(f"{stem.name}.json")
+        grids = json.loads((mesh / "winner.json").read_text()).get("grids", {})
+        notes_file.write_text(json.dumps({**json.loads(notes_file.read_text()), "grids": grids}, indent=2))
+
+
+def rebuild_grid(kind, triangles):
+    fine = kind == "prop" and triangles >= FINE_PROP["tris"]
+    return (FINE_PROP if fine else KINDS[kind])["low_resolution"]
 
 
 def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
@@ -186,7 +196,7 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
     mesh_model.load(model)
     step("Building the mesh")
     mesh_model.ask(model, image=cutout, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
-                   low_resolution=KINDS[kind]["low_resolution"], kind=kind)
+                   low_resolution=rebuild_grid(kind, triangles), kind=kind)
     notes = json.loads(stem.with_name(f"{stem.name}.json").read_text())
     print(json.dumps({"open_edges": notes["open_edges"][str(triangles)]}), flush=True)
 
@@ -213,10 +223,17 @@ def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside
                     match=match)
     check_triangles(kind, settings["tris"])
     measure = real_size(kind, size)
-    if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
+    notes_file = stem.with_name(f"{stem.name}.json")
+    notes = json.loads(notes_file.read_text())
+    if stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
+        settings["low_resolution"] = notes.get("grids", {}).get(str(settings["tris"]), settings["low_resolution"])
+    else:
         step("Simplifying the mesh")
+        settings["low_resolution"] = rebuild_grid(kind, settings["tris"])
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", stem.with_name(f"{stem.name}.ply"), settings["tris"],
             settings["low_resolution"], kind)
+        notes.setdefault("grids", {})[str(settings["tris"])] = settings["low_resolution"]
+        notes_file.write_text(json.dumps(notes, indent=2))
     # clean and deliver expect the mesh inside their output folder.
     inputs = out / "mesh"
     inputs.mkdir(parents=True)

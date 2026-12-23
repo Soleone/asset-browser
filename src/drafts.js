@@ -18,8 +18,8 @@ const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
 const glowStrength = [0.1, 100];
 // Edges with a face on one side only are holes or ragged rims. More of them than this can be seen: most props have none,
-// characters always have some.
-const ragged = { prop: 10, character: 400 };
+// characters always have some, and a dense prop has some in its creases.
+const ragged = (kind, triangles) => kind === 'character' ? 400 : triangles >= 20000 ? 60 : 10;
 const mostBuilds = 3;
 const humanAssemblies = ['freeform', 'metahuman-garment'];
 
@@ -165,7 +165,7 @@ export function draftStore(root) {
         const started = Date.now();
         const [{ open_edges: openEdges } = {}] = await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
           ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles])]);
-        const holes = openEdges > ragged[draft.kind];
+        const holes = openEdges > ragged(draft.kind, triangles);
         built.push({ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb`,
           openEdges, ...(holes && { warnings: [`${openEdges.toLocaleString('en')} open edges. Look for holes and ragged rims.`] }) });
         // Nobody looks at it before the game mesh, so the most closed of a few goes on.
