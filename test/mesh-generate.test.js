@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { links, openCatalog } from '../src/catalog.js';
+import { briefStore } from '../src/briefs.js';
 import { customPacks } from '../src/custom-packs.js';
 import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
@@ -51,6 +52,7 @@ async function fakeCodex(t, directory) {
   writeFileSync(codex, `#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
+fs.writeFileSync(${JSON.stringify(join(directory, 'asked.json'))}, JSON.stringify({ args: process.argv }));
 fs.mkdirSync(${JSON.stringify(join(home, 'generated_images'))}, { recursive: true });
 try { fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}); }
 catch { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
@@ -588,6 +590,29 @@ test('generate.change: one thing about the picked picture is changed, as another
   assert.deepEqual(takes.image.map(({ prompt, changes }) => [prompt, changes]), [['Chest Lid', undefined], ['Chest Lid', ['a flatter lid']], ['Chest Lid', ['a flatter lid', 'gold bands']]]);
   assert.equal(pick.image, takes.image[2].id);
   await assert.rejects(meshes.draft({ action: 'change', id, change: ' ' }), /Say what to change/);
+});
+
+test('generate.project: a project draws its assets in its style, with its notes and beside its examples', async t => {
+  const { directory, packs, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const briefs = briefStore(packs.briefRoot);
+  const picture = briefs.addPicture(readFileSync(join(directory, 'drawn.png')));
+  const fort = { id: 'fort', revision: 1, name: 'Breakwater', general: 'Coastal fortress', cues: {}, style: 'Hand-painted', pictures: [picture] };
+  briefs.save({ revision: 0, Project: { active: '', records: [fort] }, Persona: { active: '', records: [] } });
+  await meshes.draft({ ...lid, check: false, project: 'breakwater' });
+  await meshes.wait();
+  // An asset keeps the examples it was drawn with.
+  briefs.save({ revision: 1, Project: { active: '', records: [] }, Persona: { active: '', records: [] } });
+  const [{ id }] = meshes.drafts().drafts;
+  await meshes.draft({ action: 'set', id, imageModel: 'openai', takes: 1 });
+  await meshes.draft({ action: 'run', id, step: 'image' });
+  await meshes.wait();
+  const [draft] = meshes.drafts().drafts;
+  assert.equal(draft.error, undefined);
+  assert.deepEqual([draft.style, draft.examples.length, draft.takes.image.map(take => take.prompt)], ['Hand-painted', 1, Array(2).fill('Chest Lid\nCoastal fortress')]);
+  const { args } = JSON.parse(readFileSync(join(directory, 'asked.json')));
+  assert.match(args.at(-1), /Image 1 shows another asset of the same game.*style: Hand-painted/s);
+  assert.equal(args[args.indexOf('-i') + 1], 'image-1.png');
 });
 
 test('generate.cutout: a cutout made by hand replaces the automatic one', async t => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { imageModels, meshModels } from './generation-models.js';
 import { validSize } from './checks.js';
@@ -145,7 +145,7 @@ export function draftStore(root) {
       const before = change && picked(draft, 'image');
       const effective = wording || (draft.direction?.effective ?? draft.prompt);
       const started = Date.now();
-      const drawn = await draw({ ...draft, prompt: change || effective, over: before && join(dir, before.picture), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
+      const drawn = await draw({ ...draft, prompt: change || effective, over: before && join(dir, before.picture), examples: draft.examples?.map(file => join(dir, file)), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
       const seconds = (Date.now() - started) / 1000 / drawn.length;
       mkdirSync(join(dir, 'image'), { recursive: true });
       return drawn.map(({ bytes, seed }) => {
@@ -224,7 +224,7 @@ export function draftStore(root) {
     next: draft => steps.find(step => !draft.pick[step]),
     // A caller that may lose the answer names the asset itself, so it can find it again. A skin brings the working files
     // of its mesh, which stay even when that mesh is deleted.
-    create({ id = randomUUID(), skinOf, direction, ...input }, reference, original) {
+    create({ id = randomUUID(), skinOf, direction, examples = [], ...input }, reference, original) {
       const { kind } = input;
       if (!uuid.test(id) || existsSync(join(root, id))) throw new Error('Choose a new id');
       const approved = reference || skinOf ? undefined : approvedDirection(kind === 'prop' ? 'Prop' : 'Character', input.prompt, direction);
@@ -234,6 +234,13 @@ export function draftStore(root) {
       const dir = join(root, draft.id);
       mkdirSync(join(dir, 'image'), { recursive: true });
       if (original) linkSync(original, join(dir, 'original'));
+      // Its own copies, so a project can change its examples without changing older assets.
+      if (examples.length && !reference) {
+        draft.examples = examples.map((file, i) => {
+          copyFileSync(file, join(dir, 'image', `example-${i}.png`));
+          return `image/example-${i}.png`;
+        });
+      }
       if (reference) {
         const id = randomUUID();
         writeFileSync(join(dir, 'image', `${id}.png`), reference);

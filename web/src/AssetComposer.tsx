@@ -13,7 +13,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview } from "@/DirectionBar";
-import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
+import {
+  type Layer,
+  type Library,
+  approved,
+  directionError,
+  resolveDirection,
+  selected,
+} from "@/direction";
 import { usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { type OwnPicture, PictureInput } from "@/PictureInput";
@@ -69,6 +76,7 @@ export function AssetComposer({
   const builder = chosenModel(state.models.mesh, meshModel);
   const resolved = resolveDirection(library, medium, prompt, excluded);
   const hasDirection = !picture && (resolved.layers.length > 0 || override !== undefined);
+  const project = picture || excluded.includes("Project") ? undefined : selected(library.Project);
   const directionInvalid =
     hasDirection && prompt.trim()
       ? Boolean(directionError({ medium, raw: prompt, effective: override ?? resolved.effective }))
@@ -92,7 +100,8 @@ export function AssetComposer({
           ? { imageData: picture.data }
           : {
               imageModel: painter.id,
-              style: style ?? state.style,
+              project: project?.id,
+              ...(!project?.style && { style: style ?? state.style }),
               ...(direction && { direction }),
             }),
       });
@@ -149,7 +158,10 @@ export function AssetComposer({
           />
         )}
 
-        {!picture && (
+        {project?.style && (
+          <p className="text-sm text-muted-foreground">Drawn in the style of {project.name}.</p>
+        )}
+        {!picture && !project?.style && (
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">Style</span>
             <Input

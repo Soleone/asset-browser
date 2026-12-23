@@ -13,7 +13,9 @@ import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
 import { customPacks } from './custom-packs.js';
+import { uploadedPicture } from './mesh-reference.js';
 import { saveMotion } from './motion.js';
+import { briefStore } from './briefs.js';
 import { suggestDirection } from './direction.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
@@ -228,6 +230,22 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (req.method === 'GET') return sendJson(res, 200, { packs: sounds.list() });
     if (req.method === 'POST') return sendJson(res, 200, { pack: sounds.create((await readJson(req)).name) });
   }
+  if (sounds && url.pathname === '/api/briefs') {
+    const briefs = briefStore(sounds.briefRoot);
+    if (req.method === 'GET') return sendJson(res, 200, briefs.list());
+    if (req.method === 'POST') return sendJson(res, 200, briefs.save(await readJson(req)));
+  }
+  if (sounds && req.method === 'POST' && url.pathname === '/api/briefs/pictures') {
+    const { imageData } = await readJson(req, 22 * 1024 * 1024);
+    return sendJson(res, 200, { id: briefStore(sounds.briefRoot).addPicture(await uploadedPicture(imageData)) });
+  }
+  const example = url.pathname.match(/^\/api\/briefs\/pictures\/([\w-]+)$/);
+  if (sounds && req.method === 'GET' && example) {
+    const file = briefStore(sounds.briefRoot).picture(example[1]);
+    if (!existsSync(file)) return sendJson(res, 404, { error: 'That picture is gone' });
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=31536000, immutable' });
+    return createReadStream(file).pipe(res);
+  }
   if (req.method === 'POST' && url.pathname === '/api/direction/suggest') {
     if (directing) return sendJson(res, 409, { error: 'A direction request is already running.' });
     directing = true;
@@ -250,7 +268,8 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const input = await readJson(req);
     if (importing?.busy()) throw new Error('Stop the import before generating sounds');
     if (meshes.busy()) throw new Error('Wait for mesh generation to finish before generating sounds');
-    return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace, direction: input.direction }) });
+    return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace,
+      direction: input.direction ?? briefStore(sounds.briefRoot).direct('Sound', input.prompt, input) }) });
   }
   const takePreview = url.pathname.match(/^\/api\/generate\/preview\/([\w-]+)\/([\w-]+)$/);
   if (generation && req.method === 'GET' && takePreview) {

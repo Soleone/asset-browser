@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { suggestDirection } from "@/api";
+import { X } from "lucide-react";
+import { addExample, exampleUrl, suggestDirection } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -29,6 +30,8 @@ import {
   setActive,
 } from "@/direction";
 import { FilterSelect } from "@/FilterSelect";
+import { PictureInput } from "@/PictureInput";
+import { IconButton } from "@/Tip";
 
 function BriefDialog({
   layer,
@@ -92,6 +95,27 @@ function BriefDialog({
               onChange={(event) => setDraft({ ...draft, general: event.target.value })}
             />
           </label>
+          {layer === "Project" && (
+            <>
+              <label className="flex flex-col gap-1">
+                <span className="font-medium">Style</span>
+                <Input
+                  maxLength={500}
+                  value={draft.style ?? ""}
+                  placeholder="Hand-painted, chunky shapes, muted colors"
+                  onChange={(event) => setDraft({ ...draft, style: event.target.value })}
+                />
+                <span className="text-xs text-muted-foreground">
+                  Every prop and character of this project is drawn in it.
+                </span>
+              </label>
+              <ExamplePictures
+                ids={draft.pictures ?? []}
+                onChange={(pictures) => setDraft((now) => ({ ...now, pictures }))}
+                onError={setError}
+              />
+            </>
+          )}
           <details className="rounded-lg border p-3">
             <summary className="cursor-pointer font-medium">Medium-specific notes</summary>
             <div className="mt-3 flex flex-col gap-2">
@@ -140,6 +164,58 @@ function BriefDialog({
         </form>
       </AnchoredDialogContent>
     </Dialog>
+  );
+}
+
+function ExamplePictures({
+  ids,
+  onChange,
+  onError,
+}: {
+  ids: string[];
+  onChange: (ids: string[]) => void;
+  onError: (message: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="font-medium">Example pictures</span>
+      {ids.length > 0 && (
+        <ul className="flex gap-2">
+          {ids.map((id, index) => (
+            <li key={id} className="relative">
+              <img
+                src={exampleUrl(id)}
+                alt={`Example ${index + 1}`}
+                className="size-24 rounded-lg bg-muted object-contain"
+              />
+              <IconButton
+                label="Remove example"
+                className="absolute top-1 right-1"
+                onClick={() => onChange(ids.filter((other) => other !== id))}
+              >
+                <X />
+              </IconButton>
+            </li>
+          ))}
+        </ul>
+      )}
+      {ids.length < 3 && (
+        <PictureInput
+          onChoose={({ data }) =>
+            void addExample(data).then(
+              ({ id }) => onChange([...ids, id]),
+              (problem: Error) => onError(problem.message),
+            )
+          }
+          onError={onError}
+        >
+          Add a picture
+        </PictureInput>
+      )}
+      <span className="text-xs text-muted-foreground">
+        Up to three assets that look right. New ones are drawn to match them.
+      </span>
+    </div>
   );
 }
 

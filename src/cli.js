@@ -14,6 +14,7 @@ import { customPacks } from './custom-packs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
 import { saveMotion } from './motion.js';
+import { briefStore } from './briefs.js';
 import { collection } from './collection.js';
 import { draftCommand } from './draft-cli.js';
 import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
@@ -34,10 +35,11 @@ const help = `Usage:
                        [--with-coverage] [--cache path] [--db path | --server port]
   asset-browser packs custom [--db path | --server port]
   asset-browser packs create <name> [--db path | --server port]
-  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] --auto | --status
-  asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]          a sound
+  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto | --status
+  asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--project name] [--persona name] [--db path | --server port]          a sound
   asset-browser draft new <description> --kind prop|character [--size meters] [--style text] [--images model | --image file.png]
-                         [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--auto [--pack name]] [--unchecked] [--server port]
+                         [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] [--persona name] [--auto [--pack name]] [--unchecked] [--server port]
+                                                                          a project or persona as named on the Generate page
   asset-browser draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]
   asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | change <id> <what to change about its picture> | cutout <id> <file.png> | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
   asset-browser draft set <id> [the options of new] [--prompt text] [--glow strength [--glow-colors '#40e0d0,...']] [--underside text] [--match-colors on|off]
@@ -292,7 +294,7 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
-    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop']], ['generated', ['server', 'pack', 'prompt', 'seed']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'project', 'persona', 'server', 'status', 'stop']], ['generated', ['server', 'pack', 'prompt', 'seed']],
     ['master', ['triangles', 'route', 'server']], ['models', ['server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
@@ -330,7 +332,7 @@ async function main([command, ...args]) {
   const generationStatus = command === 'generate' && (values.status || values.stop !== undefined);
   const masterInput = command === 'master' && { action: positionals[0], pack: positionals[1], path: positionals[2], route: values.route,
     triangles: integer(values.triangles, undefined, 'triangles', 5000, 120000) };
-  const generationInput = command === 'generate' && !generationStatus && { pack, prompt: positionals[0],
+  const generationInput = command === 'generate' && !generationStatus && { pack, prompt: positionals[0], project, persona: values.persona,
     duration: values.duration === undefined ? 3 : Number(values.duration),
     takes: integer(values.takes, 1, 'takes', 1, 4), seed: integer(values.seed, undefined, 'seed', 0, 2 ** 32 - 1) };
   const motion = command === 'generated' && positionals[0] === 'motion' && { pack, prompt: values.prompt,
@@ -534,7 +536,7 @@ async function main([command, ...args]) {
       const interrupt = () => { if (job && !job.endedAt && job.state !== 'stopping') generation.stop(job.id); };
       process.once('SIGINT', interrupt).once('SIGTERM', interrupt);
       try {
-        job = generation.enqueue(generationInput);
+        job = generation.enqueue(generationInput, { direction: briefStore(sounds.briefRoot).direct('Sound', generationInput.prompt, generationInput) });
         await generation.wait();
         result = generationResult(job);
       } finally {

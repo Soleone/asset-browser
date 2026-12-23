@@ -144,7 +144,7 @@ def original(master, *names):
         yield [Path(folder) / name for name in names]
 
 
-def images(kind, out, prompt, model, takes, seed, skin_of, over):
+def images(kind, out, prompt, model, takes, seed, skin_of, over, examples):
     name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
     prompts = out / f".{name}.json"
     out.mkdir(parents=True, exist_ok=True)
@@ -156,7 +156,7 @@ def images(kind, out, prompt, model, takes, seed, skin_of, over):
     try:
         with original(skin_of, "reference.png") if skin_of else nullcontext(poses) as pose:
             run(IMAGE_PY[model], HERE / "image.py", model, MODELS / model / "model", out, prompts,
-                "--seeds", *range(seed, seed + takes), *(["--pose", *pose] if pose else []))
+                "--seeds", *range(seed, seed + takes), *(["--pose", *pose] if pose else []), *(["--examples", *examples] if examples else []))
     finally:
         prompts.unlink()
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in range(seed, seed + takes)]}), flush=True)
@@ -398,7 +398,7 @@ def finish(out, name, result):
 def execute(argv):
     args = parser.parse_args(argv)
     if args.step == "images":
-        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of, args.over)
+        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of, args.over, args.examples)
     elif args.step == "cutout":
         cut_out(args.image, args.out, args.skin_of)
     elif args.step == "mesh" and args.skin_of:
@@ -451,6 +451,7 @@ p.add_argument("--model", choices=IMAGE_PY, default="flux2")
 p.add_argument("--takes", type=int, default=4)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--skin-of", type=Path)
+p.add_argument("--examples", type=Path, nargs="+", default=[], help="pictures that show the look")
 p.add_argument("--over", type=Path, help="a picture to change as the prompt says")
 p = sub.add_parser("cutout")
 p.add_argument("image", type=Path)

@@ -1,8 +1,8 @@
-import { useState } from "react";
-import type { Asset, GenerationInput, MeshKind } from "@/api";
+import { useEffect, useState } from "react";
+import { type Asset, type GenerationInput, type MeshKind, saveBriefs } from "@/api";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DirectionBar } from "@/DirectionBar";
-import { type Library, loadLibrary, saveLibrary } from "@/direction";
+import { type Library, emptyLibrary, openLibrary } from "@/direction";
 import { GenerateMesh } from "@/GenerateMesh";
 import { GenerateMotion } from "@/GenerateMotion";
 import { GenerateSound } from "@/GenerateSound";
@@ -34,10 +34,17 @@ export function Generate({
   // Opening the sound tab loads its model, so it starts on the first visit. Both stay mounted to keep their forms.
   const [soundOpened, setSoundOpened] = useState(start.tab === "sound");
   const [asset, setAsset] = useState<string | null>(start.asset ?? null);
-  const [library, setLibrary] = useState<Library>(loadLibrary);
+  const [library, setLibrary] = useState<Library>(emptyLibrary);
+  const [problem, setProblem] = useState("");
+  const fail = (error: Error) => setProblem(error.message);
+  useEffect(() => void openLibrary().then(setLibrary, fail), []);
   const changeLibrary = (next: Library) => {
-    saveLibrary(next);
+    setProblem("");
     setLibrary(next);
+    void saveBriefs(next).then(setLibrary, (error: Error) => {
+      fail(error);
+      setLibrary(library);
+    });
   };
   const choose = (next: GenerateStart["tab"]) => {
     localStorage.setItem("generateTab", next);
@@ -59,6 +66,11 @@ export function Generate({
           </TabsList>
           <DirectionBar library={library} onChange={changeLibrary} />
         </div>
+        {problem && (
+          <p role="alert" className="mb-4 text-sm text-destructive">
+            {problem}
+          </p>
+        )}
         <TabsContent value={kind} keepMounted>
           <GenerateMesh
             kind={kind}

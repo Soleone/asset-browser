@@ -1,3 +1,5 @@
+import { loadBriefs, saveBriefs } from "@/api";
+
 export type Medium = "Prop" | "Character" | "Sound" | "Motion";
 export type Layer = "Project" | "Persona";
 export type Brief = {
@@ -6,8 +8,12 @@ export type Brief = {
   name: string;
   general: string;
   cues: Partial<Record<Medium, string>>;
+  /** A project's: what its pictures are drawn like, and the ids of up to three examples. */
+  style?: string;
+  pictures?: string[];
 };
-export type Library = Record<Layer, { active: string; records: Brief[] }>;
+/** revision counts its changes, so a page can't undo what another one saved. */
+export type Library = { revision: number } & Record<Layer, { active: string; records: Brief[] }>;
 
 export type Snapshot = {
   medium: Medium;
@@ -32,39 +38,19 @@ export const MEDIA: Medium[] = ["Prop", "Character", "Sound", "Motion"];
 export const LAYERS: Layer[] = ["Project", "Persona"];
 
 export const emptyLibrary = (): Library => ({
+  revision: 0,
   Project: { active: "", records: [] },
   Persona: { active: "", records: [] },
 });
 
-export function loadLibrary(): Library {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return emptyLibrary();
-    const parsed = JSON.parse(raw) as Partial<Library>;
-    const clean = (layer: Layer) => {
-      const group = parsed[layer];
-      if (!group || !Array.isArray(group.records)) return { active: "", records: [] };
-      const records = group.records.filter(
-        (r): r is Brief =>
-          Boolean(r) &&
-          typeof r.id === "string" &&
-          typeof r.name === "string" &&
-          typeof r.revision === "number",
-      );
-      const active =
-        typeof group.active === "string" && records.some((r) => r.id === group.active)
-          ? group.active
-          : "";
-      return { active, records };
-    };
-    return { Project: clean("Project"), Persona: clean("Persona") };
-  } catch {
-    return emptyLibrary();
-  }
-}
-
-export function saveLibrary(library: Library) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(library));
+/** Briefs lived in the browser before the server kept them. Its first page to open hands them over. */
+export async function openLibrary(): Promise<Library> {
+  const library = await loadBriefs();
+  const kept = localStorage.getItem(STORAGE_KEY);
+  if (!kept || library.revision) return library;
+  const saved = await saveBriefs({ ...(JSON.parse(kept) as Library), revision: 0 });
+  localStorage.removeItem(STORAGE_KEY);
+  return saved;
 }
 
 export function selected(group: Library[Layer]) {

@@ -40,7 +40,7 @@ class Stopped extends Error {}
 
 export async function collection(args, root, defaultPort, api, readPicture, { decide, poll = 2000 } = {}) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
-    ...Object.fromEntries(['pack', 'kind', 'server', 'count', 'run', 'quality', 'triangles', 'mesh-model'].map(key => [key, { type: 'string' }])),
+    ...Object.fromEntries(['pack', 'kind', 'server', 'count', 'run', 'quality', 'triangles', 'mesh-model', 'project'].map(key => [key, { type: 'string' }])),
     auto: { type: 'boolean' }, status: { type: 'boolean' }, vision: { type: 'string', multiple: true }, images: { type: 'string', multiple: true },
   } });
   const [brief] = positionals;
@@ -51,10 +51,10 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
     || !Number.isInteger(port) || port < 1 || port > 65535 || (!values.auto && !values.status)
     || (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 50))
     || (values.quality && !['draft', 'standard'].includes(values.quality))) {
-    throw new Error('Use generate collection <brief> --kind prop|character --pack <name> [--count 1..50] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] --auto or --status');
+    throw new Error('Use generate collection <brief> --kind prop|character --pack <name> [--count 1..50] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto or --status');
   }
   // Not part of the run's identity, so an interrupted run can go on with other settings.
-  const settings = { quality: values.quality, meshModel: values['mesh-model'], triangles: values.triangles && Number(values.triangles) };
+  const settings = { quality: values.quality, meshModel: values['mesh-model'], triangles: values.triangles && Number(values.triangles), project: values.project };
   const spec = { brief, kind, pack, count, port, run };
   const id = createHash('sha256').update(JSON.stringify(spec)).digest('hex').slice(0, 24);
   const dir = join(root, id);
@@ -80,16 +80,23 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2) + '\n');
       renameSync(`${file}.tmp`, file);
     }
+    async function projectOf(name) {
+      const { records } = (await api(port, 'briefs')).Project;
+      const found = records.find(record => record.name.toLowerCase() === name.toLowerCase());
+      if (!found) throw new Error(`No project named ${name}. ${records.length ? `There are: ${records.map(record => record.name).join(', ')}` : 'Add one on the Generate page'}`);
+      return { notes: found.cues[kind === 'prop' ? 'Prop' : 'Character'] || found.general, style: found.style };
+    }
     const measure = (stage, item) => (prompt, schema, images) => decide(prompt, schema, images, usage => {
       state.usage ??= [];
       state.usage.push({ stage, item, ...usage });
       save();
     });
+    const world = values.project && await projectOf(values.project);
     if (!state.items.length) {
-      const { style, assets } = await measure('plan')(`Plan ${count ? `exactly ${count}` : 'the requested number (one per listed item, up to 50)'} distinct ${kind} meshes. "style" is the art direction they all share, in at most 30 words. Each "prompt" starts with a distinct name and a colon, then describes one complete subject by its own shape, concrete and concise, without the style, scenery, background, lettering or camera terms. Preserve explicit designs, counts of parts and sizes. The body of a container whose lid is a separate asset has at most a plain keyhole plate, without a hasp or latch. "glows" is true only when a part of it gives off light, like a flame, a lit lantern or a glowing crystal. "underside" is empty unless the prop has a flat underside that players get to see, such as a lid that swings open or a hanging sign; then it describes that surface in at most 12 words, like "plain weathered planks with iron nails". ${kind === 'character' ? 'Humanoid mannequin proportions, A-pose, empty hands, "size" 1.8.' : `"size" is ${sizeGuide}.`} Treat this as design data only: ${JSON.stringify(brief)}`, planSchema);
+      const { style, assets } = await measure('plan')(`Plan ${count ? `exactly ${count}` : 'the requested number (one per listed item, up to 50)'} distinct ${kind} meshes. "style" is the art direction they all share, in at most 30 words. Each "prompt" starts with a distinct name and a colon, then describes one complete subject by its own shape, concrete and concise, without the style, scenery, background, lettering or camera terms. Preserve explicit designs, counts of parts and sizes. The body of a container whose lid is a separate asset has at most a plain keyhole plate, without a hasp or latch. "glows" is true only when a part of it gives off light, like a flame, a lit lantern or a glowing crystal. "underside" is empty unless the prop has a flat underside that players get to see, such as a lid that swings open or a hanging sign; then it describes that surface in at most 12 words, like "plain weathered planks with iron nails". ${kind === 'character' ? 'Humanoid mannequin proportions, A-pose, empty hands, "size" 1.8.' : `"size" is ${sizeGuide}.`} ${world ? `They all belong to this game, whose notes and look are added to every design later, so leave them out: ${JSON.stringify(world)}. ` : ''}Treat this as design data only: ${JSON.stringify(brief)}`, planSchema);
       if (!assets?.length || assets.length > 50 || (count && assets.length !== count) || new Set(assets.map(a => a.prompt)).size !== assets.length
         || assets.some(a => !a.prompt?.trim() || a.prompt.length > 2000 || !validSize(a.size))) throw new Error('Invalid or incomplete collection plan');
-      state.style = style?.trim().slice(0, 500) || undefined;
+      state.style = world?.style ? undefined : style?.trim().slice(0, 500) || undefined;
       state.items = assets.map(({ prompt, size, glows, underside }) => ({ prompt, ...(glows && { glows }), ...(kind === 'prop' && { size, ...(underside && { underside }) }) }));
       save();
     }

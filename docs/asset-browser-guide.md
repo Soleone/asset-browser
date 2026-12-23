@@ -92,6 +92,8 @@ It stops for you after Picture and Mesh. **Go on without stopping**, or **Build 
 
 **Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail. A prop starts with 5,000, 10,000 or 20,000 triangles, a character with 30,000, 60,000 or 90,000. The detailed mesh everything is baked from always has up to a million triangles. From 20,000 triangles a prop's game mesh also follows it more closely, so carved grooves and straps stay clean up close.
 
+To make assets that belong together, choose **New project** at the top. Its notes are added to every description, its **Style** replaces the style in the form, and up to three **Example pictures** of finished assets show how new ones should look. A persona does the same for a character's habits. Both are kept beside the catalog, so every browser has them, and so does the CLI: `--project Breakwater --persona "The Veteran"` works for assets, collections (project only) and sounds.
+
 | Model | Draws or builds | Good to know |
 | --- | --- | --- |
 | OpenAI | Pictures | The default. Sends the description, and for characters the mannequin pose, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Asset Browser, and uses that plan's limits. |

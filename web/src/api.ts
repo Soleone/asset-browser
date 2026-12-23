@@ -122,8 +122,13 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
   return json;
 }
 
-import type { ApprovedDirection, Layer, Snapshot } from "@/direction";
+import type { Library, ApprovedDirection, Layer, Snapshot } from "@/direction";
 
+export const loadBriefs = () => api<Library>("/api/briefs");
+export const saveBriefs = (library: Library) => api<Library>("/api/briefs", library);
+export const addExample = (imageData: string) =>
+  api<{ id: string }>("/api/briefs/pictures", { imageData });
+export const exampleUrl = (id: string) => `/api/briefs/pictures/${id}`;
 export type DirectionSuggestion = { effective: string; use: Layer[] } | { hold: string };
 export const suggestDirection = (input: {
   agent: "pi" | "claude";
@@ -325,6 +330,8 @@ type NewDraft = DraftChanges & {
   imageData?: string;
   auto?: boolean;
   direction?: ApprovedDirection;
+  /** The project whose style and example pictures it is drawn with. */
+  project?: string;
 };
 const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);
 export const createDraft = (input: NewDraft) => draftAction({ action: "new", ...input });

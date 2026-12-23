@@ -10,7 +10,7 @@ import { useUnrealBones } from './mesh-preview.js';
 import { addMissingSizes, indexFolderGlb } from './folders.js';
 import { uploadedCutout, uploadedPicture } from './mesh-reference.js';
 import { linuxPath, nativePath } from './windows.js';
-import { brief, changeBrief, drawWithOpenAI, skinBrief } from './openai-images.js';
+import { brief, changeBrief, drawWithOpenAI, exampleBrief, skinBrief } from './openai-images.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { judgeMesh, judgePictures, judgeSize } from './checks.js';
 import { draftStore, steps, wanted } from './drafts.js';
@@ -19,6 +19,7 @@ import { asker, parseVision } from './labelers.js';
 import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
 import { meshSizeCm } from './mesh-size.js';
 import { clipOnly, motionStore, publishMotion, writeManny } from './motion.js';
+import { briefStore } from './briefs.js';
 import { motionSentence } from './direction.js';
 import { metahumanMotionViews, metahumanOptions, metahumanStaticViews, renderMetahumanPreview, validateMetahumanOptions } from './ue-metahuman.js';
 
@@ -120,6 +121,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
   const motions = motionStore(packs.motionRoot);
+  const briefs = briefStore(packs.briefRoot);
   addMissingSizes(db);
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
@@ -210,9 +212,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     catch (error) { throw new Error(`Couldn't estimate the size: ${error.message}. Enter its longest side instead.`, { cause: error }); }
   }
 
-  async function drawLocally(job, directory, { kind, prompt, style, original, over, model: painter, takes, seed = 0 }) {
-    const [{ images }] = await make(job, ['images', kind, directory, over ? changeBrief(prompt) : original ? skinBrief(kind, prompt) : brief[kind](prompt, style),
-      '--model', painter, '--takes', takes, '--seed', seed, ...(over ? ['--over', over] : original ? ['--skin-of', original] : [])]);
+  async function drawLocally(job, directory, { kind, prompt, style, original, over, examples = [], model: painter, takes, seed = 0 }) {
+    const [{ images }] = await make(job, ['images', kind, directory, over ? changeBrief(prompt) : original ? skinBrief(kind, prompt) : exampleBrief(examples.length, kind === 'character' ? 2 : 1) + brief[kind](prompt, style),
+      '--model', painter, '--takes', takes, '--seed', seed, ...(over ? ['--over', over] : original ? ['--skin-of', original] : examples.length ? ['--examples', ...examples] : [])]);
     return images.map(nativePath);
   }
 
@@ -226,15 +228,15 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
           : value;
       return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, mapPaths(value)])));
     };
-    const draw = async ({ kind, prompt, style, original, over, model: painter, takes, seed }) => {
+    const draw = async ({ kind, prompt, style, original, over, examples, model: painter, takes, seed }) => {
       if (painter !== 'openai') {
-        const files = await useGpu(job, () => drawLocally(job, join(work, 'images'), { kind, prompt, style, original, over, model: painter, takes, seed }));
+        const files = await useGpu(job, () => drawLocally(job, join(work, 'images'), { kind, prompt, style, original, over, examples, model: painter, takes, seed }));
         return files.map((file, i) => ({ bytes: readFileSync(file), seed: seed + i }));
       }
       return online(signalOf(job), async () => {
         begin(job, 'Drawing with OpenAI');
         try {
-          return (await drawWithOpenAI({ kind, prompt, style, takes, over, signal: signalOf(job), pose: kind === 'character' ? mannequinPose() : undefined }))
+          return (await drawWithOpenAI({ kind, prompt, style, takes, over, examples, signal: signalOf(job), pose: kind === 'character' ? mannequinPose() : undefined }))
             .map(bytes => ({ bytes }));
         } catch (error) {
           throw new Error(`OpenAI drew no image: ${error.message}`, { cause: error });
@@ -505,7 +507,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   }
 
   // Everything the page and the CLI can do with an asset in progress.
-  async function draft({ action, id, step, take, auto, ok, reason, colors, change, ...input }) {
+  async function draft({ action, id, step, take, auto, ok, reason, colors, change, project, persona, ...input }) {
     const pack = input.pack === undefined ? undefined : packs.target(input.pack).pack;
     if (pack && !auto && action !== 'save') throw new Error('Choose the pack when saving, or when nothing stops before it');
     if (action === 'new' && input.skinOf) {
@@ -515,7 +517,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     }
     if (action === 'new') {
       const bytes = input.imageData === undefined ? undefined : await uploadedPicture(input.imageData);
-      const created = drafts.create({ ...input, id, imageModel: input.imageModel ?? models.first('image'), meshModel: input.meshModel ?? models.first('mesh') }, bytes);
+      const { style, examples } = project ? briefs.look(project) : {};
+      const direction = input.direction ?? briefs.direct(input.kind === 'character' ? 'Character' : 'Prop', input.prompt, { project, persona });
+      const created = drafts.create({ ...input, style: input.style ?? style, direction, examples, id, imageModel: input.imageModel ?? models.first('image'), meshModel: input.meshModel ?? models.first('mesh') }, bytes);
       startDraft(created.id, { auto, pack });
       return created;
     }
@@ -569,7 +573,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       if (sounds?.busy()) throw new Error('Wait for sound generation to finish before making a motion');
       if (working) throw new Error('Wait until its takes are done');
       if (!Number.isInteger(takes) || takes < 1 || takes > 4) throw new Error('Choose 1 to 4 takes');
-      const made = action === 'new' ? motions.create(input) : motions.get(id);
+      const made = action === 'new' ? motions.create({ ...input, direction: input.direction ?? briefs.direct('Motion', input.prompt, input) }) : motions.get(id);
       const seed = made.takes.length ? made.takes.at(-1).seed + 1 : randomInt(2 ** 31);
       enqueue({ id: randomUUID(), action: 'motion', motion: made.id, prompt: made.prompt, takes, seed, state: 'queued', progress: 'Queued', results: [] });
       return made;
