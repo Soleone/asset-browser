@@ -5,7 +5,7 @@ export const defaultStyle = 'Dark fantasy dungeon, weathered';
 const creaturePose = {
   legs: 'all four legs apart with clear gaps between them, and its one tail raised exactly where the model has it. A single animal with four legs and one tail',
   lizard: 'its four legs reaching out to the sides with a clear gap between each leg and the body, and its one tail stretched out behind it. A single animal with four legs and one tail',
-  snake: 'and its body in exactly the same curves, never touching itself. A single animal without legs, whole from its head to the thin tip of its tail',
+  snake: 'its head where the model has its eyes and mouth, and its body in exactly the same curves, never touching itself. A single animal without legs, with one head at the near end and the thin tip of its one tail at the far end',
 };
 
 // The full prompt every painter gets, so any of them draws what the mesh step expects: one whole object on a plain
