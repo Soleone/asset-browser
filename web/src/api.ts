@@ -298,6 +298,8 @@ export type GenerationModel = {
   note: string;
   takes?: number;
   most?: number;
+  /** A mesh model with a fast mode of less detail, for Draft. */
+  rough?: boolean;
   /** Offered in the choices. Only an installed one can be. */
   on: boolean;
   installed: boolean;
@@ -408,11 +410,11 @@ export type MeshSnapshot = {
   metahuman?: MetahumanOptions;
 };
 
-// Generated meshes and motions are folder files Unreal can import.
+// Generated meshes, motions and sounds are folder files Unreal can import.
 export const canAddToProject = (asset: Pick<Asset, "kind" | "metadata">) =>
   typeof asset.metadata.file !== "string" ||
   masterLimits(asset) !== null ||
-  (asset.kind === "animation" && Boolean(asset.metadata.generated));
+  (["animation", "sound"].includes(asset.kind) && Boolean(asset.metadata.generated));
 
 export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
   const meta = asset.metadata.generated as { kind?: string } | undefined;

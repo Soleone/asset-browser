@@ -48,8 +48,9 @@ async function fakeCodex(t, directory) {
   writeFileSync(codex, `#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
-if (fs.existsSync(${JSON.stringify(join(home, 'generated_images', 't1'))})) { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
-fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}, { recursive: true });
+fs.mkdirSync(${JSON.stringify(join(home, 'generated_images'))}, { recursive: true });
+try { fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}); }
+catch { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
 fs.copyFileSync(${JSON.stringify(png)}, ${JSON.stringify(join(home, 'generated_images', 't1', 'a.png'))});
 console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mode: 0o755 });
   const env = { ASSET_BROWSER_CODEX: process.env.ASSET_BROWSER_CODEX, CODEX_HOME: process.env.CODEX_HOME };
@@ -568,4 +569,40 @@ test('generate.steps: a failed step says where, and running again goes on from t
   assert.equal(asset.error, undefined);
   assert.equal(asset.takes.image.length, 4);
   await assert.rejects(meshes.draft({ action: 'delete', id: '../x' }), /no longer exists/);
+});
+
+test('generate.direction: a changed description keeps the notes of its brief and drops wording edited by hand', async t => {
+  const { meshes } = fixture(t);
+  const make = async effective => {
+    const direction = { medium: 'Prop', raw: 'an oak chest', effective, resolver: 'medium-note-1', overridden: false, layers: [{ layer: 'Project', id: 'p', revision: 1 }] };
+    const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'an oak chest', size: 1, imageModel: 'flux2', takes: 1, direction });
+    await meshes.wait();
+    await meshes.draft({ action: 'set', id, prompt: 'a red sofa' });
+    await meshes.draft({ action: 'run', id, step: 'image' });
+    await meshes.wait();
+    const draft = meshes.drafts().drafts.find(draft => draft.id === id);
+    return [draft.takes.image.map(take => take.prompt), draft.direction?.raw];
+  };
+  assert.deepEqual(await make('an oak chest\nrusty iron'), [['an oak chest\nrusty iron', 'a red sofa\nrusty iron'], 'a red sofa']);
+  assert.deepEqual(await make('a chest of oak, rusted'), [['a chest of oak, rusted', 'a red sofa'], undefined]);
+});
+
+test('generate.quality: a mesh model without a rough mode is refused before anything is drawn', async t => {
+  const { meshes } = fixture(t);
+  const prop = { action: 'new', kind: 'prop', prompt: 'a chest', size: 1, imageModel: 'flux2', meshModel: 'pixal3d' };
+  await assert.rejects(meshes.draft({ ...prop, quality: 'draft' }), /Pixal3D has no rough detail/);
+  assert.deepEqual(meshes.drafts().drafts, []);
+  const { id } = await meshes.draft(prop);
+  await meshes.wait();
+  await assert.rejects(meshes.draft({ action: 'set', id, quality: 'draft' }), /no rough detail/);
+});
+
+test('generate.models: a picture OpenAI refuses does not take the others with it', async t => {
+  const { meshes, directory } = fixture(t);
+  await fakeCodex(t, directory);
+  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'a chest', size: 1, imageModel: 'openai', takes: 3 });
+  await meshes.wait();
+  const { takes, error } = meshes.drafts().drafts.find(draft => draft.id === id);
+  assert.equal(error, undefined);
+  assert.equal(takes.image.length, 1);
 });

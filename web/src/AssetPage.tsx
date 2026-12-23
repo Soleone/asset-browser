@@ -111,6 +111,8 @@ export function AssetPage({
       setSending(false);
     }
   };
+  const hasRough = (model: string) =>
+    Boolean(state.models.mesh.find(({ id }) => id === model)?.rough);
   const run = (from?: DraftStep, auto?: boolean) => {
     setChosen(null);
     void act(() => runDraft(draft.id, from, auto));
@@ -491,12 +493,18 @@ export function AssetPage({
                           ? "It has to load first, which takes a minute or two."
                           : undefined
                       }
-                      onChange={(meshModel) => change({ meshModel })}
+                      onChange={(meshModel) =>
+                        change({ meshModel, ...(!hasRough(meshModel) && { quality: "standard" }) })
+                      }
                     />
                     <Segments
                       label="Detail"
                       items={[
-                        { value: "draft", label: details.draft },
+                        {
+                          value: "draft",
+                          label: details.draft,
+                          disabled: !hasRough(form.meshModel),
+                        },
                         { value: "standard", label: details.standard },
                       ]}
                       value={form.quality}

@@ -22,12 +22,15 @@ export function QualityPicker({
   kind,
   limits,
   value,
+  rough,
   usual,
   onChange,
 }: {
   kind: MeshKind;
   limits: [number, number];
   value: Quality;
+  /** Whether the mesh model has the mode Draft needs. */
+  rough: boolean;
   usual: (quality: MeshQuality) => number | undefined;
   onChange: (value: Quality) => void;
 }) {
@@ -38,7 +41,7 @@ export function QualityPicker({
       <Segments
         label="Quality"
         items={[
-          { value: "draft", label: "Draft" },
+          { value: "draft", label: "Draft", disabled: !rough },
           { value: "standard", label: "Standard" },
           { value: "high", label: "High" },
         ]}

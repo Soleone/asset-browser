@@ -216,13 +216,18 @@ export function AssetComposer({
           onChange={(next) => {
             setMeshModel(next);
             localStorage.setItem("meshModel", next);
+            if (!chosenModel(state.models.mesh, next).rough)
+              setQuality(qualityPreset("standard", kind, limits[0]));
           }}
         />
 
         <QualityPicker
+          // Another set of choices starts at Standard again.
+          key={String(builder.rough)}
           kind={kind}
           limits={limits}
           value={quality}
+          rough={Boolean(builder.rough)}
           usual={(level) =>
             usualSeconds(state.drafts, "mesh", { model: builder.id, quality: level })
           }

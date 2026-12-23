@@ -36,6 +36,7 @@ function checked(draft) {
   if (!Number.isInteger(settings.takes) || settings.takes < 1 || settings.takes > most) throw new Error(`Choose 1 to ${most} pictures`);
   oneOf('a mesh model', settings.meshModel, Object.keys(meshModels));
   oneOf('a quality', settings.quality, ['draft', 'standard']);
+  if (settings.quality === 'draft' && !meshModels[settings.meshModel].rough) throw new Error(`${meshModels[settings.meshModel].label} has no rough detail. Choose Standard or another mesh model`);
   const [least, limit] = triangleLimits[kind];
   if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
   const { glow, underside, assembly } = settings;
@@ -49,11 +50,19 @@ function checked(draft) {
 const sameGlow = (asked, made) => !asked === !made && (!asked || (asked.strength === made.strength
   && (!asked.colors || [...asked.colors].sort().join() === [...made.colors].sort().join())));
 
+// A brief's notes stay with an asset whose description changes. Wording that was edited by hand belongs to the old one.
+function redirected({ direction, prompt: before }, prompt) {
+  if (!direction || !before || prompt === undefined || prompt === before) return direction;
+  const old = direction.raw.trim();
+  if (before !== direction.raw || !direction.effective.startsWith(old)) return undefined;
+  return { ...direction, raw: prompt, effective: prompt.trim() + direction.effective.slice(old.length) };
+}
+
 function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
-  return checked({ ...draft, ...given({ prompt, style, size }),
+  return checked({ ...draft, ...given({ prompt, style, size }), direction: redirected(draft, prompt),
     settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }
