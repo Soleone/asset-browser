@@ -87,6 +87,40 @@ assert len(bpy.data.images) == 4, list(bpy.data.images)
             # Nothing is grey like the vertices, and the gap is filled.
             self.assertLess((np.abs(color[painted] - 128).max(1) < 15).mean(), .02)
 
+    def test_glass_is_see_through_and_has_its_own_material(self):
+        blender = Path(os.environ["MESH_MODELS"]) / "blender"
+        cleanup = Path(__file__).resolve().parents[1] / "mesh" / "cleanup.py"
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            sphere = trimesh.creation.icosphere(subdivisions=4)
+            sphere.visual.vertex_colors = [128, 128, 128, 255]
+            sphere.export(root / "sphere.ply")
+            np.save(root / "sphere.material.npy", np.full((len(sphere.vertices), 2), 128, np.uint8))
+            cells = np.argwhere(np.ones((64, 64, 64), bool)).astype(np.uint16)
+            values = np.tile(np.uint8([90, 120, 90, 60, 0, 250]), (len(cells), 1))
+            values[cells[:, 2] > 40, 5] = 128
+            to_grid = np.diag([30., 30, 30, 1])
+            to_grid[:3, 3] = 32
+            np.savez(root / "sphere.grid.npz", coords=cells, values=values, to_grid=to_grid)
+            subprocess.run([blender, "-b", "--python-exit-code", "1", "--python", cleanup, "--", root / "sphere.ply",
+                            root, "--size", "1", "--texture", "256", "--tris", "1000"], check=True, stdout=subprocess.DEVNULL)
+            parts = trimesh.load(root / "sphere_1000.glb", process=False).geometry.values()
+            solid, pane = sorted(parts, key=lambda part: part.visual.material.alphaMode == "BLEND")
+            self.assertEqual([solid.visual.material.alphaMode, pane.visual.material.alphaMode], [None, "BLEND"])
+            self.assertGreater(pane.triangles_center[:, 1].min(), solid.triangles_center[:, 1].max() - .1)
+            opacity = np.asarray(pane.visual.material.baseColorTexture)[:, :, 3]
+            self.assertEqual(set(np.unique(opacity)) & {128, 250, 255}, {128, 255})
+            # Unreal masks the one material by the opacity in its base color.
+            subprocess.run([blender, "-b", "--python-exit-code", "1", "--python-expr", '''
+import bpy, sys
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.fbx(filepath=sys.argv[-1])
+mesh = bpy.data.objects["sphere_1000"].data
+assert len(mesh.materials) == 1
+image = mesh.materials[0].node_tree.nodes["Principled BSDF"].inputs["Base Color"].links[0].from_node.image
+assert image.channels == 4 and min(image.pixels[3::4]) < .6
+''', "--", root / "sphere_1000.fbx"], check=True)
+
     def test_size_is_the_longest_side_however_it_lies(self):
         blender = Path(os.environ["MESH_MODELS"]) / "blender"
         cleanup = Path(__file__).resolve().parents[1] / "mesh" / "cleanup.py"

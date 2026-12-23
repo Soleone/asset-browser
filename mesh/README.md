@@ -74,6 +74,11 @@ texture. FBX has no slot for that one, so it travels in the roughness slot and t
 `palette` in the cleanup JSON lists the mesh's main colors to choose from (`glow.py`). A master remembers both, so a
 new export has the same textures as the one before.
 
+Glass needs no option. The grid keeps TRELLIS.2's opacity, which is about .5 on glass and .98 or more on anything else.
+`drop_hidden` then leaves what shows through, and the opacity goes into the alpha of the base color. In the GLB glass faces have
+a blended material of their own. The FBX keeps one, and the importer makes its instance masked, with dithering. Characters
+stay solid, or their empty heads would show behind their glasses.
+
 `make.py finish --match` gives the mesh the colors of its cutout (`tones.py`): it looks for the view where both
 overlap best and learns from there how far each color is off. Below 70% overlap only brightness and strength follow.
 Test it with `$MESH_MODELS/trellis2/env/bin/python test/mesh_tones_test.py`.

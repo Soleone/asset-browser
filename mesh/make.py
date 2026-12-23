@@ -353,7 +353,7 @@ def deliver(kind, out, pick, measured, cutout, settings, route):
                            "sizeCm": [round(side * 100, 1) for side in stats["size_m"]],
                            "textureSize": settings["texture"], "grid": settings["low_resolution"],
                            "route": route, "recipe": 1, "refit": stats.get(f"{lod}_refit", False),
-                           "pivot": settings["pivot"], "glow": stats.get("glow"), "warnings": warnings}}
+                           "pivot": settings["pivot"], "glow": stats.get("glow"), "glass": stats.get("glass", False), "warnings": warnings}}
     if kind == "character":
         if not measured["reference_detail"]:
             warnings.append("Reference alignment failed; kept baked color.")

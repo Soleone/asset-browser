@@ -129,7 +129,7 @@ def save_preview(path, vertices, faces, color):
 
 def save_grid(path, coords, attrs, turned, moved):
     layout = pipeline.pbr_attr_layout
-    full_color.save(path, coords, torch.cat([attrs[:, layout[key]] for key in ("base_color", "roughness", "metallic")], 1),
+    full_color.save(path, coords, torch.cat([attrs[:, layout[key]] for key in ("base_color", "roughness", "metallic", "alpha")], 1),
                     np.block([[turned, np.full((3, 1), moved)], [np.zeros((1, 3)), 1]]))
 
 
@@ -199,7 +199,7 @@ def make_take(image, back, out, seed, type, lows, low_resolution, kind):
     low, high = vertices.min(0).values, vertices.max(0).values
     coarse = remesh(vertices, faces, low_resolution, (low + high) / 2, float((high - low).max()))
     if kind == "prop":
-        drop_hidden(coarse)
+        drop_hidden(coarse, np.load(ply.with_suffix(".grid.npz")))
     # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
     stats["open_edges"] = {}
     stats["grids"] = {tris: low_resolution for tris in lows}

@@ -3,7 +3,8 @@ the high mesh can carry. Runs in the TRELLIS env.
 
 usage: python full_color.py <grid.npz> <places.npy> <out.npy>
 places holds a point of the high mesh for every texel, in the mesh's own coordinates plus 10; about 0 where there is
-none. Writes the five values of the grid for each, 0 to 1: red, green, blue, roughness and metallic. Texels without a
+none. Writes the values of the grid for each, 0 to 1: red, green, blue, roughness, metallic and opacity, 1 for
+all but glass. Grids from before December 2026 have no opacity. Texels without a
 point get those of the nearest one that has it, so smaller versions of the texture don't pull in a background.
 """
 import itertools, sys
@@ -13,6 +14,8 @@ import numpy as np
 import torch
 
 BATCH = 4_000_000
+# Glass comes out around half see-through, everything else at .98 and more.
+GLASS = .8
 
 
 def save(path, coords, values, to_grid):
@@ -51,9 +54,17 @@ def read(grid, points):
     while (missing := weight < 1e-4).any():
         points = points / 2
         coords, back, count = torch.unique(coords // 2, dim=0, return_inverse=True, return_counts=True)
-        values = torch.zeros(len(coords), 5, device="cuda").index_add_(0, back, values) / count[:, None]
+        values = torch.zeros(len(coords), values.shape[1], device="cuda").index_add_(0, back, values) / count[:, None]
         out[missing], weight[missing] = sample(points[missing], coords, values)
     return out
+
+
+def see_through(grid, points):
+    """Which of these points, in the mesh's own coordinates, are glass."""
+    if grid["values"].shape[1] < 6:
+        return torch.zeros(len(points), dtype=torch.bool, device="cuda")
+    matrix = torch.tensor(grid["to_grid"], device="cuda", dtype=torch.float32)
+    return torch.cat([read(grid, part @ matrix[:3, :3].T + matrix[:3, 3])[:, 5] < GLASS for part in points.split(BATCH)])
 
 
 if __name__ == "__main__":
@@ -66,4 +77,6 @@ if __name__ == "__main__":
     _, nearest = cv2.distanceTransformWithLabels((~found).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
     order = np.empty(len(colors) + 1, np.int64)
     order[nearest[found]] = np.arange(len(colors))
+    opacity = colors[:, 5:]
+    opacity[opacity >= GLASS] = 1
     np.save(target, colors[order[nearest]])

@@ -275,7 +275,7 @@ def bake_textures(low, size):
     bake.margin = 16  # wide enough that lower mips of small charts do not pull in the black background
 
     def new_map(kind, float_buffer=False):
-        image = bpy.data.images.new(f"T_{low.name}_{kind}", size, size, float_buffer=float_buffer)
+        image = bpy.data.images.new(f"T_{low.name}_{kind}", size, size, float_buffer=float_buffer, alpha=glass and kind == "BaseColor")
         image.colorspace_settings.name = "sRGB" if kind == "BaseColor" else "Non-Color"
         tex = nodes.new("ShaderNodeTexImage")
         tex.image = image
@@ -299,7 +299,7 @@ def bake_textures(low, size):
         tree.nodes.remove(attr)
 
     def full_color():
-        """The mesh model's own values at every texel: red, green, blue, roughness and metallic."""
+        """The mesh model's own values at every texel: red, green, blue, roughness, metallic and opacity."""
         tex = new_map("Place", float_buffer=True)
         cycles = bpy.context.scene.cycles
         # One sample is a point on the surface. The average of several can be anywhere, also when some of them miss,
@@ -317,14 +317,14 @@ def bake_textures(low, size):
             places, colors = Path(temp) / "places.npy", Path(temp) / "colors.npy"
             np.save(places, pixels.reshape(size, size, 4)[:, :, :3])
             subprocess.check_call([TRELLIS_PYTHON, Path(__file__).with_name("full_color.py"), grid_path, places, colors])
-            values = np.load(colors).reshape(-1, 5)
+            values = np.load(colors).reshape(size * size, -1)
         values[:, :3] = match(values[:, :3])
         return values
 
-    def paint_map(kind, values):
+    def paint_map(kind, values, opacity=1):
         tex = new_map(kind)
         pixels = np.ones((size * size, 4), np.float32)
-        pixels[:, :3] = values
+        pixels[:, :3], pixels[:, 3] = values, opacity
         tex.image.pixels.foreach_set(pixels.ravel())
         store(tex.image)
         return tex
@@ -350,8 +350,12 @@ def bake_textures(low, size):
         image.file_format = "PNG"
         image.save()
 
+    glass = False
     values = full_color() if grid_path.exists() else None
-    base = bake_map("BaseColor", "DIFFUSE") if values is None else paint_map("BaseColor", values[:, :3])
+    # A character would show its empty head behind its glasses.
+    opacity = 1 if values is None or values.shape[1] < 6 or args.reference else values[:, 5]
+    glass = bool(np.mean(opacity < 1) > .002)
+    base = bake_map("BaseColor", "DIFFUSE") if values is None else paint_map("BaseColor", values[:, :3], opacity)
     if args.reference:
         recover_detail(low, base.image)
     links.new(base.outputs["Color"], bsdf.inputs["Base Color"])
@@ -384,6 +388,38 @@ def bake_textures(low, size):
         group.node_tree = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
         group.node_tree.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
         links.new(occlusion, group.inputs["Occlusion"])
+    if glass:
+        stats["glass"] = True
+        split_glass(low, opacity.reshape(size, size), base.name)
+
+
+def split_glass(low, opacity, base):
+    """Glass gets a material of its own, since viewers blend all of a see-through one without sorting what is behind."""
+    mesh, size = low.data, len(opacity)
+    pane = low.active_material.copy()
+    links = pane.node_tree.links
+    links.new(pane.node_tree.nodes[base].outputs["Alpha"], pane.node_tree.nodes["Principled BSDF"].inputs["Alpha"])
+    mesh.materials.append(pane)
+    corners = np.array([p.uv[:] for p in mesh.uv_layers.active.data]).reshape(-1, 3, 2)
+    points = np.concatenate([corners * .8 + corners.mean(1, keepdims=True) * .2, corners.mean(1, keepdims=True)], 1)
+    x, y = np.clip((points * size).astype(int), 0, size - 1).transpose(2, 0, 1)
+    mesh.polygons.foreach_set("material_index", (opacity[y, x] < 1).any(1).astype(np.int32))
+
+
+@contextmanager
+def one_material(low):
+    """In Unreal the opacity in the base color does it all."""
+    mesh = low.data
+    if len(mesh.materials) == 1:
+        yield
+        return
+    faces = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("material_index", faces)
+    pane = mesh.materials.pop(index=1)
+    mesh.polygons.foreach_set("material_index", np.zeros_like(faces))
+    yield
+    mesh.materials.append(pane)
+    mesh.polygons.foreach_set("material_index", faces)
 
 
 @contextmanager
@@ -528,7 +564,7 @@ for tris in args.tris:
     if args.pivot in PIVOTS:
         low.data.transform(Matrix.Translation(-pivot(low)))
     hulls = add_collision(low)
-    with packed_maps(low):
+    with one_material(low), packed_maps(low):
         export_fbx([low, *hulls], args.out / f"{low.name}.fbx")
     export_glb(low, args.out / f"{low.name}.glb")
     stats[f"lod{tris}_tris"] = tri_count(low)

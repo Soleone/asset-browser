@@ -79,7 +79,14 @@ def build_material(material):
         link(*off, made, "False")
         return made
 
-    link(texture("BaseColor"), "RGB", prop.MP_BASE_COLOR)
+    base = texture("BaseColor")
+    link(base, "RGB", prop.MP_BASE_COLOR)
+    # Only counts where dress makes it masked, for glass. Anti-aliasing blends the pattern of dots into see-through, which
+    # unlike a translucent material works with Nanite, shadows and lights as everything else does.
+    dither = node("MaterialFunctionCall", -650, material_function=unreal.load_asset(
+        "/Engine/Functions/Engine_MaterialFunctions02/Utility/DitherTemporalAA"))
+    link(base, "A", dither, "Alpha Threshold")
+    link(dither, "Result", prop.MP_OPACITY_MASK)
     link(texture("Normal"), "RGB", prop.MP_NORMAL)
     packed = texture("ORM")
     occlusion = switch("Occluded", (texture("AmbientOcclusion"), "R"), (node("Constant", -900, r=1), ""))
@@ -93,7 +100,7 @@ def build_material(material):
     link(switch("Glows", (glow, ""), (node("Constant3Vector", -900), "")), "", prop.MP_EMISSIVE_COLOR)
 
 
-def dress(instance, parent, textures, glow):
+def dress(instance, parent, textures, item):
     edit = unreal.MaterialEditingLibrary
     edit.clear_all_material_instance_parameters(instance)
     edit.set_material_instance_parent(instance, parent)
@@ -103,7 +110,11 @@ def dress(instance, parent, textures, glow):
         if channel in textures:
             edit.set_material_instance_static_switch_parameter_value(instance, switch, True)
     if "Emissive" in textures:
-        edit.set_material_instance_scalar_parameter_value(instance, "GlowStrength", glow)
+        edit.set_material_instance_scalar_parameter_value(instance, "GlowStrength", item.get("glow") or 1)
+    overrides = instance.get_editor_property("base_property_overrides")
+    overrides.set_editor_property("override_blend_mode", bool(item.get("glass")))
+    overrides.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED if item.get("glass") else unreal.BlendMode.BLEND_OPAQUE)
+    instance.set_editor_property("base_property_overrides", overrides)
     edit.update_material_instance(instance)
 
 
@@ -119,7 +130,7 @@ def fix_materials(item):
         for name in textures.keys() - {*SRGB}:
             textures[name].set_editor_property("srgb", False)
         for instance in instances:
-            dress(instance, shared_material(item["material"]), textures, item.get("glow") or 1)
+            dress(instance, shared_material(item["material"]), textures, item)
         return True
     # Older exports have just base color and normals. Keep their Phong parent.
     for instance in instances:
@@ -389,7 +400,7 @@ def import_metahuman_garment(item):
         if complete(loaded):
             mat = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
                 f"MI_{name}", to, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
-            dress(mat, shared_material(item["material"]), loaded, item.get("glow") or 1)
+            dress(mat, shared_material(item["material"]), loaded, item)
             slots = garment_sm.get_editor_property("materials")
             for slot in slots:
                 slot.set_editor_property("material_interface", mat)
