@@ -5,6 +5,7 @@ from fit import fit
 
 def torn(v, f):
     # Holes: the longest open rim, as a share of body length. Ragged fur has many short ones; a missing patch of skin has one long one.
+    # A slit along an ornament can have a long rim too, but the box around it is small.
     _, w = np.unique(np.round(v, 5), axis=0, return_inverse=True)
     w = w.ravel()
     p = np.zeros((w.max() + 1, 3))
@@ -23,6 +24,7 @@ def torn(v, f):
             continue
         seen.add(s)
         todo = [s]
+        ring = [s]
         l = 0
         while todo:
             a = todo.pop()
@@ -31,7 +33,8 @@ def torn(v, f):
                 if b not in seen:
                     seen.add(b)
                     todo.append(b)
-        worst = max(worst, l)
+                    ring.append(b)
+        worst = max(worst, min(l, 2 * np.sort(np.ptp(p[ring], 0))[1:].sum()))
     worst /= np.ptp(v, 0).max()
     if worst > 1:
         return 'The skin of this mesh has a large hole'
