@@ -960,6 +960,12 @@ export function motionSets(db) {
   return Object.entries(sets).map(([name, rows]) => ({ name, clips: rows.map(({ role, pack, path }) => ({ role, pack, path })) }));
 }
 
+export function motionSet(db, name) {
+  const found = motionSets(db).find(set => set.name === name);
+  if (!found) throw new Error(`Unknown set ${name}`);
+  return found;
+}
+
 // Replaces the set with these clips, each { role, pack, path }. Without clips the set is gone.
 export function saveMotionSet(db, name, clips) {
   if (!nonempty(name)) throw new Error('Expected a set name');

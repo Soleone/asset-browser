@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { packageOf, picks, resolveAssetPaths } from './catalog.js';
+import { motionSet, packageOf, picks, resolveAssetPaths } from './catalog.js';
 import { checkSpace, editorLock } from './queue.js';
 import { setPackPreference } from './pack-management.js';
 import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPack, retainedPack, touchRetainedPack } from './retained-packs.js';
@@ -47,11 +47,12 @@ export const generatedFolder = (folder = '/Game', pack, path) =>
 
 // Generated meshes import from their FBX into a fresh folder each: re-importing over old textures keeps stale ones.
 // A motion has no FBX until it is added.
-function planGenerated(db, picks, project, content, nanite) {
+function planGenerated(db, chosen, project, content, nanite, keepExisting) {
   const { packsFolder: folder, characterSkeleton, characterPostProcess } = projectSettings(project);
   const get = db.prepare('SELECT kind, source FROM assets WHERE pack = ? AND path = ?');
   const blockers = [];
   const conflicts = [];
+  const picks = keepExisting ? chosen.filter(({ pack, path }) => !existsSync(join(content, relative(generatedFolder(folder, pack, path))))) : chosen;
   const items = picks.map(({ pack, path }) => {
     const { kind, source } = get.get(pack, path);
     const { file, generated } = JSON.parse(source);
@@ -94,6 +95,7 @@ function planGenerated(db, picks, project, content, nanite) {
   }
   return { items, blockers, conflicts };
 }
+const inContent = (content, name) => ['.uasset', '.umap'].map(ext => join(content, relative(name)) + ext).find(existsSync);
 const placed = (name, folder) => folder ? name.replace(/^\/Game(?=\/)/, folder) : name;
 
 // Projects assets are fetched into, listed by hand so nothing writes to a project nobody chose.
@@ -151,15 +153,37 @@ export function projectFile(db, value) {
   throw new Error(`Unknown project ${value}; add it with asset-browser projects add <file.uproject>`);
 }
 
-export function fetchChoices(db, { list, path, pack }, previewDir) {
+export function fetchChoices(db, { list, path, pack, set }, previewDir) {
+  if (set !== undefined) {
+    if (list !== undefined || path !== undefined || pack !== undefined) throw new Error('Use --set alone, without --list, --path or --pack');
+    // One clip can have several roles.
+    const paths = Map.groupBy(motionSet(db, set).clips, clip => clip.pack);
+    return [...paths].flatMap(([pack, clips]) => resolveAssetPaths(db, [...new Set(clips.map(clip => clip.path))], pack));
+  }
   if (list !== undefined) {
     if (typeof list !== 'string' || !list.trim() || path !== undefined || pack !== undefined) throw new Error('Use either --list or --path with optional --pack');
     const chosen = picks(db, list, previewDir);
     if (!chosen.length) throw new Error(`No picks in list ${list}`);
     return chosen;
   }
-  if (path === undefined) throw new Error('Fetch needs --list or --path');
+  if (path === undefined) throw new Error('Fetch needs --list, --set or --path');
   return resolveAssetPaths(db, typeof path === 'string' ? [path] : path, pack);
+}
+
+// A set with the package each clip has in the project, or null while it isn't there.
+export function setInProject(db, set, project) {
+  const content = join(dirname(project), 'Content');
+  const folder = packsFolder(project);
+  const added = ({ pack, path }) => {
+    if (path.startsWith('/Game/')) {
+      const to = placed(packageOf(path), folder);
+      return inContent(content, to) ? to : null;
+    }
+    const to = generatedFolder(folder, pack, path);
+    const file = existsSync(join(content, relative(to))) && readdirSync(join(content, relative(to))).find(name => name.endsWith('.uasset'));
+    return file ? `${to}/${basename(file, '.uasset')}` : null;
+  };
+  return { ...set, clips: set.clips.map(clip => ({ ...clip, inProject: added(clip) })) };
 }
 
 // Every package the roots need, by following hard dependencies. lookup(name) gives { bytes, uses } or nothing.
@@ -188,11 +212,13 @@ function catalogPackages(db, pack) {
 
 // Plans copying picked assets and every package they need into an Unreal project. Fab only downloads whole packs,
 // so we stage whole packs when necessary, but copy only the closure. Planning touches nothing.
-export function planFetch(db, chosen, project, nanite = 'inherit', update) {
+// With keepExisting, what the project already has stays and only the rest is added. Clips need little more than their
+// skeleton, which one set shares with the next.
+export function planFetch(db, chosen, project, nanite = 'inherit', update, { keepExisting = false } = {}) {
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
   const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated.kind') IS NOT NULL");
-  const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content, nanite);
+  const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content, nanite, keepExisting);
   let review;
   if (chosen.length === 1 && generated.items.length && generated.items[0].kind !== 'animation' && engine === '5.9') {
     try {
@@ -208,8 +234,9 @@ export function planFetch(db, chosen, project, nanite = 'inherit', update) {
   } else if (generated.conflicts.length || review?.recover) {
     generated.blockers.push(review?.recover ? 'Recover the interrupted update before fetching.' : 'Generated asset already imported. Normal fetch cannot overwrite it.');
   }
-  const picks = chosen.filter(pick => !isGenerated.get(pick.pack, pick.path));
   const folder = packsFolder(project);
+  const picks = chosen.filter(pick => !isGenerated.get(pick.pack, pick.path) && !(keepExisting && inContent(content, placed(packageOf(pick.path), folder))));
+  const present = chosen.length - picks.length - generated.items.length;
   const owner = new Map();
   const conflicts = [];
   const blockers = [];
@@ -223,9 +250,9 @@ export function planFetch(db, chosen, project, nanite = 'inherit', update) {
     const { found, missing } = closure(picked.map(pick => packageOf(pick.path)), catalogPackages(db, pack));
     for (const name of found.keys()) {
       const to = placed(name, folder);
-      const file = join(content, relative(to));
-      const existing = ['.uasset', '.umap'].map(ext => file + ext).find(existsSync);
-      if (existing) conflicts.push({ package: to, file: existing });
+      const existing = inContent(content, to);
+      if (keepExisting && (existing || owner.has(to))) found.delete(name);
+      else if (existing) conflicts.push({ package: to, file: existing });
       else if (owner.has(to)) conflicts.push({ package: to, packs: [owner.get(to), pack] });
       else owner.set(to, pack);
     }
@@ -239,8 +266,9 @@ export function planFetch(db, chosen, project, nanite = 'inherit', update) {
       packages: [...found].map(([name, bytes]) => ({ package: name, ...(folder && { to: placed(name, folder) }), bytes })),
       bytes: found.values().reduce((sum, bytes) => sum + bytes, 0) };
   });
+  if (present === chosen.length) blockers.push('Everything here is already in the project');
   if (conflicts.length) blockers.push(`${conflicts.length} packages already exist in the project or come from two packs`);
-  return { project, engine, content, ...(review && { review }), ...(update && { update }), ...(folder && { packsFolder: folder }), packs, conflicts: [...conflicts, ...generated.conflicts],
+  return { project, engine, content, ...(review && { review }), ...(update && { update }), ...(folder && { packsFolder: folder }), ...(keepExisting && { keepExisting, present }), packs, conflicts: [...conflicts, ...generated.conflicts],
     blockers: [...blockers, ...generated.blockers], ...(generated.items.length && { generated: generated.items }) };
 }
 
@@ -549,7 +577,9 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
         await stageFetch(worker, { workspace: moveWorkspace, cacheRoot: cache, move: Object.fromEntries([...found.keys()].map((name, i) => [name, names[i]])) },
           workerOptions);
       }
-      const files = filesFor(names);
+      // An earlier pack of this fetch may have brought the same package.
+      const wanted = plan.keepExisting ? names.filter(name => !inContent(plan.content, name)) : names;
+      const files = filesFor(wanted);
       phase('copying', { files: files.length });
       log(`copying ${files.length} files`);
       for (const name of names) {
@@ -566,7 +596,7 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
         else if (canRetain && packRevision(db, pack) === revision) keptAt = retainPack(db, scratch, pack, workspace, packages);
       } catch (error) { log(`files were copied but the fetch cache could not be updated: ${error.message}`); }
       await rm(workspace, { recursive: true });
-      copied.push({ pack, assets: picked, packages: found.size, files: files.length, kept: keptAt });
+      copied.push({ pack, assets: picked, packages: wanted.length, files: files.length, kept: keptAt });
     } catch (error) {
       if (plan.download) {
         await rm(workspace, { recursive: true });

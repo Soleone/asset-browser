@@ -16,7 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { labelInput } from '../src/labelers.js';
 import { applyFetch } from '../src/fetch.js';
-import { openCatalog } from '../src/catalog.js';
+import { openCatalog, saveMotionSet } from '../src/catalog.js';
 import { editorLock, initQueue, queueAdd } from '../src/queue.js';
 import { packRevision, retainPack } from '../src/retained-packs.js';
 
@@ -77,7 +77,7 @@ function fixture(t, env = {}) {
   return {
     dir,
     run(...args) {
-      if (args[0] === 'fetch' && !args.some(arg => /^--(server|db)(=|$)/.test(arg))) args.push('--db', join(dir, 'catalog.sqlite'));
+      if (['fetch', 'sets'].includes(args[0]) && !args.some(arg => /^--(server|db)(=|$)/.test(arg))) args.push('--db', join(dir, 'catalog.sqlite'));
       return run(process.execPath, [cli, ...args], {
         env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
       });
@@ -713,6 +713,51 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   const { jobs } = await f.cli('fetch', '--status', '--server', new URL(url).port);
   assert.deepEqual([jobs[0].source, jobs[0].state, jobs[0].picked], ['cli', 'done', ['SM_Pillar']]);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
+});
+
+test('browse.add-set: a set of clips is added whole, and what the project has stays', async t => {
+  const f = fixture(t);
+  const clips = { Hero: ['A_Walk', 'A_Left'], Civil: ['A_Idle'] };
+  for (const [pack, names] of Object.entries(clips)) {
+    const metadata = { fabTitle: pack, fabUrl: `https://www.fab.com/listings/${pack}`, fabEngineVersion: 'UE_5.8' };
+    await f.cli('ingest', f.writeManifest(pack, names.map(name => ({ ...mesh(name), kind: 'animation', metadata })),
+      Object.fromEntries([...names.map(name => [`/Game/Props/${name}`, { uses: ['/Game/Props/SK_Man'], bytes: 1 }]), ['/Game/Props/SK_Man', { uses: [], bytes: 1 }]])));
+  }
+  const clip = (role, pack, name) => ({ role, pack, path: `/Game/Props/${name}.${name}` });
+  const db = openCatalog(join(f.dir, 'catalog.sqlite'));
+  saveMotionSet(db, 'Guard', [clip('Idle', 'Civil', 'A_Idle'), clip('Walk', 'Hero', 'A_Walk'), clip('Walk left', 'Hero', 'A_Left'), clip('Talk', 'Civil', 'A_Idle')]);
+  db.close();
+  const project = join(f.dir, 'Game', 'Game.uproject');
+  const content = join(f.dir, 'Game', 'Content', 'Props');
+  mkdirSync(content, { recursive: true });
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  writeFileSync(join(content, 'A_Walk.uasset'), 'mine');
+  await f.cli('projects', 'add', project);
+  const worker = join(f.dir, 'stage.mjs');
+  writeFileSync(worker, `#!${process.execPath}
+import { mkdirSync, writeFileSync } from 'node:fs';
+const { manifest, picked, listingId } = JSON.parse(process.argv[2]);
+mkdirSync('Content/Props', { recursive: true });
+const packages = { '/Game/Props/SK_Man': { uses: [], bytes: 1 } };
+for (const path of picked) packages[path.split('.')[0]] = { uses: ['/Game/Props/SK_Man'], bytes: 1 };
+for (const name of Object.keys(packages)) writeFileSync(name.replace('/Game', 'Content') + '.uasset', listingId);
+writeFileSync(manifest, JSON.stringify({ packages }));
+`, { mode: 0o700 });
+  const fetchSet = (...args) => f.cli('fetch', '--project', 'Game', '--set', 'Guard', ...args);
+  const planned = await fetchSet();
+  assert.deepEqual([planned.blockers, planned.conflicts, planned.present], [[], [], 1]);
+  assert.deepEqual(planned.packs.map(pack => pack.packages.map(p => p.package)), [['/Game/Props/A_Idle', '/Game/Props/SK_Man'], ['/Game/Props/A_Left']]);
+  const applied = await fetchSet('--apply', '--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache'));
+  assert.deepEqual(applied.copied.map(({ pack, packages }) => [pack, packages]), [['Civil', 2], ['Hero', 1]]);
+  assert.equal(readFileSync(join(content, 'A_Walk.uasset'), 'utf8'), 'mine');
+  assert.equal(readFileSync(join(content, 'SK_Man.uasset'), 'utf8'), 'Civil');
+  assert.deepEqual((await fetchSet()).blockers, ['Everything here is already in the project']);
+  rmSync(join(content, 'A_Left.uasset'));
+  const { sets: [set] } = await f.cli('sets', 'Guard', '--project', 'Game');
+  assert.deepEqual(set.clips.map(({ role, inProject }) => [role, inProject]),
+    [['Idle', '/Game/Props/A_Idle'], ['Walk', '/Game/Props/A_Walk'], ['Walk left', null], ['Talk', '/Game/Props/A_Idle']]);
+  await assert.rejects(f.cli('fetch', '--project', 'Game', '--set', 'Wolf'), /Unknown set Wolf/);
+  await assert.rejects(fetchSet('--list', 'tavern'), /Use --set alone/);
 });
 
 test('fetch stops a stalled dependency phase and retains the workspace', async t => {

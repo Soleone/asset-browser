@@ -166,12 +166,19 @@ export function AddDialog({
             ) : (
               "Fab downloads whole packs unless the needed files were kept from a previous fetch. Only the files these assets need are copied into Content. Nothing is overwritten. You can leave Unreal open. Fetches run one at a time."
             )}
+            {!review &&
+              shown?.plan?.generated &&
+              shown.plan.packs.length > 0 &&
+              " Keep the project open in Unreal: its editor imports the generated ones."}
           </DialogDescription>
         </DialogHeader>
         {!shown && <p className="text-muted-foreground">Working out what is needed…</p>}
         {shown?.error && <p className="text-destructive">{shown.error}</p>}
         {shown?.plan && (
           <div className="flex flex-col gap-3">
+            {shown.plan.present ? (
+              <p>Already in the project, and left as they are: {shown.plan.present}</p>
+            ) : null}
             {shown.plan.generated?.map((item) => (
               <p key={item.path} className="wrap-anywhere">
                 {item.path} · {item.kind}

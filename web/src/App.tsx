@@ -1179,6 +1179,7 @@ export function App() {
           setGroup(id);
         }}
         onAddToProject={(asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name)}
+        onAddSetToProject={(set) => addToProject({ set }, `set "${set}"`)}
         onRemoveFromProject={(asset) => setRemoving([asset])}
         onSkeleton={(skeleton) => {
           setOpen(null);

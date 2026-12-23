@@ -710,9 +710,13 @@ export const removeFromProject = ({ files, ...input }: RemovalInput & { files: s
 export const undoRemoval = (project: string, id: string) =>
   api<{ files: number }>("/api/projects/restore", { project, id });
 
-/** What gets added: a whole pick list or one asset. */
+/** What gets added: a whole pick list, a saved set of clips or one asset. */
 export type Nanite = "inherit" | "on" | "off";
-export type FetchTarget = { project: string } & ({ list: string } | { pack: string; path: string });
+export type FetchTarget = { project: string } & (
+  | { list: string }
+  | { set: string }
+  | { pack: string; path: string }
+);
 
 export type FetchPlan = {
   engine: string;
@@ -730,6 +734,8 @@ export type FetchPlan = {
   }[];
   conflicts: { package: string; file?: string; packs?: string[] }[];
   blockers: string[];
+  /** How many clips of a set the project already has. They stay as they are. */
+  present?: number;
 };
 
 export type FetchPhase = {

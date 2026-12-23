@@ -23,9 +23,14 @@ const NONE = "none";
 export function AuditionPanel({
   character,
   clips,
+  project,
+  onAddToProject,
 }: {
   character: Asset;
   clips: Asset[];
+  /** The project chosen in the header, empty when none. */
+  project: string;
+  onAddToProject: (set: string) => void;
 }) {
   const [group, setGroup] = useState<Group>("Basics");
   const [chosen, setChosen] = useState<Chosen>(() =>
@@ -149,6 +154,8 @@ export function AuditionPanel({
           clips={clips}
           chosen={chosen}
           onChoose={setChosen}
+          project={project}
+          onAddToProject={onAddToProject}
         />
       )}
     </div>

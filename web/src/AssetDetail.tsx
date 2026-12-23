@@ -70,6 +70,7 @@ type Props = {
   groups: ProjectGroup[];
   onGroup: (id: string) => void;
   onAddToProject: (asset: Asset) => void;
+  onAddSetToProject: (set: string) => void;
   onRemoveFromProject: (asset: Asset) => void;
   projectItems: { value: string; label: string }[];
   onProject: (value: string) => void;
@@ -111,6 +112,7 @@ export function AssetDetail({
   groups,
   onGroup,
   onAddToProject,
+  onAddSetToProject,
   onRemoveFromProject,
   projectItems,
   onProject,
@@ -276,7 +278,12 @@ export function AssetDetail({
             <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
               <div className="relative min-w-0">
                 {auditioning && shown ? (
-                  <AuditionPanel character={asset} clips={clips} />
+                  <AuditionPanel
+                    character={asset}
+                    clips={clips}
+                    project={project}
+                    onAddToProject={onAddSetToProject}
+                  />
                 ) : (
                   <Preview asset={asset} neighbours={neighbours} />
                 )}

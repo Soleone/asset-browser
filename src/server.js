@@ -8,7 +8,7 @@ import { catalogAgent } from './agent.js';
 import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
   setLabels, setPick, similar, tagCounts, usedLabels } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setProjectBrief } from './fetch.js';
+import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setInProject, setProjectBrief } from './fetch.js';
 import { groupsOfAsset, projectAssets, projectLabels, scanProject, shownScan } from './project-assets.js';
 import { planRemoval, removeAssets, restoreRemoval } from './project-removal.js';
 import { fetchJobs } from './fetch-jobs.js';
@@ -70,7 +70,7 @@ function listedProject(db, name) {
 
 function fetchPlan(db, previewDir, input) {
   const target = listedProject(db, input.project);
-  return planFetch(db, fetchChoices(db, input, previewDir), target, input.nanite, input.update);
+  return planFetch(db, fetchChoices(db, input, previewDir), target, input.nanite, input.update, { keepExisting: input.set !== undefined });
 }
 
 const scanSummary = ({ revision, ids, uncataloged, groups }) => ({ revision, assets: ids.size, uncataloged,
@@ -202,7 +202,9 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
       }
       saveMotionSet(db, name, clips);
     }
-    return sendJson(res, 200, { sets: motionSets(db) });
+    const name = url.searchParams.get('project');
+    const project = name && listedProject(db, name);
+    return sendJson(res, 200, { sets: motionSets(db).map(set => project ? setInProject(db, set, project) : set) });
   }
   if (req.method === 'GET' && url.pathname === '/api/tags') {
     return sendJson(res, 200, { tags: tagCounts(db, { ai: url.searchParams.get('ai') === '1' }) });

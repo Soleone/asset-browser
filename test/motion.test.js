@@ -93,6 +93,8 @@ test('browse.add-motion: a saved motion is planned onto the project skeleton, on
   assert.equal(item.skeleton, '/Game/Mannequin/SK_Mannequin');
   mkdirSync(join(directory, 'Game', 'Content', item.to.replace('/Game/', '')), { recursive: true });
   assert.deepEqual(plan().blockers, ['Generated asset already imported. Normal fetch cannot overwrite it.']);
+  const kept = planFetch(db, [{ pack: id, path }], project, 'inherit', undefined, { keepExisting: true });
+  assert.deepEqual([kept.present, kept.conflicts, kept.blockers], [1, [], ['Everything here is already in the project']]);
 });
 
 test('generate.motion: takes stay to pick from, also after a restart, and saved ones outlive the motion', async t => {

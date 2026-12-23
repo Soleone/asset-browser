@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
-import { addPicks, changeTags, coverage, defaultDb, ingest, kinds, openCatalog, pickLists, picks, resolveAssetPaths, search, searchTextFields,
+import { addPicks, changeTags, coverage, defaultDb, ingest, kinds, motionSets, openCatalog, pickLists, picks, resolveAssetPaths, search, searchTextFields,
   tagCounts } from './catalog.js';
 import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
@@ -17,7 +17,7 @@ import { saveMotion } from './motion.js';
 import { collection } from './collection.js';
 import { draftCommand } from './draft-cli.js';
 import { reference } from './mesh-reference.js';
-import { addProject, applyFetch, fetchChoices, findProject, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
+import { addProject, applyFetch, fetchChoices, findProject, planFetch, planPackDownload, projectFile, projects, removeProject, setInProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
 import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
@@ -70,9 +70,10 @@ const help = `Usage:
   asset-browser tag /Game/path ... [--add tag ...] [--remove tag ...] [--pack pack] [--db path | --server port]
   asset-browser labels --project name [--since time] [--db path | --server port]
   asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
+  asset-browser sets [name] [--project name] [--db path | --server port]
   asset-browser projects [add path/Game.uproject | remove name] [--db path]
   asset-browser folders [add path | remove path] [--db path]
-  asset-browser fetch (--list name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject) [--nanite inherit|on|off] [--update <review.token>]
+  asset-browser fetch (--list name | --set name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject) [--nanite inherit|on|off] [--update <review.token>]
                       [--apply [--stage-worker path --scratch dir --cache dir]] [--db path | --server port]
   asset-browser fetch --status [--server port]
   asset-browser config
@@ -112,6 +113,9 @@ An asset-browser.json beside the .uproject with {"packsFolder": "/Game/Packs"} p
 (/Game/DarkRuins/SM_Wall arrives as /Game/Packs/DarkRuins/SM_Wall): the scratch editor moves the packages before they are copied.
 From WSL with a running server:
   asset-browser fetch --server 4317 --project Game --path '/Game/Pack/SM_Crate.SM_Crate' --apply
+Sets lists the clips a character plays together, each with its role, such as Idle, Walk left or Open door. --project adds
+inProject, the package each clip has in that project, or null while it isn't there. fetch --set adds a whole set; what the
+project already has stays, so run it again after changing the set.
 Projects lists the projects fetch can add to by name; the page offers the same list. Fetch prefers the configured
 server and falls back to the local catalog only if it is not listening. Use --db to choose a local catalog explicitly.
 Serve with --stage-worker, --scratch and --cache to apply. Server fetches use a listed project name.
@@ -273,6 +277,11 @@ function generationResult(job) {
   return { results: job.results };
 }
 
+function namedSets(sets, name) {
+  if (name && !sets.some(set => set.name === name)) throw new Error(`Unknown set ${name}`);
+  return { sets: name ? sets.filter(set => set.name === name) : sets };
+}
+
 async function picksOnServer(port, list, { add, pack }) {
   if (add && !list) throw new Error('picks --add needs a list name');
   const added = add ? (await serverJson(port, 'picks', { list, paths: add, pack })).added : undefined;
@@ -301,7 +310,7 @@ async function main([command, ...args]) {
     ['ingest', []], ['search', ['tag', 'ai-tag', 'kind', 'pack', 'skeleton', 'min-animations', 'with-animation', 'include-mannequin', 'hide-composites', 'limit', 'offset', 'text-only', 'in', 'pack-scope', 'cache', 'scratch', 'with-coverage', 'server']],
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
-    ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['labels', ['project', 'since', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
+    ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['labels', ['project', 'since', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['sets', ['project', 'server']], ['projects', []], ['folders', []], ['fetch', ['list', 'set', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
     ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'images', 'size', 'quality', 'triangles', 'no-master']], ['generated', ['server', 'pack', 'prompt', 'seed']],
     ['master', ['triangles', 'route', 'server']], ['models', ['server']],
     ['status', ['vision']], ['config', []],
@@ -332,10 +341,10 @@ async function main([command, ...args]) {
       : positionals.length !== 3 || positionals[0] !== 'delete')
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
     : command === 'projects' || command === 'folders' ? ![0, 2].includes(positionals.length) || (positionals.length && !['add', 'remove'].includes(positionals[0]))
-    : command !== 'tag' && positionals.length > (command === 'picks' ? 1 : 0)) {
+    : command !== 'tag' && positionals.length > (['picks', 'sets'].includes(command) ? 1 : 0)) {
     throw new Error(`Invalid arguments for ${command}. See --help.`);
   }
-  const { project, list, path, pack } = values;
+  const { project, list, path, pack, set } = values;
   if (values.in !== undefined && values['text-only']) throw new Error('Use --in or --text-only, not both');
   const fields = values.in?.split(',') ?? (values['text-only'] ? searchTextFields : undefined);
   const packScope = values['pack-scope'];
@@ -411,7 +420,7 @@ async function main([command, ...args]) {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  if ((['fetch', 'labels', 'generate', 'generated', 'master'].includes(command) || packAction) && values.server === undefined && values.db === undefined) {
+  if ((['fetch', 'labels', 'sets', 'generate', 'generated', 'master'].includes(command) || packAction) && values.server === undefined && values.db === undefined) {
     const port = integer(String(config.port ?? 4317), null, 'server', 1, 65535);
     if (await fetchServerAvailable(port)) values.server = String(port);
     else console.error(`No Asset Browser server on port ${port}; using the local catalog.`);
@@ -468,8 +477,13 @@ async function main([command, ...args]) {
       console.log(JSON.stringify(result, null, 2));
       return;
     }
+    if (command === 'sets') {
+      const { sets } = await serverJson(port, `motion-sets?${new URLSearchParams(project && { project })}`);
+      console.log(JSON.stringify(namedSets(sets, positionals[0]), null, 2));
+      return;
+    }
     if (command === 'fetch' || command === 'picks') {
-      const result = command === 'fetch' ? await fetchOnServer(port, { project, list, path, pack, nanite: values.nanite, update: values.update }, values.apply) : await picksOnServer(port, positionals[0], values);
+      const result = command === 'fetch' ? await fetchOnServer(port, { project, list, path, pack, set, nanite: values.nanite, update: values.update }, values.apply) : await picksOnServer(port, positionals[0], values);
       console.log(JSON.stringify(result, null, 2));
       return;
     }
@@ -628,7 +642,7 @@ async function main([command, ...args]) {
       const configured = values['stage-worker'] && values.scratch && values.cache;
       const scratch = configured && resolve(values.scratch);
       const plan = packDownload ? planPackDownload(db, packDownload, configured && { scratch })
-        : planFetch(db, fetchChoices(db, { list, path, pack }, previews), projectFile(db, project), values.nanite, values.update);
+        : planFetch(db, fetchChoices(db, { list, path, pack, set }, previews), projectFile(db, project), values.nanite, values.update, { keepExisting: set !== undefined });
       result = plan.download ?? plan;
       if (packDownload ? !values.plan : values.apply) {
         if (!configured) throw new Error('fetch --apply needs --stage-worker, --scratch and --cache');
@@ -663,6 +677,10 @@ async function main([command, ...args]) {
     if (command === 'projects') {
       const [action, value] = positionals;
       result = { projects: action === 'add' ? addProject(db, value) : action === 'remove' ? removeProject(db, value) : projects(db) };
+    }
+    if (command === 'sets') {
+      const sets = motionSets(db);
+      result = namedSets(project ? sets.map(each => setInProject(db, each, projectFile(db, project))) : sets, positionals[0]);
     }
     if (command === 'folders') {
       const [action, value] = positionals;
