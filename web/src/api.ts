@@ -252,6 +252,8 @@ export type DraftTake = {
   /** What a check said about it. colors says what is off about them, if anything. */
   review?: { ok: boolean; reason: string; colors?: string };
   picture?: string;
+  /** The cutout of the back, when it was drawn too. */
+  back?: string;
   scene?: string;
   warnings?: string[];
 };
@@ -266,6 +268,8 @@ type DraftSettings = {
   underside?: string;
   /** Correct its colors toward the picture. */
   match?: boolean;
+  /** Draw the back of the picture too, for the mesh model. */
+  back?: boolean;
   /** Have a vision model look at the pictures and the game mesh. */
   check?: boolean;
   /** How a character's head, hands and body are assembled. */
@@ -297,6 +301,8 @@ export type GenerationModel = {
   note: string;
   takes?: number;
   most?: number;
+  /** A mesh model that can be shown the back too. */
+  back?: boolean;
   /** A mesh model with a fast mode of less detail, for Draft. */
   rough?: boolean;
   /** Offered in the choices. Only an installed one can be. */
@@ -358,7 +364,7 @@ export const previewMetahuman = (
   input: { preset: string; hair?: string; hairColor?: string; motion?: boolean },
 ) => draftAction({ action: "metahuman-preview", id, ...input });
 export const deleteDraft = (id: string) => draftAction({ action: "delete", id });
-export const takeUrl = (draft: string, take: string, file: "picture" | "scene") =>
+export const takeUrl = (draft: string, take: string, file: "picture" | "scene" | "back") =>
   `/api/drafts/${draft}/${take}/${file}`;
 export const metahumanPreviewUrl = (
   draft: string,

@@ -50,9 +50,10 @@ function checked(draft) {
   if (settings.quality === 'draft' && !meshModels[settings.meshModel].rough) throw new Error(`${meshModels[settings.meshModel].label} has no rough detail. Choose Standard or another mesh model`);
   const [least, limit] = triangleLimits[kind];
   if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
-  const { glow, underside, assembly, match, check } = settings;
+  const { glow, underside, assembly, match, check, back } = settings;
   if (match !== undefined && typeof match !== 'boolean') throw new Error('Match the colors of the picture: true or false');
   if (check !== undefined && typeof check !== 'boolean') throw new Error('Check the results: true or false');
+  if (back !== undefined && typeof back !== 'boolean') throw new Error('Draw the back too: true or false');
   if (assembly && (kind !== 'character' || !humanAssemblies.includes(assembly))) throw new Error(`Choose a character assembly: ${humanAssemblies.join(', ')}`);
   if (underside && (kind !== 'prop' || typeof underside !== 'string' || underside.length > 300)) throw new Error('Describe the underside of a prop in up to 300 characters');
   if (glow && (!Number.isFinite(glow.strength) || glow.strength < glowStrength[0] || glow.strength > glowStrength[1])) throw new Error(`Choose a glow strength from ${glowStrength.join(' to ')}`);
@@ -71,12 +72,12 @@ function redirected({ direction, prompt: before }, prompt) {
   return { ...direction, raw: prompt, effective: prompt.trim() + direction.effective.slice(old.length) };
 }
 
-function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly, match, check }) {
+function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly, match, check, back }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
   return checked({ ...draft, ...given({ prompt, style, size }), direction: redirected(draft, prompt),
-    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, match, check,
+    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, match, check, back,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }
 
@@ -157,11 +158,19 @@ export function draftStore(root) {
         return { id, model: imageModel, prompt: before ? before.prompt : effective, ...(change && { changes: [...(before.changes ?? []), change] }), seed, seconds, picture: `image/${id}.png` };
       });
     },
-    async cutout(draft, dir, { run }) {
+    async cutout(draft, dir, { run, drawBack }) {
       const image = picked(draft, 'image');
       const id = randomUUID();
-      await run(['cutout', join(dir, image.picture), join(dir, 'cutout', `${id}.png`), ...skinArgs(draft, dir)]);
-      return [{ id, from: image.id, picture: `cutout/${id}.png` }];
+      const take = { id, from: image.id, picture: `cutout/${id}.png` };
+      await run(['cutout', join(dir, image.picture), join(dir, take.picture), ...skinArgs(draft, dir)]);
+      const { back, imageModel, meshModel } = draft.settings;
+      if (!back || draft.skinOf || !meshModels[meshModel].back) return [take];
+      const { bytes, warning } = await drawBack({ kind: draft.kind, over: join(dir, image.picture), model: imageModel });
+      if (warning) return [{ ...take, warnings: [warning] }];
+      const drawn = join(dir, 'image', `${id}-back.png`);
+      writeFileSync(drawn, bytes);
+      await run(['cutout', drawn, join(dir, 'cutout', `${id}-back.png`)]);
+      return [{ ...take, back: `cutout/${id}-back.png` }];
     },
     async mesh(draft, dir, { run, through }) {
       const cutout = picked(draft, 'cutout');
@@ -175,7 +184,7 @@ export function draftStore(root) {
         const id = randomUUID();
         const started = Date.now();
         const [{ open_edges: openEdges } = {}] = await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
-          ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles])]);
+          ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles, ...(cutout.back && meshModels[meshModel].back ? ['--back', join(dir, cutout.back)] : [])])]);
         const holes = openEdges > ragged(draft.kind, triangles);
         built.push({ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb`,
           openEdges, ...(holes && { warnings: [`${openEdges.toLocaleString('en')} open edges. Look for holes and ragged rims.`] }) });
@@ -232,7 +241,7 @@ export function draftStore(root) {
       if (!uuid.test(id) || existsSync(join(root, id))) throw new Error('Choose a new id');
       const approved = reference || skinOf ? undefined : approvedDirection(kind === 'prop' ? 'Prop' : 'Character', input.prompt, direction);
       const draft = withChanges({ id, kind, skinOf, ...(approved && { direction: approved }), createdAt: Date.now(), style: lastStyle(),
-        settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', match: true, triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2) },
+        settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', match: true, back: kind === 'character', triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2) },
         takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
       const dir = join(root, draft.id);
       mkdirSync(join(dir, 'image'), { recursive: true });
@@ -281,7 +290,7 @@ export function draftStore(root) {
       }
     },
     file(id, take, type) {
-      const found = Object.values(get(id).takes).flat().find(entry => entry.id === take)?.[oneOf('a file', type, ['picture', 'scene'])];
+      const found = Object.values(get(id).takes).flat().find(entry => entry.id === take)?.[oneOf('a file', type, ['picture', 'scene', 'back'])];
       return found && join(folder(id), found);
     },
     metahumanFile(id, take, view) {

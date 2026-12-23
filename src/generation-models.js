@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 
 // What can draw a reference image and build a mesh. folder is where mesh/make.py looks for it under meshModels; takes is
-// how many pictures one run draws unless asked otherwise. rough says a mesh model has a fast mode with less detail. gigabytes is its size on disk with its Python environment.
+// how many pictures one run draws unless asked otherwise. rough says a mesh model has a fast mode with less detail, back that it can be shown a second picture from behind. gigabytes is its size on disk with its Python environment.
 // mesh/install.py installs the ones that have it, mesh/setup.sh the others.
 export const imageModels = {
   openai: { label: 'OpenAI', takes: 2, most: 4, note: 'Follows the description best. Sent to OpenAI, on your ChatGPT plan.' },
@@ -17,7 +17,7 @@ export const imageModels = {
     note: 'Simple results in seconds. On this machine.' },
 };
 export const meshModels = {
-  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', rough: true, license: 'MIT', url: 'https://huggingface.co/microsoft/TRELLIS.2-4B', note: 'The best all-rounder.' },
+  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', rough: true, back: true, license: 'MIT', url: 'https://huggingface.co/microsoft/TRELLIS.2-4B', note: 'The best all-rounder.' },
   pixal3d: { label: 'Pixal3D', folder: 'pixal3d', gigabytes: 27, license: 'MIT', url: 'https://huggingface.co/TencentARC/Pixal3D',
     note: 'Follows the image more closely. Better on flat and intricate shapes, worse on open frames.' },
 };

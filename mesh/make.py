@@ -3,7 +3,7 @@
 usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0] [--skin-of m]
        python3 make.py cutout <image> <out.png> [--skin-of m]
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
-                                     [--skin-of m]
+                                     [--back cutout] [--skin-of m]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
                                      [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"] [--match]
        python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] [--loop] --seed n
@@ -17,6 +17,7 @@ and ends each with a JSON line holding "end" (null, or the error). ["load"] only
 motion writes takes of an animation for UE5 Manny, whose mesh it needs, with the scripts in ../motion.
 --skin-of takes the retained inputs of a finished asset: images paints over its picture, cutout keeps its outline and
 mesh keeps its shape, with new colors and materials.
+--back shows TRELLIS.2 the same thing from behind too.
 """
 import argparse, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -187,7 +188,7 @@ def rebuild_grid(kind, triangles):
     return (FINE_PROP if fine else KINDS[kind])["low_resolution"]
 
 
-def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
+def build_mesh(kind, cutout, stem, model, quality, seed, triangles, back):
     triangles = triangles or KINDS[kind]["tris"]
     check_triangles(kind, triangles)
     pipeline_type = QUALITIES[quality]
@@ -195,7 +196,7 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
         raise ValueError(f"Pixal3D does not support {quality} quality ({pipeline_type}); use standard")
     mesh_model.load(model)
     step("Building the mesh")
-    mesh_model.ask(model, image=cutout, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
+    mesh_model.ask(model, image=cutout, back=back, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
                    low_resolution=rebuild_grid(kind, triangles), kind=kind)
     notes = json.loads(stem.with_name(f"{stem.name}.json").read_text())
     print(json.dumps({"open_edges": notes["open_edges"][str(triangles)]}), flush=True)
@@ -404,7 +405,7 @@ def execute(argv):
     elif args.step == "mesh" and args.skin_of:
         build_skin(args.cutout, args.stem, args.seed, args.skin_of)
     elif args.step == "mesh":
-        build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles)
+        build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles, args.back)
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
                     {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
@@ -465,6 +466,7 @@ p.add_argument("--model", choices=["trellis2", "pixal3d"], default="trellis2")
 p.add_argument("--quality", choices=QUALITIES, default="standard")
 p.add_argument("--seed", type=int, required=True)
 p.add_argument("--triangles", type=int)
+p.add_argument("--back", type=Path)
 p.add_argument("--skin-of", type=Path)
 p = sub.add_parser("finish")
 p.add_argument("kind", choices=KINDS)

@@ -2,7 +2,8 @@
 with "pixal3d", in that model's env. Loads once, then takes one JSON request per line on stdin and answers each with
 one JSON line; make.py keeps it running between jobs.
 
-{"image": <cutout>, "out": <stem>, "seed", "type", "lows", "low_resolution", "kind"} builds one take.
+{"image": <cutout>, "back": <cutout from behind> or null, "out": <stem>, "seed", "type", "lows", "low_resolution",
+"kind"} builds one take.
 {"skin_of": <high.ply>, "image": <cutout>, "out": <stem>, "seed"} paints an earlier take's surface to match a new
 picture and writes the same files, except the low meshes. TRELLIS only.
 
@@ -21,7 +22,7 @@ os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 # TRELLIS prints notices to stdout. Keep the real one for answers.
 answers = os.fdopen(os.dup(1), "w")
 os.dup2(2, 1)
-import json, struct, time
+import itertools, json, struct, time
 from hashlib import sha256
 from pathlib import Path
 
@@ -48,6 +49,7 @@ if PIXAL:
     from pixal import load, reconstruct, unload, TURN
 else:
     from trellis2.pipelines import Trellis2ImageTo3DPipeline, rembg
+    from trellis2.pipelines.samplers.classifier_free_guidance_mixin import ClassifierFreeGuidanceSamplerMixin
     TURN = None
     # The checkpoint names briaai/RMBG-2.0 (non-commercial) for background removal; BiRefNet's own weights are MIT.
     _BiRefNet = rembg.BiRefNet
@@ -64,9 +66,25 @@ else:
             for name, fill in fills.items():
                 setattr(torch.nn.init, name, fill)
 
-    def reconstruct(pipeline, image, seed, type):
+    # TRELLIS takes one picture. Shown the front and the back in turns, one per step, it puts each on its own side.
+    follow_one = ClassifierFreeGuidanceSamplerMixin._inference_model
+    turns = itertools.count()
+
+    def follow_in_turns(self, model, x_t, t, cond, neg_cond, *args, **kwargs):
+        turn = next(turns) % len(cond)
+        return follow_one(self, model, x_t, t, cond[turn:turn + 1], neg_cond[turn:turn + 1], *args, **kwargs)
+
+    ClassifierFreeGuidanceSamplerMixin._inference_model = follow_in_turns
+
+    def reconstruct(pipeline, image, back, seed, type):
         pipeline.cuda()
-        return pipeline.run(Image.open(image), seed=seed, pipeline_type=type, tex_slat_sampler_params=FOLLOW_PICTURE)[0]
+        views = [pipeline.preprocess_image(Image.open(view)) for view in (image, back) if view]
+        pipeline.get_cond = lambda _, resolution: Trellis2ImageTo3DPipeline.get_cond(pipeline, views, resolution)
+        try:
+            return pipeline.run(views[0], seed=seed, pipeline_type=type, preprocess_image=False,
+                                tex_slat_sampler_params=FOLLOW_PICTURE)[0]
+        finally:
+            del pipeline.get_cond
 
     def unload(pipeline):
         pipeline.cpu()
@@ -121,11 +139,11 @@ def on_surface(points, vertices, faces):
     return (vertices[faces[face_id.long()]] * uvw.unsqueeze(-1)).sum(1)
 
 
-def make_take(image, out, seed, type, lows, low_resolution, kind):
+def make_take(image, back, out, seed, type, lows, low_resolution, kind):
     """Everything one take allocates on the GPU lives in here, so it is freed before the next take starts."""
     torch.cuda.reset_peak_memory_stats()
     started = time.perf_counter()
-    mesh = reconstruct(pipeline, image, seed, type)
+    mesh = reconstruct(pipeline, image, back, seed, type)
     generate_seconds = time.perf_counter() - started
     # Rebuilding the 14M-face raw surface needs most of a 24 GB card (keeping more than 1M faces pages for minutes),
     # and cumesh allocates outside torch's pool: park the model in RAM and hand back what generation reserved.
@@ -163,7 +181,7 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
     save_grid(ply.with_suffix(".grid.npz"), mesh.coords, mesh.attrs, turn.T / mesh.voxel_size, .5 / mesh.voxel_size)
     np.save(ply.with_suffix(".material.npy"), (material * 255).round().byte().cpu().numpy())
     stats = {
-        "model": MODEL, "image": str(image), "seed": seed, "pipeline_type": type,
+        "model": MODEL, "image": str(image), "back": bool(back), "seed": seed, "pipeline_type": type,
         "load_seconds": round(load_seconds, 2), "generate_seconds": round(generate_seconds, 2),
         "export_seconds": round(time.perf_counter() - started - generate_seconds, 2),
         "raw_faces": raw_faces, "rebuilt_faces": rebuilt_faces, "resolution": resolution,

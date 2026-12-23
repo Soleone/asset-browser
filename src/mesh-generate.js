@@ -238,15 +238,20 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       return online(signalOf(job), async () => {
         begin(job, 'Drawing with OpenAI');
         try {
-          return (await drawWithOpenAI({ ...asked, signal: signalOf(job), pose: kind === 'character' ? mannequinPose() : undefined }))
+          return (await drawWithOpenAI({ ...asked, signal: signalOf(job), pose: kind === 'character' && !asked.over ? mannequinPose() : undefined }))
             .map(bytes => ({ bytes }));
         } catch (error) {
           throw new Error(`OpenAI drew no image: ${error.message}`, { cause: error });
         }
       });
     };
+    // The front alone also makes a mesh, so a limit reached here doesn't end the job.
+    const drawBack = asked => draw({ ...asked, back: true, takes: 1 }).then(([{ bytes }]) => ({ bytes }), error => {
+      signalOf(job).throwIfAborted();
+      return { warning: `Its back will be made up, because it could not be drawn. ${error.message}` };
+    });
     if (job.step !== 'save') {
-      const tools = { run, draw, change: job.change, estimateSize: (draft, picture) => estimateSize(job, draft, picture), onStep: step => { job.step = step; } };
+      const tools = { run, draw, drawBack, change: job.change, estimateSize: (draft, picture) => estimateSize(job, draft, picture), onStep: step => { job.step = step; } };
       if (job.check && job.auto) await buildChecked(job, tools);
       else {
         await drafts.run(job.draft, job.step, job.auto, tools);

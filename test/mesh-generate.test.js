@@ -622,6 +622,26 @@ test('generate.part: a part of a picture becomes an asset of its own, in the siz
   assert.deepEqual([made.partOf, made.size, made.style, takes.image[0].prompt], [id, 0.9, 'Hand-painted', 'the lid']);
 });
 
+test('generate.back: a character is drawn from behind too, and a back that fails is left to the mesh model', async t => {
+  const { directory, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const { id } = await meshes.draft({ action: 'new', kind: 'character', prompt: 'A guard', check: false, imageModel: 'flux2' });
+  await meshes.wait();
+  await meshes.draft({ action: 'run', id });
+  await meshes.wait();
+  const [{ takes }] = meshes.drafts().drafts;
+  assert.ok(existsSync(meshes.draftFile(id, takes.cutout[0].id, 'back')));
+  assert.equal(takes.mesh.length, 1);
+  writeFileSync(process.env.ASSET_BROWSER_CODEX, '#!/usr/bin/env node\nprocess.exit(1);');
+  await meshes.draft({ action: 'set', id, imageModel: 'openai' });
+  await meshes.draft({ action: 'run', id, step: 'cutout' });
+  await meshes.wait();
+  const [after] = meshes.drafts().drafts;
+  assert.equal(after.error, undefined);
+  assert.match(after.takes.cutout[1].warnings[0], /back will be made up/);
+  assert.equal(after.takes.mesh.length, 2);
+});
+
 test('generate.project: a project draws its assets in its style, with its notes and beside its examples', async t => {
   const { directory, packs, meshes } = fixture(t);
   await fakeCodex(t, directory);

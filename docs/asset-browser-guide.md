@@ -120,6 +120,7 @@ asset-browser draft set <id> --glow 3 && asset-browser draft run <id> --step fin
 asset-browser draft set <id> --glow 3 --glow-colors '#41b4a8,#43cab9'                 # colors from the take's "palette"
 asset-browser draft set <id> --underside "plain weathered planks"                    # paints it; "" keeps the mesh model's guess
 asset-browser draft set <id> --match-colors off                                       # keeps the mesh model's own colors
+asset-browser draft set <id> --back on                                                # draws it from behind too; on by default for characters
 asset-browser draft set <id> --size 0.8      # meters of the longest side; "auto" estimates it again
 asset-browser draft save <id> --pack "Dungeon Props"
 asset-browser draft new "polished gold" --skin-of "Dungeon Props/iron-key_1.glb"     # another look for a saved mesh

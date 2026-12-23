@@ -318,11 +318,18 @@ export function AssetPage({
                       <TakeView url={takeUrl(draft.id, current.id, "scene")} />
                     </Suspense>
                   ) : current ? (
-                    <img
-                      src={takeUrl(draft.id, current.id, "picture")}
-                      alt={names[step]}
-                      className="absolute inset-0 size-full object-contain"
-                    />
+                    <div className="absolute inset-0 flex">
+                      {(current.back ? (["picture", "back"] as const) : (["picture"] as const)).map(
+                        (side) => (
+                          <img
+                            key={side}
+                            src={takeUrl(draft.id, current.id, side)}
+                            alt={side === "back" ? "Back" : names[step]}
+                            className="size-full min-w-0 flex-1 object-contain"
+                          />
+                        ),
+                      )}
+                    </div>
                   ) : job ? (
                     <Progress text={job.progress} since={job.startedAt} />
                   ) : (
@@ -486,6 +493,20 @@ export function AssetPage({
                         })
                       }
                     />
+                    {state.models.mesh.find(({ id }) => id === form.meshModel)?.back && (
+                      <div className="flex flex-col gap-1.5 text-sm">
+                        <label className="flex items-center justify-between gap-2">
+                          <span className="font-medium">Draw the back too</span>
+                          <Switch
+                            checked={Boolean(form.back)}
+                            onCheckedChange={(back) => change({ back })}
+                          />
+                        </label>
+                        <p className="text-xs text-muted-foreground">
+                          Otherwise the mesh model makes up the back.
+                        </p>
+                      </div>
+                    )}
                   </>
                 )}
                 <div className="flex items-center gap-2">

@@ -339,7 +339,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
     return createReadStream(file).on('error', () => res.end()).pipe(res);
   }
-  const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene)$/);
+  const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene|back)$/);
   if (meshes && req.method === 'GET' && draftFile) {
     const file = meshes.draftFile(...draftFile.slice(1));
     if (!file) return sendJson(res, 404, { error: 'That take no longer exists' });
