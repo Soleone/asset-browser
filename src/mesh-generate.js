@@ -376,7 +376,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       model: built.delivery?.model ?? 'microsoft/TRELLIS.2-4B', pick: built.pick, openEdges: built.open_edges,
       referenceDetail: built.reference_detail, candidates: built.candidates,
       ...(built.clips && { clips: built.clips }),
-      // Lizards and snakes have a skeleton and movements of their own.
+      // Reptiles and insects have a skeleton and movements of their own.
       ...(built.clips && creatureBuilds[built.delivery.build] === 'legs' && { credit: 'Skeleton, idle, walk and run based on the Khronos Fox by PixelMannen (CC0), tomkranis, AsoboStudio and scurest (CC BY 4.0)' }),
       ...(asset.metahuman && { metahuman: asset.metahuman }),
       ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };

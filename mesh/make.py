@@ -49,7 +49,9 @@ MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
 MESH_MODELS = ("trellis2", "pixal3d")
 # Creatures are drawn over a grey four-legged model, so every one stands the way its rig expects.
 POSES = {"character": POSE, "legs": HERE / "creature/pose-legs.png",
-         "lizard": HERE / "creature/pose-lizard.png", "snake": HERE / "creature/pose-snake.png"}
+         "lizard": HERE / "creature/pose-lizard.png", "snake": HERE / "creature/pose-snake.png",
+         "spider": HERE / "creature/pose-spider.png", "ant": HERE / "creature/pose-ant.png",
+         "beetle": HERE / "creature/pose-beetle.png"}
 # What an animal is built like: its legs and tail as shares of the ones in that picture, how many degrees the tail
 # hangs, and its teeth.
 BUILDS = {
@@ -64,6 +66,7 @@ BUILDS = {
     "rat": (0.72, 1.25, 25, "fangs", "paws"),
 }
 REPTILES = ("lizard", "snake")
+BUGS = ("spider", "ant", "beetle")
 HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 
 
@@ -220,7 +223,7 @@ def free_gpu():
 def images(kind, out, prompt, model, takes, seed, skin_of, animal):
     name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
     seeds = range(seed, seed + takes)
-    figure = (animal if animal in REPTILES else "legs") if kind == "creature" else kind
+    figure = (animal if animal in (*REPTILES, *BUGS) else "legs") if kind == "creature" else kind
     with original(skin_of, "reference.png") if skin_of else nullcontext([POSES.get(figure)]) as [pose]:
         draw(model, on_line=relay, out=out, prompts={name: prompt}, seeds=list(seeds), pose=pose)
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in seeds]}), flush=True)
@@ -437,6 +440,10 @@ def animate(mesh, folder, build, size):
             step("Rigging and animating")
             blender("creature/reptile.py", work, build)
             check()
+        elif build in BUGS:
+            step("Rigging and animating")
+            blender("creature/insect.py", mesh, work, build)
+            check()
         else:
             *shape, teeth, feet = BUILDS[build]
             step("Checking the legs")
@@ -609,7 +616,7 @@ p.add_argument("--model", choices=IMAGE_PY, default="flux2")
 p.add_argument("--takes", type=int, default=4)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--skin-of", type=Path)
-p.add_argument("--build", choices=(*BUILDS, *REPTILES))
+p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS))
 p = sub.add_parser("cutout")
 p.add_argument("image", type=Path)
 p.add_argument("out", type=Path)
@@ -635,7 +642,7 @@ p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
-p.add_argument("--build", choices=(*BUILDS, *REPTILES), help="the animal a creature is built like")
+p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS), help="the animal a creature is built like")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)
 p.add_argument("body", type=Path)

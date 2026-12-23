@@ -15,9 +15,11 @@ def load(src):
         if o is not body:
             bpy.data.objects.remove(o, do_unlink=True)
     body.name = 'Creature'
+    return (body, *arrays(body))
+
+def arrays(body):
     body.data.calc_loop_triangles()
-    return (body, np.array([x.co for x in body.data.vertices]), np.array([t.vertices[:] for t in
-        body.data.loop_triangles]))
+    return (np.array([x.co for x in body.data.vertices]), np.array([t.vertices[:] for t in body.data.loop_triangles]))
 
 def save(body, v, file):
     """Moves the vertices to v and saves the scene with its textures inside."""

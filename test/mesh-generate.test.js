@@ -6,9 +6,11 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { links, openCatalog, store } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
+import { creatureBuilds } from '../src/drafts.js';
 import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
 import { meshJobs } from '../src/mesh-generate.js';
+import { brief } from '../src/openai-images.js';
 import { collection } from '../src/collection.js';
 import sharp from 'sharp';
 
@@ -569,6 +571,13 @@ test('generate.creature: a creature is drawn over its own pose, rigged by its bu
   writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
   const plan = planFetch(db, [{ pack: pack.pack, path }], project);
   assert.deepEqual([plan.blockers, plan.generated[0].clips, plan.generated[0].skeleton], [[], ['Idle', 'Walk'], undefined]);
+});
+
+test('generate.creature: every animal has a body to be drawn over', () => {
+  for (const body of new Set(Object.values(creatureBuilds))) {
+    assert.ok(existsSync(new URL(`../mesh/creature/pose-${body}.png`, import.meta.url)), body);
+    assert.doesNotMatch(brief.creature('a beast', 'plain', body), /undefined/, body);
+  }
 });
 
 test('generate.size: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {
