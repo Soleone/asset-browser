@@ -47,10 +47,10 @@ test('generate.target: custom packs include empty packs and reject unsafe names,
   assert.throws(() => packs.target(separate), /custom pack/);
 });
 
-async function serveGeneration(t, { db, file, previews }) {
+async function serveGeneration(t, { db, file, previews, embedder = null }) {
   const original = process.env.ASSET_BROWSER_GENERATE_WORKER;
   process.env.ASSET_BROWSER_GENERATE_WORKER = fake;
-  const server = await serve(db, previews, 0, null, null, null, { file });
+  const server = await serve(db, previews, 0, embedder, null, null, { file });
   if (original === undefined) delete process.env.ASSET_BROWSER_GENERATE_WORKER;
   else process.env.ASSET_BROWSER_GENERATE_WORKER = original;
   const port = server.address().port;
@@ -139,6 +139,17 @@ test('generate.delete: delete only sound files owned by a custom pack', { skip: 
   assert.ok(existsSync(ordinarySound) && existsSync(picture));
   assert.equal((await read(`search?pack=${encodeURIComponent(pack)}&kind=sound`)).results.length, 0);
   assert.equal((await read('custom-packs')).packs[0].sounds, 0);
+});
+
+test('browse.search: a generated asset is found by a word that means the same as its description', { skip: !tools, timeout: 10_000 }, async t => {
+  const { default: embedder } = await import('./fake-embedder.mjs');
+  const { read } = await serveGeneration(t, { ...fixture(t), embedder });
+  const { pack } = (await read('custom-packs', { name: 'Foley' })).pack;
+  await read('generate', { pack, prompt: 'Something heavy falls into an old iron cauldron' });
+  while ((await read('search')).results.length === 0) await sleep(20);
+  let found = [];
+  while (!found.length) found = (await read('search?q=vessel&in=meaning')).results;
+  assert.equal(found[0].match, 'related');
 });
 
 test('generate.discard: preview drafts, pick only the wanted take, and discard on replacement or close', { skip: !tools, timeout: 10_000 }, async t => {

@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { basename, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
+import { addList, addPicks, assetAt, changeTags, coverage, describe, embedAssets, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
   setPick, similar, tagCounts } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
@@ -455,8 +455,16 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   const sounds = soundSettings && customPacks(db, soundSettings.file, soundSettings.generatedSounds);
   const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings.generatePython);
   const meshes = sounds && meshJobs(db, previewDir, sounds, soundSettings, generation);
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, req, res)
-    .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
+  // Import embeds its packs itself. What was generated since is embedded when the assets are next listed, for the search after.
+  let embedding;
+  const embedGenerated = () => embedding ??= (async () => {
+    for (const { pack } of sounds.list()) await embedAssets(db, embedder, { pack });
+  })().catch(error => console.error(`asset-browser: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
+  const server = createServer((req, res) => {
+    if (embedder && sounds && req.url.startsWith('/api/search')) void embedGenerated();
+    return route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, req, res)
+    .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); });
+  });
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
       if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);

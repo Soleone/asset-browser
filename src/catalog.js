@@ -412,12 +412,12 @@ const columns = `a.pack, a.path, a.name, a.kind, a.source, a.previews, ${media} 
   (SELECT json_group_array(tag) FROM user_tags t WHERE t.pack = a.pack AND t.path = a.path) AS userTags`;
 
 const embeddingText = asset => ({
-  title: words(asset.name), text: asset.caption ? `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}` : 'none',
+  title: words(asset.name), text: [asset.prompt, asset.caption && `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}`].filter(Boolean).join(' ') || 'none',
 });
 
-// Embeds assets whose name, caption or tags changed since their last embedding.
+// Embeds assets whose name, description, caption or tags changed since their last embedding.
 export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}) {
-  const rows = db.prepare(`SELECT id, name, caption, tags, ${inputOf('embed')} FROM assets a
+  const rows = db.prepare(`SELECT id, name, caption, tags, source ->> '$.generated.prompt' AS prompt, ${inputOf('embed')} FROM assets a
     WHERE ${pending('embed', embedder.id)} AND (? IS NULL OR pack = ?) ORDER BY id LIMIT ?`).all(pack, pack, limit);
   const save = db.prepare(`UPDATE assets SET embedding = ?, embedder = ? WHERE id = ? AND name = ? AND caption = ? AND tags = ?`);
   let embedded = 0;
