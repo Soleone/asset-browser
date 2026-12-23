@@ -3,7 +3,14 @@ import { type ReactNode, useState } from "react";
 import { type Draft, type MeshKind, type MeshSnapshot, stopMesh, takeUrl } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { activeMesh, draftState, draftStatus, draftTitle, pickedTake } from "@/mesh-jobs";
+import {
+  activeMesh,
+  draftState,
+  draftStatus,
+  draftTitle,
+  failedCheck,
+  pickedTake,
+} from "@/mesh-jobs";
 
 const PAGE = 24;
 const filters = [
@@ -11,6 +18,7 @@ const filters = [
   { value: "waiting", label: "Waiting for you" },
   { value: "working", label: "Working" },
   { value: "saved", label: "In a pack" },
+  { value: "failed", label: "Failed the check" },
 ] as const;
 
 export function AssetPicture({ draft }: { draft: Draft }) {
@@ -52,7 +60,12 @@ export function AssetGrid({
   const assets = state.drafts
     .filter((draft) => draft.kind === kind)
     .map((draft) => ({ draft, at: draftState(draft, state.jobs) }));
-  const matching = assets.filter(({ at }) => filter === "all" || at === filter);
+  const inFilter = (value: typeof filter) =>
+    assets.filter(
+      ({ draft, at }) =>
+        value === "all" || (value === "failed" ? failedCheck(draft) : at === value),
+    );
+  const matching = inFilter(filter);
   const others = state.jobs.filter((job) => activeMesh(job) && !job.draft);
   return (
     <div className="flex flex-col gap-4">
@@ -94,9 +107,7 @@ export function AssetGrid({
             {filters.map(({ value, label }) => (
               <TabsTrigger key={value} value={value}>
                 {label}
-                <span className="text-muted-foreground tabular-nums">
-                  {value === "all" ? assets.length : assets.filter(({ at }) => at === value).length}
-                </span>
+                <span className="text-muted-foreground tabular-nums">{inFilter(value).length}</span>
               </TabsTrigger>
             ))}
           </TabsList>

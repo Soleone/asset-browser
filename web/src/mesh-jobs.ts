@@ -73,11 +73,13 @@ export function draftState(draft: Draft, jobs: MeshJob[]): DraftState {
   return draft.saved.some(({ take }) => take === draft.pick.finish) ? "saved" : "waiting";
 }
 
+export const failedCheck = (draft: Draft) => pickedTake(draft, "finish")?.review?.ok === false;
+
 /** What an asset wants from the user, in a few words. */
 export function draftStatus(draft: Draft, state: DraftState, job?: MeshJob) {
   if (state === "working") return job?.progress ?? "Queued";
   if (draft.error) return "Failed";
-  if (pickedTake(draft, "finish")?.review?.ok === false)
+  if (failedCheck(draft))
     return state === "saved" ? "In the pack, failed the check" : "Failed the check";
   if (state === "saved") return "In the pack";
   const next = nextStep(draft);
