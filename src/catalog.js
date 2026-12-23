@@ -10,7 +10,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 7;
+const schemaVersion = 8;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { motionSets, openCatalog, packs, saveMotionSet, scene, search, workRevision, links } from '../src/catalog.js';
+import { projects } from '../src/fetch.js';
 import { record, redo } from '../src/steps.js';
 
 function catalog(t) {
@@ -192,6 +193,18 @@ test('the work revision moves when assets arrive, their media change or a step i
   db.prepare("INSERT INTO asset_steps(asset, step, input, producer) VALUES (?, 'render', '', '')").run(id);
   redo(db, 'render');
   assert.equal(workRevision(db), start + 3);
+});
+
+test('a catalog from 0.7.0, which had no project notes, gets them when it opens', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, 'catalog.sqlite');
+  const old = openCatalog(file);
+  old.exec('DROP TABLE project_briefs; PRAGMA user_version = 7');
+  old.close();
+  const db = openCatalog(file);
+  t.after(() => db.close());
+  assert.deepEqual(projects(db), []);
 });
 
 test('preview.sets: a set is replaced as a whole, outlives its clips and goes without any', t => {
