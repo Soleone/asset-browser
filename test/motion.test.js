@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { assetAt, openCatalog, scene } from '../src/catalog.js';
+import { motionCommand } from '../src/draft-cli.js';
 import { customPacks } from '../src/custom-packs.js';
 import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
@@ -126,6 +127,22 @@ test('generate.motion: takes stay to pick from, also after a restart, and saved 
   await reopened.motion({ action: 'delete', id });
   assert.deepEqual(reopened.drafts().motions, []);
   assert.equal(assetAt(db, pack, saved.saved.path, previews).kind, 'animation');
+});
+
+test('generate motion: the command waits for its takes and saves the best one to a pack', async t => {
+  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  const file = join(folder(t), 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => db.close());
+  const packs = customPacks(db, file);
+  packs.create('Guard');
+  const meshes = meshJobs(db, `${file}.previews`, packs, {});
+  t.after(() => meshes.shutdown());
+  const api = async (port, route, body) => route === 'motions' ? { motion: await meshes.motion(body) }
+    : route === 'custom-packs' ? { packs: packs.list() } : { ...meshes.list(), ...meshes.drafts() };
+  await assert.rejects(motionCommand(['Walk slowly', '--pack', 'Elsewhere'], 4317, api), /No custom pack/);
+  const { takes } = await motionCommand(['Walk slowly', '--takes', '2', '--pack', 'guard'], 4317, api);
+  assert.deepEqual(takes.map(take => [take.warnings.length, Boolean(take.saved)]), [[0, true], [1, false]]);
 });
 
 test('generate.motion-loop: a loop is made as one, and saved as one', async t => {

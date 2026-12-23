@@ -5,6 +5,41 @@ import { readPicture } from './mesh-reference.js';
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const number = value => value === undefined ? undefined : Number(value);
 
+// Follows a job until it ends, and gives the drafts of that moment.
+async function followed(api, port, mine) {
+  for (let last; ;) {
+    const { jobs, ...rest } = await api(port, 'drafts');
+    const job = jobs.find(mine);
+    if (!job || job.endedAt) {
+      if (job?.error) process.exitCode = 1;
+      return { ...rest, error: job?.error };
+    }
+    if (job.progress !== last) console.error(last = job.progress);
+    await sleep(1000);
+  }
+}
+
+// asset-browser generate motion ...: makes takes of a motion, and saves the best one when given a pack.
+export async function motionCommand(args, defaultPort, api) {
+  const { values, positionals: [prompt, ...rest] } = parseArgs({ args, allowPositionals: true, options: {
+    ...Object.fromEntries(['server', 'pack', 'duration', 'takes', 'project', 'persona'].map(name => [name, { type: 'string' }])), loop: { type: 'boolean' } } });
+  if (!prompt || rest.length) throw new Error('Describe one motion in a single sentence. See --help.');
+  const port = number(values.server) ?? defaultPort;
+  const post = async body => (await api(port, 'motions', body)).motion;
+  if (values.pack) {
+    const { packs } = await api(port, 'custom-packs');
+    values.pack = packs.find(({ title }) => title.toLowerCase() === values.pack.toLowerCase())?.pack;
+    if (!values.pack) throw new Error('No custom pack has that name');
+  }
+  const { id } = await post({ action: 'new', prompt, duration: number(values.duration) ?? 4, takes: number(values.takes), loop: values.loop, project: values.project, persona: values.persona });
+  const { motions, error } = await followed(api, port, job => job.motion === id);
+  const made = motions.find(motion => motion.id === id);
+  if (!values.pack || !made?.takes.length) return { ...made, error };
+  // Takes with a warning, such as sliding feet, only go to the pack when there is nothing better.
+  const [take] = made.takes.toSorted((a, b) => a.warnings.length - b.warnings.length);
+  return post({ action: 'save', id, take: take.id, pack: values.pack });
+}
+
 // asset-browser draft ...: the same steps as the Generate page, on the running server.
 export async function draftCommand(args, defaultPort, api) {
   const { values, positionals: [action = 'list', ...rest] } = parseArgs({ args, allowPositionals: true, options: {
@@ -22,18 +57,7 @@ export async function draftCommand(args, defaultPort, api) {
   const post = async body => (await api(port, 'drafts', body)).draft;
 
   // Follows the steps until the asset waits for a pick, is finished or failed.
-  async function follow(draft) {
-    for (let last; ;) {
-      const { jobs, drafts } = await api(port, 'drafts');
-      const job = jobs.find(job => job.draft === draft.id);
-      if (!job || job.endedAt) {
-        if (job?.error) process.exitCode = 1;
-        return drafts.find(({ id }) => id === draft.id);
-      }
-      if (job.progress !== last) console.error(last = job.progress);
-      await sleep(1000);
-    }
-  }
+  const follow = async ({ id }) => (await followed(api, port, job => job.draft === id)).drafts.find(draft => draft.id === id);
 
   const [id, step, take] = rest;
   if (action === 'list' && !rest.length) {

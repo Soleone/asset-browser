@@ -16,7 +16,7 @@ import { meshJobs } from './mesh-generate.js';
 import { saveMotion } from './motion.js';
 import { briefStore } from './briefs.js';
 import { collection } from './collection.js';
-import { draftCommand } from './draft-cli.js';
+import { draftCommand, motionCommand } from './draft-cli.js';
 import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
@@ -37,6 +37,8 @@ const help = `Usage:
   asset-browser packs create <name> [--db path | --server port]
   asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto | --status
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--project name] [--persona name] [--db path | --server port]          a sound
+  asset-browser generate motion <one sentence> [--duration 2-6] [--takes 1-4] [--loop] [--pack name] [--project name] [--persona name] [--server port]
+                                                                          takes of an animation; with --pack, the best one is saved to it
   asset-browser draft new <description> --kind prop|character [--size meters] [--style text] [--images model | --image file.png]
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] [--persona name] [--auto [--pack name]] [--unchecked] [--server port]
                                                                           a project or persona as named on the Generate page
@@ -283,6 +285,10 @@ async function main([command, ...args]) {
     const state = await collection(args.slice(1), join(file, '..', 'collections'), readConfig(file).port ?? 4317, serverJson, serverPicture);
     console.log(JSON.stringify(state, null, 2));
     if (!args.includes('--status') && state.items.some(item => !item.done)) process.exitCode = 1;
+    return;
+  }
+  if (command === 'generate' && args[0] === 'motion' && args[1] && !args[1].startsWith('--')) {
+    console.log(JSON.stringify(await motionCommand(args.slice(1), readConfig(configFile()).port ?? 4317, serverJson), null, 2));
     return;
   }
   if (command === 'draft') {

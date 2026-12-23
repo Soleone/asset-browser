@@ -197,6 +197,12 @@ New character builds use the rigged FBX for their catalog preview and keep the p
 
 To animate a character, open the **Motion** tab on the Generate page. Describe one motion in one sentence, choose how long it is and how many takes you want. The takes play side by side on Manny; save the ones you like to a custom pack. Each says so when it clearly misses the description. Takes stay in the list until you delete them. This needs Kimodo, see [motion/README.md](../motion/README.md).
 
+From the CLI, with the server running. It saves the take without warnings, and the others stay on the Generate page:
+
+```sh
+asset-browser generate motion "A person draws a sword with the right hand" --duration 3 --pack "Guard"   # --loop, --project and --persona too
+```
+
 To save a motion made elsewhere, choose a custom pack and give its GLB, description and seed:
 
 ```sh
