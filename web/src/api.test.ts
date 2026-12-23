@@ -6,10 +6,8 @@ import {
   startFetch,
   uploadedReference,
   packSource,
-  animationCandidates,
-  lastMesh,
-  selectAnimationMesh,
-  setCandidate,
+  favoriteMeshes,
+  setFavoriteMesh,
 } from "@/api";
 
 test("browse.pack-source: generated packs take precedence over registered folder roots", () => {
@@ -20,7 +18,7 @@ test("browse.pack-source: generated packs take precedence over registered folder
   expect(packSource(catalog, "fab-id")).toBe("Fab");
 });
 
-test("preview.manny: prefer a linked character once and clear it when unmarked", () => {
+test("preview.favorite: a character is listed once and gone when unmarked", () => {
   const store = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => store.get(k) ?? null,
@@ -28,15 +26,12 @@ test("preview.manny: prefer a linked character once and clear it when unmarked",
     removeItem: (k: string) => store.delete(k),
   });
   try {
-    setCandidate("A", true);
-    setCandidate("B", true);
-    setCandidate("B", true);
-    selectAnimationMesh("B");
-    expect(animationCandidates()).toEqual(["A", "B"]);
-    expect(lastMesh()).toBe("B");
-    setCandidate("B", false);
-    expect(lastMesh()).toBeNull();
-    expect(animationCandidates()).toEqual(["A"]);
+    setFavoriteMesh("A", true);
+    setFavoriteMesh("B", true);
+    setFavoriteMesh("B", true);
+    expect(favoriteMeshes()).toEqual(["A", "B"]);
+    setFavoriteMesh("B", false);
+    expect(favoriteMeshes()).toEqual(["A"]);
   } finally {
     vi.unstubAllGlobals();
   }

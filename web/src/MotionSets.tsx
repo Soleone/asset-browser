@@ -1,7 +1,7 @@
 import { FolderPlus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type Asset, type MotionSet, loadMotionSets, saveMotionSet } from "@/api";
-import { type Chosen, clipUrl, openSet } from "@/clips";
+import { type MotionSet, loadMotionSets, saveMotionSet } from "@/api";
+import { type Chosen, type Clip, clipUrl, openSet } from "@/clips";
 import { FilterSelect } from "@/FilterSelect";
 import { IconButton } from "@/Tip";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ export function MotionSets({
   project,
   onAddToProject,
 }: {
-  clips: Asset[];
+  clips: Clip[];
   chosen: Chosen;
   onChoose: (chosen: Chosen) => void;
   project: string;

@@ -16,6 +16,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Asset,
   type Draft,
+  type FittingAsset,
+  type Fitting,
   type Linked,
   type ProjectGroup,
   type TagChange,
@@ -28,13 +30,15 @@ import {
   generatedSound,
   masterLimits,
   canAddToProject,
+  loadAsset,
+  loadFitting,
   loadLinks,
-  setCandidate,
   selectAnimationMesh,
   loadSimilar,
 } from "@/api";
 import { AuditionPanel } from "@/AuditionPanel";
 import { actionCounts, nameHas, uniqueNames } from "@/clips";
+import { ClipList } from "@/ClipList";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { LabelSection, type NewLabel } from "@/Labels";
 import { MeshDelivery } from "@/MeshDelivery";
@@ -140,10 +144,15 @@ export function AssetDetail({
   const [links, setLinks] = useState<
     (Awaited<ReturnType<typeof loadLinks>> & { key: string }) | null
   >(null);
+  const [fitting, setFitting] = useState<(Fitting & { key: string }) | null>(null);
   useEffect(() => {
     if (!asset) return;
     let current = true;
     void loadLinks(asset).then((found) => current && setLinks({ key: assetKey(asset), ...found }));
+    if (asset.kind === "skeletal-mesh" || asset.kind === "animation")
+      void loadFitting(asset).then(
+        (found) => current && setFitting({ key: assetKey(asset), ...found }),
+      );
     return () => {
       current = false;
     };
@@ -153,6 +162,10 @@ export function AssetDetail({
     [prev, next],
   );
   const shown = links && asset && links.key === assetKey(asset) ? links : null;
+  const fits = fitting && asset && fitting.key === assetKey(asset) ? fitting : null;
+  // The clip playing on a character, until another asset opens.
+  const [played, setPlayed] = useState<{ on: string; clip: FittingAsset } | null>(null);
+  const playing = played && asset && played.on === assetKey(asset) ? played.clip : null;
   const copyPath = asset ? assetCopyPath(asset) : "";
   const limits = !SHOWCASE && asset ? masterLimits(asset) : null;
   const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
@@ -169,12 +182,7 @@ export function AssetDetail({
   // The key of the character whose clips play together, so opening another asset ends it.
   const [auditioned, setAuditioned] = useState("");
   const auditioning = asset !== null && auditioned === assetKey(asset);
-  const clips =
-    asset?.kind === "skeletal-mesh" && media(asset, "model") && shown
-      ? uniqueNames(shown.animations).filter(
-          (clip): clip is Asset => clip.kind !== undefined && Boolean(media(clip, "animation")),
-        )
-      : [];
+  const clips = asset?.kind === "skeletal-mesh" && media(asset, "model") && fits ? fits.fits : [];
   const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
   return (
     <Dialog open={asset !== null} onOpenChange={(open) => open || onClose()}>
@@ -276,7 +284,8 @@ export function AssetDetail({
               </div>
             </div>
             <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
-              <div className="relative min-w-0">
+              {/* Stays in sight while the list of clips it plays scrolls. */}
+              <div className="relative min-w-0 self-start md:sticky md:top-0">
                 {auditioning && shown ? (
                   <AuditionPanel
                     character={asset}
@@ -285,7 +294,12 @@ export function AssetDetail({
                     onAddToProject={onAddSetToProject}
                   />
                 ) : (
-                  <Preview asset={asset} neighbours={neighbours} />
+                  <Preview
+                    asset={asset}
+                    playing={playing}
+                    characters={asset.kind === "animation" ? fits : null}
+                    neighbours={neighbours}
+                  />
                 )}
                 {asset.media.length === 0 && asset.kind !== "material" && (
                   <Tip label="Only a thumbnail so far: this pack was cataloged before 3D models, full textures and sounds were saved. Staging the pack again adds them.">
@@ -296,6 +310,37 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                {clips.length > 1 && (
+                  <div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={auditioning}
+                      onClick={() => setAuditioned(auditioning ? "" : assetKey(asset))}
+                    >
+                      {auditioning ? "Back to the model" : "Play clips together"}
+                    </Button>
+                  </div>
+                )}
+                {fits && clips.length > 0 && !auditioning && (
+                  <ClipList
+                    key={assetKey(asset) + "clips"}
+                    fitting={fits}
+                    playing={playing}
+                    onPlay={(clip) => {
+                      setPlayed(clip && { on: assetKey(asset), clip });
+                      if (clip) selectAnimationMesh(assetKey(asset));
+                    }}
+                    onOpen={(clip) => void loadAsset(clip.pack, clip.path).then((a) => onOpen(a))}
+                    onTitle={
+                      fits.rig
+                        ? () => onSkeleton(`${fits.rig}-mannequin`)
+                        : shown?.skeleton
+                          ? () => onSkeleton(shown.skeleton!)
+                          : undefined
+                    }
+                  />
+                )}
                 {!SHOWCASE && (
                   <LabelSection
                     asset={asset}
@@ -421,33 +466,14 @@ export function AssetDetail({
                     />
                   )}
                 </div>
-                {clips.length > 1 && (
-                  <div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-pressed={auditioning}
-                      onClick={() => setAuditioned(auditioning ? "" : assetKey(asset))}
-                    >
-                      {auditioning ? "Back to the model" : "Play clips together"}
-                    </Button>
-                  </div>
-                )}
-                {shown && (shown.skeleton || shown.animations.length > 0) && (
+                {shown?.skeleton && asset.kind === "animation" && (
                   <LinkList
                     key={assetKey(asset) + "animations"}
-                    title={shown.skeleton ? "Animations" : "Mannequin previews"}
+                    title="Animations"
                     searchable
-                    onTitle={shown.skeleton ? () => onSkeleton(shown.skeleton!) : undefined}
+                    onTitle={() => onSkeleton(shown.skeleton!)}
                     items={uniqueNames(shown.animations)}
-                    onOpen={(clip, within) => {
-                      if (asset.kind === "skeletal-mesh") {
-                        if (asset.pack !== clip.pack || !shown.skeleton)
-                          setCandidate(assetKey(asset), true);
-                        selectAnimationMesh(assetKey(asset));
-                      }
-                      onOpen(clip, within);
-                    }}
+                    onOpen={onOpen}
                   />
                 )}
                 {media(asset, "audio") && (
@@ -497,7 +523,15 @@ const media = (asset: Asset, role: Asset["media"][number]["role"]) =>
 const shows3d = (asset: Asset) =>
   Boolean(media(asset, "model") ?? media(asset, "animation")) || asset.kind === "material";
 
-function Preview({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
+function Preview({
+  asset,
+  ...view
+}: {
+  asset: Asset;
+  playing: FittingAsset | null;
+  characters: Fitting | null;
+  neighbours: Asset[];
+}) {
   const audio = media(asset, "audio");
   const texture = media(asset, "texture");
   if (audio) return <SoundView key={audio} src={audio} />;
@@ -510,7 +544,7 @@ function Preview({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
   if (!shows3d(asset)) return thumb;
   return (
     <Suspense fallback={thumb}>
-      <ModelView asset={asset} neighbours={neighbours} />
+      <ModelView asset={asset} {...view} />
     </Suspense>
   );
 }

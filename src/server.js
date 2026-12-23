@@ -5,7 +5,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { catalogAgent } from './agent.js';
-import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
+import { addList, addPicks, assetAt, changeTags, coverage, describe, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
   setLabels, setPick, similar, tagCounts, usedLabels } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setInProject, setProjectBrief } from './fetch.js';
@@ -154,13 +154,18 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), animations: found.animations.map(forPage), skins: found.skins.map(forPage), uses: found.uses.map(page), usedBy: found.usedBy.map(page),
       canDeleteSound: sounds?.canDeleteSound(pack, path) ?? false, draft: meshes?.draftOf(pack, path) });
   }
+  if (req.method === 'GET' && url.pathname === '/api/fitting') {
+    const { rig, fits } = fitting(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    return sendJson(res, 200, { rig, fits: fits.map(asset => ({ ...asset, previews: asset.previews.map(pageUrl),
+      media: asset.media.map(entry => ({ ...entry, file: pageUrl(entry.file) })) })) });
+  }
   if (req.method === 'GET' && url.pathname === '/api/similar') {
     const found = await similar(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
     return sendJson(res, 200, { sounds: found && found.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/scene') {
     const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir,
-      { mesh: url.searchParams.get('mesh'), candidates: url.searchParams.getAll('candidate') });
+      url.searchParams.get('mesh'));
     const materials = Object.fromEntries(Object.entries(found.materials).map(([name, maps]) =>
       [name, Object.fromEntries(Object.entries(maps).map(([map, file]) => [map, pageUrl(file)]))]));
     return sendJson(res, 200, { ...found, model: pageUrl(found.model), animation: pageUrl(found.animation), materials });

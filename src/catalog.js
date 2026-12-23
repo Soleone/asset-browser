@@ -1,16 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as letOthersRun } from 'node:timers/promises';
+import { readRigs, rigOf } from './rigs.js';
 import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 8;
+const schemaVersion = 9;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -108,6 +109,14 @@ function migrate(db) {
     CREATE TABLE IF NOT EXISTS pack_revisions (
       pack TEXT NOT NULL PRIMARY KEY,
       revision TEXT NOT NULL
+    );
+    -- Which mannequin the bones of a pack's skeleton match, null for neither, and its leg length in meters.
+    CREATE TABLE IF NOT EXISTS rigs (
+      pack TEXT NOT NULL,
+      skeleton TEXT NOT NULL,
+      rig TEXT,
+      legs REAL,
+      PRIMARY KEY(pack, skeleton)
     );
     CREATE TABLE IF NOT EXISTS packages (
       pack TEXT NOT NULL,
@@ -255,6 +264,7 @@ export function saveAssets(db, pack, records, { packages = [], prune = true } = 
   return transaction(db, () => {
     if (prune) db.prepare('INSERT OR REPLACE INTO pack_revisions VALUES (?, ?)').run(pack, randomUUID());
     db.prepare('DELETE FROM packages WHERE pack = ?').run(pack);
+    db.prepare('DELETE FROM rigs WHERE pack = ?').run(pack);
     db.prepare('DELETE FROM package_uses WHERE pack = ?').run(pack);
     const addPackage = db.prepare('INSERT INTO packages(pack, package, bytes) VALUES (?, ?, ?)');
     const addUse = db.prepare('INSERT OR IGNORE INTO package_uses(pack, package, uses) VALUES (?, ?, ?)');
@@ -519,6 +529,9 @@ function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAni
   if (skeleton === 'mannequin') {
     clauses.push(`json_extract(a.source, '$.Skeleton') IN (SELECT DISTINCT json_extract(m.source, '$.Skeleton')
       FROM assets m WHERE ${mannequinMesh('m')})`);
+  } else if (skeleton === 'ue5-mannequin' || skeleton === 'ue4-mannequin') {
+    clauses.push(`${rigOf('a')} = ?`);
+    args.push(skeleton.slice(0, 3));
   } else if (skeleton !== null) {
     clauses.push(`json_extract(a.source, '$.Skeleton') = ?`);
     args.push(skeleton);
@@ -653,7 +666,8 @@ async function related(db, embedder, query, filter, direct, signal) {
 // A "quoted phrase" matches only those words in that order as written, and brings no related matches.
 // fields picks where words are looked for: the index columns name, source, caption and tags, and "meaning" for related
 // matches; leaving "meaning" out leaves out related matches.
-// skeleton takes a stored Skeleton value or the mannequin alias for rigs used by cataloged stock mannequin meshes.
+// skeleton takes a stored Skeleton value, the mannequin alias for rigs used by cataloged stock mannequin meshes, or
+// ue5-mannequin or ue4-mannequin for everything whose bones match that mannequin's.
 // minAnimations keeps assets whose skeleton has at least that many clips, and each of withAnimation's phrases those
 // whose skeleton has an animation matching it. A skeletal mesh result tells its skeleton's clip count and, per phrase,
 // the animations that match it.
@@ -666,6 +680,7 @@ export async function search(db, query, { list, pack = null, kind = null, skelet
   withAnimation = [], includeMannequin = false, tags = [], aiTags = [], labeled = false, fields = searchFields, packScope, downloaded, project, onlyProject = false, ids, withKindCounts, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
   if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
+  if (skeleton === 'ue5-mannequin' || skeleton === 'ue4-mannequin') readRigs(db, previewDir);
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
   const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, labeled, packScope, downloaded, project, onlyProject, ids };
@@ -723,12 +738,6 @@ export function assetAt(db, pack, path, previewDir) {
 }
 
 // Packages that are not catalog assets (skeletons, material functions) come back as { path, name } only.
-// Prefer positive evidence from a stock UE5 mesh in the same pack over a skeleton filename alone.
-// A generated motion is always made on Manny.
-const mannyClips = `a.kind = 'animation' AND a.media LIKE '%"animation"%' AND (json_extract(a.source, '$.generated.kind') = 'motion'
-  OR (a.pack, json_extract(a.source, '$.Skeleton')) IN (SELECT pack, json_extract(source, '$.Skeleton') FROM assets
-    WHERE kind = 'skeletal-mesh' AND lower(name) IN ('skm_manny', 'skm_manny_simple', 'skm_quinn', 'skm_quinn_simple')))`;
-
 // mesh is the skeletal mesh an animation plays on by default, its own pack's first.
 // Every look of a generated mesh, the original first. Empty when it has only one.
 function skins(db, pack, path) {
@@ -749,7 +758,7 @@ export function links(db, pack, path, previewDir) {
     return row ? present(previewDir, row) : { path: packageName, name: leaf(packageName) };
   };
   const packageName = packageOf(path);
-  const { skeleton, kind, previewRig } = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS skeleton, kind, json_extract(source, '$.previewRig') AS previewRig FROM assets WHERE pack = ? AND path = ?`)
+  const { skeleton, kind } = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS skeleton, kind FROM assets WHERE pack = ? AND path = ?`)
     .get(pack, path) ?? {};
   const fitting = kind === 'animation' && skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'skeletal-mesh'
     AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%' ORDER BY pack != ?, pack`).all(skeleton, pack) : [];
@@ -757,10 +766,8 @@ export function links(db, pack, path, previewDir) {
   return {
     mesh: mesh ? present(previewDir, mesh) : null,
     skeleton: skeleton ?? null,
-    // The other animations on the same skeleton, in any pack, its own pack's first.
-    animations: previewRig === 'manny' && kind === 'skeletal-mesh' ? db.prepare(`SELECT ${columns} FROM assets a WHERE ${mannyClips}
-      AND a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1) ORDER BY a.name, a.pack, a.path`).all().map(row => present(previewDir, row))
-      : skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'animation' AND json_extract(source, '$.Skeleton') = ?
+    // The other animations on an animation's skeleton, in any pack, its own pack's first.
+    animations: kind === 'animation' && skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'animation' AND json_extract(source, '$.Skeleton') = ?
       AND NOT (pack = ? AND path = ?) ORDER BY pack != ?, pack, path`).all(skeleton, pack, path, pack).map(row => present(previewDir, row)) : [],
     skins: skins(db, pack, path).map(row => present(previewDir, row)),
     uses: db.prepare('SELECT uses AS p FROM package_uses WHERE pack = ? AND package = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
@@ -777,30 +784,6 @@ export async function similar(db, pack, path, previewDir, limit = 12) {
   return rank(sounds, new Float32Array(own.soundVector.slice().buffer), -Infinity, id => id !== own.id).slice(0, limit)
     .map(id => present(previewDir, get.get(id)));
 }
-
-// Names of the nodes a glTF file has and of those its first animation moves, read from its JSON chunk alone.
-// Stored files never change, so each is read once. shortcut: unbounded cache, fine for a session's worth of files.
-const nodeNames = new Map();
-function gltfNodes(file) {
-  if (!nodeNames.has(file)) {
-    const fd = openSync(file, 'r');
-    try {
-      const header = Buffer.alloc(20);
-      readSync(fd, header, 0, 20, 0);
-      const chunk = Buffer.alloc(header.readUInt32LE(12));
-      readSync(fd, chunk, 0, chunk.length, 20);
-      const { nodes = [], animations = [] } = JSON.parse(chunk.toString());
-      nodeNames.set(file, { all: new Set(nodes.map(node => node.name)),
-        animated: new Set((animations[0]?.channels ?? []).map(channel => nodes[channel.target.node]?.name)) });
-    } finally {
-      closeSync(fd);
-    }
-  }
-  return nodeNames.get(file);
-}
-
-// A mesh from another pack can play an animation when it has at least half the bones the animation moves.
-const MIN_SHARED_BONES = 0.5;
 
 // Packs ship Epic's grey mannequin to demo their animations; it is a stand-in for the pack's own character.
 const standIn = /mannequin|manny|quinn/i;
@@ -828,12 +811,51 @@ function byDefault(db, meshes) {
     .map(({ mesh }) => mesh);
 }
 
+// The mesh an animation plays on by default: one from its own pack that shares its skeleton, else the mannequin.
+const defaultMesh = (db, { pack, skeleton, rig }) => byDefault(db, db.prepare(`SELECT pack, path, name, source, media FROM assets
+  WHERE pack = ? AND kind = 'skeletal-mesh' AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%'`).all(pack, skeleton))[0]
+  ?? (rig ? mannequinRow(db) : null);
+
+// Whether a mannequin-boned mesh is a whole character instead of a part. Measured in leg lengths, parts such as trousers
+// or a helmet reach 1.3 high and whole bodies start at 1.5, also without a head. Eyes and teeth count from the floor, but
+// are narrow.
+const wholeBody = ([width, , height], legs) => height / 100 >= legs * 1.45 && width >= height * 0.2;
+
+// The clips a skeletal mesh can play, or the whole characters that can play an animation: those on the same skeleton in
+// any pack, and when its bones match a mannequin's, everything else that does. Each name once, since many packs ship the
+// same mannequin and clips: the asset's own pack first, then generated ones, then the same mannequin. An animation's default
+// mesh leads. close marks what was made for the other mannequin: UE4's and UE5's differ in the spine, hands and feet. Hidden packs are left out, except its own.
+export function fitting(db, pack, path, previewDir) {
+  readRigs(db, previewDir);
+  const { kind, skeleton, rig } = db.prepare(`SELECT a.kind, json_extract(source, '$.Skeleton') AS skeleton, ${rigOf('a')} AS rig
+    FROM assets a WHERE pack = ? AND path = ?`).get(pack, path) ?? {};
+  if (kind !== 'animation' && kind !== 'skeletal-mesh') return { rig: null, fits: [] };
+  const [other, role] = kind === 'animation' ? ['skeletal-mesh', 'model'] : ['animation', 'animation'];
+  const rows = db.prepare(`SELECT * FROM (SELECT a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, ${rigOf('a')} AS rig,
+      (SELECT legs FROM rigs r WHERE r.pack = a.pack AND r.skeleton = json_extract(a.source, '$.Skeleton')) AS legs FROM assets a
+    WHERE a.kind = ? AND a.media LIKE ? AND ${notComposite('a')}
+      AND (a.pack = ? OR a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1)))
+    WHERE json_extract(source, '$.Skeleton') = ? OR (rig IS NOT NULL AND ? IS NOT NULL)`)
+    .all(other, `%"${role}"%`, pack, skeleton, rig).map(row => ({ ...row, metadata: JSON.parse(row.source) }));
+  const first = kind === 'animation' ? defaultMesh(db, { pack, skeleton, rig }) : null;
+  const order = [row => row.pack === first?.pack && row.path === first.path, row => kind === 'skeletal-mesh' && row.pack === pack,
+    row => row.metadata.generated, row => row.pack === pack, row => row.metadata.Skeleton === skeleton, row => row.rig === rig, () => true];
+  const names = new Set();
+  const fits = rows.filter(({ metadata: { sizeCm }, legs }) => kind === 'skeletal-mesh' || !legs || !sizeCm || wholeBody(sizeCm, legs))
+    .map(row => ({ row, rank: order.findIndex(leads => leads(row)) }))
+    .sort((a, b) => a.rank - b.rank || a.row.name.localeCompare(b.row.name))
+    .filter(({ row }) => !names.has(row.name.toLowerCase()) && names.add(row.name.toLowerCase()))
+    .map(({ row }) => ({ pack: row.pack, path: row.path, name: row.name, kind: row.kind, close: row.rig !== (rig ?? null),
+      metadata: { generated: row.metadata.generated }, previews: JSON.parse(row.previews), media: JSON.parse(row.media) }));
+  return { rig: rig ?? null, fits };
+}
+
 // What the viewer draws: the model or animation, and for each material slot its baked material ("material"), or else
-// its textures by map, inherited from parent materials. An animation plays on a mesh from its pack that shares its
-// skeleton, a generated motion on the mannequin, and either on a candidate mesh (given as "pack\npath") from any pack
-// that has its bones: the chosen one when it is one of these, else the first.
-export function scene(db, pack, path, previewDir, { mesh: chosen = null, candidates = [] } = {}) {
-  const get = db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, ${media} AS media, a.previews FROM assets a WHERE a.pack = ? AND a.path = ?`);
+// its textures by map, inherited from parent materials. An animation plays on the chosen mesh (given as "pack\npath")
+// when that fits, else on its default mesh.
+export function scene(db, pack, path, previewDir, chosen = null) {
+  readRigs(db, previewDir);
+  const get = db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, ${media} AS media, a.previews, ${rigOf('a')} AS rig FROM assets a WHERE a.pack = ? AND a.path = ?`);
   const file = (row, role) => {
     const entry = row && JSON.parse(row.media).find(m => m.role === role);
     return entry ? join(previewDir, entry.file) : null;
@@ -853,29 +875,18 @@ export function scene(db, pack, path, previewDir, { mesh: chosen = null, candida
   const asset = get.get(pack, path);
   if (!asset) throw new Error(`No asset ${path} in pack ${pack}`);
   const animation = asset.kind === 'animation' ? file(asset, 'animation') : null;
-  const { Skeleton, generated } = JSON.parse(asset.source);
-  const own = animation && generated ? [mannequinRow(db)].filter(Boolean)
-    : !animation || !Skeleton ? [] : byDefault(db, db.prepare(`SELECT pack, path, name, source, media FROM assets
-    WHERE pack = ? AND kind = 'skeletal-mesh' AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%'`)
-    .all(pack, Skeleton));
-  const key = row => `${row.pack}\n${row.path}`;
-  const fits = row => {
-    const { animated } = gltfNodes(animation);
-    const { all } = gltfNodes(file(row, 'model'));
-    return animated.size > 0 && [...animated].filter(name => all.has(name)).length >= animated.size * MIN_SHARED_BONES;
-  };
-  const others = !animation ? [] : [...new Set(candidates)].map(candidate => get.get(...candidate.split('\n')))
-    .filter(row => row?.kind === 'skeletal-mesh' && file(row, 'model') && !own.some(m => key(m) === key(row)) && fits(row));
-  const meshes = [...own, ...others];
-  const mesh = asset.kind !== 'animation' ? asset : meshes.find(m => key(m) === chosen) ?? meshes[0];
+  const { Skeleton = null } = JSON.parse(asset.source);
+  const wanted = animation && chosen ? get.get(...chosen.split('\n')) : null;
+  const fits = wanted?.kind === 'skeletal-mesh' && file(wanted, 'model')
+    && ((asset.rig && wanted.rig) || (Skeleton && JSON.parse(wanted.source).Skeleton === Skeleton));
+  const mesh = asset.kind !== 'animation' ? asset : fits ? wanted
+    : animation ? defaultMesh(db, { pack, skeleton: Skeleton, rig: asset.rig }) : null;
   const meshSource = mesh && JSON.parse(mesh.source);
   const slots = asset.kind === 'material' ? [path] : meshSource?.embeddedMaterials ? [] : (meshSource?.materialSlots ?? []).filter(Boolean);
-  const named = row => row && { pack: row.pack, path: row.path, name: row.name };
   return {
     model: file(mesh, 'model'),
     animation,
-    mesh: asset.kind === 'animation' ? named(mesh) ?? null : null,
-    meshes: meshes.map(named),
+    mesh: asset.kind === 'animation' && mesh ? { pack: mesh.pack, path: mesh.path, name: mesh.name } : null,
     // With no replacement media, let the viewer keep the material that came with the primitive.
     materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(mesh?.pack ?? pack, slot)])
       .filter(([, maps]) => Object.keys(maps).length)),

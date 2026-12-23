@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { motionSets, openCatalog, packs, saveMotionSet, scene, search, workRevision, links } from '../src/catalog.js';
+import { fitting, motionSets, openCatalog, packs, saveAssets, saveMotionSet, scene, search, workRevision } from '../src/catalog.js';
 import { projects } from '../src/fetch.js';
 import { record, redo } from '../src/steps.js';
 
@@ -27,24 +27,70 @@ function catalog(t) {
   return { db, file, add };
 }
 
-test('preview.manny: rigged generated models discover playable clips on a known Manny rig without claiming an Unreal skeleton', t => {
-  const { db, add } = catalog(t);
-  const source = { Skeleton: 'MannyRig' };
-  const media = '[{"role":"animation","file":"walk.glb"}]';
-  add('Undead', { kind: 'skeletal-mesh', source: { previewRig: 'manny' } });
-  add('StaticPreview', { kind: 'skeletal-mesh', source: { generated: { kind: 'character' } } });
-  add('SKM_Manny_Simple', { kind: 'skeletal-mesh', pack: 'B', source });
-  add('Walk', { kind: 'animation', pack: 'B', source, media });
-  add('Missing', { kind: 'animation', pack: 'B', source });
-  add('OtherRig', { kind: 'animation', pack: 'B', source: { Skeleton: 'Creature' }, media });
-  add('Generated', { kind: 'animation', pack: 'C', source: { generated: { kind: 'motion' } }, media });
-  add('Unverified', { kind: 'animation', pack: 'C', source, media });
-  const get = name => links(db, 'A', `/Game/${name}.${name}`, 'previews');
-  assert.deepEqual(get('Undead').animations.map(a => a.name), ['Generated', 'Walk']);
-  assert.equal(get('Undead').skeleton, null);
-  assert.deepEqual(get('StaticPreview').animations, []);
-  db.exec("INSERT INTO pack_preferences(pack,hidden) VALUES ('B',1)");
-  assert.deepEqual(get('Undead').animations.map(a => a.name), ['Generated']);
+// A stored file with Epic's bone names, each lying along the X axis the mannequins use. A creature has them the other way around.
+function writeRig(dir, name, { spine = 5, creature = false } = {}) {
+  const side = creature ? -1 : 1;
+  const nodes = [['pelvis', 0], ...Array.from({ length: spine }, (_, i) => [`spine_0${i + 1}`, 0.1]),
+    ...[['l', 1], ['r', -1]].flatMap(([s, x]) => [[`clavicle_${s}`, x * 0.1], [`upperarm_${s}`, x * 0.2], [`lowerarm_${s}`, x * 0.3], [`hand_${s}`, x * 0.3],
+      [`thigh_${s}`, x * -0.1], [`calf_${s}`, x * -0.4], [`foot_${s}`, x * -0.4]])];
+  const json = Buffer.from(JSON.stringify({ nodes: nodes.map(([bone, x]) => ({ name: bone, translation: [x * side, 0, 0] })) }));
+  const header = Buffer.alloc(20);
+  header.writeUInt32LE(json.length, 12);
+  writeFileSync(join(dir, name), Buffer.concat([header, json]));
+}
+
+test('preview.fits: clips and characters find each other across packs by their bones', t => {
+  const { db, file, add } = catalog(t);
+  const previews = dirname(file);
+  for (const [name, options] of [['manny.glb'], ['ue4.glb', { spine: 3 }], ['cat.glb', { creature: true }]]) writeRig(previews, name, options);
+  const clip = (name, pack, Skeleton, glb) => add(name, { pack, kind: 'animation', source: { Skeleton }, media: `[{"role":"animation","file":"${glb}"}]` });
+  const mesh = (name, pack, source, glb = 'manny.glb') => add(name, { pack, kind: 'skeletal-mesh', source, media: `[{"role":"model","file":"${glb}"}]` });
+  clip('Walk', 'New', 'Manny', 'manny.glb');
+  clip('Run', 'Old', 'UE4', 'ue4.glb');
+  clip('Walk', 'Old', 'UE4', 'ue4.glb');
+  clip('Pounce', 'Zoo', 'Cat', 'cat.glb');
+  add('Montage', { pack: 'New', kind: 'animation', source: { Skeleton: 'Manny', unrealClass: 'AnimMontage' }, media: '[{"role":"animation","file":"manny.glb"}]' });
+  add('Talk', { pack: 'Mine', kind: 'animation', source: { generated: { kind: 'motion' } }, media: '[{"role":"animation","file":"talk.glb"}]' });
+  mesh('SKM_Manny', 'New', { Skeleton: 'Manny', Triangles: 900, sizeCm: [110, 40, 180] });
+  mesh('Manny_Trousers', 'New', { Skeleton: 'Manny', sizeCm: [40, 40, 100] });
+  mesh('Knight', 'Old', { Skeleton: 'UE4', sizeCm: [110, 40, 190] }, 'ue4.glb');
+  mesh('Cat', 'Zoo', { Skeleton: 'Cat', sizeCm: [30, 80, 40] }, 'cat.glb');
+  mesh('Guard', 'Mine', { previewRig: 'manny', sizeCm: [110, 40, 180], generated: { kind: 'character' } });
+  mesh('Statue', 'Mine', { generated: { kind: 'character' } });
+  const fits = (pack, name) => {
+    const found = fitting(db, pack, `/Game/${name}.${name}`, previews);
+    return [found.rig, ...found.fits.map(fit => `${fit.pack}/${fit.name}${fit.close ? ' (close)' : ''}`)];
+  };
+  assert.deepEqual(fits('Mine', 'Guard'), ['ue5', 'Mine/Talk', 'New/Walk', 'Old/Run (close)'], 'a name once, the closest copy');
+  assert.deepEqual(fits('Old', 'Knight'), ['ue4', 'Old/Run', 'Old/Walk', 'Mine/Talk (close)']);
+  assert.deepEqual(fits('New', 'Manny_Trousers'), fits('New', 'SKM_Manny'), 'a part plays clips too');
+  assert.deepEqual(fits('New', 'Walk'), ['ue5', 'New/SKM_Manny', 'Mine/Guard', 'Old/Knight (close)'], 'but is not offered as a character');
+  assert.deepEqual(fits('Mine', 'Talk'), fits('New', 'Walk'), 'a generated motion starts on Manny');
+  assert.deepEqual([fits('Zoo', 'Cat'), fits('Zoo', 'Pounce')], [[null, 'Zoo/Pounce'], [null, 'Zoo/Cat']], 'an animal with the same bone names keeps to its own');
+  assert.deepEqual(fits('Mine', 'Statue'), [null]);
+
+  const plays = (clip, on) => scene(db, ...clip, previews, on).mesh?.name;
+  const walk = ['New', '/Game/Walk.Walk'];
+  assert.deepEqual([plays(walk), plays(walk, 'Mine\n/Game/Guard.Guard'), plays(walk, 'Zoo\n/Game/Cat.Cat')], ['SKM_Manny', 'Guard', 'SKM_Manny']);
+
+  db.exec("INSERT INTO pack_preferences(pack,hidden) VALUES ('Old',1)");
+  assert.deepEqual(fits('Mine', 'Guard'), ['ue5', 'Mine/Talk', 'New/Walk']);
+  assert.deepEqual(fits('Old', 'Knight').slice(1, 3), ['Old/Run', 'Old/Walk'], 'a hidden pack keeps its own');
+});
+
+test('browse.mannequin: a mannequin filter lists the clips and meshes with its bones', async t => {
+  const { db, file, add } = catalog(t);
+  const previews = dirname(file);
+  writeRig(previews, 'manny.glb');
+  writeRig(previews, 'ue4.glb', { spine: 3 });
+  add('Walk', { kind: 'animation', source: { Skeleton: 'A' }, media: '[{"role":"animation","file":"manny.glb"}]' });
+  add('Knight', { kind: 'skeletal-mesh', source: { Skeleton: 'B' }, media: '[{"role":"model","file":"ue4.glb"}]' });
+  add('Guard', { kind: 'skeletal-mesh', source: { previewRig: 'manny' } });
+  const names = async skeleton => (await search(db, '', { skeleton, limit: 9, offset: 0 }, previews, null)).results.map(a => a.name).sort();
+  assert.deepEqual([await names('ue5-mannequin'), await names('ue4-mannequin')], [['Guard', 'Walk'], ['Knight']]);
+  const replaced = { path: '/Game/Knight.Knight', name: 'Knight', kind: 'skeletal-mesh', source: '{"Skeleton":"B"}', previews: '[]', previewKey: '', media: [{ role: 'model', file: 'manny.glb' }] };
+  saveAssets(db, 'A', [replaced]);
+  assert.deepEqual(await names('ue5-mannequin'), ['Knight'], 'a pack imported again is read again');
 });
 
 test('a slot without preview media does not override the model material', t => {

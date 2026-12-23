@@ -85,7 +85,8 @@ const help = `Usage:
 Search returns word matches first, then assets with a similar meaning once import has embedded them. Each result's text says
 everything known about the asset; --hide-composites leaves out sound cues, blend spaces and montages, which only arrange sounds or clips already listed.
 --skeleton lists assets on the Skeleton value in a result's metadata; use --skeleton mannequin to search the rigs
-used by stock mannequin meshes across packs.
+used by stock mannequin meshes across packs. --skeleton ue5-mannequin or ue4-mannequin lists everything
+with that mannequin's bones, whatever its skeleton is called.
 --min-animations keeps assets whose skeleton has at least that many clips (blend spaces and montages
 not counted), in any pack; --with-animation keeps those whose skeleton has an animation with all those words in its name
 or tags, and repeats, e.g. --kind skeletal-mesh --min-animations 20 --with-animation hit --with-animation death.

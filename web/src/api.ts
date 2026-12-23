@@ -42,9 +42,8 @@ type MeshRef = { pack: string; path: string; name: string };
 export type Scene = {
   model: string | null;
   animation: string | null;
-  /** For an animation: the skeletal meshes it can play on, and the one it does. */
+  /** For an animation: the skeletal mesh it plays on. */
   mesh: MeshRef | null;
-  meshes: MeshRef[];
   materials: Record<string, Record<string, string>>;
 };
 
@@ -517,7 +516,7 @@ export function generatedSound(asset: Asset): GeneratedSound | null {
   return { prompt: meta.prompt, duration: meta.duration, seed: meta.seed };
 }
 
-export const generatedMotion = (asset: Asset) =>
+export const generatedMotion = (asset: Pick<Asset, "kind" | "metadata">) =>
   asset.kind === "animation"
     ? ((asset.metadata.generated as { prompt: string; seed: number } | undefined) ?? null)
     : null;
@@ -607,7 +606,7 @@ export const searchAssets = (
   );
 };
 
-/** skeleton: the stored Skeleton value; animations: the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
+/** skeleton: the stored Skeleton value; animations: for an animation, the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
 export const loadLinks = (asset: Asset) =>
   api<{
     uses: Linked[];
@@ -621,6 +620,16 @@ export const loadLinks = (asset: Asset) =>
     skins: Asset[];
   }>(`/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
 
+/** A clip a character can play, or a character that can play a clip. close: made for the other of Epic's mannequins. */
+export type FittingAsset = Pick<
+  Asset,
+  "pack" | "path" | "name" | "kind" | "metadata" | "previews" | "media"
+> & { close: boolean };
+/** rig: the mannequin whose bones it has, null when it has others. */
+export type Fitting = { rig: "ue5" | "ue4" | null; fits: FittingAsset[] };
+export const loadFitting = (asset: Asset) =>
+  api<Fitting>(`/api/fitting?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
+
 /** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */
 export const loadSimilar = (asset: Asset) =>
   api<{ sounds: Asset[] | null }>(
@@ -630,16 +639,17 @@ export const loadSimilar = (asset: Asset) =>
 export const loadAsset = (pack: string, path: string) =>
   api<Asset>(`/api/asset?${new URLSearchParams({ pack, path })}`);
 
-export const animationCandidates = (): string[] =>
+/** The characters listed first for every animation they fit, as asset keys. */
+export const favoriteMeshes = (): string[] =>
   JSON.parse(localStorage.getItem("meshCandidates") ?? "[]");
+/** The mesh animations last played on. Every animation tries it, so stepping through them keeps it wherever it fits. */
 export const lastMesh = () => localStorage.getItem("animationMesh");
 export function selectAnimationMesh(key: string) {
   localStorage.setItem("animationMesh", key);
 }
-export function setCandidate(key: string, enabled: boolean) {
-  const next = animationCandidates().filter((other) => other !== key);
+export function setFavoriteMesh(key: string, enabled: boolean) {
+  const next = favoriteMeshes().filter((other) => other !== key);
   if (enabled) next.push(key);
-  else if (lastMesh() === key) localStorage.removeItem("animationMesh");
   localStorage.setItem("meshCandidates", JSON.stringify(next));
   return next;
 }
@@ -650,18 +660,9 @@ export function refreshedPreview(asset: Asset) {
   scenes.clear();
   return loadAsset(asset.pack, asset.path);
 }
-// mesh and candidates are asset keys: the mesh to play an animation on, and meshes from other packs it may play on.
-export const loadScene = (
-  asset: { pack: string; path: string },
-  mesh: string | null,
-  candidates: string[],
-) => {
-  const url = `/api/scene?${new URLSearchParams([
-    ["pack", asset.pack],
-    ["path", asset.path],
-    ["mesh", mesh ?? ""],
-    ...candidates.map((key) => ["candidate", key]),
-  ])}`;
+// mesh is the asset key of the mesh to play an animation on, when that fits.
+export const loadScene = (asset: { pack: string; path: string }, mesh: string | null) => {
+  const url = `/api/scene?${new URLSearchParams({ pack: asset.pack, path: asset.path, mesh: mesh ?? "" })}`;
   let scene = scenes.get(url);
   if (!scene) scenes.set(url, (scene = api<Scene>(url)));
   return scene;

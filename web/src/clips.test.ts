@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import { type Asset } from "@/api";
 import {
+  type Clip,
   actionCounts,
   candidates,
   clipsFor,
@@ -18,7 +18,7 @@ const animation = (pack: string, path: string) =>
     path,
     name: path,
     media: [{ role: "animation", file: `${pack}${path}` }],
-  }) as unknown as Asset;
+  }) as unknown as Clip;
 
 test("preview.manny: same-named clips show once, the first pack's copy kept", () => {
   const items = [clip("own", "MM_Idle"), clip("fab", "MM_Idle"), clip("fab", "MM_Run_Fwd")];

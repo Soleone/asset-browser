@@ -1,6 +1,6 @@
 import type { Asset } from "@/api";
 
-export function Thumb({ asset }: { asset: Asset }) {
+export function Thumb({ asset }: { asset: Pick<Asset, "name" | "kind" | "previews"> }) {
   return asset.previews[0] ? (
     <img
       className="aspect-square w-full bg-muted object-contain"

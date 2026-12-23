@@ -433,10 +433,8 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   await writeGlb(join(f.dir, 'MI_Baked.glb'), 'MI_Baked');
   await writeRig(join(f.dir, 'A_Walk.glb'), ['pelvis', 'spine'], true);
   await writeRig(join(f.dir, 'SK_Human.glb'), ['pelvis', 'spine']);
-  await writeRig(join(f.dir, 'SK_Crate.glb'), ['lid']);
   await f.cli('ingest', f.writeManifest('Humans', [
     { path: '/Game/SK_Human.SK_Human', name: 'SK_Human', kind: 'skeletal-mesh', media: [{ role: 'model', file: 'SK_Human.glb' }] },
-    { path: '/Game/SK_Crate.SK_Crate', name: 'SK_Crate', kind: 'skeletal-mesh', media: [{ role: 'model', file: 'SK_Crate.glb' }] },
   ]));
   for (const name of ['T_Skin', 'T_Skin_N']) {
     await sharp({ create: { width: 4, height: 4, channels: 3, background: '#808080' } }).png().toFile(join(f.dir, `${name}.png`));
@@ -469,8 +467,7 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
-  const scene = async (path, mesh = '', candidates = []) => (await fetch(new URL(`/api/scene?${new URLSearchParams([
-    ['pack', 'Ogres'], ['path', path], ['mesh', mesh], ...candidates.map(c => ['candidate', c])])}`, url))).json();
+  const scene = async (path, mesh = '') => (await fetch(new URL(`/api/scene?${new URLSearchParams({ pack: 'Ogres', path, mesh })}`, url))).json();
   const file = async name => {
     const asset = (await f.cli('search', name)).results.find(a => a.name === name);
     return (asset.media[0]?.file ?? asset.previews[0]).replace(/.*[\\/]/, '/previews/');
@@ -482,12 +479,6 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     animation: await file('A_Walk'),
     materials: { MI_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin_N') } },
     mesh: { pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' },
-    meshes: [{ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' },
-      { pack: 'Ogres', path: '/Game/Arms/SK_Arms.SK_Arms', name: 'SK_Arms' },
-      { pack: 'Ogres', path: '/Game/Frost/SK_Ogre_Frost.SK_Ogre_Frost', name: 'SK_Ogre_Frost' },
-      { pack: 'Ogres', path: '/Game/Base/SK_Ogre_Base.SK_Ogre_Base', name: 'SK_Ogre_Base' },
-      { pack: 'Ogres', path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief' },
-      { pack: 'Ogres', path: '/Game/Demo/SK_Mannequin.SK_Mannequin', name: 'SK_Mannequin' }],
   });
   assert.deepEqual(await scene('/Game/BS_Walk.BS_Walk'), walk, 'a blend space plays the clip it uses');
   const links = await (await fetch(new URL(`/api/links?${new URLSearchParams({ pack: 'Ogres', path: '/Game/A_Walk.A_Walk' })}`, url))).json();
@@ -497,13 +488,12 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   const opened = await (await fetch(new URL(`/api/asset?${new URLSearchParams({ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre' })}`, url))).json();
   assert.deepEqual([opened.name, opened.facts[0]], ['SK_Ogre', ['Kind', 'skeletal mesh']], 'a link opens an asset by pack and path');
   assert.deepEqual((await f.cli('search', '--skeleton', skeleton)).results.map(a => a.name).sort(), ['A_Walk', 'BS_Walk', 'SK_Arms', 'SK_Mannequin', 'SK_Ogre', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Ogre_Frost']);
+  const { rig, fits } = await (await fetch(new URL(`/api/fitting?${new URLSearchParams({ pack: 'Ogres', path: '/Game/A_Walk.A_Walk' })}`, url))).json();
+  assert.deepEqual([rig, fits.map(a => a.name)], [null, ['SK_Ogre', 'SK_Arms', 'SK_Mannequin', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Ogre_Frost']], 'its default mesh leads the others it can play on');
+  assert.equal(fits[0].media[0].file, await file('SK_Ogre'));
   const chief = await scene('/Game/A_Walk.A_Walk', 'Ogres\n/Game/SK_Ogre_Chief.SK_Ogre_Chief');
   assert.deepEqual([chief.mesh.name, chief.model], ['SK_Ogre_Chief', await file('SK_Ogre_Chief')], 'the chosen mesh plays it');
-  const human = await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human',
-    ['Humans\n/Game/SK_Human.SK_Human', 'Humans\n/Game/SK_Crate.SK_Crate']);
-  assert.deepEqual(human.meshes.map(m => m.name), ['SK_Ogre', 'SK_Arms', 'SK_Ogre_Frost', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Mannequin', 'SK_Human'], 'a candidate with the bones joins, one without does not');
-  assert.deepEqual([human.mesh.name, human.model], ['SK_Human', await file('SK_Human')]);
-  assert.deepEqual((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a mesh from another pack plays only as a candidate');
+  assert.equal((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a chosen mesh with other bones is passed over');
   assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
   assert.deepEqual((await scene('/Game/MI_Baked.MI_Baked')).materials, { MI_Baked: { material: await file('MI_Baked') } }, 'a baked material replaces its texture maps');
   assert.deepEqual(await (await fetch(new URL('/api/mannequin', url))).json(), { model: await file('SK_Mannequin') }, 'the mannequin stands in for a person');

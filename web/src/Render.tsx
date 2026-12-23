@@ -41,7 +41,7 @@ const VIEW = new Vector3(Math.sin(Math.PI / 6), 0.35, Math.cos(Math.PI / 6)).nor
 export function Render({ pack, path }: { pack: string; path: string }) {
   const [scene, setScene] = useState<Scene | null>(null);
   useEffect(() => {
-    void loadScene({ pack, path }, null, []).then(
+    void loadScene({ pack, path }, null).then(
       (found) => {
         const sphere = !found.model && !found.animation;
         if (sphere && plain(found)) window.rendered = { skipped: "a material without textures" };

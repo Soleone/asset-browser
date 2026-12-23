@@ -573,6 +573,8 @@ export function App() {
   const counts = Object.fromEntries(catalog.lists.map((l) => [l.list, l.assets]));
   const lists = listNames.map((name) => ({ list: name, assets: counts[name] ?? 0 }));
   const { kindCounts } = page;
+  const rigged =
+    !SHOWCASE && query.kind !== "" && /^(animation|skeletal-mesh|,)+$/.test(query.kind);
   const kindItems = catalog.kinds.map((k) => ({
     value: k,
     label: k,
@@ -929,34 +931,50 @@ export function App() {
               />
             </div>
           )}
-          {!generate && (page.error || query.skeleton || query.ids || uncataloged > 0) && (
-            <div className="flex flex-wrap items-center gap-3 px-4 pt-3 text-sm text-muted-foreground">
-              {page.error && <p role="alert">{page.error}</p>}
-              {query.skeleton && (
-                <Badge
-                  variant="secondary"
-                  render={<button type="button" onClick={() => filter({ skeleton: "" })} />}
-                >
-                  <Bone />
-                  On {skeletonName(query.skeleton)}
-                  <X />
-                </Badge>
-              )}
-              {query.ids && (
-                <Badge
-                  variant="secondary"
-                  render={<button type="button" onClick={() => filter({ ids: "" })} />}
-                >
-                  <Bot />
-                  Chosen by the agent
-                  <X />
-                </Badge>
-              )}
-              {uncataloged > 0 && (
-                <p>{uncataloged.toLocaleString()} other project files aren’t in the catalog</p>
-              )}
-            </div>
-          )}
+          {!generate &&
+            (page.error || query.skeleton || rigged || query.ids || uncataloged > 0) && (
+              <div className="flex flex-wrap items-center gap-3 px-4 pt-3 text-sm text-muted-foreground">
+                {page.error && <p role="alert">{page.error}</p>}
+                {!query.skeleton && rigged && (
+                  <div role="group" aria-label="Skeleton" className="flex items-center gap-1">
+                    <Bone className="size-4" />
+                    {Object.entries(RIGS).map(([skeleton, name]) => (
+                      <Button
+                        key={skeleton}
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => filter({ skeleton })}
+                      >
+                        {name}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                {query.skeleton && (
+                  <Badge
+                    variant="secondary"
+                    render={<button type="button" onClick={() => filter({ skeleton: "" })} />}
+                  >
+                    <Bone />
+                    On {skeletonName(query.skeleton)}
+                    <X />
+                  </Badge>
+                )}
+                {query.ids && (
+                  <Badge
+                    variant="secondary"
+                    render={<button type="button" onClick={() => filter({ ids: "" })} />}
+                  >
+                    <Bot />
+                    Chosen by the agent
+                    <X />
+                  </Badge>
+                )}
+                {uncataloged > 0 && (
+                  <p>{uncataloged.toLocaleString()} other project files aren’t in the catalog</p>
+                )}
+              </div>
+            )}
           {generatePlace && (
             <Generate
               visible={generate}
@@ -1299,7 +1317,9 @@ export function App() {
 }
 
 // A Skeleton value reads "/Script/Engine.Skeleton'/Game/Hero/Hero_Skeleton.Hero_Skeleton'".
-const skeletonName = (value: string) => value.replace(/'$/, "").split(".").at(-1);
+const RIGS = { "ue5-mannequin": "UE5 mannequin", "ue4-mannequin": "UE4 mannequin" };
+const skeletonName = (value: string) =>
+  RIGS[value as keyof typeof RIGS] ?? value.replace(/'$/, "").split(".").at(-1);
 
 function NewListDialog({
   open,

@@ -3,6 +3,7 @@ import { type Asset, SHOWCASE } from "@/api";
 import { MotionSets } from "@/MotionSets";
 import {
   type Chosen,
+  type Clip,
   GROUPS,
   type Group,
   clipUrl,
@@ -27,7 +28,7 @@ export function AuditionPanel({
   onAddToProject,
 }: {
   character: Asset;
-  clips: Asset[];
+  clips: Clip[];
   /** The project chosen in the header, empty when none. */
   project: string;
   onAddToProject: (set: string) => void;
@@ -166,7 +167,7 @@ function RoleClip({
   onChange,
 }: {
   role: string;
-  clips: Asset[];
+  clips: Clip[];
   value: string | undefined;
   onChange: (url: string | undefined) => void;
 }) {

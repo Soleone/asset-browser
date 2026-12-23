@@ -2,7 +2,7 @@ import { type GLTF, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { type Asset } from "@/api";
 import { type Motion, canAudition, readMotion, remarks } from "@/audition";
-import { type Chosen, byCoverage, candidates, clipUrl, isAction } from "@/clips";
+import { type Chosen, type Clip, byCoverage, candidates, clipUrl, isAction } from "@/clips";
 import { fitClip } from "@/viewers/fit-clip";
 import { sceneOf } from "@/viewers/ModelView";
 
@@ -24,7 +24,7 @@ function modelAt(url: string) {
 export async function suggest(
   character: Asset,
   roles: string[],
-  clips: Asset[],
+  clips: Clip[],
   idleUrl: string | undefined,
 ): Promise<Chosen> {
   const model = await modelAt((await sceneOf(character)).model!);
@@ -39,7 +39,7 @@ export async function suggest(
   const motions = new Map<string, Motion>(
     await Promise.all([...urls].map(async (url) => [url, await read(url)] as const)),
   );
-  const fitting = (role: string, found: Asset[], idle?: Motion) => {
+  const fitting = (role: string, found: Clip[], idle?: Motion) => {
     const fit = found.filter((clip) => {
       const motion = motions.get(clipUrl(clip))!;
       return !remarks(new Map([...(idle ? [["Idle", idle] as const] : []), [role, motion]])).length;

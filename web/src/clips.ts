@@ -1,4 +1,4 @@
-import { type Asset, type Linked, type MotionSet, assetKey, generatedMotion } from "@/api";
+import { type FittingAsset, type Linked, type MotionSet, assetKey, generatedMotion } from "@/api";
 
 // Animation packs name clips by their action, so a word in the name is enough to sort them.
 const ACTIONS = [
@@ -14,7 +14,11 @@ const ACTIONS = [
   "Climb",
 ];
 
-export const nameHas = (item: Linked, query: string) =>
+export type Clip = Omit<FittingAsset, "previews">;
+
+export const rigName = (rig: "ue5" | "ue4") => (rig === "ue5" ? "UE5 mannequin" : "UE4 mannequin");
+
+export const nameHas = (item: { name: string }, query: string) =>
   item.name.toLowerCase().includes(query.toLowerCase());
 
 // Many packs ship the same Epic mannequin clips. The server lists the asset's own pack first, so its copy stays.
@@ -24,7 +28,7 @@ export function uniqueNames<T extends Linked>(items: T[]): T[] {
   return items.filter((item) => !seen.has(item.name) && Boolean(seen.add(item.name)));
 }
 
-export const actionCounts = (items: Linked[]) =>
+export const actionCounts = (items: { name: string }[]) =>
   ACTIONS.map(
     (action) => [action, items.filter((item) => nameHas(item, action)).length] as const,
   ).filter(([, count]) => count > 0);
@@ -77,11 +81,16 @@ function fits(role: string, text: string) {
   return words.every((word) => says(text, word));
 }
 
-/** Clips for a role, the likeliest first: by name, then by what a generated one was asked to be. */
-export function clipsFor(role: string, clips: Asset[]) {
+/** Clips for a role, the likeliest first: those made for the character's own mannequin, by name, then by what a generated one was asked to be. */
+export function clipsFor(role: string, clips: Clip[]) {
   const named = clips
     .filter((clip) => fits(role, clip.name))
-    .sort((a, b) => a.name.length - b.name.length || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) =>
+        Number(a.close) - Number(b.close) ||
+        a.name.length - b.name.length ||
+        a.name.localeCompare(b.name),
+    );
   const asked = clips.filter(
     (clip) => !named.includes(clip) && fits(role, generatedMotion(clip)?.prompt ?? ""),
   );
@@ -89,7 +98,7 @@ export function clipsFor(role: string, clips: Asset[]) {
   return { matching, others: clips.filter((clip) => !matching.includes(clip)) };
 }
 
-export type Candidates = { role: string; found: Asset[] }[];
+export type Candidates = { role: string; found: Clip[] }[];
 /** Clips with the pack that covers most of the roles first, since those were made to go together. */
 export function byCoverage(roles: Candidates): Candidates {
   const covers = new Map<string, number>();
@@ -103,7 +112,7 @@ export function byCoverage(roles: Candidates): Candidates {
 }
 
 /** The clips worth loading to see how they move: a few by name from each pack. */
-export const candidates = (roles: string[], clips: Asset[]) =>
+export const candidates = (roles: string[], clips: Clip[]) =>
   byCoverage(roles.map((role) => ({ role, found: clipsFor(role, clips).matching }))).map(
     ({ role, found }) => ({
       role,
@@ -113,10 +122,10 @@ export const candidates = (roles: string[], clips: Asset[]) =>
     }),
   );
 
-export const clipUrl = (clip: Asset) => clip.media.find(({ role }) => role === "animation")!.file;
+export const clipUrl = (clip: Clip) => clip.media.find(({ role }) => role === "animation")!.file;
 
 /** What a set plays on a character with these clips, and the roles whose clip it can't have. */
-export function openSet(set: MotionSet, clips: Asset[]) {
+export function openSet(set: MotionSet, clips: Clip[]) {
   const found = set.clips.map(({ role, pack, path }) => ({
     role,
     clip:

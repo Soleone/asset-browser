@@ -8,7 +8,7 @@ import {
   useTexture,
 } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Bone as BoneIcon, Clapperboard, Grid3x3, Ruler } from "lucide-react";
+import { Clapperboard, Grid3x3, Ruler } from "lucide-react";
 import { type ReactNode, Suspense, use, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Bone,
@@ -29,31 +29,28 @@ import {
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import {
   type Asset,
+  type FittingAsset,
+  type Fitting,
   type Scene,
   assetKey,
   generatedMesh,
   loadMannequin,
   loadScene,
-  animationCandidates,
+  favoriteMeshes,
   lastMesh,
   selectAnimationMesh,
-  setCandidate,
+  setFavoriteMesh,
 } from "@/api";
 import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
-import { AnchoredSelectContent, OverlaySelectTrigger } from "@/components/variants/select";
-import { Select, SelectItem, SelectValue } from "@/components/ui/select";
+import { CharacterStrip } from "@/viewers/CharacterStrip";
 import { ClipSelect } from "@/viewers/ClipSelect";
 import { fitClip, onTheSpot } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
 
-// Skeletal meshes marked to show animations from other packs, and the mesh animations last played on, as asset keys.
-// Every animation tries the last mesh, so stepping through animations keeps it wherever it fits.
 export const sceneOf = (asset: Asset) =>
-  asset.kind === "animation"
-    ? loadScene(asset, lastMesh(), animationCandidates())
-    : loadScene(asset, null, []);
+  loadScene(asset, asset.kind === "animation" ? lastMesh() : null);
 // A slot's baked material is a small glTF ("material"); a slot without one has its textures by map.
 const textureUrls = (scene: Scene) => [
   ...new Set(
@@ -74,12 +71,24 @@ export const plain = (scene: Scene) =>
 // The 3D viewer and three.js load only when a panel shows a model, an animation or a material. It stays mounted while
 // stepping through assets and keeps showing the last model until the next one has loaded, and loads the neighbours
 // ahead so stepping to them is instant.
-export default function ModelView({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
+export default function ModelView({
+  asset,
+  playing,
+  characters,
+  neighbours,
+}: {
+  asset: Asset;
+  /** The clip a character plays, null while it stands. */
+  playing: FittingAsset | null;
+  /** Who an animation can play on, null until known and for anything else. */
+  characters: Fitting | null;
+  neighbours: Asset[];
+}) {
   const [pending, setPending] = useState<Scene | null>(null);
   const [shown, setShown] = useState<Scene | null>(null);
   const [ahead, setAhead] = useState<Scene[]>([]);
   const [chosen, setChosen] = useState(0);
-  const [candidates, setCandidates] = useState(animationCandidates);
+  const [favorites, setFavorites] = useState(favoriteMeshes);
   const [clip, setClip] = useState<string>();
   const [wireframe, setWireframe] = useState(false);
   const [person, setPerson] = useState(false);
@@ -87,11 +96,12 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
   const [mannequin, setMannequin] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
-    void sceneOf(asset).then((scene) => current && setPending(scene));
+    const scene = playing ? loadScene(playing, assetKey(asset)) : sceneOf(asset);
+    void scene.then((scene) => current && setPending(scene));
     return () => {
       current = false;
     };
-  }, [asset, chosen]);
+  }, [asset, playing, chosen]);
   useEffect(() => {
     void Promise.all(neighbours.map(sceneOf)).then(setAhead);
   }, [neighbours]);
@@ -99,141 +109,118 @@ export default function ModelView({ asset, neighbours }: { asset: Asset; neighbo
     selectAnimationMesh(mesh);
     setChosen((n) => n + 1);
   };
-  const candidate = candidates.includes(assetKey(asset));
-  const toggleCandidate = () => {
-    setCandidates(setCandidate(assetKey(asset), !candidate));
-    if (!candidate) selectAnimationMesh(assetKey(asset));
-  };
+  const favorite = favorites.includes(assetKey(asset));
   const sphere = shown !== null && !shown.model && !shown.animation;
   const bare = sphere && plain(shown);
   const url = shown?.model ?? shown?.animation;
   const ownClips = Object.keys(generatedMesh(asset)?.clips ?? {});
-  const meshes = pending?.meshes ?? [];
   return (
-    <div className="relative">
-      <Canvas
-        className={`aspect-square w-full rounded-lg bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
-        camera={{ fov: 35 }}
-        // The popup grows in with a scale transform; layout sizes ignore it, so the canvas isn't sized mid-animation.
-        resize={{ offsetSize: true }}
-      >
-        {pending && (
-          <Suspense fallback={null}>
-            <Loaded scene={pending} onLoaded={setShown} />
-          </Suspense>
-        )}
-        {ahead.map((scene, i) => (
-          <Suspense key={i} fallback={null}>
-            <Loaded scene={scene} />
-          </Suspense>
-        ))}
-        {person && (
-          <Suspense fallback={null}>
-            <LoadMannequin onLoaded={setMannequin} />
-          </Suspense>
-        )}
-        {shown && (
-          <Suspense fallback={null}>
-            <Fit refit={`${url}|${shown.animation}|${person}|${mannequin}`}>
-              <WithMaterials scene={shown}>
-                {(materials) =>
-                  sphere ? (
-                    <mesh material={Object.values(materials)[0]}>
-                      <sphereGeometry args={[0.5, 64, 32]} />
-                    </mesh>
-                  ) : (
-                    url && (
-                      <Model
-                        url={url}
-                        clipUrl={shown.animation ?? url}
-                        clipName={ownClips.length ? clip : undefined}
-                        materials={materials}
-                        wireframe={wireframe}
-                        person={person}
-                        mannequin={mannequin}
-                      />
-                    )
-                  )
-                }
-              </WithMaterials>
-            </Fit>
-          </Suspense>
-        )}
-        <Studio />
-        <OrbitControls makeDefault />
-      </Canvas>
-      {/* Until the first model loads, or for a material without textures, the thumbnail stands in. */}
-      {(!shown || (bare && shown === pending)) && (
-        <div className="absolute inset-0 overflow-hidden rounded-lg">
-          <Thumb asset={asset} />
-        </div>
-      )}
-      {!sphere && (
-        <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg bg-background/80 p-0.5 backdrop-blur">
-          <IconButton
-            label="Wireframe"
-            size="icon-sm"
-            variant={wireframe ? "secondary" : "ghost"}
-            onClick={() => setWireframe((w) => !w)}
-          >
-            <Grid3x3 />
-          </IconButton>
-          <IconButton
-            label="Person for scale"
-            size="icon-sm"
-            variant={person ? "secondary" : "ghost"}
-            onClick={() => setPerson((p) => !p)}
-          >
-            <Ruler />
-          </IconButton>
-          {asset.kind === "skeletal-mesh" &&
-            (!asset.metadata.generated || asset.metadata.previewRig === "manny") && (
-              <IconButton
-                label={
-                  candidate
-                    ? "Animation candidate: animations from other packs that share its bones play on it"
-                    : "Make it an animation candidate, so animations from other packs that share its bones play on it"
-                }
-                size="icon-sm"
-                variant={candidate ? "secondary" : "ghost"}
-                onClick={toggleCandidate}
-              >
-                <Clapperboard />
-              </IconButton>
-            )}
-        </div>
-      )}
-      {ownClips.length > 0 && (
-        <ClipSelect clips={ownClips} value={clip ?? ownClips[0]} onChange={setClip} />
-      )}
-      {pending?.mesh && (
-        <Select
-          items={meshes.map((m) => ({ value: assetKey(m), label: label(m, asset) }))}
-          value={assetKey(pending.mesh)}
-          onValueChange={(mesh) => mesh && choose(mesh)}
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="relative">
+        <Canvas
+          className={`aspect-square w-full rounded-lg bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
+          camera={{ fov: 35 }}
+          // The popup grows in with a scale transform; layout sizes ignore it, so the canvas isn't sized mid-animation.
+          resize={{ offsetSize: true }}
         >
-          <OverlaySelectTrigger
-            size="sm"
-            className="absolute bottom-2 left-2 max-w-[calc(100%-1rem)]"
-            title={label(pending.mesh, asset)}
-          >
-            <BoneIcon />
-            <SelectValue />
-          </OverlaySelectTrigger>
-          <AnchoredSelectContent>
-            {meshes.map((m) => (
-              <SelectItem key={assetKey(m)} value={assetKey(m)}>
-                {label(m, asset)}
-              </SelectItem>
-            ))}
-            {!candidates.length && (
-              <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">
-                Mark skeletal meshes from any pack as animation candidates to play animations on
-                them.
-              </p>
-            )}
-          </AnchoredSelectContent>
-        </Select>
+          {pending && (
+            <Suspense fallback={null}>
+              <Loaded scene={pending} onLoaded={setShown} />
+            </Suspense>
+          )}
+          {ahead.map((scene, i) => (
+            <Suspense key={i} fallback={null}>
+              <Loaded scene={scene} />
+            </Suspense>
+          ))}
+          {person && (
+            <Suspense fallback={null}>
+              <LoadMannequin onLoaded={setMannequin} />
+            </Suspense>
+          )}
+          {shown && (
+            <Suspense fallback={null}>
+              <Fit refit={`${url}|${shown.animation}|${person}|${mannequin}`}>
+                <WithMaterials scene={shown}>
+                  {(materials) =>
+                    sphere ? (
+                      <mesh material={Object.values(materials)[0]}>
+                        <sphereGeometry args={[0.5, 64, 32]} />
+                      </mesh>
+                    ) : (
+                      url && (
+                        <Model
+                          url={url}
+                          clipUrl={shown.animation ?? url}
+                          clipName={ownClips.length ? clip : undefined}
+                          materials={materials}
+                          wireframe={wireframe}
+                          person={person}
+                          mannequin={mannequin}
+                        />
+                      )
+                    )
+                  }
+                </WithMaterials>
+              </Fit>
+            </Suspense>
+          )}
+          <Studio />
+          <OrbitControls makeDefault />
+        </Canvas>
+        {/* Until the first model loads, or for a material without textures, the thumbnail stands in. */}
+        {(!shown || (bare && shown === pending)) && (
+          <div className="absolute inset-0 overflow-hidden rounded-lg">
+            <Thumb asset={asset} />
+          </div>
+        )}
+        {!sphere && (
+          <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg bg-background/80 p-0.5 backdrop-blur">
+            <IconButton
+              label="Wireframe"
+              size="icon-sm"
+              variant={wireframe ? "secondary" : "ghost"}
+              onClick={() => setWireframe((w) => !w)}
+            >
+              <Grid3x3 />
+            </IconButton>
+            <IconButton
+              label="Person for scale"
+              size="icon-sm"
+              variant={person ? "secondary" : "ghost"}
+              onClick={() => setPerson((p) => !p)}
+            >
+              <Ruler />
+            </IconButton>
+            {asset.kind === "skeletal-mesh" &&
+              (!asset.metadata.generated || asset.metadata.previewRig === "manny") && (
+                <IconButton
+                  label={
+                    favorite
+                      ? "Listed first for every animation it can play"
+                      : "List it first for every animation it can play"
+                  }
+                  size="icon-sm"
+                  variant={favorite ? "secondary" : "ghost"}
+                  onClick={() => setFavorites(setFavoriteMesh(assetKey(asset), !favorite))}
+                >
+                  <Clapperboard />
+                </IconButton>
+              )}
+          </div>
+        )}
+        {ownClips.length > 0 && (
+          <ClipSelect clips={ownClips} value={clip ?? ownClips[0]} onChange={setClip} />
+        )}
+      </div>
+      {characters && characters.fits.length > 0 && (
+        <CharacterStrip
+          key={assetKey(asset)}
+          fitting={characters}
+          favorites={favorites}
+          current={pending?.mesh ?? null}
+          onChange={choose}
+        />
       )}
     </div>
   );
@@ -264,9 +251,6 @@ export function Studio({ resolution = 256 }: { resolution?: number } = {}) {
     </>
   );
 }
-
-const label = (mesh: { pack: string; name: string }, asset: Asset) =>
-  `On ${mesh.name}${mesh.pack === asset.pack ? "" : " (other pack)"}`;
 
 // Loads what a scene draws through the same cached loaders the model uses, so drawing it later doesn't wait.
 function Loaded({ scene, onLoaded }: { scene: Scene; onLoaded?: (scene: Scene) => void }) {
@@ -468,11 +452,17 @@ function Model({
   }, [clipFile, clipName, file]);
   const [clip] = clips;
   const { mixer } = useAnimations(clips, scene);
+  // Where the clip was when its character last changed, so the next one goes on from there.
+  const left = useRef({ clipFile, time: 0 });
   useEffect(() => {
     if (!clip) return;
-    mixer.clipAction(clip, scene).play();
-    return () => void mixer.stopAllAction();
-  }, [mixer, clip, scene]);
+    const action = mixer.clipAction(clip, scene).play();
+    if (left.current.clipFile === clipFile) action.time = left.current.time;
+    return () => {
+      left.current = { clipFile, time: action.time };
+      mixer.stopAllAction();
+    };
+  }, [mixer, clip, scene, clipFile]);
   useEffect(() => dress(scene, materials, wireframe), [scene, materials, wireframe]);
   const helper = useMemo(() => bareSkeleton(scene), [scene]);
   // Measured once the model has been drawn and posed, with precise bounds for the reason Fit gives.
