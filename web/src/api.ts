@@ -147,7 +147,14 @@ export type GenerationInput = {
   direction?: ApprovedDirection;
 };
 export type CustomPack = { pack: string; title: string; sounds: number };
-export type GenerationTake = { id?: string; path?: string; preview: string; seed: number };
+export type GenerationTake = {
+  id?: string;
+  path?: string;
+  preview: string;
+  seed: number;
+  /** How well it fits the description; only compares takes of one job. */
+  match?: number;
+};
 export type GenerationJob = GenerationInput & {
   id: string;
   state: "queued" | "running" | "stopping" | "stopped" | "done" | "failed";

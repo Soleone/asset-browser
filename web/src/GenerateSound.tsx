@@ -112,6 +112,10 @@ export function GenerateSound({
   }, []);
   const job = state?.jobs.find(({ id }) => id === selected);
   const running = Boolean(job && !job.endedAt);
+  const closest = job?.results.reduce<GenerationTake | undefined>(
+    (best, take) => (take.match !== undefined && take.match > (best?.match ?? -1) ? take : best),
+    undefined,
+  );
   const locked =
     waiting ||
     submitting ||
@@ -344,6 +348,7 @@ export function GenerateSound({
                         <span className="wrap-anywhere font-medium">
                           {take.path ?? `Take ${index + 1}`}
                         </span>
+                        {take === closest && <span>Closest to your description</span>}
                         <span className="text-muted-foreground tabular-nums">Seed {take.seed}</span>
                       </p>
                       <SoundView

@@ -6,6 +6,7 @@ import { assetAt } from './catalog.js';
 import { startAudioWorker } from './audio-worker.js';
 import { indexFolderSound } from './folders.js';
 import { approvedDirection } from './direction.js';
+import { startWorker } from './sounds.js';
 
 const model = 'stabilityai/stable-audio-3-medium';
 const maxSeed = 2 ** 32 - 1;
@@ -146,6 +147,22 @@ export function generationJobs(db, previews, packs, configuredPython) {
     return { pack, path, file, seed: metadata.seed, preview: `/previews/${basename(asset.media.find(entry => entry.role === 'audio').file)}` };
   }
 
+  // Scores each take against the description. The takes are fine without it, so a missing model only costs the scores.
+  async function compare(job, draft) {
+    job.progress = 'Comparing the takes with your description';
+    publish(job);
+    try {
+      const judge = startWorker('match', closing.signal);
+      try {
+        await judge.next();
+        const files = job.results.map(({ id, file }) => file ?? draft.takes.get(id).temporary);
+        const { matches, error } = await judge.ask(JSON.stringify({ text: job.prompt, files }));
+        if (error) throw new Error(error);
+        job.results.forEach((result, i) => { result.match = matches[i]; });
+      } finally { await judge.close(); }
+    } catch (error) { console.error(`Takes were not compared: ${error.message}`); }
+  }
+
   async function run(job, direction) {
     const draft = drafts.get(job.id);
     const stopped = () => job.state === 'stopping' || closing.signal.aborted || draft?.discarded;
@@ -186,6 +203,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
           publish(job);
         } finally { if (!draft?.takes.has(id)) rmSync(temporary, { force: true }); }
       }
+      if (job.results.length > 1 && !stopped()) await compare(job, draft);
     } catch (error) {
       job.error = String(error.stderr || error.message).trim();
       await unload();
@@ -246,7 +264,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       const saving = (async () => {
         try {
           copyFileSync(audio.temporary, staged, constants.COPYFILE_EXCL);
-          const saved = { ...await saveTake(job.pack, directory, staged, audio.metadata), id: take, preview: current.preview };
+          const saved = { ...current, ...await saveTake(job.pack, directory, staged, audio.metadata), preview: current.preview };
           rmSync(audio.temporary, { force: true });
           job.results = job.results.map(result => result.id === take ? saved : result);
           if (drafts.has(id) && !draft.discarded) publish(job);

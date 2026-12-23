@@ -55,6 +55,7 @@
 | `generate.model`    | The user opens the sound tab or uses its model control    | Opening the sound tab warms the model, unless meshes use the GPU. The control loads or unloads it when idle and shows a spinner meanwhile. |
 | `generate.finish`   | A take is made                                            | It is mono unless Stereo is on. Silence before and after the sound is cut, and its loudest moment is as loud as in every other take.       |
 | `generate.progress` | Generation is queued, running or stopped                  | The view shows its state live. Stop finishes the current preview and skips the rest.                                                       |
+| `generate.closest`  | A job made more than one sound                            | The take that fits the description best is marked, when the audio models are set up. The order stays.                                      |
 | `generate.saved`    | The user picks a take                                     | Save the WAV and prompt metadata, including raw and directed wording when used. It is playable and searchable in Browse.                   |
 | `generate.discard`  | The user leaves Generate or starts a new batch            | Unpicked takes are discarded. Picked sounds remain in the pack.                                                                            |
 | `generate.delete`   | The user confirms deletion of a sound in a custom pack    | The sound and catalog entry are removed, along with generation metadata if present. Other assets and packs are protected.                  |

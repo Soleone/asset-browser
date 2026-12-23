@@ -209,6 +209,26 @@ test('generate.discard: preview drafts, pick only the wanted take, and discard o
   assert.deepEqual(readdirSync(packDir).sort(), [saved.path, `${saved.path}.json`]);
 });
 
+test('generate.closest: takes are scored against the description, and a picked take keeps its score', { skip: !tools, timeout: 15_000 }, async t => {
+  const { db, file, previews } = fixture(t);
+  process.env.ASSET_BROWSER_AUDIO_WORKER = fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url));
+  t.after(() => { delete process.env.ASSET_BROWSER_AUDIO_WORKER; });
+  const { read } = await serveGeneration(t, { db, file, previews });
+  const { pack } = (await read('custom-packs', { name: 'Foley' })).pack;
+  const make = async takes => {
+    const { job: { id } } = await read('generate', { draft: true, pack, prompt: 'Scraping latch', takes });
+    for (;;) {
+      const { jobs: [job] } = await read(`generate?id=${id}`);
+      if (job.endedAt) return job;
+      await sleep(20);
+    }
+  };
+  const { id, results } = await make(2);
+  assert.deepEqual(results.map(take => take.match), [0, 0.1]);
+  assert.equal((await read('generate/pick', { id, take: results[1].id })).take.match, 0.1);
+  assert.equal((await make(1)).results[0].match, undefined);
+});
+
 test('generate.saved: CLI, API and scan agree on saved, searchable, playable takes', { skip: !tools, timeout: 15_000 }, async t => {
   const { db, file, directory, previews } = fixture(t);
   const { port, read } = await serveGeneration(t, { db, file, previews });
