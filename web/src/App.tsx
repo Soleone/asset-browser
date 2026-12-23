@@ -863,6 +863,7 @@ export function App() {
           start={generate}
           meshes={meshes}
           onOpen={setOpen}
+          onAddToProject={addToProject}
           onBrowse={browseGenerated}
           onChange={refreshGenerated}
         />

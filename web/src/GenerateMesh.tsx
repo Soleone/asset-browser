@@ -19,6 +19,7 @@ export function GenerateMesh({
   onUpdateLibrary,
   meshes: { state, error: offline, refresh },
   onOpen,
+  onAddToProject,
 }: {
   kind: MeshKind;
   asset: string | null;
@@ -27,6 +28,7 @@ export function GenerateMesh({
   onUpdateLibrary: (next: Library) => void;
   meshes: ReturnType<typeof useMeshJobs>;
   onOpen: (asset: Asset) => void;
+  onAddToProject: (asset: { pack: string; path: string }, label: string) => void;
 }) {
   const [error, setError] = useState("");
   if (!state) return offline && <p role="alert">{offline}</p>;
@@ -51,6 +53,7 @@ export function GenerateMesh({
         onClose={() => onAsset(null)}
         onPart={onAsset}
         onOpen={onOpen}
+        onAddToProject={onAddToProject}
       />
     );
   const problem = error || offline;

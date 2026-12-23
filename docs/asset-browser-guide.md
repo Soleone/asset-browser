@@ -74,7 +74,7 @@ Choose **Generate**, then **Prop** or **Character**, describe the asset and pres
 | Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. **Change this picture** redraws it with one thing changed, like "make the lid flatter". |
 | Cutout | Check that nothing is missing. Only this part becomes a mesh. |
 | Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
-| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, size, underside, colors or glow without building the mesh again. Then choose a pack and **Save**. |
+| Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, size, underside, colors or glow without building the mesh again. Then choose a pack and **Save**, or **Save and add to project** to import it into your Unreal project right after. |
 
 It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh and waits there for you to save it. If the mesh has holes it builds up to three and goes on with the most closed one. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 

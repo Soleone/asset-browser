@@ -1,5 +1,5 @@
 import { ArrowLeft, Box, Check, ChevronRight, LoaderCircle, TriangleAlert } from "lucide-react";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   type Asset,
   type Draft,
@@ -89,6 +89,7 @@ export function AssetPage({
   onClose,
   onPart,
   onOpen,
+  onAddToProject,
 }: {
   draft: Draft;
   state: MeshSnapshot;
@@ -96,6 +97,7 @@ export function AssetPage({
   onClose: () => void;
   onPart: (id: string) => void;
   onOpen: (asset: Asset) => void;
+  onAddToProject: (asset: { pack: string; path: string }, label: string) => void;
 }) {
   const job = state.jobs.find((entry) => entry.draft === draft.id && !entry.endedAt);
   const working = job?.step && job.step !== "save" ? job.step : undefined;
@@ -111,6 +113,13 @@ export function AssetPage({
   const limits = state.triangleLimits[draft.kind];
   const locked = sending || Boolean(job);
   const saved = draft.saved.find(({ take }) => take === draft.pick.finish);
+  // Saving is a job of its own, so what comes after waits until the pack has the asset.
+  const addNext = useRef(false);
+  useEffect(() => {
+    if (!saved || !addNext.current) return;
+    addNext.current = false;
+    onAddToProject(saved, draftTitle(draft));
+  }, [saved, draft, onAddToProject]);
 
   const act = async (work: () => Promise<unknown>) => {
     setError("");
@@ -406,21 +415,29 @@ export function AssetPage({
                 <SaveToPack
                   pack={draft.skinOf?.pack}
                   disabled={locked || outdated}
-                  onSave={(target) => void act(async () => saveDraft(draft.id, await target()))}
+                  onSave={(target, add) => {
+                    addNext.current = add;
+                    void act(async () => saveDraft(draft.id, await target()));
+                  }}
                 />
               )}
               {step === "finish" && saved && (
-                <Button
-                  size="lg"
-                  variant="outline"
-                  onClick={() =>
-                    void loadAsset(saved.pack, saved.path).then(onOpen, (problem: Error) =>
-                      setError(problem.message),
-                    )
-                  }
-                >
-                  Open in Browse
-                </Button>
+                <div className="flex flex-col gap-2">
+                  <Button size="lg" onClick={() => onAddToProject(saved, draftTitle(draft))}>
+                    Add to project
+                  </Button>
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    onClick={() =>
+                      void loadAsset(saved.pack, saved.path).then(onOpen, (problem: Error) =>
+                        setError(problem.message),
+                      )
+                    }
+                  >
+                    Open in Browse
+                  </Button>
+                </div>
               )}
               {step !== "finish" && goesOn && (
                 <div className="flex flex-col gap-2">
@@ -879,7 +896,7 @@ function SaveToPack({
 }: {
   pack?: string;
   disabled: boolean;
-  onSave: (target: () => Promise<string>) => void;
+  onSave: (target: () => Promise<string>, add: boolean) => void;
 }) {
   const choice = usePackTarget(pack);
   return (
@@ -887,12 +904,22 @@ function SaveToPack({
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        onSave(choice.resolve);
+        const { submitter } = event.nativeEvent as SubmitEvent;
+        onSave(choice.resolve, (submitter as HTMLButtonElement | null)?.value === "add");
       }}
     >
       <PackField choice={choice} />
       <Button type="submit" size="lg" disabled={disabled || !choice.packs}>
         Save
+      </Button>
+      <Button
+        type="submit"
+        value="add"
+        size="lg"
+        variant="outline"
+        disabled={disabled || !choice.packs}
+      >
+        Save and add to project
       </Button>
       {choice.error && (
         <p role="alert" className="wrap-anywhere text-sm text-destructive">

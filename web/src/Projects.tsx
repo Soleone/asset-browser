@@ -159,7 +159,7 @@ export function AddDialog({
                 Close the project and keep it closed until the job finishes.{" "}
                 {review.recover
                   ? "Recover the interrupted update before choosing another export."
-                  : `Replace the mesh and its four textures in place. Keep the original material, scene references and Nanite setting (${review.nanite ? "on" : "off"}).`}
+                  : `Replace the mesh, its material and its textures in place. Keep scene references and the Nanite setting (${review.nanite ? "on" : "off"}).`}
               </>
             ) : shown?.plan?.generated && !shown.plan.packs.length ? (
               "The project’s own Unreal Editor imports this, so keep it open until the job finishes. Nothing is overwritten."

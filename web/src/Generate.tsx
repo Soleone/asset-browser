@@ -20,12 +20,14 @@ export function Generate({
   start,
   meshes,
   onOpen,
+  onAddToProject,
   onBrowse,
   onChange,
 }: {
   start: GenerateStart;
   meshes: ReturnType<typeof useMeshJobs>;
   onOpen: (asset: Asset) => void;
+  onAddToProject: (asset: { pack: string; path: string }, label: string) => void;
   onBrowse: (pack: string, kind: string) => void;
   onChange: () => void;
 }) {
@@ -80,6 +82,7 @@ export function Generate({
             onUpdateLibrary={changeLibrary}
             meshes={meshes}
             onOpen={onOpen}
+            onAddToProject={onAddToProject}
           />
         </TabsContent>
         <TabsContent value="motion" keepMounted>
