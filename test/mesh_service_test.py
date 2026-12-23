@@ -27,17 +27,29 @@ for line in sys.stdin:
 '''
 # The second take waits until the first is on Manny, so it only gets there when takes don't wait for each other.
 KIMODO = '''#!/usr/bin/env python3
-import json, sys, time
+import json, os, sys, time
 from pathlib import Path
-out = Path(sys.argv[2])
-print('phase: generate', flush=True)
-for take in range(2):
-    (out / f'{take}.json').write_text(json.dumps({'seed': take, 'warnings': []}))
-    print(f'take: {take}', flush=True)
-    deadline = time.monotonic() + 10
-    while not (out / f'{take}.glb').exists():
-        if '--prompt=fail' in sys.argv or time.monotonic() > deadline: sys.exit(1)
-        time.sleep(.01)
+with open(os.environ['LOADS'], 'a') as loads: loads.write('k')
+print(json.dumps({'gb': 6}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    out = Path(request['out'])
+    for take in range(request['takes']):
+        (out / f'{take}.json').write_text(json.dumps({'seed': take, 'warnings': []}))
+        print(f'take: {take}', flush=True)
+        deadline = time.monotonic() + 10
+        while not (out / f'{take}.glb').exists():
+            if request['prompt'] == 'fail' or time.monotonic() > deadline: sys.exit(1)
+            time.sleep(.01)
+    print(json.dumps({'gb': 6}), flush=True)
+'''
+PAINTER = '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ['LOADS'], 'a') as loads: loads.write('p')
+print('{}', flush=True)
+for line in sys.stdin:
+    print('step: Drawing', flush=True)
+    print('{}', flush=True)
 '''
 # The take from seed 2 comes out closed, the rest with three open edges.
 BLENDER = '''#!/usr/bin/env python3
@@ -62,7 +74,7 @@ class ServiceTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         for path, text in [('trellis2/env/bin/python', TRELLIS), ('pixal3d/env/bin/python', TRELLIS), ('blender', BLENDER),
-                           ('kimodo/.venv/bin/python', KIMODO)]:
+                           ('kimodo/.venv/bin/python', KIMODO), ('image/.venv/bin/python', PAINTER)]:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text)
             (self.root / path).chmod(0o700)
@@ -93,10 +105,10 @@ class ServiceTest(unittest.TestCase):
         return self.ask('build', 'prop', self.root / f'out-{name}', image, '--size', 1, *options)
 
     def loads(self):
-        return len((self.root / 'loads').read_text())
+        return (self.root / 'loads').read_text()
 
     def test_one_load_serves_every_job_and_a_closed_prop_stops_early(self):
-        self.assertEqual(self.ask('load'), [{'end': None}])
+        self.assertEqual(self.ask('load', 'trellis2'), [{'end': None}])
         result, end = self.build('urn')
         self.assertIsNone(end['end'])
         self.assertEqual((result['pick'], result['open_edges']), ('urn-s2', {'urn-s42': 3, 'urn-s1': 3, 'urn-s2': 0}))
@@ -105,14 +117,14 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(result['delivery']['requestedTriangles'], 20000)
         self.assertTrue(Path(result['master']).exists())
         self.assertEqual(self.build('sketch', '--quality', 'draft')[0]['delivery']['pipeline'], '512')
-        self.assertEqual(self.loads(), 1)
+        self.assertEqual(self.loads(), 'x')
 
     def test_a_crashed_take_is_skipped_and_the_model_reloads(self):
         result, end = self.build('crash')
         self.assertIsNone(end['end'])
         self.assertEqual(list(result['open_edges']), ['crash-s42', 'crash-s2'])
         self.assertIn('1 of 3 takes failed', result['delivery']['warnings'][0])
-        self.assertEqual(self.loads(), 2)
+        self.assertEqual(self.loads(), 'xx')
 
     def test_steps_run_one_at_a_time_and_only_one_model_stays_loaded(self):
         image = self.root / 'urn.png'
@@ -120,7 +132,7 @@ class ServiceTest(unittest.TestCase):
         stem = self.root / 'mesh/take'
         for model in ['trellis2', 'trellis2', 'pixal3d']:
             self.assertEqual(self.ask('mesh', 'prop', image, stem, '--seed', 42, '--triangles', 20000, '--model', model), [{'end': None}])
-        self.assertEqual(self.loads(), 2)
+        self.assertEqual(self.loads(), 'xx')
         out = self.root / 'finish'
         result, end = self.ask('finish', 'prop', out, stem, image, image, '--size', 1, '--triangles', 20000)
         self.assertIsNone(end['end'])
@@ -138,7 +150,20 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual([Path(take['glb']).name for take in takes], ['0.glb', '1.glb'])
         first, end = motion('fail')
         self.assertEqual(Path(first['glb']).name, '0.glb')
-        self.assertIn('exit status 1', end['end'])
+        self.assertIn('The motion model stopped', end['end'])
+
+    def test_motion_and_pictures_keep_their_model_and_klein_draws_beside_a_mesh_model(self):
+        def motion(name):
+            return self.ask('motion', self.root / name, 'manny.glb', '--prompt=walk', '--takes', 1, '--seed', 0)[-1]
+        def draw(name):
+            return self.ask('images', 'prop', self.root / name, 'an urn', '--takes', 1)[-1]
+        for work in [motion, draw]:
+            self.assertEqual([work(f'{work.__name__}{i}') for i in range(2)], [{'end': None}] * 2)
+        self.assertEqual(self.loads(), 'kp')
+        self.ask('load', 'trellis2')
+        draw('beside')
+        self.ask('load', 'trellis2')
+        self.assertEqual(self.loads(), 'kpxp')
 
     def test_errors_leave_the_service_running(self):
         self.assertIn('5000 to 75000', self.build('urn', '--triangles', 10)[-1]['end'])
@@ -148,10 +173,10 @@ class ServiceTest(unittest.TestCase):
                          '--quality', 'draft')[-1]['end']
         self.assertIn('Pixal3D does not support draft', error)
         self.assertFalse((self.root / 'loads').exists())
-        self.assertIsNone(self.ask('load')[-1]['end'])
+        self.assertIsNone(self.ask('load', 'trellis2')[-1]['end'])
 
     def test_closing_stdin_ends_the_model_too(self):
-        self.ask('load')
+        self.ask('load', 'trellis2')
         self.service.stdin.close()
         self.service.wait(5)
         self.assertEqual(self.service.stdout.read(), '')

@@ -25,6 +25,7 @@ import {
   directionError,
   resolveDirection,
 } from "@/direction";
+import { startNote } from "@/loaded-model";
 import { motionStatus, type useMeshJobs } from "@/mesh-jobs";
 import { MotionProgress } from "@/MotionProgress";
 import { PackField, usePackTarget } from "@/PackTarget";
@@ -71,6 +72,7 @@ export function GenerateMotion({
       <MotionForm
         library={library}
         onSaveBrief={onSaveBrief}
+        note={startNote(state, "kimodo")}
         onCreated={(id) => {
           onChoose(id);
           void refresh();
@@ -89,6 +91,7 @@ export function GenerateMotion({
                 key={open.id}
                 motion={open}
                 motions={state.motions}
+                loadSeconds={state.loaded.loadSeconds.kimodo}
                 job={state.jobs.find((job) => job.motion === open.id && !job.endedAt)}
                 refresh={refresh}
                 onOpen={onOpen}
@@ -135,10 +138,13 @@ const choices = (from: number, to: number) =>
 function MotionForm({
   library,
   onSaveBrief,
+  note,
   onCreated,
 }: {
   library: Library;
   onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
+  /** What it waits for before it starts. */
+  note: string;
   onCreated: (id: string) => void;
 }) {
   const [prompt, setPrompt] = useState("");
@@ -229,9 +235,12 @@ function MotionForm({
           <Switch checked={loop} onCheckedChange={setLoop} />
         </label>
         <Segments label="Takes" items={choices(1, 4)} value={takes} onChange={setTakes} />
-        <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
-          {submitting ? "Starting…" : "Create motion"}
-        </Button>
+        <div className="flex flex-col gap-2">
+          <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
+            {submitting ? "Starting…" : "Create motion"}
+          </Button>
+          <p className="text-xs text-muted-foreground">{note}</p>
+        </div>
       </fieldset>
       {error && (
         <p role="alert" className="mt-3 wrap-anywhere text-sm text-destructive">
@@ -246,6 +255,7 @@ function MotionForm({
 function OpenMotion({
   motion,
   motions,
+  loadSeconds,
   job,
   refresh,
   onOpen,
@@ -254,6 +264,8 @@ function OpenMotion({
   motion: Motion;
   /** Every motion, for how long they usually take. */
   motions: Motion[];
+  /** How long the model took to load last time. */
+  loadSeconds?: number;
   job?: MeshJob;
   refresh: () => Promise<void>;
   onOpen: (asset: Asset) => void;
@@ -332,7 +344,9 @@ function OpenMotion({
           )}
         </div>
       </header>
-      {job?.phases && <MotionProgress job={job} phases={job.phases} motions={motions} />}
+      {job?.phases && (
+        <MotionProgress job={job} phases={job.phases} motions={motions} loadSeconds={loadSeconds} />
+      )}
       {problem && (
         <p role="alert" className="wrap-anywhere text-sm text-destructive">
           {problem}

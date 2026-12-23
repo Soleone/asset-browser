@@ -33,6 +33,7 @@ import { elapsed } from "@/FetchActivity";
 import { useNow } from "@/hooks/use-now";
 import { GlowField } from "@/GlowField";
 import { FilterSelect } from "@/FilterSelect";
+import { startNote } from "@/loaded-model";
 import { draftState, draftTitle, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
@@ -498,11 +499,7 @@ export function AssetPage({
                       label="Build with"
                       models={state.models.mesh}
                       value={form.meshModel}
-                      note={
-                        form.meshModel !== state.loadedModel || state.model === "off"
-                          ? "It has to load first, which takes a minute or two."
-                          : undefined
-                      }
+                      note={startNote(state, form.meshModel)}
                       onChange={(meshModel) => change({ meshModel })}
                     />
                     <Segments

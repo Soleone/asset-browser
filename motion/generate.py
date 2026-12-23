@@ -1,7 +1,8 @@
-"""Text to raw motion with Kimodo, in its own Python env: generate.py <out> --prompt <text> --duration s --takes n --seed n
-Writes each take to <out>: <n>.npz and .bvh on Kimodo's own skeleton, and <n>.json with its seed and warnings, then prints
-"take: <n>". Needs HF_HOME. The model loads once and stays for every take, since loading takes most of the time."""
-import argparse
+"""Text to raw motion with Kimodo, in its own Python env. Loads once, then takes one JSON request per line on stdin and
+answers each with one JSON line; ../mesh/make.py keeps it running between jobs.
+
+{"out": <folder>, "prompt", "duration": <s>, "takes", "seed"} writes each take to <out>: <n>.npz and .bvh on Kimodo's own
+skeleton, and <n>.json with its seed and warnings, then prints "take: <n>". Needs HF_HOME. A failure ends the process."""
 import json
 import os
 import sys
@@ -60,29 +61,30 @@ def write_take(model, stem, prompt, duration, seed):
                     joints[:, skeleton.root_idx, :], skeleton=skeleton, fps=model.fps, standard_tpose=True)
 
 
+def answer():
+    import torch
+    print(json.dumps({'gb': round(torch.cuda.memory_reserved() / 2**30, 1)}), file=out, flush=True)
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('out', type=Path)
-    parser.add_argument('--prompt', required=True)
-    parser.add_argument('--duration', type=int, required=True)
-    parser.add_argument('--takes', type=int, required=True)
-    parser.add_argument('--seed', type=int, required=True)
-    options = parser.parse_args()
-    tell('step', 'Loading the motion model')
     import torch
     from kimodo import load_model
     if not torch.cuda.is_available():
         sys.exit('Motion needs an NVIDIA GPU')
     model = load_model(MODEL, device='cuda:0', default_family='Kimodo')
-    tell('phase', 'generate')
-    for i in range(options.takes):
-        tell('step', f'Generating take {i + 1} of {options.takes}')
-        stem = options.out / str(i)
-        seed = options.seed + i
-        write_take(model, stem, options.prompt, options.duration, seed)
-        checked = warnings(score_take_file(stem, options.prompt)['issues'])
-        stem.with_suffix('.json').write_text(json.dumps({'seed': seed, 'warnings': checked}))
-        tell('take', i)
+    answer()
+    for line in sys.stdin:
+        request = json.loads(line)
+        for i in range(request['takes']):
+            tell('step', f"Generating take {i + 1} of {request['takes']}")
+            stem = Path(request['out']) / str(i)
+            seed = request['seed'] + i
+            write_take(model, stem, request['prompt'], request['duration'], seed)
+            checked = warnings(score_take_file(stem, request['prompt'])['issues'])
+            stem.with_suffix('.json').write_text(json.dumps({'seed': seed, 'warnings': checked}))
+            tell('take', i)
+        torch.cuda.empty_cache()
+        answer()
 
 
 if __name__ == '__main__':

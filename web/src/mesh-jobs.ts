@@ -13,7 +13,7 @@ import {
 export const activeMesh = (job: MeshJob) => (!job.action || job.action === "draft") && !job.endedAt;
 
 /** Assets in progress and mesh jobs, also those of the CLI. Steps take a while, so the page asks instead of listening. */
-export function useMeshJobs(enabled: boolean) {
+export function useMeshJobs(enabled: boolean, soundsRunning: boolean) {
   const [state, setState] = useState<MeshSnapshot | null>(null);
   const [error, setError] = useState("");
   const refresh = useCallback(
@@ -28,11 +28,11 @@ export function useMeshJobs(enabled: boolean) {
     [],
   );
   const busy =
+    soundsRunning ||
     state?.jobs.some((job) => !job.endedAt) ||
     Object.values(state?.models ?? {}).some((models) => models.some(({ progress }) => progress)) ||
     state?.move.progress ||
-    state?.model === "loading" ||
-    state?.model === "unloading";
+    (state?.loaded.model && state.loaded.model.state !== "ready");
   useEffect(() => {
     if (!enabled) return;
     void refresh();
@@ -108,12 +108,11 @@ export function usualSeconds(drafts: Draft[], step: DraftStep, like: Partial<Dra
   );
 }
 
-/** The middle time of each phase in earlier motions, in seconds, or nothing before the first one. */
+/** The middle time of the phases after loading in earlier motions, in seconds, or nothing before the first one. */
 export function usualMotionSeconds(motions: Motion[], takes: number) {
   const times = motions.flatMap(({ seconds }) => seconds ?? []);
   if (!times.length) return;
   return {
-    load: middle(times.map(({ load }) => load))!,
     generate: middle(times.map(({ take }) => take))! * takes,
     fit: middle(times.map(({ fit }) => fit))!,
   };

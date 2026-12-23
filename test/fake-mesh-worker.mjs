@@ -7,12 +7,13 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import sharp from 'sharp';
 
 const png = color => sharp({ create: { width: 8, height: 8, channels: 3, background: color } }).png().toBuffer();
-let loaded = false;
-function load() {
-  if (loaded) return;
-  console.log('model: loading');
-  loaded = true;
-  console.log('model: ready');
+let loaded;
+function load(name) {
+  if (loaded === name) return;
+  if (loaded) console.log('model: off');
+  console.log(`model: loading ${name}`);
+  loaded = name;
+  console.log(`model: ready ${name}`);
 }
 
 async function scene() {
@@ -25,6 +26,7 @@ async function scene() {
 }
 
 async function motion(out, options) {
+  load('kimodo');
   if (options.includes('--prompt=wait')) { console.log('step: Waiting'); await new Promise(() => {}); }
   if (options.includes('--prompt=Loop') !== options.includes('--loop')) throw new Error('Expected --loop only for a loop');
   if (options.includes('--prompt=fail')) throw new Error('Fake motion failure');
@@ -50,7 +52,7 @@ async function motion(out, options) {
 }
 
 async function execute([step, kind, out, ...rest]) {
-  if (step === 'load') return load();
+  if (step === 'load') return load(kind);
   if (step === 'motion') return motion(kind, rest);
   if (step === 'cutout') {
     console.log('step: Cutting out the reference');
@@ -58,13 +60,13 @@ async function execute([step, kind, out, ...rest]) {
     return writeFileSync(out, await png('#805040'));
   }
   if (step === 'mesh') {
-    load();
+    load(rest.includes('--model') ? rest[rest.indexOf('--model') + 1] : 'trellis2');
     console.log('step: Building the mesh');
     const [stem] = rest;
     mkdirSync(dirname(stem), { recursive: true });
     return writeFileSync(`${stem}.glb`, await scene());
   }
-  if (step === 'build') load();
+  if (step === 'build') load('trellis2');
   mkdirSync(out, { recursive: true });
   if (step === 'images') {
     const [description] = rest;

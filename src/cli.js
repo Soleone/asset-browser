@@ -47,7 +47,7 @@ const help = `Usage:
   asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
   asset-browser draft set <id> [the options of new] [--prompt text] [--glow strength [--glow-colors '#40e0d0,...']] [--underside text]
                                                                           one asset step by step, as on the Generate page
-  asset-browser models [load|unload sound|mesh] [--server port]           which models are in memory
+  asset-browser models [load <model> | unload] [--server port]             which model is loaded, and what waits for one
   asset-browser models list | on|off|install|cancel <model> [--server port]   which models Generate offers, and installing more
   asset-browser models folder | move <folder> | cancel move [--server port]   where downloaded models are kept
   asset-browser master inspect|purge|preview <pack> <file.glb> [--db path | --server port]
@@ -335,8 +335,8 @@ async function main([command, ...args]) {
         || (values.images && !['openai', 'local'].includes(values.images)))
     : command === 'master' ? positionals.length !== 3 || !['inspect', 'purge', 'export', 'preview'].includes(positionals[0])
       || (positionals[0] === 'export' ? !values.triangles : values.triangles !== undefined || values.route !== undefined)
-    : command === 'models' ? positionals.length > 0 && !(positionals.length === 1 && ['list', 'folder'].includes(positionals[0]))
-      && !(positionals.length === 2 && (['on', 'off', 'install', 'cancel', 'move'].includes(positionals[0]) || (['load', 'unload'].includes(positionals[0]) && ['sound', 'mesh'].includes(positionals[1]))))
+    : command === 'models' ? positionals.length > 0 && !(positionals.length === 1 && ['list', 'folder', 'unload'].includes(positionals[0]))
+      && !(positionals.length === 2 && ['on', 'off', 'install', 'cancel', 'move', 'load'].includes(positionals[0]))
     : command === 'generated' ? (positionals[0] === 'motion' ? positionals.length !== 2 || !values.pack || !values.prompt || !values.seed
       : positionals.length !== 3 || positionals[0] !== 'delete')
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
@@ -408,9 +408,8 @@ async function main([command, ...args]) {
       console.log(JSON.stringify(name ? named() : models, null, 2));
       return;
     }
-    if (action) await serverJson(port, name === 'mesh' ? 'meshes/model' : 'generate/model', { load: action === 'load' });
-    const [sound, mesh] = await Promise.all(['generate', 'meshes'].map(route => serverJson(port, route)));
-    console.log(JSON.stringify({ sound: { model: sound.model, setup: sound.setup }, mesh: { model: mesh.model, setup: mesh.setup } }, null, 2));
+    if (action) await serverJson(port, 'models/loaded', action === 'load' ? { load: name } : { unload: true });
+    console.log(JSON.stringify(await serverJson(port, 'models/loaded'), null, 2));
     return;
   }
   if (generationStatus) {

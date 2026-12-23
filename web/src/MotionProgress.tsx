@@ -15,13 +15,19 @@ export function MotionProgress({
   job,
   phases,
   motions,
+  loadSeconds,
 }: {
   job: MeshJob;
   phases: NonNullable<MeshJob["phases"]>;
   motions: Motion[];
+  /** How long the model took to load last time. */
+  loadSeconds?: number;
 }) {
   const now = useNow();
-  const usual = usualMotionSeconds(motions, job.takes ?? 1);
+  const usual: Partial<Record<keyof typeof names, number>> = {
+    load: loadSeconds,
+    ...usualMotionSeconds(motions, job.takes ?? 1),
+  };
   const current = motionPhases.findLastIndex((phase) => phases[phase]);
   return (
     <ol
@@ -29,7 +35,8 @@ export function MotionProgress({
       className="flex max-w-prose flex-col gap-2 rounded-lg bg-muted px-3 py-2 text-sm"
     >
       {motionPhases.map((phase, index) => {
-        const about = usual && elapsed(0, usual[phase] * 1000);
+        const seconds = usual[phase];
+        const about = seconds !== undefined && elapsed(0, seconds * 1000);
         const running = index === current;
         const Icon = running ? LoaderCircle : index < current ? Check : Circle;
         const time =

@@ -3,10 +3,10 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   type GenerationInput,
   type GenerationTake,
+  changeLoaded,
   deleteCustomSound,
   discardGeneration,
   pickGenerationTake,
-  setGenerationModel,
   startGeneration,
   stopGeneration,
 } from "@/api";
@@ -22,7 +22,8 @@ import {
   directionError,
   resolveDirection,
 } from "@/direction";
-import { ModelControl } from "@/ModelControl";
+import { SOUND_MODEL, startNote } from "@/loaded-model";
+import type { useMeshJobs } from "@/mesh-jobs";
 import { PackField, usePackTarget } from "@/PackTarget";
 import type { useSoundJobs } from "@/sound-jobs";
 import { SoundView } from "@/viewers/SoundView";
@@ -36,7 +37,7 @@ export function GenerateSound({
   library,
   onSaveBrief,
   sounds: { state, connected, changeJobs },
-  waiting,
+  meshes,
   onBrowse,
   onChange,
 }: {
@@ -44,8 +45,7 @@ export function GenerateSound({
   library: Library;
   onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   sounds: ReturnType<typeof useSoundJobs>;
-  /** Meshes or motions are using the GPU. */
-  waiting: boolean;
+  meshes: ReturnType<typeof useMeshJobs>;
   onBrowse: (pack: string, kind: string) => void;
   onChange: () => void;
 }) {
@@ -60,27 +60,18 @@ export function GenerateSound({
   const batch = useRef<Promise<string | undefined>>(undefined);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [modelAction, setModelAction] = useState<"loading" | "unloading">();
-  const changeModel = async (load: boolean, signal?: AbortSignal) => {
-    setModelAction(load ? "loading" : "unloading");
-    setError("");
-    try {
-      await setGenerationModel(load, signal);
-    } catch (problem) {
-      if (!signal?.aborted) setError((problem as Error).message);
-    } finally {
-      if (!signal?.aborted) setModelAction(undefined);
-    }
-  };
-  const warmOnOpen = useEffectEvent((signal: AbortSignal) => {
-    if (!waiting && !state?.setup && state?.model === "off") void changeModel(true, signal);
+  // Loads the model while the prompt is written, unless that would end another one or a job.
+  const warmOnOpen = useEffectEvent(() => {
+    const loaded = meshes.state!.loaded;
+    if (state!.setup || loaded.model || loaded.working || loaded.order.length) return;
+    void changeLoaded({ load: SOUND_MODEL })
+      .catch((problem: Error) => setError(problem.message))
+      .then(meshes.refresh);
+    void meshes.refresh();
   });
-  const ready = Boolean(state);
+  const ready = Boolean(state && meshes.state);
   useEffect(() => {
-    if (!ready) return;
-    const controller = new AbortController();
-    warmOnOpen(controller.signal);
-    return () => controller.abort();
+    if (ready) warmOnOpen();
   }, [ready]);
   useEffect(() => {
     const discardBatch = () => {
@@ -148,6 +139,7 @@ export function GenerateSound({
     try {
       const { job } = await starting;
       setSelected(job.id);
+      void meshes.refresh();
       setExcluded([]);
       setOverride(undefined);
       // The server has discarded the batch this one replaces.
@@ -267,7 +259,13 @@ export function GenerateSound({
             </Button>
           )}
           <p role="status" className="text-sm text-muted-foreground">
-            {submitting ? "Starting…" : connected ? running && job?.progress : "Reconnecting…"}
+            {submitting
+              ? "Starting…"
+              : !connected
+                ? "Reconnecting…"
+                : running
+                  ? job?.progress
+                  : meshes.state && startNote(meshes.state, SOUND_MODEL)}
           </p>
         </div>
         {problem && (
@@ -277,18 +275,6 @@ export function GenerateSound({
         )}
       </form>
       <section aria-label="Generated takes" className="flex min-w-0 flex-col gap-3">
-        <ModelControl
-          name="Stable Audio 3"
-          state={modelAction ?? state?.model ?? "off"}
-          disabled={
-            !state ||
-            waiting ||
-            !connected ||
-            submitting ||
-            state.jobs.some(({ endedAt }) => !endedAt)
-          }
-          onChange={(load) => void changeModel(load)}
-        />
         {job?.results.length ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">

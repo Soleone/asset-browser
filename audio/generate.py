@@ -11,6 +11,10 @@ def send(message):
     print(json.dumps(message), file=out, flush=True)
 
 
+def held():
+    return round(torch.cuda.memory_reserved() / 2**30, 1)
+
+
 def failure(error):
     text = str(error)
     if any(word in text.lower() for word in ("gated repo", "401 client", "403 client", "offline", "disk cache", "couldn't connect", "localentrynotfound")):
@@ -40,7 +44,7 @@ except Exception as error:
     send({"error": failure(error)})
     sys.exit(1)
 
-send({"ready": "stable-audio-3-medium"})
+send({"ready": "stable-audio-3-medium", "gb": held()})
 for line in sys.stdin:
     try:
         request = json.loads(line)
@@ -55,6 +59,6 @@ for line in sys.stdin:
         if peak > 0.89:
             audio *= 0.89 / peak
         soundfile.write(request["out"], audio, model.model_config["sample_rate"], format="WAV", subtype="PCM_24")
-        send({"file": request["out"], "seed": seed})
+        send({"file": request["out"], "seed": seed, "gb": held()})
     except Exception as error:
         send({"error": failure(error)})

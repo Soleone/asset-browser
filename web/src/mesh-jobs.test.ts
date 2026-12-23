@@ -55,12 +55,12 @@ test("generate.time: the estimate is the middle time of takes by the same model 
 test("generate.motion-progress: each phase takes its middle time, and generating counts by take", () => {
   const motion = (seconds?: Motion["seconds"]) => ({ seconds }) as Motion;
   const motions = [
-    motion({ load: 100, take: 10, fit: 40 }),
+    motion({ take: 10, fit: 40 }),
     motion(),
-    motion({ load: 60, take: 30, fit: 20 }),
-    motion({ load: 80, take: 12, fit: 30 }),
+    motion({ take: 30, fit: 20 }),
+    motion({ take: 12, fit: 30 }),
   ];
-  expect(usualMotionSeconds(motions, 3)).toEqual({ load: 80, generate: 36, fit: 30 });
+  expect(usualMotionSeconds(motions, 3)).toEqual({ generate: 36, fit: 30 });
   expect(usualMotionSeconds([motion()], 3)).toBeUndefined();
 });
 

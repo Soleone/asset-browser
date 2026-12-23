@@ -17,10 +17,6 @@ export function useSoundJobs(enabled: boolean) {
       setConnected(true);
       setState(JSON.parse(event.data) as GenerationSnapshot);
     });
-    stream.addEventListener("model", (event: MessageEvent<string>) => {
-      const model = JSON.parse(event.data) as GenerationSnapshot["model"];
-      setState((current) => current && { ...current, model });
-    });
     stream.addEventListener("job", (event: MessageEvent<string>) => {
       const job = JSON.parse(event.data) as GenerationJob;
       changeJobs((jobs) => [job, ...jobs.filter(({ id }) => id !== job.id)].slice(0, 24));

@@ -342,7 +342,7 @@ test('generate.models: OpenAI draws takes that keep their origin when picked, an
   const input = { kind: 'prop', prompt: 'Old chest', imageOrigin: 'openai' };
   const [take] = (await run(meshes, input)).results;
   assert.equal(take.imageOrigin, 'openai');
-  assert.equal(meshes.list().model, 'off');
+  assert.equal(loaded(meshes), undefined);
   const [{ file }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', pack: pack.title, size: 1, image: take.image })).results;
   assert.equal(JSON.parse(readFileSync(file + '.json')).imageOrigin, 'openai');
   assert.match((await run(meshes, input)).error, /usage limit.*FLUX\.2 klein/);
@@ -453,16 +453,18 @@ test('mesh.fetch: generated meshes plan an import into a fresh folder; character
   assert.match(again.blockers.join(), /already imported/);
 });
 
+const loaded = meshes => meshes.drafts().loaded.model?.id;
+
 test('mesh.model: the service stays loaded between jobs, unloads on request and survives a stopped job', async t => {
   const { meshes, pack } = fixture(t);
   const input = { kind: 'character', prompt: 'Goblin', pack: pack.title, imageOrigin: 'local' };
-  assert.equal(meshes.list().model, 'off');
-  await meshes.load();
-  assert.equal(meshes.list().model, 'ready');
+  assert.equal(loaded(meshes), undefined);
+  await meshes.changeLoaded({ load: 'trellis2' });
+  assert.equal(loaded(meshes), 'trellis2');
   assert.equal((await run(meshes, input)).state, 'done');
-  assert.equal(meshes.list().model, 'ready');
+  assert.equal(loaded(meshes), 'trellis2');
   await meshes.unload();
-  assert.equal(meshes.list().model, 'off');
+  assert.equal(loaded(meshes), undefined);
   const stopped = meshes.enqueue({ ...input, prompt: 'wait' });
   const next = meshes.enqueue(input);
   while (stopped.progress !== 'Waiting') await new Promise(done => setTimeout(done, 5));

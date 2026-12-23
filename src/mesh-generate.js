@@ -13,6 +13,7 @@ import { linuxPath, nativePath } from './windows.js';
 import { brief, drawWithOpenAI, skinBrief } from './openai-images.js';
 import { judgeSize, validSize } from './checks.js';
 import { creatureBuilds, draftStore, steps } from './drafts.js';
+import { soundModel } from './generate.js';
 import { generationQueue } from './generation-queue.js';
 import { imageModels, modelLibrary } from './generation-models.js';
 import { asker, parseVision } from './labelers.js';
@@ -24,7 +25,6 @@ import { metahumanMotionViews, metahumanOptions, metahumanStaticViews, renderMet
 
 const kinds = ['prop', 'character'];
 export const qualities = ['draft', 'standard'];
-const idleMinutes = 10;
 const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
 const windows = process.platform === 'win32';
 
@@ -104,23 +104,20 @@ function unfinishedJobs(db) {
 }
 
 // Prop and character generation: reference images from a prompt, then a mesh from a picked image, cleaned up, rigged
-// for characters and saved into a custom pack. mesh/make.py stays running between jobs with the mesh model loaded, in
-// system memory unless it is generating. settings.meshModels is the folder mesh/setup.sh filled.
+// for characters and saved into a custom pack. mesh/make.py stays running between jobs with the last model loaded.
+// settings.meshModels is the folder mesh/setup.sh filled.
 export function meshJobs(db, previews, packs, { meshModels, audioModels }, sounds) {
   const fake = process.env.ASSET_BROWSER_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
   const setup = () => fake || (meshModels && hf) ? null : `In the Asset Browser config, set ${!meshModels ? 'meshModels to the WSL models directory (usually /home/<user>/.local/share/asset-gen)' : 'audioModels to the folder containing the hf cache'}. Restart Asset Browser after saving.`;
   const recent = new Map();
-  const queue = sounds?.queue ?? generationQueue();
+  const queue = sounds?.queue ?? generationQueue(db);
   let current;
   let saving;
   let worker;
-  let idle;
   let loading;
   let draining;
   let drawing;
-  let model = 'off';
-  let loadedModel = 'trellis2';
   const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
   const motions = motionStore(packs.motionRoot);
@@ -143,12 +140,15 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     createInterface({ input: child.stdout }).on('line', line => {
       if (line.startsWith('step: ')) started.request?.onStep(line.slice(6));
       else if (line.startsWith('phase: ')) started.request?.onPhase(line.slice(7));
-      else if (line.startsWith('model: ')) [, model, loadedModel = loadedModel] = line.split(' ');
+      else if (line.startsWith('model: ')) {
+        const [, state, name] = line.split(' ');
+        queue.tell(name, state, unload);
+      } else if (line.startsWith('memory: ')) queue.holds(Number(line.slice(8)));
       else if (line.startsWith('{')) started.request?.onAnswer(line);
     });
     child.on('error', error => started.request?.reject(error));
     child.on('close', () => {
-      if (worker === started) { worker = undefined; model = 'off'; }
+      if (worker === started) { worker = undefined; queue.tell(undefined, 'off', unload); }
       started.request?.reject(new Error(started.stderr.trim().split('\n').slice(-20).join('\n') || 'The mesh service stopped'));
     });
     return started;
@@ -157,7 +157,6 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
   // Runs one make.py command in the service, showing its steps as the job's progress; resolves the JSON lines it printed.
   // Results that shouldn't wait for the rest go to onResult as they come.
   async function make(job, args, onResult) {
-    clearTimeout(idle);
     await draining;
     const service = worker ??= startWorker();
     service.stderr = '';
@@ -176,19 +175,14 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
 
   // Closing stdin ends the service with everything it started, also in the middle of a job.
   async function unload() {
-    clearTimeout(idle);
     if (!worker) return draining;
     const { child, closed } = worker;
     worker = undefined;
-    model = 'unloading';
+    queue.tell(undefined, 'unloading', unload);
     child.stdin.end();
-    draining = closed.then(() => { draining = undefined; model = 'off'; });
+    draining = closed.then(() => { draining = undefined; queue.tell(undefined, 'off', unload); });
     await draining;
   }
-  const resetIdle = () => {
-    clearTimeout(idle);
-    if (worker && !hasJobs()) idle = setTimeout(unload, idleMinutes * 60_000).unref();
-  };
 
   // Codex runs beside the server, so drawing with OpenAI needs neither the GPU nor the mesh service.
   async function drawReferences(job, directory, takes) {
@@ -341,8 +335,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         take => adding.push(add(take).catch(error => { failure ??= error; })));
     } finally { await Promise.all(adding); }
     if (failure) throw failure;
-    const { load, generate, fit } = job.phases;
-    motions.note(job.motion, { seconds: { load: (generate - load) / 1000, take: (fit - generate) / 1000 / job.takes, fit: (Date.now() - fit) / 1000 } });
+    const { generate, fit } = job.phases;
+    motions.note(job.motion, { seconds: { take: (fit - generate) / 1000 / job.takes, fit: (Date.now() - fit) / 1000 } });
   }
 
   // What characters and creatures are painted over. Only WSL can read the mesh models folder, so Windows asks it for the
@@ -466,11 +460,24 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       job.endedAt = Date.now();
       saving = undefined;
       current = undefined;
-      resetIdle();
     }
   }
 
   const staysPut = () => { if (models.move().progress) throw new Error('Wait until the models have moved'); };
+
+  // The model a job loads first and the one it ends with, so the queue can run jobs that share one together.
+  function modelsOf(job, bytes) {
+    const used = [];
+    if (job.action === 'motion') used.push('kimodo');
+    else if (job.action === 'draft' && job.step !== 'save') {
+      const draft = drafts.get(job.draft);
+      const { imageModel, meshModel, underside } = draft.settings;
+      const models = { image: Object.hasOwn(imageModels, imageModel) && imageModel !== 'openai' && imageModel, mesh: draft.skinOf ? 'trellis2' : meshModel, finish: underside && 'flux2' };
+      used.push(...drafts.ahead(draft, job.step, job.auto).map(step => models[step]));
+    } else if (!job.action) used.push(!bytes && job.imageOrigin === 'local' && 'flux2', job.pack && 'trellis2');
+    const [needs, ...later] = used.filter(Boolean);
+    return { needs, leaves: later.at(-1) ?? needs };
+  }
 
   function enqueue(job, bytes) {
     staysPut();
@@ -478,7 +485,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     Object.assign(job, { state: 'queued', progress: 'Queued', queuedAt: Date.now(), results: [] });
     recent.set(job.id, job);
     if (recent.size > 50) recent.delete([...recent.values()].find(old => old.endedAt)?.id);
-    queue.add(() => run(job, bytes));
+    queue.add(job.id, () => run(job, bytes), modelsOf(job, bytes));
     return job;
   }
 
@@ -583,7 +590,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     draftFile: drafts.file,
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
-    drafts: () => ({ drafts: drafts.list(), motions: motions.list(), style: drafts.lastStyle(), models: models.list(), move: models.move(), metahuman: metahumanOptions(), creatureBuilds }),
+    drafts: () => ({ drafts: drafts.list(), motions: motions.list(), style: drafts.lastStyle(), models: models.list(), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds }),
     modelFiles: models.files,
     async changeModel(action, id) {
       if (action === 'move') {
@@ -600,7 +607,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       }
     },
     busy: () => Boolean(loading) || hasJobs(),
-    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), model, loadedModel, idleMinutes, qualities, triangleLimits, acceptsImageData: true, masters: true, collections: 'drafts' }),
+    list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), qualities, triangleLimits, acceptsImageData: true, masters: true, collections: 'drafts' }),
     enqueue(input) {
       const missing = setup();
       if (missing && !input.action) throw new Error(missing);
@@ -613,14 +620,29 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     wait: queue.done,
     // A reference image an images-only job drew, for the page to show.
     image: (id, take) => recent.get(id)?.results[take]?.image,
-    async load() {
+    memory: queue.memory,
+    /** Loads or unloads a model, or changes how long one stays and whether jobs are grouped by it. */
+    async changeLoaded({ load, unload: ends, ...changes }) {
+      queue.change(changes);
+      if (load === undefined && !ends) return;
+      if (loading || hasJobs() || sounds?.busy()) throw new Error('Wait until nothing is loading or being generated');
+      if (ends) return queue.loaded()?.unload();
+      if (load === soundModel) {
+        if (!sounds) throw new Error('Sound generation is not set up');
+        return sounds.warm();
+      }
       const missing = setup();
       if (missing) throw new Error(missing);
-      if (hasJobs()) throw new Error('The model loads with the running job');
+      const model = Object.values(models.list()).flat().find(({ id }) => id === load);
+      if (!model || load === 'openai') throw new Error('Choose a model that runs on this machine');
+      if (!model.installed && !fake) throw new Error('Install it first');
       staysPut();
-      loading ??= make({}, ['load']).finally(() => { loading = undefined; resetIdle(); });
+      loading = (async () => {
+        await sounds?.release();
+        await make({}, ['load', load]);
+      })().finally(() => { loading = undefined; });
       const loaded = loading.catch(() => {});
-      queue.add(() => loaded);
+      queue.add(undefined, () => loaded);
       await loading;
     },
     async unload() {

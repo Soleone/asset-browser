@@ -59,10 +59,7 @@ export function AuditionPanel({
         ...Object.fromEntries(Object.entries(found).filter(([role]) => !now[role])),
       }));
       const none = roles.filter((role) => !found[role]);
-      if (none.length)
-        setProblem(
-          `No clip fits ${none.join(", ")}. You can still pick one below.`,
-        );
+      if (none.length) setProblem(`No clip fits ${none.join(", ")}. You can still pick one below.`);
     } catch (failed) {
       setProblem((failed as Error).message);
     } finally {

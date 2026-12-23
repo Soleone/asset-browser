@@ -23,6 +23,7 @@ import {
   directionError,
   resolveDirection,
 } from "@/direction";
+import { startNote } from "@/loaded-model";
 import { chosenModel, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
@@ -90,6 +91,9 @@ export function AssetComposer({
   const [submitting, setSubmitting] = useState(false);
   const painter = chosenModel(state.models, "image", imageModel);
   const builder = chosenModel(state.models, "mesh", meshModel);
+  // The first model it needs before it stops. OpenAI draws elsewhere.
+  const needs =
+    !picture && painter.id !== "openai" ? painter.id : picture || auto ? builder.id : undefined;
   const resolved = resolveDirection(library, medium, prompt, excluded);
   const hasDirection = !picture && (resolved.layers.length > 0 || override !== undefined);
   const directionInvalid =
@@ -281,6 +285,7 @@ export function AssetComposer({
           <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
             {submitting ? "Starting…" : createLabel}
           </Button>
+          {needs && <p className="text-xs text-muted-foreground">{startNote(state, needs)}</p>}
         </div>
       </fieldset>
       {error && (

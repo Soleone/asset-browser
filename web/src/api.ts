@@ -161,10 +161,7 @@ export type GenerationJob = GenerationInput & {
 export type GenerationSnapshot = {
   jobs: GenerationJob[];
   setup: string | null;
-  model: ModelState;
 };
-export const setGenerationModel = (load: boolean, signal?: AbortSignal) =>
-  api<Pick<GenerationSnapshot, "model">>("/api/generate/model", { load }, signal);
 export const loadCustomPacks = (signal?: AbortSignal) =>
   api<{ packs: CustomPack[] }>("/api/custom-packs", undefined, signal);
 export const createCustomPack = (name: string) =>
@@ -187,7 +184,35 @@ export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/gene
 export type MeshKind = "prop" | "character" | "creature";
 export type MeshQuality = "draft" | "standard";
 export type HumanAssembly = "freeform" | "metahuman-garment";
-export type ModelState = "off" | "loading" | "ready" | "unloading";
+/** The one model in memory, and the jobs that wait for theirs. */
+export type LoadedState = {
+  model?: { id: string; state: "loading" | "ready" | "unloading"; unloadsAt?: number };
+  /** A job is running. */
+  working: boolean;
+  /** How long a model stays after the last job. Null is until it is unloaded by hand. */
+  keepMinutes: number | null;
+  /** Jobs that need the same model run together. */
+  grouped: boolean;
+  /** Waiting jobs in the order they run, with the model each needs and whether it has to load for it. */
+  order: { id: string; model?: string; loads: boolean }[];
+  /** How long each model took to load last time. */
+  loadSeconds: Record<string, number>;
+  /** How much loading grouping saves the waiting jobs. */
+  savesSeconds: number;
+  /** Sound generation is set up. */
+  sound: boolean;
+};
+/** In gigabytes. model is what the loaded one holds, unknown while it works. */
+export type VideoMemory = { used: number; total: number; model?: number };
+export type LoadedChange =
+  | { load: string }
+  | { unload: true }
+  | { keepMinutes: number | null }
+  | { grouped: boolean };
+export const changeLoaded = (change: LoadedChange) =>
+  api<LoadedState>("/api/models/loaded", change);
+export const loadVideoMemory = () =>
+  api<{ memory?: VideoMemory }>("/api/models/loaded").then(({ memory }) => memory);
 type MeshInput = {
   kind: MeshKind;
   prompt: string;
@@ -392,8 +417,8 @@ export type Motion = {
   loop?: boolean;
   createdAt: number;
   takes: MotionTake[];
-  /** How long its last job took: the model to load, each take, and the rest on Manny. */
-  seconds?: { load: number; take: number; fit: number };
+  /** How long its last job took: each take, and the rest on Manny. */
+  seconds?: { take: number; fit: number };
   error?: string;
 };
 const motionAction = (body: Record<string, unknown>) =>
@@ -421,11 +446,7 @@ export type MeshSnapshot = {
   /** Moving the downloaded models to another folder. */
   move: { progress?: string; error?: string };
   setup: string | null;
-  model: ModelState;
-  /** Which mesh model that state is about. */
-  loadedModel: string;
-  /** The model unloads by itself after this long without work. */
-  idleMinutes: number;
+  loaded: LoadedState;
   triangleLimits: Record<MeshKind, [number, number]>;
   metahuman?: MetahumanOptions;
   /** The animals a creature can be built like. */
@@ -474,8 +495,6 @@ export const loadMaster = (id: string, signal: AbortSignal) =>
   api<{ jobs: MasterJob[] }>(`/api/meshes?id=${id}`, undefined, signal);
 export const loadMeshJobs = (signal?: AbortSignal) =>
   api<MeshSnapshot>("/api/drafts", undefined, signal);
-export const setMeshModel = (load: boolean) =>
-  api<Pick<MeshSnapshot, "model">>("/api/meshes/model", { load });
 export function uploadedReference(dataUrl: string) {
   if (!dataUrl.startsWith("data:image/png;base64,iVBORw0KGgo")) {
     throw new Error("Choose a readable PNG.");

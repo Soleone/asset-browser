@@ -204,7 +204,10 @@ export function App() {
   const [soundOpened, setSoundOpened] = useState(false);
   if (generatePlace?.tab === "sound" && !soundOpened) setSoundOpened(true);
   const sounds = useSoundJobs(soundOpened);
-  const meshes = useMeshJobs(!SHOWCASE);
+  const meshes = useMeshJobs(
+    !SHOWCASE,
+    sounds.state?.jobs.some(({ endedAt }) => !endedAt) ?? false,
+  );
   const [tagging, setTagging] = useState(false);
   const [labeling, setLabeling] = useState(false);
   // The filters wrap onto a second line when they get long, and what sticks below them moves along.
@@ -839,6 +842,7 @@ export function App() {
               </Button>
               <ActivityPanel
                 jobs={activity(meshes.state, sounds.state?.jobs ?? [], jobs)}
+                state={meshes.state}
                 onOpen={async (target) => {
                   if (target === "fetches") return setFetchOpen(true);
                   if ("pack" in target) return setOpen(await loadAsset(target.pack, target.path));

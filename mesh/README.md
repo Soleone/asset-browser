@@ -21,7 +21,7 @@ A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over t
 
 The Generate page and `asset-browser draft` run these one at a time with `make.py images`, `cutout`, `mesh` and `finish`, so someone
 can look in between. `make.py build` chains them; each one runs in its own Python environment in WSL. The app keeps `make.py serve`
-running, so TRELLIS loads once and waits in system memory between jobs. If TRELLIS crashes, usually out of GPU memory,
+running, which keeps the last model loaded, of any kind; TRELLIS waits in system memory between jobs. If TRELLIS crashes, usually out of GPU memory,
 that take is skipped and the model starts again for the next one. Settings per kind are in the `KINDS` table:
 
 | Kind | Triangles | Rebuild grid | Texture |

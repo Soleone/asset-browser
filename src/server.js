@@ -298,16 +298,6 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     generation.discard((await readJson(req)).id);
     return sendJson(res, 200, { discarded: true });
   }
-  if (generation && req.method === 'POST' && url.pathname === '/api/generate/model') {
-    const { load } = await readJson(req);
-    if (typeof load !== 'boolean') throw new Error('Choose whether to load or unload the model');
-    if (load) {
-      if (importing?.busy()) throw new Error('Stop the import before loading the sound model');
-      if (meshes.busy()) throw new Error('Wait for mesh generation to finish before loading the sound model');
-      await generation.warm();
-    } else await generation.stopModel();
-    return sendJson(res, 200, { model: generation.list().model });
-  }
   if (meshes && req.method === 'GET' && url.pathname === '/api/meshes') {
     const status = meshes.list();
     const id = url.searchParams.get('id');
@@ -361,16 +351,14 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (!file) return sendJson(res, 404, { error: 'That image is no longer available' });
     return sendFile(res, file, 'image/png', 'no-store');
   }
-  if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/model') {
-    const { load } = await readJson(req);
-    if (typeof load !== 'boolean') throw new Error('Choose whether to load or unload the model');
-    if (load) {
-      if (importing?.busy()) throw new Error('Stop the import before loading the mesh model');
-      if (generation.busy()) throw new Error('Wait for sound generation to finish before loading the mesh model');
-      await generation.unload();
-      await meshes.load();
-    } else await meshes.unload();
-    return sendJson(res, 200, { model: meshes.list().model });
+  if (meshes && url.pathname === '/api/models/loaded') {
+    if (req.method === 'GET') return sendJson(res, 200, { ...meshes.drafts().loaded, memory: await meshes.memory() });
+    if (req.method === 'POST') {
+      const input = await readJson(req);
+      if (input.load && importing?.busy()) throw new Error('Stop the import before loading a model');
+      await meshes.changeLoaded(input);
+      return sendJson(res, 200, meshes.drafts().loaded);
+    }
   }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/stop') {
     meshes.stop((await readJson(req)).id);

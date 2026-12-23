@@ -69,7 +69,7 @@ else:
 
 
 def answer(value):
-    print(json.dumps(value), file=answers, flush=True)
+    print(json.dumps({**value, "gb": round(torch.cuda.memory_reserved() / 2**30, 1)}), file=answers, flush=True)
 
 
 def save_preview(path, vertices, faces, color):

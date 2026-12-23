@@ -63,7 +63,7 @@ Set `audioModels` to the models folder in `asset-browser config`. The app looks 
 
 Choose **Generate**, then **Sound**. Select or name a custom pack, and describe a sound. Choose 0.5 to 30 seconds and one to four takes. The optional seed makes a take repeatable with the same model and environment; with a seed set, later takes increment it by one. **Stop** finishes the current preview and skips the rest. Play the takes, then click **Pick** next to **Play** for each one you want to save as a WAV in the selected pack. Leaving Generate or starting a new batch discards anything you haven't picked. **Show in Browse** filters to the pack, or open a saved sound and choose **Generate more like this** to reuse its prompt, duration and pack.
 
-Takes are saved as lossless WAVs with JSON sidecars under `generated/<pack>` beside the catalog. Set `generatedSounds` to an absolute folder to use a different location. Only custom packs are valid targets. Keep the WAVs and sidecars together to retain prompts and seeds if you rebuild the catalog. In sound details, **Delete sound** is available for any sound in a custom pack. Confirm **Delete from disk** to remove the original file, its generation sidecar (if present), and the catalog entry. This leaves the pack, other assets, and ordinary imported folders untouched. The prompt is searchable immediately under **Pack and details**; the normal import can caption and index the sounds for similarity later. Opening Generate starts loading the model while you write your prompt. The icon beside the dialog title loads or unloads the model on demand and shows a spinner while it works. The server releases GPU memory after five idle minutes, when Import starts, or when Asset Browser exits. Do not run a separate captioning or generation process on the same GPU at the same time.
+Takes are saved as lossless WAVs with JSON sidecars under `generated/<pack>` beside the catalog. Set `generatedSounds` to an absolute folder to use a different location. Only custom packs are valid targets. Keep the WAVs and sidecars together to retain prompts and seeds if you rebuild the catalog. In sound details, **Delete sound** is available for any sound in a custom pack. Confirm **Delete from disk** to remove the original file, its generation sidecar (if present), and the catalog entry. This leaves the pack, other assets, and ordinary imported folders untouched. The prompt is searchable immediately under **Pack and details**; the normal import can caption and index the sounds for similarity later. Opening **Sound** starts loading the model while you write your prompt, unless another model is loaded. The server releases GPU memory when the time set under the model button is over, when Import starts, or when Asset Browser exits. Do not run a separate captioning or generation process on the same GPU at the same time.
 
 ```sh
 asset-browser packs create "Jail Foley"
@@ -112,7 +112,11 @@ It stops for you after Picture and Mesh. **Go on without stopping**, or **Build 
 
 **Downloads**, at the bottom of **Models**, shows which folder the model files are in, how big they are and what is free there. **Change folder** moves every downloaded model to another folder, also a Windows one like `D:\models`, and later downloads go there too. Models that were in other folders move along. It can be cancelled and continued, and every model keeps working meanwhile, but nothing can be generated until it is done. Models load several times slower from a Windows drive. Python environments stay in `meshModels`, and FLUX.2 klein stays in the Hugging Face cache it shares with the sound models.
 
-Choose both models in the form; each can be changed on its step later. One mesh model is loaded at a time. It loads with the first mesh, waits in system memory (about 20 GB) and unloads after ten idle minutes, when you stop a step or with **Unload**. Trying the other one swaps them, which takes a minute or two each way.
+Choose both models in the form; each can be changed on its step later.
+
+**The model button** beside the tabs says which model is loaded and when it unloads. One is loaded at a time, for pictures, meshes, motion and sound together, and it stays for the next job, since loading takes from a few seconds to a few minutes. Open it to see how full the video memory is, unload the model, load another one ahead of time, or choose how long one stays after the last job: not at all, 10 minutes, an hour or always. A job that needs another model always gets it. Only FLUX.2 klein draws beside a loaded mesh model, which waits in system memory (about 20 GB), and leaves again after. Stopping a step of an asset or motion unloads its model.
+
+**Jobs that need the same model run together.** With motions and sounds waiting, all motions run before the sound model loads. **Activity** shows the order, and **Group by model** there turns this off.
 
 From the CLI, with the app running:
 
@@ -147,8 +151,9 @@ asset-browser generate "An old wooden treasure chest bound with rusted iron band
 asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --image /tmp/asset-browser-mesh-x/images/an-old-wooden-treasure-chest-bound-with-2.png
 asset-browser generate "a wiry green-skinned goblin warrior with leather scraps" --kind character --pack "Dungeon Props"
 asset-browser generate "a heap of old bones" --kind prop --pack "Dungeon Props" --size 0.9 --quality draft --triangles 20000
-asset-browser models                # which models are loaded
-asset-browser models unload mesh    # or: load|unload sound|mesh
+asset-browser models                # which model is loaded, and the jobs that wait for theirs
+asset-browser models load kimodo    # or: trellis2, pixal3d, flux2, flux3, hidream, audio
+asset-browser models unload
 asset-browser models list           # every model Generate knows, installed or not
 asset-browser models install pixal3d
 asset-browser models off hidream    # or: on

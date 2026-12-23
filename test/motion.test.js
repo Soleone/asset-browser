@@ -159,7 +159,7 @@ test('generate.motion-progress: a take is there before the rest, survives a stop
 
   await next.motion({ action: 'new', prompt: 'Walk', duration: 4, takes: 2 });
   await next.wait();
-  assert.deepEqual(Object.keys(next.drafts().motions[0].seconds), ['load', 'take', 'fit']);
+  assert.deepEqual(Object.keys(next.drafts().motions[0].seconds), ['take', 'fit']);
 });
 
 test('generate.motion-loop: a loop is made as one, and saved as one', async t => {

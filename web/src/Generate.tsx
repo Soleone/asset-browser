@@ -6,6 +6,7 @@ import type { Brief, Layer, Library } from "@/direction";
 import { GenerateMesh } from "@/GenerateMesh";
 import { GenerateMotion } from "@/GenerateMotion";
 import { GenerateSound } from "@/GenerateSound";
+import { LoadedModel } from "@/LoadedModel";
 import type { useMeshJobs } from "@/mesh-jobs";
 import type { useSoundJobs } from "@/sound-jobs";
 
@@ -66,13 +67,16 @@ export function Generate({
             <TabsTrigger value="motion">Motion</TabsTrigger>
             <TabsTrigger value="sound">Sound</TabsTrigger>
           </TabsList>
-          <DirectionBar
-            library={library}
-            projectItems={projectItems}
-            onProject={onProject}
-            onPersonas={onPersonas}
-            onSaveBrief={onSaveBrief}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {meshes.state && <LoadedModel state={meshes.state} refresh={meshes.refresh} />}
+            <DirectionBar
+              library={library}
+              projectItems={projectItems}
+              onProject={onProject}
+              onPersonas={onPersonas}
+              onSaveBrief={onSaveBrief}
+            />
+          </div>
         </div>
         <TabsContent value={kind} keepMounted>
           <GenerateMesh
@@ -106,7 +110,7 @@ export function Generate({
               initial={place.sound ?? {}}
               library={library}
               onSaveBrief={onSaveBrief}
-              waiting={meshes.state?.jobs.some((job) => !job.endedAt) ?? false}
+              meshes={meshes}
               onBrowse={onBrowse}
               onChange={onChange}
             />
