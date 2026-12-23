@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mesh"))
+from glow import from_hex, palette, standout
 from tones import from_oklab, matching, oklab
 
 GREEN, WHITE = [.45, .5, .35], [.85, .85, .8]
@@ -38,6 +39,15 @@ class TonesTest(unittest.TestCase):
         fixed = matching(points, mesh, picture)(mesh)
         self.assertGreater(fixed.mean(), mesh.mean() + .1)
         self.assertGreater(fixed[points[:, 0] > 0][0, 0], fixed[points[:, 0] > 0][0, 2])
+
+    def test_glowing_eyes_are_a_color_to_choose_but_bright_bone_is_not(self):
+        armor = np.random.default_rng(0).normal([.4, .35, .3], .04, (1_000_000, 3))
+        self.assertEqual(standout(armor, palette(armor)), [])
+        armor[:300] = [.9, .85, .75]
+        self.assertEqual(standout(armor, palette(armor)), [])
+        armor[300:330] = [1, .6, .15]
+        [color] = standout(armor, palette(armor))
+        np.testing.assert_allclose(from_hex(color), [1, .6, .15], atol=.02)
 
 
 if __name__ == "__main__":

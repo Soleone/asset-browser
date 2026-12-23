@@ -258,6 +258,17 @@ test('generate.check: a build in one go still finishes when nothing can check it
   assert.match(draft.takes.finish[0].warnings.at(-1), /^Nothing checked this: .*No answer left/);
 });
 
+test('generate.check: without an answer about its colors, nothing glows', async t => {
+  const { directory, meshes } = fixture(t);
+  seeingCodex(t, directory, [seen(true, { glows: true })]);
+  await meshes.draft({ ...lid, auto: true });
+  await meshes.wait();
+  const [draft] = meshes.drafts().drafts;
+  const finish = draft.takes.finish.find(({ id }) => id === draft.pick.finish);
+  assert.equal(finish.glow, null);
+  assert.match(finish.warnings.at(-1), /^Nothing checked this, and nothing glows/);
+});
+
 test('generate.check: a picture the user picked stays, and step by step the check is only a hint', async t => {
   const { directory, meshes } = fixture(t);
   seeingCodex(t, directory, [seen(false, { glows: true }), mesh(false), mesh(false)]);

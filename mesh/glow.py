@@ -37,6 +37,22 @@ def palette(srgb, count=10):
     return list(dict.fromkeys(colors))
 
 
+def standout(srgb, colors):
+    """The light color whose hue is furthest from these, when it is too rare for the palette, like that of two small eyes."""
+    levels = (np.clip(srgb, 0, 1) * 255).round().astype(np.uint32) @ np.array([65536, 256, 1], np.uint32)
+    levels, texels = np.unique(levels, return_counts=True)
+    shades = np.stack([levels >> 16, levels >> 8 & 255, levels & 255], 1) / 255
+    lab, centers = told_apart(shades), told_apart(np.array([from_hex(c) for c in colors]))
+    hue = lab[:, 1:]
+    away = np.min([np.linalg.norm(hue - center, axis=1) for center in centers[:, 1:]], axis=0)
+    away[lab[:, 0] < np.median(centers[:, 0])] = 0
+    alike = (away > .12) & (np.linalg.norm(hue - hue[away.argmax()], axis=1) < .25)
+    # Less than this is a stray speck.
+    if texels[alike].sum() < texels.sum() * 5e-6:
+        return []
+    return [to_hex(np.average(shades[alike], axis=0, weights=texels[alike]))]
+
+
 def brightest(colors):
     lab = told_apart(np.array([from_hex(c) for c in colors]))
     strength = lab[:, 0] + .5 / HUE * np.hypot(lab[:, 1], lab[:, 2])

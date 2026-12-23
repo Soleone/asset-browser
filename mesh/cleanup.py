@@ -170,8 +170,6 @@ if high.data.color_attributes:
         colors[:, :3] = match(colors[:, :3])
         attribute.data.foreach_set("color_srgb", colors.ravel())
     stats["palette"] = glow.palette(np.clip(colors[:, :3], 0, 1))
-    if args.glow:
-        stats["glow"] = {"strength": args.glow, "colors": args.glow_colors or glow.brightest(stats["palette"])}
 done()
 stats["device"] = use_cycles(16)
 
@@ -359,8 +357,12 @@ def bake_textures(low, size):
     if args.reference:
         recover_detail(low, base.image)
     links.new(base.outputs["Color"], bsdf.inputs["Base Color"])
-    if "glow" in stats:
-        pixels = np.array(base.image.pixels[:], np.float32).reshape(-1, 4)
+    pixels = np.array(base.image.pixels[:], np.float32).reshape(-1, 4)
+    if args.reference and "palette" in stats:
+        # The eyes of a character are often only in its picture.
+        stats["palette"] += glow.standout(pixels[:, :3], stats["palette"])
+    if args.glow and "palette" in stats:
+        stats["glow"] = {"strength": args.glow, "colors": args.glow_colors or glow.brightest(stats["palette"])}
         pixels[:, :3] *= glow.mask(pixels[:, :3], stats["palette"], stats["glow"]["colors"])[:, None]
         links.new(paint_map("Emissive", pixels[:, :3]).outputs["Color"], bsdf.inputs["Emission Color"])
         bsdf.inputs["Emission Strength"].default_value = args.glow

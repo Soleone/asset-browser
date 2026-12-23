@@ -311,8 +311,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
       await buildUntilGood(item, kind, { find: drafts.get, post: async ({ action, id, ...change }) => actions[action](id, change), run, draw, picture, decide });
     } catch (error) {
       if (!(error instanceof Unchecked)) throw error;
-      await drafts.run(job.draft, undefined, true, tools);
-      drafts.warn(job.draft, `Nothing checked this: ${error.message}`);
+      const { settings: { glow }, pick } = drafts.get(job.draft);
+      // Which colors glow would be a guess, and can be most of the asset.
+      const dark = item.glows && glow && !glow.colors;
+      if (dark) drafts.update(job.draft, { glow: null });
+      await drafts.run(job.draft, pick.mesh ? 'finish' : undefined, true, tools);
+      drafts.warn(job.draft, `Nothing checked this${dark ? ', and nothing glows until you choose the colors' : ''}: ${error.message}`);
     }
   }
 
