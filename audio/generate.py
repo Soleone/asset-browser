@@ -26,6 +26,8 @@ try:
     import torch
     from stable_audio_3 import StableAudioModel
 
+    from finish import finish
+
     if not torch.cuda.is_available():
         raise RuntimeError("Stable Audio 3 Medium needs an NVIDIA CUDA GPU.")
     from flash_attn import flash_attn_func
@@ -48,13 +50,9 @@ for line in sys.stdin:
         if seed is None:
             seed = secrets.randbelow(2**32)
         audio = model.generate(prompt=request["prompt"], duration=request["duration"], steps=8, seed=seed)
-        audio = audio[0].float().cpu().T.numpy()
-        peak = abs(audio).max()
-        if not 0 < peak < float("inf"):
-            raise RuntimeError("The model returned empty or invalid audio.")
-        if peak > 0.89:
-            audio *= 0.89 / peak
-        soundfile.write(request["out"], audio, model.model_config["sample_rate"], format="WAV", subtype="PCM_24")
+        rate = model.model_config["sample_rate"]
+        audio = finish(audio[0].float().cpu().T.numpy(), rate, mono=not request.get("stereo"))
+        soundfile.write(request["out"], audio, rate, format="WAV", subtype="PCM_24")
         send({"file": request["out"], "seed": seed})
     except Exception as error:
         send({"error": failure(error)})

@@ -218,7 +218,7 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
   const { pack } = (await run('packs', 'create', 'Jail Foley', '--server', String(port))).pack;
   assert.deepEqual(await read('custom-packs'), await run('packs', 'custom', '--db', file));
   const prompt = 'Dry heavy key turns then unmistakeable reverberation';
-  const { results } = await run('generate', prompt, '--pack', 'Jail Foley', '--duration', '1.5', '--takes', '2', '--seed', '123', '--server', String(port));
+  const { results } = await run('generate', prompt, '--pack', 'Jail Foley', '--duration', '1.5', '--takes', '2', '--seed', '123', '--stereo', '--server', String(port));
   assert.equal(results.length, 2);
   assert.deepEqual((await read('generate')).jobs[0].results, results);
   for (const [i, { path, file: wav, preview, seed }] of results.entries()) {
@@ -226,7 +226,7 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
     assert.match(path, /dry-heavy-key-turns-then_12[34]\.wav$/);
     assert.equal(readFileSync(wav).toString('ascii', 0, 4), 'RIFF');
     const sidecar = JSON.parse(readFileSync(`${wav}.json`, 'utf8'));
-    assert.deepEqual([sidecar.prompt, sidecar.seed, sidecar.duration, sidecar.model], [prompt, seed, 1.5, 'stabilityai/stable-audio-3-medium']);
+    assert.deepEqual([sidecar.prompt, sidecar.seed, sidecar.duration, sidecar.stereo, sidecar.model], [prompt, seed, 1.5, true, 'stabilityai/stable-audio-3-medium']);
     const playable = await fetch(`http://127.0.0.1:${port}${preview}`);
     assert.equal(playable.headers.get('content-type'), 'audio/ogg');
     assert.equal(Buffer.from(await playable.arrayBuffer()).toString('ascii', 0, 4), 'OggS');

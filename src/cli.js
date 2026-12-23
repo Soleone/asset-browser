@@ -36,7 +36,7 @@ const help = `Usage:
   asset-browser packs custom [--db path | --server port]
   asset-browser packs create <name> [--db path | --server port]
   asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto | --status
-  asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--project name] [--persona name] [--db path | --server port]          a sound
+  asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--stereo] [--project name] [--persona name] [--db path | --server port]          a sound
   asset-browser generate motion <one sentence> [--duration 2-6] [--takes 1-4] [--loop] [--pack name] [--project name] [--persona name] [--server port]
                                                                           takes of an animation; with --pack, the best one is saved to it
   asset-browser draft new <description> --kind prop|character [--size meters] [--style text] [--images model | --image file.png]
@@ -300,7 +300,7 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
-    ['generate', ['pack', 'duration', 'takes', 'seed', 'project', 'persona', 'server', 'status', 'stop']], ['generated', ['server', 'pack', 'prompt', 'seed']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'stereo', 'project', 'persona', 'server', 'status', 'stop']], ['generated', ['server', 'pack', 'prompt', 'seed']],
     ['master', ['triangles', 'route', 'server']], ['models', ['server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
@@ -310,7 +310,7 @@ async function main([command, ...args]) {
   const options = [...commandOptions.get(command)];
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin', 'stereo'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
@@ -340,7 +340,7 @@ async function main([command, ...args]) {
     triangles: integer(values.triangles, undefined, 'triangles', 5000, 120000) };
   const generationInput = command === 'generate' && !generationStatus && { pack, prompt: positionals[0], project, persona: values.persona,
     duration: values.duration === undefined ? 3 : Number(values.duration),
-    takes: integer(values.takes, 1, 'takes', 1, 4), seed: integer(values.seed, undefined, 'seed', 0, 2 ** 32 - 1) };
+    takes: integer(values.takes, 1, 'takes', 1, 4), stereo: values.stereo, seed: integer(values.seed, undefined, 'seed', 0, 2 ** 32 - 1) };
   const motion = command === 'generated' && positionals[0] === 'motion' && { pack, prompt: values.prompt,
     seed: integer(values.seed, null, 'seed', 0, 2 ** 32 - 1), data: readFileSync(positionals[1]).toString('base64') };
   const generatedAsset = command === 'generated' && !motion && { pack: positionals[1], path: positionals[2] };

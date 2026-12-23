@@ -136,13 +136,14 @@ export const suggestDirection = (input: {
   confirmedPrompt: string;
 }) => api<DirectionSuggestion>("/api/direction/suggest", input);
 
-export type GeneratedSound = { prompt: string; duration: number; seed: number };
+export type GeneratedSound = { prompt: string; duration: number; seed: number; stereo?: boolean };
 export type GenerationInput = {
   pack: string;
   prompt: string;
   duration: number;
   takes: number;
   seed?: number;
+  stereo?: boolean;
   direction?: ApprovedDirection;
 };
 export type CustomPack = { pack: string; title: string; sounds: number };

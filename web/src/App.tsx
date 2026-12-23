@@ -1051,7 +1051,12 @@ export function App() {
           setOpen(null);
           setGenerate({
             tab: "sound",
-            sound: { pack: asset.pack, prompt: meta.prompt, duration: meta.duration },
+            sound: {
+              pack: asset.pack,
+              prompt: meta.prompt,
+              duration: meta.duration,
+              stereo: meta.stereo,
+            },
           });
         }}
         onSteps={({ id, kind }) => {

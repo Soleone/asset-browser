@@ -14,6 +14,7 @@ import {
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview } from "@/DirectionBar";
 import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
@@ -48,6 +49,7 @@ export function GenerateSound({
   const [duration, setDuration] = useState(String(initial.duration ?? 3));
   const [takes, setTakes] = useState("1");
   const [seed, setSeed] = useState("");
+  const [stereo, setStereo] = useState(initial.stereo ?? false);
   const [state, setState] = useState<GenerationSnapshot | null>(null);
   const [selected, setSelected] = useState<string>();
   const batch = useRef<Promise<string | undefined>>(undefined);
@@ -152,6 +154,7 @@ export function GenerateSound({
           duration: Number(duration),
           takes: Number(takes),
           ...(seed && { seed: Number(seed) }),
+          stereo,
           ...(direction && { direction }),
         },
         selected,
@@ -266,6 +269,15 @@ export function GenerateSound({
               />
             </label>
           </div>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span className="flex flex-col gap-0.5">
+              Stereo
+              <span className="text-muted-foreground">
+                For music and ambience. Sounds that come from a place in the world need mono.
+              </span>
+            </span>
+            <Switch checked={stereo} onCheckedChange={setStereo} />
+          </label>
           <PackField choice={choice} />
         </fieldset>
         <div className="mt-5 flex flex-wrap items-center gap-3">
