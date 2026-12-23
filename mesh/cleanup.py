@@ -1,8 +1,8 @@
 """Stage 3: raw generated mesh -> UE-ready FBX, headless in Blender.
 
 usage: blender -b --python cleanup.py -- in.glb out_dir (--size 0.18 | --height 1.8) [--tris 5000 20000] [--texture 2048] [--occlusion] [--glow 5 [--glow-colors #40e0d0]]
-For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and a UCX_ convex hull,
-the same mesh as .glb (without the hull, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
+For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and UCX_ convex hulls,
+the same mesh as .glb (without the hulls, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
 """
 import argparse, json, math, os, subprocess, sys, time
 from contextlib import contextmanager
@@ -16,6 +16,7 @@ import xatlas  # not bundled with Blender: setup installs it into Blender's Pyth
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import collision
 import glow
 import tones
 from surface_fit import refit
@@ -382,15 +383,32 @@ def bake_textures(low, size):
         return occlusion
 
 
-def add_collision(low):
-    hull = bpy.data.objects.new(f"UCX_{low.name}_00", bpy.data.meshes.new(f"UCX_{low.name}_00"))
+def convex_hull(points):
     bm = bmesh.new()
-    bm.from_mesh(low.data)
+    for point in points:
+        bm.verts.new(point)
     bmesh.ops.convex_hull(bm, input=bm.verts, use_existing_faces=False)
-    bm.to_mesh(hull.data)
-    bm.free()
-    bpy.context.collection.objects.link(hull)
-    return hull
+    return bm
+
+
+def add_collision(low):
+    mesh = low.data
+    points = np.array([v.co[:] for v in mesh.vertices])
+    whole = convex_hull(points)
+    pieces = []
+    if not args.reference:  # characters collide by their skeleton
+        mesh.calc_loop_triangles()
+        triangles = np.array([t.vertices[:] for t in mesh.loop_triangles])
+        pieces = [convex_hull(piece) for piece in collision.parts(points, triangles, whole.calc_volume())]
+    hulls = []
+    for index, bm in enumerate(pieces or [whole]):
+        # Unreal reads the name as collision for the mesh it names.
+        hull = bpy.data.objects.new(f"UCX_{low.name}_{index:02}", bpy.data.meshes.new("hull"))
+        bm.to_mesh(hull.data)
+        bpy.context.collection.objects.link(hull)
+        hulls.append(hull)
+    stats["collision_parts"] = len(hulls)
+    return hulls
 
 
 def export_fbx(objects, path):
@@ -460,12 +478,12 @@ for tris in args.tris:
     done = timed(f"lod{tris}_s")
     low = make_low(tris)
     occlusion = bake_textures(low, args.texture)
-    hull = add_collision(low)
+    hulls = add_collision(low)
     if occlusion:
         # FBX has no slot for it, and only textures in a slot are embedded. The importer finds it by its name.
         links = low.active_material.node_tree.links
         specular = links.new(occlusion, low.active_material.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"])
-    export_fbx([low, hull], args.out / f"{low.name}.fbx")
+    export_fbx([low, *hulls], args.out / f"{low.name}.fbx")
     if occlusion:
         links.remove(specular)
     export_glb(low, args.out / f"{low.name}.glb")
@@ -476,7 +494,8 @@ for tris in args.tris:
     bm.from_mesh(low.data)
     stats[f"lod{tris}_open_edges"] = sum(e.is_boundary for e in bm.edges)
     bm.free()
-    bpy.data.objects.remove(hull)
+    for hull in hulls:
+        bpy.data.objects.remove(hull)
     low.hide_set(True)
     done()
 

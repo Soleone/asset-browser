@@ -40,8 +40,8 @@ fi
   "$P" -c "import torch, flash_attn, cumesh, flex_gemm, o_voxel; print('ok', torch.__version__, torch.cuda.is_available())"
 )
 
-# Cleanup: Blender's Python needs xatlas for UVs.
-"$MESH_MODELS/blender" -b --python-expr "import subprocess, sys; subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'xatlas'])"
+# Cleanup: Blender's Python needs xatlas for UVs and CoACD for collision.
+"$MESH_MODELS/blender" -b --python-expr "import subprocess, sys; subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'xatlas', 'coacd'])"
 
 # The A-pose that character images are drawn over.
 "$MESH_MODELS/blender" -b --python "$HERE/render_pose.py" -- "$MESH_MODELS/mannequin/SKM_Manny_Simple.fbx" "$MESH_MODELS/mannequin/pose-open.png"

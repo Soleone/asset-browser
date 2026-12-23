@@ -7,7 +7,8 @@ The Generate page and `asset-browser draft` turn a description into a game-ready
 2. [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) (MIT) cuts the object out.
 3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds the mesh.
 4. Blender unwraps the low-poly mesh with xatlas and bakes base color, normal, roughness and metallic maps.
-   It adds collision and writes FBX for Unreal, GLB for Browse and a preview render.
+   It adds collision, in up to 16 convex parts ([CoACD](https://github.com/SarahWeiii/CoACD), MIT) where a single hull would close an
+   arch or a crate, and writes FBX for Unreal, GLB for Browse and a preview render.
 5. For characters, `rig.py` transfers mannequin skin weights, smooths them along connected edges, limits them to eight
    influences and tests both legs in bent poses. A stretch spike over 10 cm, a forearm offset over 2 cm or a failed
    reference alignment becomes a warning on the take. `stretched_edges` counts edges growing by over 2 cm in either pose.
@@ -113,8 +114,8 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
 3. Export `SKM_Manny_Simple` from Unreal (Content Browser, right-click, Export, FBX) to
    `$MESH_MODELS/mannequin/SKM_Manny_Simple.fbx`.
 4. Run `mesh/setup.sh`. It builds the image and TRELLIS environments (the TRELLIS extensions compile for a few
-   minutes), installs xatlas into Blender and renders the mannequin pose.
-   If you set this up before open hands, run only the last command of `setup.sh` once to get `pose-open.png`.
+   minutes), installs xatlas and CoACD into Blender and renders the mannequin pose.
+   If you set this up before December 22, 2026, run the last two commands of `setup.sh` again: they add CoACD and `pose-open.png`.
 5. Accept the FLUX.2 klein terms on Hugging Face and log in with `hf auth login`.
 6. Optional: copy the TRELLIS weights to WSL's own disk, in `$MESH_MODELS/trellis2/hf`, laid out like `HF_HOME`
    (`hub/models--microsoft--TRELLIS.2-4B`, `--TRELLIS-image-large`, `--facebook--dinov3-vitl16-pretrain-lvd1689m` and
