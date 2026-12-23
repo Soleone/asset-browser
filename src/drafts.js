@@ -17,6 +17,10 @@ const seeds = [42, 1, 2, 3, 4, 5];
 const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
 const glowStrength = [0.1, 100];
+// Edges with a face on one side only are holes or ragged rims. More of them than this can be seen: most props have none,
+// characters always have some.
+const ragged = { prop: 10, character: 400 };
+const mostBuilds = 3;
 const humanAssemblies = ['freeform', 'metahuman-garment'];
 
 const oneOf = (name, value, allowed) => {
@@ -39,8 +43,9 @@ function checked(draft) {
   if (settings.quality === 'draft' && !meshModels[settings.meshModel].rough) throw new Error(`${meshModels[settings.meshModel].label} has no rough detail. Choose Standard or another mesh model`);
   const [least, limit] = triangleLimits[kind];
   if (!Number.isInteger(settings.triangles) || settings.triangles < least || settings.triangles > limit) throw new Error(`Choose ${least} to ${limit} triangles`);
-  const { glow, underside, assembly, match } = settings;
+  const { glow, underside, assembly, match, check } = settings;
   if (match !== undefined && typeof match !== 'boolean') throw new Error('Match the colors of the picture: true or false');
+  if (check !== undefined && typeof check !== 'boolean') throw new Error('Check the results: true or false');
   if (assembly && (kind !== 'character' || !humanAssemblies.includes(assembly))) throw new Error(`Choose a character assembly: ${humanAssemblies.join(', ')}`);
   if (underside && (kind !== 'prop' || typeof underside !== 'string' || underside.length > 300)) throw new Error('Describe the underside of a prop in up to 300 characters');
   if (glow && (!Number.isFinite(glow.strength) || glow.strength < glowStrength[0] || glow.strength > glowStrength[1])) throw new Error(`Choose a glow strength from ${glowStrength.join(' to ')}`);
@@ -59,12 +64,12 @@ function redirected({ direction, prompt: before }, prompt) {
   return { ...direction, raw: prompt, effective: prompt.trim() + direction.effective.slice(old.length) };
 }
 
-function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly, match }) {
+function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel, quality, triangles, glow, underside, assembly, match, check }) {
   const given = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   // Another painter starts at its own number of pictures.
   if (imageModel && imageModel !== draft.settings.imageModel) takes ??= imageModels[imageModel]?.takes;
   return checked({ ...draft, ...given({ prompt, style, size }), direction: redirected(draft, prompt),
-    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, match,
+    settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, match, check,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }
 
@@ -107,12 +112,12 @@ export function draftStore(root) {
   }
 
   // What a check said about a take. A rejected one stays, so it can be fixed or used anyway.
-  function review(id, take, { ok, reason }) {
-    if (typeof ok !== 'boolean' || typeof reason !== 'string' || reason.length > 2000) throw new Error('A review needs a verdict and a reason of up to 2000 characters');
+  function review(id, take, { ok, reason, colors }) {
+    if (typeof ok !== 'boolean' || [reason, colors ?? ''].some(text => typeof text !== 'string' || text.length > 2000)) throw new Error('A review needs a verdict and a reason of up to 2000 characters');
     const draft = get(id);
     const found = Object.values(draft.takes).flat().find(entry => entry.id === take);
     if (!found) throw new Error('That take no longer exists');
-    found.review = { ok, reason };
+    found.review = { ok, reason, ...(colors && { colors }) };
     return save({ ...draft, error: undefined });
   }
 
@@ -128,9 +133,9 @@ export function draftStore(root) {
 
   // Each step makes its takes in the draft's folder with the tools the mesh queue lends it.
   const make = {
-    async image(draft, dir, { draw }) {
+    async image(draft, dir, { draw, wording }) {
       const { imageModel, takes } = draft.settings;
-      const effective = draft.direction?.effective ?? draft.prompt;
+      const effective = wording || (draft.direction?.effective ?? draft.prompt);
       const started = Date.now();
       const drawn = await draw({ ...draft, prompt: effective, original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
       const seconds = (Date.now() - started) / 1000 / drawn.length;
@@ -147,17 +152,25 @@ export function draftStore(root) {
       await run(['cutout', join(dir, image.picture), join(dir, 'cutout', `${id}.png`), ...skinArgs(draft, dir)]);
       return [{ id, from: image.id, picture: `cutout/${id}.png` }];
     },
-    async mesh(draft, dir, { run }) {
+    async mesh(draft, dir, { run, through }) {
       const cutout = picked(draft, 'cutout');
       const { meshModel, triangles } = draft.settings;
       const quality = draft.skinOf ? undefined : draft.settings.quality;
       const same = draft.takes.mesh.filter(take => take.from === cutout.id && take.model === meshModel && take.quality === quality);
-      const seed = seeds[same.length] ?? same.length;
-      const id = randomUUID();
-      const started = Date.now();
-      await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
-        ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles])]);
-      return [{ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb` }];
+      const built = [];
+      for (;;) {
+        const number = same.length + built.length;
+        const seed = seeds[number] ?? number;
+        const id = randomUUID();
+        const started = Date.now();
+        const [{ open_edges: openEdges } = {}] = await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
+          ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles])]);
+        const holes = openEdges > ragged[draft.kind];
+        built.push({ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb`,
+          openEdges, ...(holes && { warnings: [`${openEdges.toLocaleString('en')} open edges. Look for holes and ragged rims.`] }) });
+        // Nobody looks at it before the game mesh, so the most closed of a few goes on.
+        if (!through || !holes || built.length === mostBuilds) return built.sort((a, b) => a.openEdges - b.openEdges);
+      }
     },
     async finish(draft, dir, { run, estimateSize }) {
       const mesh = picked(draft, 'mesh');
@@ -217,6 +230,11 @@ export function draftStore(root) {
       choose(draft, step, take);
       return save({ ...draft, error: undefined });
     },
+    warn(id, warning) {
+      const draft = get(id);
+      picked(draft, 'finish').warnings.push(warning);
+      return save(draft);
+    },
     note: (id, changes) => save({ ...get(id), ...changes }),
     // Runs one step again, or the next one that has nothing yet, and goes on to the next stop.
     async run(id, step, through, tools) {
@@ -224,7 +242,7 @@ export function draftStore(root) {
       for (step ??= this.next(get(id)); step; step = this.next(get(id))) {
         tools.onStep(step);
         const draft = get(id);
-        const takes = await make[step](draft, folder(id), tools);
+        const takes = await make[step](draft, folder(id), { ...tools, through });
         if (draft.takes[step].some(take => take.id === takes[0].id)) this.pick(id, step, takes[0].id);
         else add(id, step, takes);
         if (!through && stops.includes(step)) return;

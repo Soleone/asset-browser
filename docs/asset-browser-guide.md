@@ -67,7 +67,7 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 [Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack, one step at a time.
 
-Choose **Generate**, then **Prop** or **Character**, describe the asset and press **Create**. It appears beside the form and starts drawing. You can add more meanwhile; they wait in line. Open an asset to see its steps:
+Choose **Generate**, then **Prop** or **Character**, describe the asset and press **Create**. It appears beside the form and starts drawing. You can add more meanwhile: one draws online while your GPU builds another, and the rest wait in line. Open an asset to see its steps:
 
 | Step | What you do there |
 | --- | --- |
@@ -76,9 +76,11 @@ Choose **Generate**, then **Prop** or **Character**, describe the asset and pres
 | Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
 | Game mesh | Cleaned up, unwrapped and textured, and rigged for characters. Change the triangles, size, underside, colors or glow without building the mesh again. Then choose a pack and **Save**. |
 
-It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh with one mesh take, and waits there for you to save it. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
+It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh and waits there for you to save it. If the mesh has holes it builds up to three and goes on with the most closed one. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
-**Glow** on the Game mesh step gives parts of the mesh a light of their own, like flames, crystals or lit eyes. The mesh models don't know what glows, so it goes by color: the brightest parts glow first, then you pick which of the mesh's main colors do, and how strongly. A color that is also on another part makes that glow too. In Unreal the glow is the `GlowStrength` parameter of the mesh's material, where you can still change it.
+**Let ChatGPT check it**, in the form, compares the pictures and the game mesh with your description, through Codex on your ChatGPT plan. Step by step you see what it thinks beside each take, and decide yourself. In one go it picks the picture, has others drawn in other words when none is right (up to three rounds), and has another mesh built when the first one is wrong (up to four). A picture you picked yourself stays. What still fails is left for you to look at. It judges shape and colors apart: colors that are off show as a note. Turn it off to send nothing to OpenAI, together with a local picture model and a size you enter yourself.
+
+**Glow** on the Game mesh step gives parts of the mesh a light of their own, like flames, crystals or lit eyes. The mesh models don't know what glows, so it goes by color: the brightest parts glow first, then you pick which of the mesh's main colors do, and how strongly. The plus adds any other color, for parts too small to be among the main ones, like lit eyes. The check turns it on when something in the picture gives off light. A color that is also on another part makes that glow too. In Unreal the glow is the `GlowStrength` parameter of the mesh's material, where you can still change it.
 
 **Colors of the picture** on the Game mesh step corrects what the mesh models get wrong: they come out darker than the picture and drift to other hues. The mesh is lined up with its picture, and every color moves toward the one it lands on, also on the sides the picture doesn't show. If the two can't be lined up, as with a sword that ended up lying flat, only the overall brightness and strength are corrected. It is on for new assets; turn it off to keep the mesh model's own colors.
 
@@ -117,7 +119,7 @@ asset-browser draft set <id> --match-colors off                                 
 asset-browser draft set <id> --size 0.8      # meters of the longest side; "auto" estimates it again
 asset-browser draft save <id> --pack "Dungeon Props"
 asset-browser draft new "polished gold" --skin-of "Dungeon Props/iron-key_1.glb"     # another look for a saved mesh
-asset-browser draft new "a wooden stool" --kind prop --style "Bright cartoon" --auto --pack "Dungeon Props"
+asset-browser draft new "a wooden stool" --kind prop --style "Bright cartoon" --auto --pack "Dungeon Props"   # --unchecked skips the check
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
 

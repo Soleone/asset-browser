@@ -242,8 +242,8 @@ export type DraftTake = {
   seed?: number;
   /** What a picture was drawn from, when its asset's description was put in other words. */
   prompt?: string;
-  /** What a collection's check said about it. */
-  review?: { ok: boolean; reason: string };
+  /** What a check said about it. colors says what is off about them, if anything. */
+  review?: { ok: boolean; reason: string; colors?: string };
   picture?: string;
   scene?: string;
   warnings?: string[];
@@ -259,6 +259,8 @@ type DraftSettings = {
   underside?: string;
   /** Correct its colors toward the picture. */
   match?: boolean;
+  /** Have a vision model look at the pictures and the game mesh. */
+  check?: boolean;
   /** How a character's head, hands and body are assembled. */
   assembly?: HumanAssembly;
 };
@@ -384,6 +386,8 @@ export const motionTakeUrl = (motion: string, take: string) => `/api/motions/${m
 export type MeshSnapshot = {
   jobs: MeshJob[];
   drafts: Draft[];
+  /** Ids of drafts whose newest takes are being looked at. */
+  checking: string[];
   motions: Motion[];
   /** What a new asset's style starts as. */
   style: string;

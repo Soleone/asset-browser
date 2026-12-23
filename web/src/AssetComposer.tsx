@@ -62,6 +62,7 @@ export function AssetComposer({
   const [size, setSize] = useState<number | null>(null);
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
+  const [check, setCheck] = useState(localStorage.getItem("checkAssets") !== "off");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const painter = chosenModel(state.models.image, imageModel);
@@ -84,6 +85,7 @@ export function AssetComposer({
         ...quality,
         meshModel: builder.id,
         auto,
+        check,
         ...(kind === "character" && { assembly }),
         ...(kind === "prop" && { size }),
         ...(picture
@@ -256,6 +258,23 @@ export function AssetComposer({
             <Checkbox checked={auto} onCheckedChange={setAuto} />
             Build it in one go, without stopping for me
           </label>
+          <div className="flex flex-col gap-1">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={check}
+                onCheckedChange={(on) => {
+                  setCheck(on);
+                  localStorage.setItem("checkAssets", on ? "on" : "off");
+                }}
+              />
+              Let ChatGPT check it against the description
+            </label>
+            <p className="pl-6 text-xs text-muted-foreground">
+              {auto
+                ? "It picks the picture and has others made when one is wrong. Sent to OpenAI."
+                : "You see what it thinks of each picture and the game mesh. Sent to OpenAI."}
+            </p>
+          </div>
           <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
             {submitting ? "Starting…" : kind === "prop" ? "Create prop" : "Create character"}
           </Button>

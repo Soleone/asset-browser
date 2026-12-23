@@ -4,15 +4,14 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { judgeGlow, judgeMesh, judgePictures, sizeGuide, validSize } from './checks.js';
+import { buildUntilGood, glowStrength } from './build-until-good.js';
+import { sizeGuide, validSize } from './checks.js';
 import { UsageLimit, asker, parseVision } from './labelers.js';
 
 const text = { type: 'string' };
 const record = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const planSchema = record({ style: text, assets: { type: 'array', items: record({ prompt: text, size: { type: 'number' }, glows: { type: 'boolean' }, underside: text }) } });
 const painterIds = { local: 'flux2' };
-// How often a design is tried before it is left for the user: rounds of pictures, meshes from one picture, meshes in all.
-const most = { rounds: 3, meshesPerPicture: 2, meshes: 4 };
 
 // Tries each lane in order and moves to the next at its usage limit. When every lane is at its limit, waits for the
 // earliest reset, so an overnight run resumes on its own instead of failing.
@@ -35,72 +34,7 @@ function firstAvailable(lanes) {
   };
 }
 
-const glowStrength = 3;
-
 class Stopped extends Error {}
-
-const picked = (draft, step) => draft.takes[step].find(take => take.id === draft.pick[step]);
-
-// Takes one design from its description to the pack, as an asset in progress on the server that the Generate page shows
-// too. What to do next follows from its takes and their reviews alone, so an interrupted run goes on where it was.
-async function makeAsset(item, kind, { find, post, run, draw, picture, decide, pack }) {
-  const subject = { kind, prompt: item.prompt };
-  // Every mesh has main colors of its own, so which of them glow is chosen again after each build.
-  const build = async (draft, step) => {
-    if (item.glows) await post({ action: 'set', id: draft.id, glow: { strength: glowStrength } });
-    await run(draft, { action: 'run', step, auto: true });
-  };
-  const review = (draft, take, ok, reason) => post({ action: 'review', id: draft.id, take: take.id, ok, reason: reason.slice(0, 2000) });
-  for (;;) {
-    const draft = await find(item.draft);
-    if (!draft || draft.error?.step === 'image') { await draw(item); continue; }
-    // A picture drawn from another wording is still of this design.
-    if (draft.prompt !== item.prompt) await post({ action: 'set', id: draft.id, prompt: item.prompt });
-    const [image, mesh, finish] = ['image', 'mesh', 'finish'].map(step => picked(draft, step));
-    if (draft.error?.step === 'finish') {
-      await review(draft, mesh, false, draft.error.message);
-      continue;
-    }
-    const { glow } = draft.settings;
-    if (finish && !finish.review && glow && !glow.colors && finish.palette) {
-      const colors = await judgeGlow(decide('glow'), subject, await picture(draft, image), await picture(draft, finish), finish.palette);
-      await post({ action: 'set', id: draft.id, glow: colors.length ? { strength: glow.strength, colors } : null });
-      continue;
-    }
-    if (finish && !finish.review && (glow?.colors ?? []).join() !== (finish.glow?.colors ?? []).join()) { await run(draft, { action: 'run', step: 'finish' }); continue; }
-    if (finish && !finish.review) {
-      const { usable, reason } = await judgeMesh(decide('mesh'), subject, await picture(draft, image), await picture(draft, finish));
-      console.error(`${usable ? 'Passed' : 'Rejected'}: ${reason}`);
-      await review(draft, finish, usable, reason);
-      continue;
-    }
-    if (finish?.review.ok) {
-      const saved = draft.saved.find(({ take }) => take === finish.id);
-      if (saved) return saved;
-      await run(draft, { action: 'save', pack });
-      continue;
-    }
-    const rejected = finish?.review ?? mesh?.review;
-    if (image?.review?.ok && !rejected) { await build(draft); continue; }
-    const cutoutOf = new Map(draft.takes.cutout.map(({ id, from }) => [id, from]));
-    const meshesFrom = take => draft.takes.mesh.filter(({ from }) => cutoutOf.get(from) === take.id).length;
-    if (draft.takes.mesh.length >= most.meshes) throw new Error(`No mesh passed the check. The last one: ${rejected?.reason}`);
-    if (rejected && meshesFrom(image) < most.meshesPerPicture) { await build(draft, 'mesh'); continue; }
-    const fresh = draft.takes.image.filter(take => !take.review);
-    if (fresh.length) {
-      const { verdicts, pick, redraw } = await judgePictures(decide('picture'), subject, await Promise.all(fresh.map(take => picture(draft, take))));
-      item.redraw = redraw;
-      // The best one is picked first, so an interruption between the reviews doesn't lose the choice.
-      if (pick >= 0) await post({ action: 'pick', id: draft.id, step: 'image', take: fresh[pick].id });
-      for (const [i, { usable, reason }] of verdicts.entries()) await review(draft, fresh[i], usable, reason);
-      continue;
-    }
-    const untried = draft.takes.image.find(take => take.review.ok && !meshesFrom(take));
-    if (untried) { await post({ action: 'pick', id: draft.id, step: 'image', take: untried.id }); continue; }
-    if (item.rounds >= most.rounds) throw new Error(`No picture passed the check. The last one: ${draft.takes.image.at(-1)?.review.reason}`);
-    await draw(item);
-  }
-}
 
 export async function collection(args, root, defaultPort, api, readPicture, { decide, poll = 2000 } = {}) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
@@ -201,7 +135,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       delete item.error;
       save();
       try {
-        item.result = await makeAsset(item, kind, { find, post, run, draw, pack: state.target,
+        item.result = await buildUntilGood(item, kind, { find, post, run, draw, pack: state.target,
           picture: (draft, take) => readPicture(port, draft.id, take.id), decide: stage => measure(stage, index + 1) });
         item.done = true;
       } catch (error) {

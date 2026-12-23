@@ -125,6 +125,7 @@ export function AssetPage({
   const choices = before ? takes.filter((take) => take.from === draft.pick[before]) : takes;
   const after = draftSteps[draftSteps.indexOf(step) + 1];
   const goesOn = current && after && !draft.pick[after];
+  const checking = state.checking.includes(draft.id);
   const labels = takeLabels(choices, step, state);
   // The game mesh on screen no longer matches the fields beside it.
   const outdated =
@@ -345,6 +346,7 @@ export function AssetPage({
 
         <aside className="flex min-w-0 flex-col gap-4">
           {((!job && draft.error) ||
+            checking ||
             current?.review ||
             current?.warnings?.length ||
             step === "finish" ||
@@ -353,6 +355,12 @@ export function AssetPage({
               {!job && draft.error && (
                 <p role="alert" className="line-clamp-6 wrap-anywhere text-sm text-destructive">
                   {draft.error.message}
+                </p>
+              )}
+              {checking && (
+                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
+                  Checking it against the description
                 </p>
               )}
               {current?.review && <CheckResult review={current.review} />}

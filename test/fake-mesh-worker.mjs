@@ -59,7 +59,11 @@ async function execute([step, kind, out, ...rest]) {
     console.log('step: Building the mesh');
     const [stem] = rest;
     mkdirSync(dirname(stem), { recursive: true });
-    return writeFileSync(`${stem}.glb`, await scene());
+    writeFileSync(`${stem}.glb`, await scene());
+    // Set to the open edges of each mesh in turn, like "40,12,90".
+    const [edges = '0', ...later] = (process.env.FAKE_OPEN_EDGES ?? '').split(',').filter(Boolean);
+    process.env.FAKE_OPEN_EDGES = later.join();
+    return console.log(JSON.stringify({ open_edges: Number(edges) }));
   }
   mkdirSync(out, { recursive: true });
   if (step === 'images') {

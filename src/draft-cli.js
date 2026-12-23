@@ -9,7 +9,7 @@ const number = value => value === undefined ? undefined : Number(value);
 export async function draftCommand(args, defaultPort, api) {
   const { values, positionals: [action = 'list', ...rest] } = parseArgs({ args, allowPositionals: true, options: {
     ...Object.fromEntries(['server', 'kind', 'pack', 'size', 'style', 'image', 'images', 'takes', 'mesh-model', 'quality', 'triangles', 'step', 'prompt', 'glow', 'glow-colors', 'underside', 'skin-of', 'match-colors']
-      .map(name => [name, { type: 'string' }])), auto: { type: 'boolean' } } });
+      .map(name => [name, { type: 'string' }])), auto: { type: 'boolean' }, unchecked: { type: 'boolean' } } });
   const port = number(values.server) ?? defaultPort;
   const settings = { kind: values.kind, size: values.size === 'auto' ? null : number(values.size), style: values.style, imageModel: values.images,
     takes: number(values.takes), meshModel: values['mesh-model'], quality: values.quality, triangles: number(values.triangles), underside: values.underside,
@@ -46,7 +46,7 @@ export async function draftCommand(args, defaultPort, api) {
       return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, takes: settings.takes, skinOf: { pack, path } }));
     }
     const image = values.image && { imageData: readPicture(resolve(values.image)) };
-    return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, ...settings, ...image }));
+    return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, check: !values.unchecked, ...settings, ...image }));
   }
   if (action === 'show' && rest.length === 1) {
     const found = (await api(port, 'drafts')).drafts.find(draft => draft.id === id);
