@@ -525,7 +525,7 @@ def import_one(item):
         warnings.append("Missing PBR textures; kept the imported material parent.")
     if "clips" in item:
         name_clips(item, mesh)
-        imported = unreal.EditorAssetLibrary.list_assets(item["to"])
+        imported = list(unreal.EditorAssetLibrary.list_assets(item["to"]))
     if item.get("postProcess"):
         # Imported meshes get no post-process graph, so wrist rolls in clips twist the forearms into a ribbon.
         post = unreal.load_asset(item["postProcess"]).generated_class()
