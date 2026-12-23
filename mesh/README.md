@@ -107,8 +107,10 @@ TRELLIS builds such lizards from pictures taken from high up or from the front, 
 
 Spiders, ants and beetles share only `bake.py`. `insect.py` turns the mesh by its symmetry, with the fattest part of the body
 at the back, and finds everything that sticks out by flooding outwards from the middle: the six or eight longest parts that
-reach the ground are the legs. Every part of the shell turns as one piece. Where a low belly would touch the ground, a clip
-tips the body less (`tips` in the log). Their pictures are seen from 55 degrees up and nearly from the front: six of six
+reach the ground are the legs. Two matching thick parts in front are the jaws or fangs, two thin ones the feelers; a mesh
+without them gets clips without them. Every part of the shell turns as one piece, except that an ant's abdomen curls. Where a
+low belly would touch the ground, the feet first step closer to the body, and if that isn't enough the clip tips the body
+less (`tips` in the log: how much, and how much closer the feet step). Their pictures are seen from 55 degrees up and nearly from the front: six of six
 meshes from there had all their legs, and none of three from 30 degrees up. TRELLIS often adds a few short legs under the belly,
 which `insect.py` cuts off.
 
