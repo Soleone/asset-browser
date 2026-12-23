@@ -7,7 +7,7 @@ import {
   useGLTF,
   useTexture,
 } from "@react-three/drei";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bone as BoneIcon, Clapperboard, Grid3x3, Ruler } from "lucide-react";
 import { type ReactNode, Suspense, use, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -282,16 +282,30 @@ function LoadMannequin({ onLoaded }: { onLoaded: (url: string) => void }) {
 
 // Frames what was drawn once it has been posed. Precise bounds apply the skeleton, which compressed skinned meshes need:
 // their vertices keep their real size only in the bind matrix. A bare skeleton has no vertices, so its bones count.
-export function Fit({ refit, children }: { refit: unknown; children: ReactNode }) {
+// The shadow of something still is drawn once instead of every frame, which also lets its canvas draw on demand.
+export function Fit({
+  refit,
+  still = false,
+  children,
+}: {
+  refit: unknown;
+  still?: boolean;
+  children: ReactNode;
+}) {
   const group = useRef<Group>(null);
   const frames = useRef(0);
   const [floor, setFloor] = useState<{ y: number; size: number } | null>(null);
-  useEffect(() => void (frames.current = 0), [refit]);
+  const invalidate = useThree((state) => state.invalidate);
+  useEffect(() => {
+    frames.current = 0;
+    invalidate();
+  }, [refit, invalidate]);
   useFrame((state) => {
     const camera = state.camera as PerspectiveCamera;
     const controls = state.controls as unknown as { target: Vector3; update(): void } | null;
     // The first frames draw the bind pose before the animation has moved the bones.
-    if (++frames.current !== 3 || !group.current || !controls) return;
+    if (++frames.current < 3) invalidate();
+    if (frames.current !== 3 || !group.current || !controls) return;
     const box = new Box3().setFromObject(group.current, true);
     group.current.traverse((object) => {
       if ((object as Bone).isBone) box.expandByPoint(object.getWorldPosition(new Vector3()));
@@ -317,6 +331,7 @@ export function Fit({ refit, children }: { refit: unknown; children: ReactNode }
           scale={floor.size}
           far={floor.size / 4}
           opacity={0.5}
+          frames={still ? 1 : Infinity}
         />
       )}
     </>
