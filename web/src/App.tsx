@@ -204,8 +204,13 @@ export function App() {
     setGeneratePlace((place) => ({ tab: lastGenerateTab(), ...place, ...change }));
   };
   // Both views scroll the page, so each switch puts Browse back where it was left.
+  // Deferring past commit avoids forcing synchronous scroll/layout while WebView2 toggles hidden views.
   const browsedTo = useRef(0);
-  useLayoutEffect(() => scrollTo(0, generate ? 0 : browsedTo.current), [generate]);
+  useEffect(() => {
+    const top = generate ? 0 : browsedTo.current;
+    const frame = requestAnimationFrame(() => scrollTo(0, top));
+    return () => cancelAnimationFrame(frame);
+  }, [generate]);
   const browseAnew = () => {
     browsedTo.current = 0;
     setGenerate(false);
