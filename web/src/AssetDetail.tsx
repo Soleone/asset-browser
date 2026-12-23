@@ -33,7 +33,7 @@ import {
   selectAnimationMesh,
   loadSimilar,
 } from "@/api";
-import { Audition } from "@/Audition";
+import { AuditionPanel } from "@/AuditionPanel";
 import { actionCounts, nameHas, uniqueNames } from "@/clips";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { LabelSection, type NewLabel } from "@/Labels";
@@ -276,7 +276,7 @@ export function AssetDetail({
             <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
               <div className="relative min-w-0">
                 {auditioning && shown ? (
-                  <Audition character={asset} clips={clips} />
+                  <AuditionPanel character={asset} clips={clips} />
                 ) : (
                   <Preview asset={asset} neighbours={neighbours} />
                 )}

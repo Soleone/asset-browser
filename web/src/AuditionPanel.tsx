@@ -9,7 +9,7 @@ const AuditionView = lazy(() => import("@/viewers/AuditionView"));
 const NONE = "none";
 
 /** Picks one clip for each part of getting around and plays them in order on a character. */
-export function Audition({ character, clips }: { character: Asset; clips: Asset[] }) {
+export function AuditionPanel({ character, clips }: { character: Asset; clips: Asset[] }) {
   const choices = useMemo(
     () => Object.fromEntries(ROLES.map((role) => [role, clipsFor(role, clips)])),
     [clips],
