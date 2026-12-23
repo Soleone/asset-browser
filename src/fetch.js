@@ -19,6 +19,7 @@ import { linuxPath, nativePath, workerCommand } from './windows.js';
 const exec = promisify(execFile);
 const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
 const importScript = fileURLToPath(new URL('../unreal/import_generated.py', import.meta.url));
+const linkScript = fileURLToPath(new URL('../unreal/link_skeletons.py', import.meta.url));
 const motionScript = fileURLToPath(new URL('../motion/fbx.py', import.meta.url));
 const version = text => text?.match(/^(?:UE_)?(\d+)\.(\d+)$/)?.slice(1).map(Number);
 const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
@@ -29,7 +30,7 @@ const stalled = (phase, ms) => new Error(`Fetch stalled in ${phase} after ${ms /
 
 // A project's asset-browser.json, beside the .uproject. {"packsFolder": "/Game/Packs"} keeps every fetched pack under
 // one folder: /Game/DarkRuins/SM_Wall lands at /Game/Packs/DarkRuins/SM_Wall. Generated characters and motions are imported
-// on "characterSkeleton", characters with "characterPostProcess" as their post-process Anim Blueprint.
+// on "characterSkeleton", which also learns to play the clips of fetched packs, characters with "characterPostProcess" as their post-process Anim Blueprint.
 function projectSettings(project) {
   const settings = join(dirname(project), 'asset-browser.json');
   if (!existsSync(settings)) return {};
@@ -202,6 +203,20 @@ function closure(roots, lookup) {
   return { found, missing: [...missing] };
 }
 
+// The skeletons these clips were made on that the project's characterSkeleton doesn't list as compatible yet, so its
+// characters can't play them. A package names every other it uses in its file, each name ending in a null byte.
+function unlinkedSkeletons(db, clips, project, content) {
+  const { packsFolder: folder, characterSkeleton: character } = projectSettings(project);
+  if (!character) return;
+  const skeletonOf = db.prepare("SELECT json_extract(source, '$.Skeleton') AS skeleton FROM assets WHERE pack = ? AND path = ? AND kind = 'animation'");
+  const skeletons = new Set(clips.map(({ pack, path }) => /\/Game\/[^.']+/.exec(skeletonOf.get(pack, path)?.skeleton)?.[0])
+    .filter(Boolean).map(name => placed(name, folder)));
+  const file = inContent(content, character);
+  const uses = file && readFileSync(file);
+  const others = [...skeletons].filter(name => name !== character && !uses?.includes(`${name}\0`));
+  return others.length ? { character, others } : undefined;
+}
+
 function catalogPackages(db, pack) {
   const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?');
   const size = db.prepare('SELECT bytes FROM packages WHERE pack = ? AND package = ?');
@@ -267,9 +282,10 @@ export function planFetch(db, chosen, project, nanite = 'inherit', update, { kee
       packages: [...found].map(([name, bytes]) => ({ package: name, ...(folder && { to: placed(name, folder) }), bytes })),
       bytes: found.values().reduce((sum, bytes) => sum + bytes, 0) };
   });
+  const skeletons = unlinkedSkeletons(db, chosen, project, content);
   if (present === chosen.length) blockers.push('Everything here is already in the project');
   if (conflicts.length) blockers.push(`${conflicts.length} packages already exist in the project or come from two packs`);
-  return { project, engine, content, ...(review && { review }), ...(update && { update }), ...(folder && { packsFolder: folder }), ...(keepExisting && { keepExisting, present }), packs, conflicts: [...conflicts, ...generated.conflicts],
+  return { project, engine, content, ...(review && { review }), ...(update && { update }), ...(folder && { packsFolder: folder }), ...(keepExisting && { keepExisting, present }), ...(skeletons && { skeletons }), packs, conflicts: [...conflicts, ...generated.conflicts],
     blockers: [...blockers, ...generated.blockers], ...(generated.items.length && { generated: generated.items }) };
 }
 
@@ -319,13 +335,24 @@ export async function projectEditor(project) {
   }
 }
 
-async function rescanEditor(project, roots) {
+// Shows an open editor the copied files, and links the skeletons of new clips to the project's own.
+async function updateEditor({ project, skeletons }, roots) {
+  const byHand = skeletons && `Your characters can't play these clips yet. Open ${skeletons.character} in Unreal and add ${skeletons.others.join(' and ')} under Compatible Skeletons in the Retarget Manager, unless its bones differ. With the project open in Unreal, adding clips does this for you.`;
+  const failed = text => ({ warning: [text, byHand].filter(Boolean).join('\n') });
   const editor = await projectEditor(project);
-  if (editor?.warning) return `If the project is open in Unreal Editor, restart it to see the new assets. ${editor.warning}`;
+  if (editor?.warning) return failed(`If the project is open in Unreal Editor, restart it to see the new assets. ${editor.warning}`);
+  if (!editor) return byHand ? { warning: byHand } : {};
   try {
-    await editor?.python(`import unreal\nunreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous(${JSON.stringify([...roots])}, True)\n{'scanned': True}`, 90_000);
+    await editor.python(`import unreal\nunreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous(${JSON.stringify([...roots])}, True)\n{'scanned': True}`, 90_000);
   } catch (error) {
-    return `Restart Unreal Editor (PID ${editor.pid}) to see the new assets; MCP rescan failed: ${error.message}`;
+    return failed(`Restart Unreal Editor (PID ${editor.pid}) to see the new assets; MCP rescan failed: ${error.message}`);
+  }
+  if (!skeletons) return {};
+  try {
+    const { linked, warnings } = await editor.python(`${readFileSync(linkScript, 'utf8')}\nlink_skeletons(${JSON.stringify(skeletons.character)}, ${JSON.stringify(skeletons.others)})\n`, 90_000);
+    return { ...(linked.length && { linked }), ...(warnings.length && { warning: warnings.join('\n') }) };
+  } catch (error) {
+    return failed(`Could not link the clips' skeletons: ${error.message}`);
   }
 }
 
@@ -609,7 +636,7 @@ async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress,
   }
   signal?.throwIfAborted();
   onPhase?.('rescanning');
-  const warning = await rescanEditor(plan.project, roots);
-  if (warning) onProgress?.(warning);
-  return { project: plan.project, copied, ...(warning && { warning }) };
+  const updated = await updateEditor(plan, roots);
+  if (updated.warning) onProgress?.(updated.warning);
+  return { project: plan.project, copied, ...updated };
 }

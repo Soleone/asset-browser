@@ -816,6 +816,8 @@ export type FetchJob = {
   result?: {
     copied?: { pack: string; files: number; kept: string | null }[];
     imported?: { to: string; nanite?: boolean }[];
+    /** Skeletons whose clips the project's characters can play from now on. */
+    linked?: string[];
     warning?: string;
   };
   error?: string;

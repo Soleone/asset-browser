@@ -720,7 +720,7 @@ test('browse.add-set: a set of clips is added whole, and what the project has st
   const clips = { Hero: ['A_Walk', 'A_Left'], Civil: ['A_Idle'] };
   for (const [pack, names] of Object.entries(clips)) {
     const metadata = { fabTitle: pack, fabUrl: `https://www.fab.com/listings/${pack}`, fabEngineVersion: 'UE_5.8' };
-    await f.cli('ingest', f.writeManifest(pack, names.map(name => ({ ...mesh(name), kind: 'animation', metadata })),
+    await f.cli('ingest', f.writeManifest(pack, names.map(name => ({ ...mesh(name), kind: 'animation', metadata: { ...metadata, Skeleton: "/Script/Engine.Skeleton'/Game/Props/SK_Man.SK_Man'" } })),
       Object.fromEntries([...names.map(name => [`/Game/Props/${name}`, { uses: ['/Game/Props/SK_Man'], bytes: 1 }]), ['/Game/Props/SK_Man', { uses: [], bytes: 1 }]])));
   }
   const clip = (role, pack, name) => ({ role, pack, path: `/Game/Props/${name}.${name}` });
@@ -757,6 +757,16 @@ writeFileSync(manifest, JSON.stringify({ packages }));
   assert.deepEqual(set.clips.map(({ role, inProject }) => [role, inProject]),
     [['Idle', '/Game/Props/A_Idle'], ['Walk', '/Game/Props/A_Walk'], ['Walk left', null], ['Talk', '/Game/Props/A_Idle']]);
   await assert.rejects(f.cli('fetch', '--project', 'Game', '--set', 'Wolf'), /Unknown set Wolf/);
+  // Civil's idle came on its own copy of the skeleton, which nothing links while the project is closed.
+  assert.equal(applied.warning, undefined, 'the project names no characterSkeleton');
+  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ characterSkeleton: '/Game/Props/SK_Hero' }));
+  writeFileSync(join(content, 'SK_Hero.uasset'), '/Game/Props/SK_Man_Arms\0');
+  const skeletons = { character: '/Game/Props/SK_Hero', others: ['/Game/Props/SK_Man'] };
+  assert.deepEqual((await fetchSet()).skeletons, skeletons);
+  const again = await fetchSet('--apply', '--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache'));
+  assert.match(again.warning, /SK_Hero in Unreal and add \/Game\/Props\/SK_Man under Compatible Skeletons/);
+  writeFileSync(join(content, 'SK_Hero.uasset'), '/Game/Props/SK_Man\0');
+  assert.equal((await fetchSet()).skeletons, undefined, 'already linked');
   await assert.rejects(fetchSet('--list', 'tavern'), /Use --set alone/);
 });
 

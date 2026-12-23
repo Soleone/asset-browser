@@ -144,6 +144,50 @@ class ImportTest(unittest.TestCase):
         self.assertTrue(self.importer.travels(at(0, 50, 0)))
         self.assertFalse(self.importer.travels(at(0, 5, 2)))
 
+    def test_clips_of_another_skeleton_are_linked_only_when_it_rests_alike(self):
+        path = Path(__file__).resolve().parents[1] / 'unreal/link_skeletons.py'
+        spec = importlib.util.spec_from_file_location('link_skeletons', path)
+        module = importlib.util.module_from_spec(spec)
+        unreal = MagicMock()
+        with patch.dict(sys.modules, unreal=unreal):
+            spec.loader.exec_module(module)
+        turned = (0, 0, 0.3, 0.954)
+        straight = (0, 0, 0, 1)
+        rests = {'/Game/Hero': {'arm': straight}, '/Game/Copy': {'arm': straight, 'tail': turned},
+                 '/Game/UE4': {'arm': turned}, '/Game/Bat': {'wing': straight}}
+        unreal.Skeleton = type('Skeleton', (MagicMock,), {})
+        skeletons = {}
+        for name in rests:
+            skeletons[name] = unreal.Skeleton()
+            skeletons[name].get_package.return_value.get_name.return_value = name
+        hero = skeletons['/Game/Hero']
+        hero.get_editor_property.return_value = ['before']
+        unreal.load_asset.side_effect = skeletons.get
+
+        def pose(skeleton):
+            rest = next(rests[name] for name in rests if skeletons[name] is skeleton)
+            result = MagicMock()
+            result.get_bone_names.return_value = list(rest)
+            result.get_bone_pose.side_effect = lambda bone, space: SimpleNamespace(rotation=SimpleNamespace(**dict(zip('xyzw', rest[bone]))))
+            return result
+        unreal.AnimPoseExtensions.get_reference_pose.side_effect = pose
+        save = unreal.EditorAssetLibrary.save_loaded_asset
+
+        result = module.link_skeletons('/Game/Hero', ['/Game/UE4', '/Game/Bat', '/Game/Gone'])
+        self.assertEqual((result['linked'], len(result['warnings'])), ([], 3))
+        hero.set_editor_property.assert_not_called()
+        save.assert_not_called()
+
+        self.assertEqual(module.link_skeletons('/Game/Hero', ['/Game/Copy']), {'linked': ['/Game/Copy'], 'warnings': []})
+        hero.set_editor_property.assert_called_once_with('compatible_skeletons', ['before', skeletons['/Game/Copy']])
+        save.assert_called_once_with(hero)
+
+        # Somebody's own unsaved change to the skeleton isn't saved along.
+        save.reset_mock()
+        unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages.return_value = [hero.get_package()]
+        self.assertIn('Save /Game/Hero', module.link_skeletons('/Game/Hero', ['/Game/Copy'])['warnings'][0])
+        save.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

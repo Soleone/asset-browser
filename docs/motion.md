@@ -35,7 +35,7 @@ One set is one way of moving, such as “Town guard” or “Wounded”. No grou
 
 **Take a set into a game.** Open or save the set, then click the folder button beside its name, or run `asset-browser fetch --set "Town guard" --project Game --apply`. Clips the project already has stay as they are, so add a set again after changing it. Then `asset-browser sets "Town guard" --project Game` lists the project's animation for each role, which is what an agent needs to wire them up.
 
-Clips from different packs come with their own copy of the mannequin's skeleton. To use them on one character, open that character's skeleton in Unreal and add the others under **Compatible Skeletons** in the Retarget Manager. The m/s beside each clip in the preview is the speed to give the character while it plays.
+Clips from different packs come with their own copy of the mannequin's skeleton. With the project open in Unreal and `characterSkeleton` set in its [`asset-browser.json`](asset-browser-guide.md), adding clips links their skeletons to that one, so your characters can play them. Otherwise open your character's skeleton in Unreal and add the others under **Compatible Skeletons** in the Retarget Manager. Clips on a skeleton with other bones or another rest pose, such as the UE4 mannequin's, aren't linked: retarget those. The m/s beside each clip in the preview is the speed to give the character while it plays.
 
 ## Compare gesture experiments
 

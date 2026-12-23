@@ -21,7 +21,7 @@ test("browse.adding: phase text distinguishes downloading, copying and rescan", 
   ).toBe("600 MB added to Fab cache · 4 GB estimated download · 5 MB/s");
 });
 
-test("browse.adding: the summary keeps copy success distinct from a rescan warning", () => {
+test("browse.adding: the summary keeps copy success distinct from a warning", () => {
   const job: FetchJob = {
     id: "test",
     source: "cli",
@@ -37,7 +37,7 @@ test("browse.adding: the summary keeps copy success distinct from a rescan warni
       warning: "Restart the editor",
     },
   };
-  expect(fetchSummary(job)).toBe("Added to TestGame: 9 files copied (rescan warning)");
+  expect(fetchSummary(job)).toBe("Added to TestGame: 9 files copied (warning)");
   expect(fetchSummary({ ...job, state: "stopped" })).toBe("Stopped adding to TestGame");
   job.result = { imported: [{ to: "/Game/Goblin", nanite: false }], warning: "Time zero pose" };
   expect(fetchSummary(job)).toBe("Added to TestGame: 1 asset imported (warning)");
