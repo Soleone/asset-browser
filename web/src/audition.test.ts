@@ -1,7 +1,6 @@
 import { AnimationClip, Bone, VectorKeyframeTrack } from "three";
 import { expect, test } from "vite-plus/test";
-import { FPS, bestSwitch, canAudition, plan, readMotion } from "@/audition";
-import { inOrder } from "@/clips";
+import { FPS, bestSwitch, canAudition, plan, readMotion, remarks } from "@/audition";
 
 function legs() {
   const named = (name: string, parent?: Bone) => {
@@ -19,13 +18,13 @@ function legs() {
     );
   return root;
 }
-/** Feet as z per frame, the body staying in place unless root says otherwise. */
-const clip = (left: number[], right: number[], root?: number[]) => {
+/** Feet as z per frame, or as x for a sidestep, the body staying in place unless root says otherwise. */
+const clip = (left: number[], right: number[], root?: number[], sideways = false) => {
   const track = (bone: string, z: number[]) =>
     new VectorKeyframeTrack(
       `${bone}.position`,
       z.map((_, i) => i / FPS),
-      z.flatMap((value) => [0, 0, value]),
+      z.flatMap((value) => (sideways ? [value, 0, 0] : [0, 0, value])),
     );
   return new AnimationClip("clip", (left.length - 1) / FPS, [
     track("ball_l", left),
@@ -56,9 +55,9 @@ const idle = readMotion(
 );
 
 test("preview.audition: a walk in place says how fast it goes, standing says zero", () => {
-  expect(walk.speed).toBeCloseTo(0.04 * FPS, 2);
+  expect(walk.velocity.z).toBeCloseTo(0.04 * FPS, 2);
   expect(walk.loops).toBe(true);
-  expect(idle.speed).toBe(0);
+  expect(idle.velocity.length()).toBe(0);
 });
 
 test("preview.audition: clips switch where their feet agree", () => {
@@ -83,7 +82,8 @@ test("preview.audition: a clip that doesn't loop plays from its start to its end
       frames(60, (i) => Math.min(i, 30) * 0.04),
     ),
   );
-  expect(stop).toMatchObject({ loops: false, speed: 0 });
+  expect(stop.loops).toBe(false);
+  expect(stop.drift.length()).toBe(0);
   const { cues, travel } = plan([walk, stop]);
   const played = cues.filter((cue) => cue.step === 1 && !cue.next).map((cue) => cue.frame);
   expect(played).toEqual(Array.from(played, (_, i) => played[0] + i));
@@ -97,17 +97,63 @@ test("preview.audition: only a body with both legs can play", () => {
   expect(canAudition(new Bone())).toBe(false);
 });
 
-test("preview.audition: roles without a clip are left out and none plays twice in a row", () => {
-  const roles = (chosen: Parameters<typeof inOrder>[0]) => inOrder(chosen).map(({ role }) => role);
-  expect(roles({ Idle: "i", Walk: "w", Run: "r", Stop: "s" })).toEqual([
-    "Idle",
-    "Walk",
-    "Run",
-    "Walk",
-    "Stop",
+const sidestep = (pace: (i: number) => number) =>
+  readMotion(
+    legs(),
+    clip(
+      frames(30, pace),
+      frames(30, (i) => pace(i + 15)),
+      undefined,
+      true,
+    ),
+  );
+
+test("preview.audition: a sidestep moves the floor sideways and a step back moves it forward", () => {
+  expect(plan([sidestep(pace)]).travel.x).toBeGreaterThan(1);
+  expect(plan([sidestep(pace)]).travel.z).toBeCloseTo(0);
+  const back = clip(
+    frames(30, (i) => -pace(i)),
+    frames(30, (i) => -pace(i + 15)),
+  );
+  expect(plan([readMotion(legs(), back)]).travel.z).toBeLessThan(-1);
+});
+
+test("preview.audition: a clip that is a single pose is held", () => {
+  const pose = readMotion(legs(), clip([0], [0]));
+  expect(plan([idle, pose]).cues.some((cue) => cue.step === 1 && !cue.next)).toBe(true);
+});
+
+test("preview.remarks: a wrong way, a loop that jumps, sides at two speeds and an action away from the idle are named", () => {
+  const jumps = readMotion(
+    legs(),
+    clip(
+      frames(20, (i) => i * 0.02),
+      frames(20, () => 0),
+    ),
+  );
+  const reach = readMotion(
+    legs(),
+    clip(
+      frames(20, (i) => i * 0.03),
+      frames(20, () => 0),
+    ),
+  );
+  expect(
+    remarks(
+      new Map([
+        ["Idle", idle],
+        ["Walk back", jumps],
+        ["Run back", walk],
+        ["Walk left", sidestep(pace)],
+        ["Walk right", sidestep((i) => -pace(i) / 2)],
+        ["Stop", jumps],
+        ["Open door", reach],
+      ]),
+    ),
+  ).toEqual([
+    "Walk back doesn't loop.",
+    "Run back goes forward.",
+    "Walk left goes 1.2 m/s, right 0.6.",
+    "Open door ends 60 cm away from the idle.",
   ]);
-  expect(roles({ Idle: "i", Walk: "w" })).toEqual(["Idle", "Walk"]);
-  expect(roles({ Walk: "w", Run: "r" })).toEqual(["Run", "Walk"]);
-  expect(roles({ Walk: "w" })).toEqual(["Walk"]);
-  expect(roles({})).toEqual([]);
 });

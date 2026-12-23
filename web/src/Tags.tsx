@@ -178,7 +178,7 @@ export function TagFilter({
         aria-label="Filter by your tags"
         title={summary}
       >
-        <Tag data-icon="inline-start" />
+        <Tag data-icon="inline-start" className="max-xl:hidden" />
         <span className="truncate">{summary}</span>
       </ComboboxTrigger>
       <WideComboboxContent>

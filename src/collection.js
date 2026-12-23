@@ -81,10 +81,10 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       renameSync(`${file}.tmp`, file);
     }
     async function projectOf(name) {
-      const { records } = (await api(port, 'briefs')).Project;
-      const found = records.find(record => record.name.toLowerCase() === name.toLowerCase());
-      if (!found) throw new Error(`No project named ${name}. ${records.length ? `There are: ${records.map(record => record.name).join(', ')}` : 'Add one on the Generate page'}`);
-      return { notes: found.cues[kind === 'prop' ? 'Prop' : 'Character'] || found.general, style: found.style };
+      const found = (await api(port, 'projects')).projects.find(project => project.name === name);
+      if (!found) throw new Error(`Unknown project ${name}`);
+      const { general, cues, style } = found.brief ?? {};
+      return found.brief && { notes: cues[kind === 'prop' ? 'Prop' : 'Character'] || general, style };
     }
     const measure = (stage, item) => (prompt, schema, images) => decide(prompt, schema, images, usage => {
       state.usage ??= [];

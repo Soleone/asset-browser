@@ -1,4 +1,4 @@
-import { loadBriefs, saveBriefs } from "@/api";
+import { type Projects, loadPersonas, savePersonas } from "@/api";
 
 export type Medium = "Prop" | "Character" | "Sound" | "Motion";
 export type Layer = "Project" | "Persona";
@@ -12,8 +12,9 @@ export type Brief = {
   style?: string;
   pictures?: string[];
 };
-/** revision counts its changes, so a page can't undo what another one saved. */
-export type Library = { revision: number } & Record<Layer, { active: string; records: Brief[] }>;
+export type Library = Record<Layer, { active: string; records: Brief[] }>;
+/** revision counts their changes, so a page can't undo what another one saved. */
+export type Personas = Library["Persona"] & { revision: number };
 
 export type Snapshot = {
   medium: Medium;
@@ -38,17 +39,32 @@ export const MEDIA: Medium[] = ["Prop", "Character", "Sound", "Motion"];
 export const LAYERS: Layer[] = ["Project", "Persona"];
 
 export const emptyLibrary = (): Library => ({
-  revision: 0,
   Project: { active: "", records: [] },
   Persona: { active: "", records: [] },
 });
 
-/** Briefs lived in the browser before the server kept them. Its first page to open hands them over. */
-export async function openLibrary(): Promise<Library> {
-  const library = await loadBriefs();
-  const kept = localStorage.getItem(STORAGE_KEY);
-  if (!kept || library.revision) return library;
-  const saved = await saveBriefs({ ...(JSON.parse(kept) as Library), revision: 0 });
+/** The listed projects with their notes, as the layer directions are resolved from. */
+export const projectBriefs = (
+  projects: Projects["projects"],
+  active: string,
+): Library["Project"] => ({
+  active,
+  records: projects.map(({ name, brief }) => ({
+    id: name,
+    name,
+    revision: 0,
+    general: "",
+    cues: {},
+    ...brief,
+  })),
+});
+
+/** Personas lived in the browser before the server kept them. Its first page to open hands them over. */
+export async function openPersonas(): Promise<Personas> {
+  const personas = await loadPersonas();
+  const kept = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Library>;
+  if (!kept.Persona || personas.revision) return personas;
+  const saved = await savePersonas({ ...kept.Persona, revision: 0 });
   localStorage.removeItem(STORAGE_KEY);
   return saved;
 }
@@ -57,9 +73,9 @@ export function selected(group: Library[Layer]) {
   return group.records.find((record) => record.id === group.active);
 }
 
-export function setActive(library: Library, layer: Layer, id: string): Library {
-  return { ...library, [layer]: { ...library[layer], active: id } };
-}
+/** What a record adds to a request: its note for the medium, or else its general one. */
+export const noteFor = (record: Brief, medium: Medium) =>
+  record.cues[medium]?.trim() || record.general.trim();
 
 export function saveBrief(group: Library[Layer], draft: Brief): Library[Layer] {
   const name = draft.name.trim();
@@ -91,7 +107,7 @@ export function resolveDirection(
   const layers = LAYERS.flatMap((layer) => {
     const record = selected(library[layer]);
     if (!record || excluded.includes(layer)) return [];
-    const text = record.cues[medium]?.trim() || record.general.trim();
+    const text = noteFor(record, medium);
     return text
       ? [{ layer, id: record.id, revision: record.revision, name: record.name, text }]
       : [];

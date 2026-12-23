@@ -3,7 +3,7 @@ import { type Asset, type MeshKind, setMeshModel } from "@/api";
 import { AssetComposer } from "@/AssetComposer";
 import { AssetGrid } from "@/AssetGrid";
 import { AssetPage } from "@/AssetPage";
-import type { Library } from "@/direction";
+import type { Brief, Layer, Library } from "@/direction";
 import { type useMeshJobs, activeMesh } from "@/mesh-jobs";
 import { ModelControl } from "@/ModelControl";
 import { ModelsDialog } from "@/ModelsDialog";
@@ -13,19 +13,21 @@ const guide = "https://github.com/Soleone/asset-browser/blob/main/mesh/README.md
 /** Describe an asset on the left; every asset made so far on the right. An open one takes the whole page. */
 export function GenerateMesh({
   kind,
+  visible,
   asset,
   onAsset,
   library,
-  onUpdateLibrary,
+  onSaveBrief,
   meshes: { state, error: offline, refresh },
   onOpen,
   onAddToProject,
 }: {
   kind: MeshKind;
-  asset: string | null;
-  onAsset: (id: string | null) => void;
+  visible: boolean;
+  asset?: string;
+  onAsset: (id?: string) => void;
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   meshes: ReturnType<typeof useMeshJobs>;
   onOpen: (asset: Asset) => void;
   onAddToProject: (asset: { pack: string; path: string }, label: string) => void;
@@ -50,7 +52,8 @@ export function GenerateMesh({
         draft={draft}
         state={state}
         refresh={refresh}
-        onClose={() => onAsset(null)}
+        visible={visible}
+        onClose={() => onAsset()}
         onPart={onAsset}
         onOpen={onOpen}
         onAddToProject={onAddToProject}
@@ -65,7 +68,7 @@ export function GenerateMesh({
         key={kind}
         kind={kind}
         library={library}
-        onUpdateLibrary={onUpdateLibrary}
+        onSaveBrief={onSaveBrief}
         state={state}
         onCreated={() => void refresh()}
       />

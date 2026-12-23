@@ -1,62 +1,63 @@
-import { useEffect, useState } from "react";
-import { type Asset, type GenerationInput, type MeshKind, saveBriefs } from "@/api";
+import { useState } from "react";
+import type { Asset, GenerationInput, MeshKind } from "@/api";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DirectionBar } from "@/DirectionBar";
-import { type Library, emptyLibrary, openLibrary } from "@/direction";
+import type { Brief, Layer, Library } from "@/direction";
 import { GenerateMesh } from "@/GenerateMesh";
 import { GenerateMotion } from "@/GenerateMotion";
 import { GenerateSound } from "@/GenerateSound";
 import type { useMeshJobs } from "@/mesh-jobs";
+import type { useSoundJobs } from "@/sound-jobs";
 
-export type GenerateStart = {
+export type GeneratePlace = {
   tab: "prop" | "character" | "motion" | "sound";
-  sound?: Partial<GenerationInput>;
-  /** An asset in progress to open right away. */
+  /** An asset or motion in progress that is open. */
   asset?: string;
+  motion?: string;
+  /** What the sound form starts with. A new one starts the form over. */
+  sound?: Partial<GenerationInput> & { askedAt: number };
 };
 
-/** Takes Browse's place while open: what to make on the left, its jobs and results on the right. */
+/** Takes Browse's place while visible: what to make on the left, its jobs and results on the right. */
 export function Generate({
-  start,
+  visible,
+  place,
+  onPlace,
+  library,
+  projectItems,
+  onProject,
+  onPersonas,
+  onSaveBrief,
   meshes,
+  sounds,
   onOpen,
   onAddToProject,
   onBrowse,
   onChange,
 }: {
-  start: GenerateStart;
+  visible: boolean;
+  place: GeneratePlace;
+  onPlace: (change: Partial<GeneratePlace>) => void;
+  library: Library;
+  projectItems: { value: string; label: string }[];
+  onProject: (value: string) => void;
+  onPersonas: (next: Library["Persona"]) => Promise<void>;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   meshes: ReturnType<typeof useMeshJobs>;
+  /** Without them the sound tab hasn't been opened yet. */
+  sounds?: ReturnType<typeof useSoundJobs>;
   onOpen: (asset: Asset) => void;
   onAddToProject: (asset: { pack: string; path: string }, label: string) => void;
   onBrowse: (pack: string, kind: string) => void;
   onChange: () => void;
 }) {
-  const [tab, setTab] = useState(start.tab);
-  const [kind, setKind] = useState<MeshKind>(start.tab === "character" ? "character" : "prop");
-  // Opening the sound tab loads its model, so it starts on the first visit. Both stay mounted to keep their forms.
-  const [soundOpened, setSoundOpened] = useState(start.tab === "sound");
-  const [asset, setAsset] = useState<string | null>(start.asset ?? null);
-  const [library, setLibrary] = useState<Library>(emptyLibrary);
-  const [problem, setProblem] = useState("");
-  const fail = (error: Error) => setProblem(error.message);
-  useEffect(() => void openLibrary().then(setLibrary, fail), []);
-  const changeLibrary = (next: Library) => {
-    setProblem("");
-    setLibrary(next);
-    void saveBriefs(next).then(setLibrary, (error: Error) => {
-      fail(error);
-      setLibrary(library);
-    });
-  };
-  const choose = (next: GenerateStart["tab"]) => {
-    localStorage.setItem("generateTab", next);
-    setTab(next);
-    if (next === "sound") setSoundOpened(true);
-    if (next === "prop" || next === "character") setKind(next);
-  };
+  const { tab, asset } = place;
+  // Motion and Sound keep the last mesh form mounted.
+  const [kind, setKind] = useState<MeshKind>("prop");
+  if ((tab === "prop" || tab === "character") && tab !== kind) setKind(tab);
   return (
-    <main className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
-      <Tabs value={tab} onValueChange={(next) => choose(next as GenerateStart["tab"])}>
+    <main hidden={!visible} className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
+      <Tabs value={tab} onValueChange={(next) => onPlace({ tab: next as GeneratePlace["tab"] })}>
         <div
           className={asset ? "hidden" : "mb-4 flex flex-wrap items-center justify-between gap-3"}
         >
@@ -66,20 +67,22 @@ export function Generate({
             <TabsTrigger value="motion">Motion</TabsTrigger>
             <TabsTrigger value="sound">Sound</TabsTrigger>
           </TabsList>
-          <DirectionBar library={library} onChange={changeLibrary} />
+          <DirectionBar
+            library={library}
+            projectItems={projectItems}
+            onProject={onProject}
+            onPersonas={onPersonas}
+            onSaveBrief={onSaveBrief}
+          />
         </div>
-        {problem && (
-          <p role="alert" className="mb-4 text-sm text-destructive">
-            {problem}
-          </p>
-        )}
         <TabsContent value={kind} keepMounted>
           <GenerateMesh
             kind={kind}
+            visible={visible}
             asset={asset}
-            onAsset={setAsset}
+            onAsset={(id) => onPlace({ asset: id })}
             library={library}
-            onUpdateLibrary={changeLibrary}
+            onSaveBrief={onSaveBrief}
             meshes={meshes}
             onOpen={onOpen}
             onAddToProject={onAddToProject}
@@ -88,19 +91,23 @@ export function Generate({
         <TabsContent value="motion" keepMounted>
           <GenerateMotion
             library={library}
-            onUpdateLibrary={changeLibrary}
+            onSaveBrief={onSaveBrief}
             meshes={meshes}
-            visible={tab === "motion"}
+            visible={visible && tab === "motion"}
+            chosen={place.motion}
+            onChoose={(motion) => onPlace({ motion })}
             onOpen={onOpen}
             onChange={onChange}
           />
         </TabsContent>
         <TabsContent value="sound" keepMounted>
-          {soundOpened && (
+          {sounds && (
             <GenerateSound
-              initial={start.sound ?? {}}
+              key={place.sound?.askedAt}
+              sounds={sounds}
+              initial={place.sound ?? {}}
               library={library}
-              onUpdateLibrary={changeLibrary}
+              onSaveBrief={onSaveBrief}
               waiting={meshes.state?.jobs.some((job) => !job.endedAt) ?? false}
               onBrowse={onBrowse}
               onChange={onChange}

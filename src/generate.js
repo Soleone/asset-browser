@@ -6,12 +6,13 @@ import { assetAt } from './catalog.js';
 import { startAudioWorker } from './audio-worker.js';
 import { indexFolderSound } from './folders.js';
 import { approvedDirection } from './direction.js';
+import { generationQueue } from './generation-queue.js';
 import { startWorker } from './sounds.js';
 
 const model = 'stabilityai/stable-audio-3-medium';
 const maxSeed = 2 ** 32 - 1;
 
-function request({ pack, prompt, duration = 3, takes = 1, seed, stereo = false }) {
+export function soundRequest({ pack, prompt, duration = 3, takes = 1, seed, stereo = false }) {
   if (typeof pack !== 'string' || !pack) throw new Error('Choose a custom pack');
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a prompt of 1 to 2000 characters');
   if (!Number.isFinite(duration) || duration < 0.5 || duration > 30) throw new Error('Duration must be from 0.5 to 30 seconds');
@@ -46,7 +47,7 @@ export function publishTake(directory, temporary, metadata, extension = '.wav') 
 function soundDirection(input, direction) {
   const approved = approvedDirection('Sound', input.prompt, direction);
   // Validate worker limits without replacing the reviewed text with a trimmed display name.
-  request({ ...input, prompt: approved.effective });
+  soundRequest({ ...input, prompt: approved.effective });
   return approved;
 }
 
@@ -65,7 +66,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
   const picks = new Set();
   const pages = new Set();
   const closing = new AbortController();
-  let tail = Promise.resolve();
+  const queue = generationQueue();
   let worker;
   let idle;
   let draining;
@@ -169,6 +170,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
     try {
       if (stopped()) return;
       job.state = 'running';
+      job.startedAt = Date.now();
       clearTimeout(idle);
       if (modelState() !== 'ready') {
         job.progress = 'Loading Stable Audio 3 Medium';
@@ -219,7 +221,12 @@ export function generationJobs(db, previews, packs, configuredPython) {
 
   return {
     busy: () => Boolean(loading) || hasJobs() || picks.size > 0,
-    list, unload, warm,
+    list, unload, warm, queue,
+    // Leaves the GPU to another job, also while the model is still loading for a sound tab just opened.
+    async release() {
+      await loading?.catch(() => {});
+      await unload();
+    },
     async stopModel() {
       if (loading || hasJobs()) throw new Error('Wait until model loading or generation finishes before unloading');
       await unload();
@@ -230,10 +237,10 @@ export function generationJobs(db, previews, packs, configuredPython) {
       if (missing) throw new Error(missing);
       const active = [...recent.values()].filter(job => !job.endedAt).length;
       if (active >= 8) throw new Error('The generation queue is full');
-      const spec = request(input);
+      const spec = soundRequest(input);
       // Trusted local adapter only. Keep the original prompt for naming and never broadcast notes.
       const snapshot = direction && soundDirection(input, direction);
-      const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', results: [] };
+      const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', queuedAt: Date.now(), results: [] };
       if (draft) {
         drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'asset-browser-takes-')), takes: new Map() });
         discard(replace);
@@ -241,10 +248,10 @@ export function generationJobs(db, previews, packs, configuredPython) {
       recent.set(job.id, job);
       if (recent.size > 24) removeDraft([...recent.values()].find(job => job.endedAt).id);
       publish(job);
-      tail = tail.then(() => run(job, snapshot));
+      queue.add(() => run(job, snapshot));
       return job;
     },
-    wait: () => tail,
+    wait: queue.done,
     discard,
     preview(id, take) {
       const draft = drafts.get(id);
@@ -308,7 +315,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       for (const page of pages) page.end();
       pages.clear();
       await loading?.catch(() => {});
-      await tail;
+      await queue.done();
       await Promise.allSettled(picks);
       for (const id of drafts.keys()) removeDraft(id);
       await closed;

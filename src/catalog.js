@@ -3,13 +3,14 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, wri
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate as letOthersRun } from 'node:timers/promises';
 import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 5;
+const schemaVersion = 7;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -63,8 +64,26 @@ function migrate(db) {
       PRIMARY KEY(pack, path, tag)
     );
     CREATE INDEX IF NOT EXISTS user_tag_assets ON user_tags(tag, pack, path);
+    -- What an asset is for in a project, in your words. A label outlives its project being taken off the list.
+    CREATE TABLE IF NOT EXISTS asset_labels (
+      pack TEXT NOT NULL,
+      path TEXT NOT NULL,
+      project TEXT NOT NULL,
+      label TEXT NOT NULL,
+      labeledAt TEXT NOT NULL,
+      PRIMARY KEY(pack, path, project)
+    );
     CREATE TABLE IF NOT EXISTS lists (
       list TEXT PRIMARY KEY
+    );
+    -- Clips that play together, one for each role such as Idle or Walk. A clip whose pack is gone keeps its row, so the
+    -- page can say what is missing.
+    CREATE TABLE IF NOT EXISTS motion_sets (
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      pack TEXT NOT NULL,
+      path TEXT NOT NULL,
+      PRIMARY KEY(name, role)
     );
     CREATE TABLE IF NOT EXISTS pack_preferences (
       pack TEXT NOT NULL PRIMARY KEY,
@@ -75,6 +94,16 @@ function migrate(db) {
     CREATE TABLE IF NOT EXISTS projects (
       name TEXT PRIMARY KEY,
       file TEXT NOT NULL UNIQUE
+    );
+    -- What Generate adds to prompts for a project: a general note, one per medium, the style its pictures are drawn in and
+    -- the ids of example pictures. Outlives its project like a label.
+    CREATE TABLE IF NOT EXISTS project_briefs (
+      project TEXT PRIMARY KEY,
+      revision INTEGER NOT NULL,
+      general TEXT NOT NULL,
+      cues TEXT NOT NULL,
+      style TEXT NOT NULL DEFAULT '',
+      pictures TEXT NOT NULL DEFAULT '[]'
     );
     CREATE TABLE IF NOT EXISTS folders (
       path TEXT PRIMARY KEY
@@ -110,6 +139,9 @@ function migrate(db) {
   if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'soundVector')) {
     db.exec('ALTER TABLE assets ADD COLUMN soundVector BLOB');
   }
+  if (!db.prepare('PRAGMA table_info(project_briefs)').all().some(column => column.name === 'style')) {
+    db.exec("ALTER TABLE project_briefs ADD COLUMN style TEXT NOT NULL DEFAULT ''; ALTER TABLE project_briefs ADD COLUMN pictures TEXT NOT NULL DEFAULT '[]'");
+  }
   db.exec(`CREATE INDEX IF NOT EXISTS asset_pack_summary ON assets(pack, path, json_extract(source, '$.fabTitle'), (media != '[]'))`);
   db.exec(`CREATE TABLE IF NOT EXISTS work_revision (n INTEGER NOT NULL);
     INSERT INTO work_revision SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM work_revision);
@@ -128,15 +160,16 @@ function words(value) {
 export const packageOf = path => path.replace(/\.[^/]*$/, '');
 const leaf = path => path.split('/').at(-1);
 
-// Names of the packages an asset uses count as metadata, so a mesh is found by its material. Words match your tags as
-// well as the AI's.
+// Names of the packages an asset uses count as metadata, so a mesh is found by its material. Words match your tags and
+// labels as well as the AI's tags.
 function refreshSearch(db, asset) {
   const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?').all(asset.pack, packageOf(asset.path));
   const userTags = db.prepare('SELECT tag FROM user_tags WHERE pack = ? AND path = ?').all(asset.pack, asset.path).map(row => row.tag);
+  const labels = db.prepare('SELECT label FROM asset_labels WHERE pack = ? AND path = ?').all(asset.pack, asset.path).map(row => row.label);
   db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(asset.id);
   db.prepare('INSERT INTO asset_search(rowid, name, source, caption, tags) VALUES (?, ?, ?, ?, ?)')
     .run(asset.id, words(asset.name), words(`${asset.path} ${asset.source} ${uses.map(row => leaf(row.uses)).join(' ')}`),
-      asset.caption, [...JSON.parse(asset.tags), ...userTags].join(' '));
+      asset.caption, [...JSON.parse(asset.tags), ...userTags, ...labels].join(' '));
 }
 
 function transaction(db, run) {
@@ -269,6 +302,7 @@ export function deleteAsset(db, { id, pack, path }) {
     deleteAssetRow(db, id);
     db.prepare('DELETE FROM picks WHERE pack = ? AND path = ?').run(pack, path);
     db.prepare('DELETE FROM user_tags WHERE pack = ? AND path = ?').run(pack, path);
+    db.prepare('DELETE FROM asset_labels WHERE pack = ? AND path = ?').run(pack, path);
     db.prepare('UPDATE work_revision SET n = n + 1').run();
   });
 }
@@ -347,9 +381,9 @@ export function coverage(db, { pack = null, kind = null } = {}) {
     .all(pack, pack, kind, kind);
 }
 
-const present = (previewDir, { source, previews, media, tags, userTags, steps, direct, ...row }) => {
+const present = (previewDir, { source, previews, media, tags, userTags, labels, steps, direct, ...row }) => {
   const asset = { ...row, ...(direct === undefined ? {} : { match: direct ? 'direct' : 'related' }),
-    aiTags: JSON.parse(tags), userTags: JSON.parse(userTags), steps: JSON.parse(steps), metadata: JSON.parse(source),
+    aiTags: JSON.parse(tags), userTags: JSON.parse(userTags), labels: JSON.parse(labels), steps: JSON.parse(steps), metadata: JSON.parse(source),
     previews: JSON.parse(previews).map(filename => join(previewDir, filename)),
     media: JSON.parse(media).map(entry => ({ ...entry, file: join(previewDir, entry.file) })) };
   return { ...asset, text: describe(asset).text };
@@ -392,7 +426,8 @@ export function describe(asset) {
     ? [['Caption', asset.caption], ['AI tags', asset.aiTags.join(', ')], ['Labeled by', asset.analyzer]]
     : [['Caption', 'not analyzed yet']];
   const yours = asset.userTags.length ? [['Your tags', asset.userTags.join(', ')]] : [];
-  const text = [['Name', asset.name], ['Path', asset.path], ...yours, ...analysis, ...facts].map(([label, value]) => `${label}: ${value}`).join('\n');
+  const labels = asset.labels.map(({ project, label }) => [`Label in ${project}`, label]);
+  const text = [['Name', asset.name], ['Path', asset.path], ...labels, ...yours, ...analysis, ...facts].map(([label, value]) => `${label}: ${value}`).join('\n');
   return { facts, text };
 }
 
@@ -409,7 +444,9 @@ const stepStates = `json_object(${Object.keys(steps).map(step => `'${step}', jso
   'error', (SELECT error FROM asset_steps WHERE asset = a.id AND step = '${step}'))`).join(', ')})`;
 const columns = `a.pack, a.path, a.name, a.kind, a.source, a.previews, ${media} AS media, a.caption, a.tags, a.analyzer,
   ${stepStates} AS steps,
-  (SELECT json_group_array(tag) FROM user_tags t WHERE t.pack = a.pack AND t.path = a.path) AS userTags`;
+  (SELECT json_group_array(tag) FROM user_tags t WHERE t.pack = a.pack AND t.path = a.path) AS userTags,
+  (SELECT json_group_array(json_object('project', project, 'label', label, 'labeledAt', labeledAt) ORDER BY labeledAt DESC)
+    FROM asset_labels l WHERE l.pack = a.pack AND l.path = a.path) AS labels`;
 
 const embeddingText = asset => ({
   title: words(asset.name), text: [asset.prompt, asset.caption && `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}`].filter(Boolean).join(' ') || 'none',
@@ -436,8 +473,9 @@ export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}
 
 const tokens = text => words(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 // Composites arrange sounds or clips that already appear on their own.
-const notComposite = alias => `ifnull(json_extract(${alias}.source, '$.unrealClass'), '') NOT IN
-  ('SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite')`;
+// Only those kinds have them, and asking the kind first saves reading every other asset's source.
+const notComposite = alias => `(${alias}.kind NOT IN ('sound', 'animation') OR ifnull(json_extract(${alias}.source, '$.unrealClass'), '') NOT IN
+  ('SoundCue', 'MetaSoundSource', 'BlendSpace', 'BlendSpace1D', 'AnimMontage', 'AnimComposite'))`;
 // Animations whose name or tags have all the given words, by their start, as "hit react" finds HitReact_Back.
 function animationMatch(phrase) {
   const terms = tokens(phrase);
@@ -468,7 +506,7 @@ export function packScopeFilter(scope = 'all', downloaded = []) {
 }
 
 // Only bind active filters so SQLite can use the browse indexes, including for a single pack or kind.
-function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject }) {
+function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, labeled, packScope, downloaded, project, onlyProject, ids }) {
   const clauses = [];
   const args = [];
   if (pickList) {
@@ -511,39 +549,63 @@ function searchFilter({ list: pickList, pack, kind, skeleton, composites, minAni
     clauses.push('EXISTS (SELECT 1 FROM json_each(a.tags) WHERE value = ?)');
     args.push(tag.trim().toLowerCase());
   }
+  if (labeled) clauses.push('EXISTS (SELECT 1 FROM asset_labels l WHERE l.pack = a.pack AND l.path = a.path)');
   if (onlyProject) {
     clauses.push('a.id IN (SELECT value FROM json_each(?))');
     args.push(JSON.stringify([...project]));
   }
-  // Hiding a pack keeps it out of the way while browsing; what a project already has from it still counts.
-  const scope = packScopeFilter(packScope ?? (onlyProject ? 'including-hidden' : undefined), downloaded);
-  return { predicate: [...clauses, scope.predicate].join(' AND '), args: [...args, ...scope.args] };
+  if (ids) {
+    clauses.push('a.id IN (SELECT value FROM json_each(?))');
+    args.push(JSON.stringify(ids));
+  }
+  // Hiding a pack keeps it out of the way while browsing; what a project already has from it, or what is asked for by
+  // id, still counts.
+  const scope = packScopeFilter(packScope ?? (onlyProject || ids ? 'including-hidden' : undefined), downloaded);
+  return { narrow: clauses.length > 0, predicate: [...clauses, scope.predicate].join(' AND '), args: [...args, ...scope.args] };
 }
 
 export const searchTextFields = ['name', 'source', 'caption', 'tags'];
 const searchFields = [...searchTextFields, 'meaning'];
-const vectorCache = new WeakMap();
 const rowsPerBlock = 4096;
 
-function readVectors(db, embedder, { predicate, args }) {
+// The ids of the assets a condition holds for, in order. One JSON array reads much faster than a row for each.
+const idsWhere = (db, predicate, args = []) =>
+  JSON.parse(db.prepare(`SELECT json_group_array(a.id) AS ids FROM assets a WHERE ${predicate}`).get(...args).ids).sort((a, b) => a - b);
+
+// The vectors these assets have in a column, made by the embedder when one is given. Read in parts, since SQLite blocks
+// and other requests come in meanwhile. Vectors of another length than the first are left out.
+async function readVectors(db, column, assets, embedder = null) {
+  const read = db.prepare(`SELECT id, ${column} AS vector FROM assets WHERE id IN (SELECT value FROM json_each(?))
+    AND ${column} IS NOT NULL AND (? IS NULL OR embedder = ?) ORDER BY id`);
   const ids = [];
   const blocks = [];
   let bytes = 0;
-  let block;
-  for (const { id, embedding } of db.prepare(`SELECT id, embedding FROM assets a
-    WHERE embedder = ? AND embedding IS NOT NULL AND ${predicate} ORDER BY id`).iterate(embedder, ...args)) {
-    if (!embedding.byteLength || embedding.byteLength % Float32Array.BYTES_PER_ELEMENT) continue;
-    bytes ||= embedding.byteLength;
-    if (embedding.byteLength !== bytes) continue;
-    const row = ids.length % rowsPerBlock;
-    if (!row) {
-      block = new Uint8Array(rowsPerBlock * bytes);
-      blocks.push(new Float32Array(block.buffer));
-    }
-    block.set(embedding, row * bytes);
-    ids.push(id);
+  for (let from = 0; from < assets.length; from += rowsPerBlock) {
+    const rows = read.all(JSON.stringify(assets.slice(from, from + rowsPerBlock)), embedder, embedder);
+    bytes ||= rows[0]?.vector.byteLength ?? 0;
+    const kept = rows.filter(({ vector }) => vector.byteLength === bytes);
+    const block = new Uint8Array(kept.length * bytes);
+    kept.forEach(({ vector }, row) => block.set(vector, row * bytes));
+    ids.push(kept.map(({ id }) => id));
+    blocks.push(new Float32Array(block.buffer));
+    await letOthersRun();
   }
   return { ids, blocks, dims: bytes / Float32Array.BYTES_PER_ELEMENT };
+}
+
+// The wanted ids whose vectors score at least minScore against the target, best first. Vectors are normalized, so the dot
+// product is the cosine.
+function rank({ ids, blocks, dims }, target, minScore, wanted) {
+  if (target.length !== dims) return [];
+  const ranked = [];
+  blocks.forEach((block, n) => ids[n].forEach((id, row) => {
+    if (!wanted(id)) return;
+    const start = row * dims;
+    let score = 0;
+    for (let i = 0; i < dims; i++) score += block[start + i] * target[i];
+    if (score >= minScore) ranked.push({ id, score });
+  }));
+  return ranked.sort((a, b) => b.score - a.score).map(row => row.id);
 }
 
 // Counts assets added, media changed and steps redone, in any process: only these bring renders and sounds new work,
@@ -555,35 +617,40 @@ export function catalogRevision(db) {
   return db.prepare("SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version").get().revision;
 }
 
-function vectorsFor(db, embedder, filter) {
-  // A narrow search loads only its own vectors. Cache the common full-catalog scan until any catalog write.
-  if (filter.predicate !== '1') return readVectors(db, embedder, filter);
-  const revision = catalogRevision(db);
-  const cached = vectorCache.get(db);
-  if (cached?.embedder === embedder && cached.revision === revision) return cached.vectors;
-  vectorCache.delete(db);
-  const vectors = readVectors(db, embedder, filter);
-  vectorCache.set(db, { embedder, revision, vectors });
-  return vectors;
+// Every vector is saved together with its step, and one that is dropped comes with a new label, new media or a deleted
+// step. So unlike the catalog revision this stays the same while assets are picked, tagged or hidden.
+const vectorRevision = db => `${workRevision(db)}:${db.prepare('SELECT max(rowid) AS n FROM asset_steps').get().n}`;
+
+// All vectors in a column, kept in memory until one changes: reading them takes a second or more on a big catalog.
+const vectorCaches = new WeakMap();
+function allVectors(db, column, embedder) {
+  const caches = vectorCaches.get(db) ?? {};
+  vectorCaches.set(db, caches);
+  const revision = vectorRevision(db);
+  if (caches[column]?.revision !== revision) {
+    const vectors = readVectors(db, column, idsWhere(db, '1'), embedder);
+    caches[column] = { revision, vectors };
+    // A failed read is not kept.
+    vectors.catch(() => { if (caches[column].vectors === vectors) delete caches[column]; });
+  }
+  return caches[column].vectors;
 }
 
 async function related(db, embedder, query, filter, direct, signal) {
-  const { ids, blocks, dims } = vectorsFor(db, embedder.id, filter);
-  if (ids.every(id => direct.has(id))) return [];
+  const listed = idsWhere(db, filter.predicate, filter.args);
+  const wanted = new Set(listed);
+  for (const id of direct) wanted.delete(id);
+  // The first search on a connection may be the only one, as from the CLI, so a narrow one reads just its own vectors.
+  const once = filter.narrow && !vectorCaches.has(db);
+  if (once) vectorCaches.set(db, {});
+  const vectors = await (once
+    ? readVectors(db, 'embedding', listed, embedder.id)
+    : allVectors(db, 'embedding', embedder.id));
+  signal?.throwIfAborted();
+  if (!vectors.ids.some(block => block.some(id => wanted.has(id)))) return [];
   const target = await embedder.embedQuery(query);
   signal?.throwIfAborted();
-  if (target.length !== dims) return [];
-  const ranked = [];
-  for (let row = 0; row < ids.length; row++) {
-    const id = ids[row];
-    if (direct.has(id)) continue;
-    const block = blocks[Math.floor(row / rowsPerBlock)];
-    const start = (row % rowsPerBlock) * dims;
-    let score = 0;
-    for (let i = 0; i < dims; i++) score += block[start + i] * target[i];
-    if (score >= embedder.minScore) ranked.push({ id, score });
-  }
-  return ranked.sort((a, b) => b.score - a.score).slice(0, 200).map(row => row.id);
+  return rank(vectors, target, embedder.minScore, id => wanted.has(id)).slice(0, 200);
 }
 
 // An empty query lists everything, so packs without captions can still be browsed by eye.
@@ -597,16 +664,17 @@ async function related(db, embedder, query, filter, direct, signal) {
 // whose skeleton has an animation matching it. A skeletal mesh result tells its skeleton's clip count and, per phrase,
 // the animations that match it.
 // tags keeps assets that have every one of these tags of yours, aiTags every one of these tags from the labeler.
+// labeled keeps assets with a label in any project.
 // pack and kind each take a comma-separated list to keep, or one after a "-" to leave out, as in "-Forest,Market".
 // shortcut: a pack name with a comma in it can't be chosen; switch to repeated parameters if one turns up.
 // project is the set of asset ids a project has: each result tells whether it is one, and onlyProject keeps just those.
 export async function search(db, query, { list, pack = null, kind = null, skeleton = null, composites = true, minAnimations = null,
-  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], fields = searchFields, packScope, downloaded, project, onlyProject = false, withKindCounts, limit, offset, signal }, previewDir, embedder) {
+  withAnimation = [], includeMannequin = false, tags = [], aiTags = [], labeled = false, fields = searchFields, packScope, downloaded, project, onlyProject = false, ids, withKindCounts, limit, offset, signal }, previewDir, embedder) {
   signal?.throwIfAborted();
   if (!fields.length || fields.some(field => !searchFields.includes(field))) throw new Error('Unknown or empty search fields');
   const phrases = [...query.matchAll(/"([^"]*)"/g)].map(quoted => tokens(quoted[1])).filter(phrase => phrase.length);
   const terms = tokens(query.replace(/"[^"]*"/g, ' '));
-  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, packScope, downloaded, project, onlyProject };
+  const filters = { list, pack, kind, skeleton, composites, minAnimations, withAnimation, includeMannequin, tags, aiTags, labeled, packScope, downloaded, project, onlyProject, ids };
   const filter = searchFilter(filters);
   const facets = {};
   if (withKindCounts) {
@@ -649,9 +717,9 @@ export async function search(db, query, { list, pack = null, kind = null, skelet
     .filter(row => exact.every(phrase => phrase.test(row.indexed))).map(row => row.id);
   // The extra direct hit proves there is a next page without scoring anything that ranks below it.
   const semantic = direct.length <= end && !phrases.length && fields.includes('meaning');
-  const ids = semantic ? [...direct, ...await related(db, embedder, query, filter, new Set(direct), signal)] : direct;
-  const results = ids.slice(offset, end).flatMap((id, i) => read(id, offset + i < direct.length));
-  return { results, nextOffset: ids.length > end ? end : null, ...facets };
+  const found = semantic ? [...direct, ...await related(db, embedder, query, filter, new Set(direct), signal)] : direct;
+  const results = found.slice(offset, end).flatMap((id, i) => read(id, offset + i < direct.length));
+  return { results, nextOffset: found.length > end ? end : null, ...facets };
 }
 
 export function assetAt(db, pack, path, previewDir) {
@@ -706,20 +774,14 @@ export function links(db, pack, path, previewDir) {
   };
 }
 
-// The sounds whose CLAP vectors lie closest to this sound's, from any pack; null when it has none yet. The vectors are
-// normalized, so the dot product is the cosine. shortcut: reads every vector per call (about 40 MB for 10k sounds), keep
-// them in memory if this gets slow.
-export function similar(db, pack, path, previewDir, limit = 12) {
-  const floats = blob => new Float32Array(blob.slice().buffer);
-  const own = db.prepare('SELECT soundVector FROM assets WHERE pack = ? AND path = ?').get(pack, path)?.soundVector;
-  if (!own) return null;
-  const target = floats(own);
-  const nearest = db.prepare('SELECT pack, path, soundVector FROM assets WHERE soundVector IS NOT NULL').all()
-    .filter(row => !(row.pack === pack && row.path === path))
-    .map(row => ({ ...row, score: floats(row.soundVector).reduce((sum, value, i) => sum + value * target[i], 0) }))
-    .sort((a, b) => b.score - a.score).slice(0, limit);
-  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`);
-  return nearest.map(row => present(previewDir, get.get(row.pack, row.path)));
+// The sounds whose CLAP vectors lie closest to this sound's, from any pack; null when it has none yet.
+export async function similar(db, pack, path, previewDir, limit = 12) {
+  const own = db.prepare('SELECT id, soundVector FROM assets WHERE pack = ? AND path = ?').get(pack, path);
+  if (!own?.soundVector) return null;
+  const sounds = await allVectors(db, 'soundVector');
+  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
+  return rank(sounds, new Float32Array(own.soundVector.slice().buffer), -Infinity, id => id !== own.id).slice(0, limit)
+    .map(id => present(previewDir, get.get(id)));
 }
 
 // Names of the nodes a glTF file has and of those its first animation moves, read from its JSON chunk alone.
@@ -862,6 +924,16 @@ export function picks(db, list, previewDir) {
     WHERE p.list = ? ORDER BY a.pack, a.path`).all(list).map(row => present(previewDir, row));
 }
 
+/** The catalog's own ids, short enough to name many assets in an address. */
+export function assetIds(db, assets) {
+  const find = db.prepare('SELECT id FROM assets WHERE pack = ? AND path = ?');
+  return assets.map(({ pack, path }) => {
+    const row = find.get(pack, path);
+    if (!row) throw new Error(`Unknown asset: ${path}`);
+    return row.id;
+  });
+}
+
 export function resolveAssetPaths(db, paths, pack) {
   if (!Array.isArray(paths) || !paths.length || paths.some(path => !nonempty(path)) || (pack !== undefined && !nonempty(pack))) {
     throw new Error('Expected one or more asset paths and an optional pack');
@@ -886,6 +958,26 @@ export function setPick(db, { list, pack, path, picked }) {
   if (!picked) return db.prepare('DELETE FROM picks WHERE list = ? AND pack = ? AND path = ?').run(list, pack, path).changes > 0;
   if (!db.prepare('SELECT 1 FROM assets WHERE pack = ? AND path = ?').get(pack, path)) throw new Error(`Unknown asset: ${path}`);
   return db.prepare('INSERT OR IGNORE INTO picks(list, pack, path) VALUES (?, ?, ?)').run(list, pack, path).changes > 0;
+}
+
+// Every set of clips that play together, by name.
+export function motionSets(db) {
+  const sets = Object.groupBy(db.prepare('SELECT name, role, pack, path FROM motion_sets ORDER BY name COLLATE NOCASE, name, rowid').all(), row => row.name);
+  return Object.entries(sets).map(([name, rows]) => ({ name, clips: rows.map(({ role, pack, path }) => ({ role, pack, path })) }));
+}
+
+// Replaces the set with these clips, each { role, pack, path }. Without clips the set is gone.
+export function saveMotionSet(db, name, clips) {
+  if (!nonempty(name)) throw new Error('Expected a set name');
+  const animation = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND kind = 'animation'");
+  const add = db.prepare('INSERT INTO motion_sets(name, role, pack, path) VALUES (?, ?, ?, ?)');
+  transaction(db, () => {
+    db.prepare('DELETE FROM motion_sets WHERE name = ?').run(name.trim());
+    for (const { role, pack, path } of clips) {
+      if (!animation.get(pack, path)) throw new Error(`Unknown animation: ${path}`);
+      add.run(name.trim(), role, pack, path);
+    }
+  });
 }
 
 // A tag of yours is one lowercase word, so "Sci Fi" and "sci-fi" are the same tag.
@@ -918,4 +1010,28 @@ export function tagCounts(db, { ai = false } = {}) {
     ? 'SELECT value AS tag, count(*) AS assets FROM assets, json_each(assets.tags) GROUP BY value ORDER BY assets DESC, tag'
     : `SELECT tag, count(*) AS assets FROM user_tags t JOIN assets a ON a.pack = t.pack AND a.path = t.path
       GROUP BY tag ORDER BY assets DESC, tag`).all();
+}
+
+// Sets what each asset, { pack, path, label }, is for in a project, and returns the assets as they are now. An empty label
+// takes it off. Setting the label an asset already has keeps its time, so it doesn't count as newly labeled.
+export function setLabels(db, project, assets, previewDir) {
+  const get = db.prepare('SELECT * FROM assets WHERE pack = ? AND path = ?');
+  const save = db.prepare(`INSERT INTO asset_labels(pack, path, project, label, labeledAt) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(pack, path, project) DO UPDATE SET label = excluded.label, labeledAt = excluded.labeledAt WHERE label != excluded.label`);
+  const drop = db.prepare('DELETE FROM asset_labels WHERE pack = ? AND path = ? AND project = ?');
+  const now = new Date().toISOString();
+  return transaction(db, () => assets.map(({ pack, path, label }) => {
+    const row = get.get(pack, path);
+    if (!row) throw new Error(`Unknown asset: ${path}`);
+    const text = label.trim().replace(/\s+/g, ' ');
+    if (text) save.run(pack, path, project, text, now);
+    else drop.run(pack, path, project);
+    refreshSearch(db, row);
+    return assetAt(db, pack, path, previewDir);
+  }));
+}
+
+// Every label used in any project, the one used last first.
+export function usedLabels(db) {
+  return db.prepare('SELECT label FROM asset_labels GROUP BY label ORDER BY max(labeledAt) DESC, label').all().map(row => row.label);
 }

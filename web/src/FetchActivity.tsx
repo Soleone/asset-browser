@@ -28,7 +28,7 @@ export function useFetchActivity() {
   return jobs;
 }
 
-export function activeFetch(job: FetchJob) {
+function activeFetch(job: FetchJob) {
   return job.state === "running" || job.state === "stopping";
 }
 

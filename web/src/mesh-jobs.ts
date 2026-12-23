@@ -5,6 +5,7 @@ import {
   type DraftTake,
   type MeshJob,
   type MeshSnapshot,
+  type Motion,
   draftSteps,
   loadMeshJobs,
 } from "@/api";
@@ -42,6 +43,16 @@ export function useMeshJobs(enabled: boolean) {
   return { state, error, refresh };
 }
 
+/** The model last used, or the first one offered once that was turned off. */
+export const chosenModel = (
+  models: MeshSnapshot["models"],
+  type: "image" | "mesh",
+  id = localStorage.getItem(`${type}Model`),
+) =>
+  models[type].find((model) => model.on && model.id === id) ??
+  models[type].find(({ on }) => on) ??
+  models[type][0];
+
 export const pickedTake = (draft: Draft, step: DraftStep) =>
   draft.takes[step].find((take) => take.id === draft.pick[step]);
 
@@ -60,6 +71,32 @@ export type DraftState = "working" | "waiting" | "saved";
 export function draftState(draft: Draft, jobs: MeshJob[]): DraftState {
   if (jobs.some((job) => job.draft === draft.id && !job.endedAt)) return "working";
   return draft.saved.some(({ take }) => take === draft.pick.finish) ? "saved" : "waiting";
+}
+
+/** What an asset wants from the user, in a few words. */
+export function draftStatus(draft: Draft, state: DraftState, job?: MeshJob) {
+  if (state === "working") return job?.progress ?? "Queued";
+  if (draft.error) return "Failed";
+  if (pickedTake(draft, "finish")?.review?.ok === false)
+    return state === "saved" ? "In the pack, failed the check" : "Failed the check";
+  if (state === "saved") return "In the pack";
+  const next = nextStep(draft);
+  return (
+    {
+      image: "Not drawn yet",
+      cutout: "Pick a picture",
+      mesh: "Build the mesh",
+      finish: "Check the mesh",
+    }[next as "image"] ?? "Ready to save"
+  );
+}
+
+export function motionStatus({ takes, error }: Motion, job?: MeshJob) {
+  if (job) return job.progress;
+  if (error) return "Failed";
+  const saved = takes.filter((take) => take.saved).length;
+  if (saved) return `${saved} in a pack`;
+  return takes.length === 1 ? "1 take" : `${takes.length} takes`;
 }
 
 /** The middle time of earlier takes like this one, in seconds. */

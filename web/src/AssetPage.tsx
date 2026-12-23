@@ -86,6 +86,7 @@ export function AssetPage({
   draft,
   state,
   refresh,
+  visible,
   onClose,
   onPart,
   onOpen,
@@ -94,6 +95,8 @@ export function AssetPage({
   draft: Draft;
   state: MeshSnapshot;
   refresh: () => Promise<void>;
+  /** The 3D view only draws while it can be seen. */
+  visible: boolean;
   onClose: () => void;
   onPart: (id: string) => void;
   onOpen: (asset: Asset) => void;
@@ -332,9 +335,11 @@ export function AssetPage({
               ) : (
                 <div className="relative grid aspect-square max-h-[70vh] w-full place-items-center overflow-hidden rounded-xl bg-muted">
                   {current?.scene ? (
-                    <Suspense fallback={<LoaderCircle className="motion-safe:animate-spin" />}>
-                      <TakeView url={takeUrl(draft.id, current.id, "scene")} />
-                    </Suspense>
+                    visible && (
+                      <Suspense fallback={<LoaderCircle className="motion-safe:animate-spin" />}>
+                        <TakeView url={takeUrl(draft.id, current.id, "scene")} />
+                      </Suspense>
+                    )
                   ) : current ? (
                     <div className="absolute inset-0 flex">
                       {(current.back ? (["picture", "back"] as const) : (["picture"] as const)).map(

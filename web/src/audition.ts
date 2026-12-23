@@ -7,6 +7,7 @@ import {
   Quaternion,
   Vector3,
 } from "three";
+import { isAction, shouldLoop } from "@/clips";
 
 /** Plays clips one after another on a character, switching where the feet slide least. Ground is x and z, facing +z. */
 export const FPS = 30;
@@ -14,12 +15,25 @@ const BLEND = 6;
 const HOLD = 1.5 * FPS;
 /** Frames tried on each side of a switch, spread over the clip. */
 const TRIES = 40;
+/** How far a loop's last pose may be from its first, in meters. Some leave out the frame that repeats. */
+const LOOP = 0.08;
+/** How far a hand, foot or the head may move within one switch without looking thrown, in meters. */
+const FAR = 0.4;
 const LEGS = ["l", "r"].map((side) => ["thigh", "calf", "foot", "ball"].map((b) => `${b}_${side}`));
 
 type Joint = { at: Vector3; turn: Quaternion };
 type Frame = { root: Vector3; pelvis: Joint; legs: Joint[][] };
-/** speed: how fast the feet say the body moves, in m/s, when the clip itself stays in place. */
-export type Motion = { frames: Frame[]; loops: boolean; speed: number };
+/**
+ * drift: how the feet say the body moves, in m/s, when a loop stays in place. velocity: how it moves either way.
+ * ends: where head, hands and toes are in the first and last frame.
+ */
+export type Motion = {
+  frames: Frame[];
+  loops: boolean;
+  drift: Vector3;
+  velocity: Vector3;
+  ends: Vector3[][];
+};
 /** slide: how far the steadier foot slips during the switch, in meters. */
 export type Switch = { exit: number; enter: number; slide: number };
 /** One moment of the whole sequence: a frame of one step's clip, and of the next one's while they blend. */
@@ -46,7 +60,8 @@ export function readMotion(body: Object3D, clip: AnimationClip): Motion {
   const mixer = new AnimationMixer(body);
   const action = mixer.clipAction(clip).setLoop(LoopOnce, 1).play();
   action.clampWhenFinished = true;
-  const count = Math.round(clip.duration * FPS) + 1;
+  // A clip that is a single pose is held.
+  const count = Math.max(2, Math.round(clip.duration * FPS) + 1);
   const frames: Frame[] = [];
   const ends: Vector3[][] = [];
   for (let i = 0; i < count; i++) {
@@ -63,10 +78,17 @@ export function readMotion(body: Object3D, clip: AnimationClip): Motion {
     }
   }
   mixer.stopAllAction();
-  const loops = ends[0].every((mark, i) => mark.distanceTo(ends.at(-1)![i]) < 0.05);
-  const travels = ground(frames.at(-1)!.root, frames[0].root) > 0.05;
-  return { frames, loops, speed: travels ? 0 : groundSpeed(frames) };
+  const loops = apart(ends[0], ends[1]) < LOOP;
+  const distance = ground(frames.at(-1)!.root, frames[0].root);
+  const drift = loops && distance <= 0.05 ? feetDrift(frames) : new Vector3();
+  const travel = frames.at(-1)!.root.clone().sub(frames[0].root).setY(0);
+  const velocity = travel.multiplyScalar(FPS / (count - 1)).add(drift);
+  return { frames, loops, drift, velocity, ends };
 }
+
+/** How far the mark that differs most is from its place in the other pose, in meters. */
+const apart = (a: Vector3[], b: Vector3[]) =>
+  Math.max(0, ...a.map((mark, i) => mark.distanceTo(b[i])));
 
 const ground = (a: Vector3, b: Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -87,26 +109,27 @@ function feet(from: Frame, to: Frame, weight: number) {
   });
 }
 
-// A planted foot goes back as fast as the body goes forward. In a run both feet are off the ground much of the time, so
-// only the steadiest third of the frames counts.
-function groundSpeed(frames: Frame[]) {
+// A planted foot goes one way as fast as the body goes the other, so each step of a foot is a guess. In a run both feet
+// are off the ground much of the time, so only the steadiest third of the frames counts.
+function feetDrift(frames: Frame[]) {
   const places = frames.map((frame) => feet(frame, frame, 0));
-  let best = { speed: 0, slip: Infinity };
-  for (let speed = 0; speed <= 8; speed += 0.02) {
-    const slips = places
-      .slice(1)
-      .map((now, i) =>
-        Math.min(
-          ...now.map((foot, side) =>
-            Math.hypot(foot.x - places[i][side].x, foot.z - places[i][side].z + speed / FPS),
-          ),
-        ),
-      )
-      .sort((a, b) => a - b);
-    const slip = slips[Math.floor(slips.length / 3)];
-    if (slip < best.slip) best = { speed, slip };
+  const moves = places
+    .slice(1)
+    .map((now, i) => now.map((foot, side) => places[i][side].clone().sub(foot).setY(0)));
+  let best = { drift: new Vector3(), slip: Infinity };
+  for (const guess of [new Vector3(), ...moves.flat()]) {
+    const steady = moves
+      .map((feet) => feet.reduce((a, b) => (a.distanceTo(guess) <= b.distanceTo(guess) ? a : b)))
+      .sort((a, b) => a.distanceTo(guess) - b.distanceTo(guess))
+      .slice(0, Math.floor(moves.length / 3) + 1);
+    const slip = steady.at(-1)!.distanceTo(guess);
+    if (slip >= best.slip) continue;
+    const drift = steady
+      .reduce((sum, move) => sum.add(move), new Vector3())
+      .multiplyScalar(FPS / steady.length);
+    best = { drift, slip };
   }
-  return best.speed;
+  return best.drift;
 }
 
 const last = ({ frames }: Motion) => frames.length - 1;
@@ -120,7 +143,7 @@ function step(motion: Motion, frame: number) {
   if (at === last(motion)) return new Vector3();
   const { x, z } = motion.frames[at + 1].root;
   const { root } = motion.frames[at];
-  return new Vector3(x - root.x, 0, z - root.z + motion.speed / FPS);
+  return new Vector3(x - root.x, 0, z - root.z).addScaledVector(motion.drift, 1 / FPS);
 }
 
 function slide(a: Motion, exit: number, b: Motion, enter: number) {
@@ -198,4 +221,43 @@ export function plan(steps: Motion[]) {
     }
   });
   return { cues, switches, travel: root };
+}
+
+const HEADINGS = {
+  forward: new Vector3(0, 0, 1),
+  back: new Vector3(0, 0, -1),
+  left: new Vector3(1, 0, 0),
+  right: new Vector3(-1, 0, 0),
+};
+type Heading = keyof typeof HEADINGS;
+
+/** Which way a clip goes when that isn't what its role says. Packs do name clips after the wrong side. */
+function wrongWay(role: string, { velocity }: Motion) {
+  const side = role.match(/ (back|left|right)$/)?.[1] as Heading | undefined;
+  const wanted = side ?? (/walk$|^run$/i.test(role) ? "forward" : undefined);
+  if (!wanted || velocity.length() < 0.2) return undefined;
+  const ways = Object.keys(HEADINGS) as Heading[];
+  const goes = ways.reduce((a, b) =>
+    velocity.dot(HEADINGS[a]) >= velocity.dot(HEADINGS[b]) ? a : b,
+  );
+  return goes === wanted ? undefined : goes;
+}
+
+/** What will show in a game: wrong ways, loops that jump, sides at two speeds, actions far from the idle. */
+export function remarks(motions: Map<string, Motion>) {
+  const idle = motions.get("Idle");
+  return [...motions].flatMap(([role, motion]) => {
+    if (shouldLoop(role) && !motion.loops) return [`${role} doesn't loop.`];
+    const goes = wrongWay(role, motion);
+    if (goes) return [`${role} goes ${goes}.`];
+    const other = role.endsWith(" left") && motions.get(role.replace("left", "right"));
+    const [speed, across] = [motion, other || motion].map(({ velocity }) => velocity.length());
+    if (Math.abs(speed - across) > 0.15 * Math.max(speed, across))
+      return [`${role} goes ${speed.toFixed(1)} m/s, right ${across.toFixed(1)}.`];
+    if (!isAction(role) || !idle) return [];
+    return (["starts", "ends"] as const).flatMap((when, i) => {
+      const gap = apart(motion.ends[i], idle.ends[0]);
+      return gap > FAR ? [`${role} ${when} ${Math.round(gap * 100)} cm away from the idle.`] : [];
+    });
+  });
 }

@@ -12,6 +12,7 @@ import { checkSpace, editorLock } from './queue.js';
 import { setPackPreference } from './pack-management.js';
 import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPack, retainedPack, touchRetainedPack } from './retained-packs.js';
 import { connectPython } from './unreal-mcp.js';
+import { media } from './direction.js';
 import { reviewUpdate, updateGenerated } from './mesh-update.js';
 import { linuxPath, nativePath, workerCommand } from './windows.js';
 
@@ -104,8 +105,21 @@ const placed = (name, folder) => folder ? name.replace(/^\/Game(?=\/)/, folder) 
 
 // Projects assets are fetched into, listed by hand so nothing writes to a project nobody chose.
 export function projects(db) {
-  return db.prepare('SELECT name, file FROM projects ORDER BY name COLLATE NOCASE').all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file }) => ({ name, file,
-    engine: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).EngineAssociation ?? '' : null }));
+  return db.prepare(`SELECT name, file, revision, general, cues, style, pictures FROM projects LEFT JOIN project_briefs ON project = name
+    ORDER BY name COLLATE NOCASE`).all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file, revision, general, cues, style, pictures }) => ({ name, file,
+    engine: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).EngineAssociation ?? '' : null,
+    ...(revision && { brief: { revision, general, cues: JSON.parse(cues), ...(style && { style }), ...(pictures !== '[]' && { pictures: JSON.parse(pictures) }) } }) }));
+}
+
+export function setProjectBrief(db, { project, general, cues, style = '', pictures }) {
+  const { name } = findProject(db, project);
+  if (typeof general !== 'string' || !cues || typeof cues !== 'object' || Object.entries(cues).some(([medium, note]) => !media.has(medium) || typeof note !== 'string')) {
+    throw new Error('Give a general note and notes for Prop, Character, Sound or Motion as text');
+  }
+  if (typeof style !== 'string' || style.length > 500) throw new Error('A style needs up to 500 characters');
+  db.prepare(`INSERT INTO project_briefs(project, revision, general, cues, style, pictures) VALUES (?, 1, ?, ?, ?, ?)
+    ON CONFLICT(project) DO UPDATE SET revision = revision + 1, general = excluded.general, cues = excluded.cues, style = excluded.style, pictures = excluded.pictures`)
+    .run(name, general, JSON.stringify(cues), style.trim(), JSON.stringify(pictures));
 }
 
 // Takes a .uproject file or its folder, as a WSL path or a Windows one such as D:\Games\Game.
@@ -128,6 +142,12 @@ export function addProject(db, input) {
 export function removeProject(db, name) {
   db.prepare('DELETE FROM projects WHERE name = ?').run(name);
   return projects(db);
+}
+
+export function findProject(db, name) {
+  const found = projects(db).find(project => project.name === name);
+  if (!found) throw new Error(`Unknown project ${name}`);
+  return found;
 }
 
 // A listed project's name, or a path to any .uproject file.

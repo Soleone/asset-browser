@@ -2,8 +2,6 @@ import { Check } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   type GenerationInput,
-  type GenerationJob,
-  type GenerationSnapshot,
   type GenerationTake,
   deleteCustomSound,
   discardGeneration,
@@ -17,9 +15,17 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview } from "@/DirectionBar";
-import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
+import {
+  type Brief,
+  type Layer,
+  type Library,
+  approved,
+  directionError,
+  resolveDirection,
+} from "@/direction";
 import { ModelControl } from "@/ModelControl";
 import { PackField, usePackTarget } from "@/PackTarget";
+import type { useSoundJobs } from "@/sound-jobs";
 import { SoundView } from "@/viewers/SoundView";
 
 const guide =
@@ -29,14 +35,16 @@ const guide =
 export function GenerateSound({
   initial,
   library,
-  onUpdateLibrary,
+  onSaveBrief,
+  sounds: { state, connected, changeJobs },
   waiting,
   onBrowse,
   onChange,
 }: {
   initial: Partial<GenerationInput>;
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
+  sounds: ReturnType<typeof useSoundJobs>;
   /** Meshes or motions are using the GPU. */
   waiting: boolean;
   onBrowse: (pack: string, kind: string) => void;
@@ -50,11 +58,9 @@ export function GenerateSound({
   const [takes, setTakes] = useState("1");
   const [seed, setSeed] = useState("");
   const [stereo, setStereo] = useState(initial.stereo ?? false);
-  const [state, setState] = useState<GenerationSnapshot | null>(null);
   const [selected, setSelected] = useState<string>();
   const batch = useRef<Promise<string | undefined>>(undefined);
   const [error, setError] = useState("");
-  const [connected, setConnected] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [modelAction, setModelAction] = useState<"loading" | "unloading">();
   const changeModel = async (load: boolean, signal?: AbortSignal) => {
@@ -69,47 +75,31 @@ export function GenerateSound({
     }
   };
   const warmOnOpen = useEffectEvent((signal: AbortSignal) => {
-    if (!waiting) void changeModel(true, signal);
+    if (!waiting && !state?.setup && state?.model === "off") void changeModel(true, signal);
   });
+  const ready = Boolean(state);
   useEffect(() => {
+    if (!ready) return;
     const controller = new AbortController();
-    const stream = new EventSource("/api/generate/events");
-    let firstSnapshot = true;
-    stream.addEventListener("snapshot", (event: MessageEvent<string>) => {
-      const snapshot = JSON.parse(event.data) as GenerationSnapshot;
-      setConnected(true);
-      setState(snapshot);
-      if (firstSnapshot && !snapshot.setup && snapshot.model === "off") {
-        warmOnOpen(controller.signal);
-      }
-      firstSnapshot = false;
-    });
-    stream.addEventListener("model", (event: MessageEvent<string>) => {
-      const model = JSON.parse(event.data) as GenerationSnapshot["model"];
-      setState((current) => current && { ...current, model });
-    });
-    stream.addEventListener("job", (event: MessageEvent<string>) => {
-      const job = JSON.parse(event.data) as GenerationJob;
-      setState(
-        (current) =>
-          current && {
-            ...current,
-            jobs: [job, ...current.jobs.filter(({ id }) => id !== job.id)].slice(0, 24),
-          },
-      );
-    });
-    stream.onerror = () => setConnected(false);
+    warmOnOpen(controller.signal);
+    return () => controller.abort();
+  }, [ready]);
+  useEffect(() => {
     const discardBatch = () => {
-      void batch.current?.then((id) => (id ? discardGeneration(id) : undefined)).catch(() => {});
+      void batch.current
+        ?.then((id) => {
+          if (!id) return;
+          changeJobs((jobs) => jobs.filter((entry) => entry.id !== id));
+          return discardGeneration(id);
+        })
+        .catch(() => {});
     };
     window.addEventListener("pagehide", discardBatch);
     return () => {
-      controller.abort();
-      stream.close();
       window.removeEventListener("pagehide", discardBatch);
       discardBatch();
     };
-  }, []);
+  }, [changeJobs]);
   const job = state?.jobs.find(({ id }) => id === selected);
   const running = Boolean(job && !job.endedAt);
   const closest = job?.results.reduce<GenerationTake | undefined>(
@@ -117,13 +107,7 @@ export function GenerateSound({
     undefined,
   );
   const locked =
-    waiting ||
-    submitting ||
-    running ||
-    !choice.packs ||
-    !state ||
-    Boolean(state.setup) ||
-    !connected;
+    submitting || running || !choice.packs || !state || Boolean(state.setup) || !connected;
 
   const resolved = resolveDirection(library, "Sound", prompt, excluded);
   const hasDirection = resolved.layers.length > 0 || override !== undefined;
@@ -173,13 +157,11 @@ export function GenerateSound({
       setSelected(job.id);
       setExcluded([]);
       setOverride(undefined);
-      setState(
-        (current) =>
-          current &&
-          (current.jobs.some(({ id }) => id === job.id)
-            ? current
-            : { ...current, jobs: [job, ...current.jobs] }),
-      );
+      // The server has discarded the batch this one replaces.
+      changeJobs((jobs) => {
+        const kept = jobs.filter(({ id }) => id !== selected);
+        return kept.some(({ id }) => id === job.id) ? kept : [job, ...kept];
+      });
     } catch (problem) {
       setError((problem as Error).message);
     } finally {
@@ -235,7 +217,7 @@ export function GenerateSound({
               )
             }
             onOverride={setOverride}
-            onUpdateLibrary={onUpdateLibrary}
+            onSaveBrief={onSaveBrief}
           />
           <div className="grid grid-cols-3 gap-3">
             <label className="flex flex-col gap-1.5 text-sm">
@@ -301,13 +283,7 @@ export function GenerateSound({
             </Button>
           )}
           <p role="status" className="text-sm text-muted-foreground">
-            {waiting
-              ? "Available once the other jobs are done."
-              : submitting
-                ? "Starting…"
-                : connected
-                  ? running && job?.progress
-                  : "Reconnecting…"}
+            {submitting ? "Starting…" : connected ? running && job?.progress : "Reconnecting…"}
           </p>
         </div>
         {problem && (
@@ -332,7 +308,7 @@ export function GenerateSound({
         {job?.results.length ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-              <p>Takes you don't pick are discarded when you generate again or leave.</p>
+              <p>Takes you don't pick are discarded when you generate again or close the page.</p>
               {job.results.some((take) => take.path) && (
                 <Button variant="outline" size="sm" onClick={() => onBrowse(job.pack, "sound")}>
                   Show in Browse
@@ -361,21 +337,17 @@ export function GenerateSound({
                             job={job.id}
                             number={index + 1}
                             onPick={(saved) => {
-                              setState(
-                                (current) =>
-                                  current && {
-                                    ...current,
-                                    jobs: current.jobs.map((entry) =>
-                                      entry.id === job.id
-                                        ? {
-                                            ...entry,
-                                            results: entry.results.map((result) =>
-                                              result.id === saved.id ? saved : result,
-                                            ),
-                                          }
-                                        : entry,
-                                    ),
-                                  },
+                              changeJobs((jobs) =>
+                                jobs.map((entry) =>
+                                  entry.id === job.id
+                                    ? {
+                                        ...entry,
+                                        results: entry.results.map((result) =>
+                                          result.id === saved.id ? saved : result,
+                                        ),
+                                      }
+                                    : entry,
+                                ),
                               );
                               onChange();
                             }}

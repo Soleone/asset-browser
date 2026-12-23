@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { links, openCatalog } from '../src/catalog.js';
+import { links, openCatalog, store } from '../src/catalog.js';
 import { briefStore } from '../src/briefs.js';
 import { customPacks } from '../src/custom-packs.js';
-import { planFetch } from '../src/fetch.js';
+import { addProject, planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
 import { meshJobs } from '../src/mesh-generate.js';
 import { collection } from '../src/collection.js';
@@ -426,6 +426,30 @@ test('mesh.build: a description becomes a mesh in the pack, with its picture, FB
   assert.equal(JSON.parse(rows[0].source).generated.prompt, 'An iron-bound chest');
 });
 
+test('browse.mesh-picture: a mesh shows only its front, filling the picture, also when it was cataloged with four views', async t => {
+  const { db, previews, meshes, pack, packs } = fixture(t);
+  const [{ path }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', pack: pack.title, size: 1 })).results;
+  const box = (left, top, background) => ({ left, top, input: { create: { width: 100, height: 100, channels: 3, background } } });
+  const sheet = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: '#a0a0a0' } })
+    .composite([box(200, 200, '#ff0000'), box(700, 200, '#ff0000'), box(200, 700, '#ff0000'), box(700, 700, '#0000ff')]).png().toBuffer();
+  writeFileSync(join(packs.target(pack.pack).directory, path.replace('.glb', '-preview.png')), sheet);
+  const old = store(previews, sheet, '.png');
+  db.prepare("UPDATE assets SET previews = ?, previewKey = ?, caption = 'A chest' WHERE path = ?").run(JSON.stringify([old]), old, path);
+  const scan = () => scanFolders(db, previews, { log: () => {}, signal: new AbortController().signal });
+  await scan();
+  const row = () => db.prepare('SELECT previews, caption FROM assets WHERE path = ?').get(path);
+  const shown = row();
+  assert.equal(shown.caption, 'A chest');
+  const { data, info } = await sharp(join(previews, JSON.parse(shown.previews)[0])).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height], [512, 512]);
+  for (const [x, y] of [[40, 40], [256, 256], [470, 470]]) {
+    const [red, , blue] = data.subarray((y * 512 + x) * 3);
+    assert.ok(blue > 200 && red < 60, `the front fills ${x},${y}`);
+  }
+  await scan();
+  assert.deepEqual(row(), shown);
+});
+
 test('mesh.publish: a broken GLB fails indexing without leaving a partial pack', async t => {
   const { meshes, pack, packs, db } = fixture(t);
   process.env.FAKE_INVALID_GLB = '1';
@@ -643,16 +667,18 @@ test('generate.back: a character is drawn from behind too, and a back that fails
 });
 
 test('generate.project: a project draws its assets in its style, with its notes and beside its examples', async t => {
-  const { directory, packs, meshes } = fixture(t);
+  const { db, directory, packs, meshes } = fixture(t);
   await fakeCodex(t, directory);
-  const briefs = briefStore(packs.briefRoot);
+  const briefs = briefStore(db, packs.briefRoot);
+  writeFileSync(join(directory, 'Breakwater.uproject'), '{}');
+  addProject(db, directory);
   const picture = briefs.addPicture(readFileSync(join(directory, 'drawn.png')));
-  const fort = { id: 'fort', revision: 1, name: 'Breakwater', general: 'Coastal fortress', cues: {}, style: 'Hand-painted', pictures: [picture] };
-  briefs.save({ revision: 0, Project: { active: '', records: [fort] }, Persona: { active: '', records: [] } });
-  await meshes.draft({ ...lid, check: false, project: 'breakwater' });
+  const fort = { project: 'Breakwater', general: 'Coastal fortress', cues: {} };
+  briefs.saveProject({ ...fort, style: 'Hand-painted', pictures: [picture] });
+  await meshes.draft({ ...lid, check: false, project: 'Breakwater' });
   await meshes.wait();
   // An asset keeps the examples it was drawn with.
-  briefs.save({ revision: 1, Project: { active: '', records: [] }, Persona: { active: '', records: [] } });
+  briefs.saveProject(fort);
   const [{ id }] = meshes.drafts().drafts;
   await meshes.draft({ action: 'set', id, imageModel: 'openai', takes: 1 });
   await meshes.draft({ action: 'run', id, step: 'image' });

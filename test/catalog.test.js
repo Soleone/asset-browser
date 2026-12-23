@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openCatalog, packs, scene, search, workRevision, links } from '../src/catalog.js';
-import { redo } from '../src/steps.js';
+import { motionSets, openCatalog, packs, saveMotionSet, scene, search, workRevision, links } from '../src/catalog.js';
+import { record, redo } from '../src/steps.js';
 
 function catalog(t) {
   const dir = mkdtempSync(join(tmpdir(), 'asset-catalog-'));
@@ -118,7 +118,10 @@ test('animation discovery hides stock mannequins but finds clips on their rigs a
 
 function vectors(db) {
   const update = db.prepare('UPDATE assets SET embedder = ?, embedding = ? WHERE id = ?');
-  return (id, values) => update.run('test:2', new Uint8Array(Float32Array.from(values).buffer), id);
+  return (id, values) => {
+    update.run('test:2', new Uint8Array(Float32Array.from(values).buffer), id);
+    record(db, 'embed', { id, input: '' }, 'test:2');
+  };
 }
 
 test('only scores related matches when the direct hits cannot prove the page and its next offset', async t => {
@@ -163,6 +166,20 @@ test('semantic searches see vector changes made on either catalog connection', a
   assert.deepEqual(await meaning('B'), ['Box']);
 });
 
+test('a filtered search by meaning never narrows the next one, and leaves out packs hidden since', async t => {
+  const { db, add } = catalog(t);
+  const write = vectors(db);
+  write(add('Jar'), [1, 0]);
+  write(add('Box', { pack: 'B' }), [1, 0]);
+  const embedder = { id: 'test:2', minScore: 0.4, embedQuery: async () => Float32Array.of(1, 0) };
+  const meaning = async pack => (await search(db, 'container', { fields: ['meaning'], limit: 5, offset: 0, pack }, 'previews', embedder))
+    .results.map(asset => asset.name);
+  assert.deepEqual(await meaning('B'), ['Box']);
+  assert.deepEqual(await meaning(), ['Jar', 'Box']);
+  db.prepare("INSERT INTO pack_preferences(pack, hidden) VALUES ('B', 1)").run();
+  assert.deepEqual(await meaning(), ['Jar']);
+});
+
 test('the work revision moves when assets arrive, their media change or a step is redone, not when labels are saved', t => {
   const { db, add } = catalog(t);
   const start = workRevision(db);
@@ -175,4 +192,21 @@ test('the work revision moves when assets arrive, their media change or a step i
   db.prepare("INSERT INTO asset_steps(asset, step, input, producer) VALUES (?, 'render', '', '')").run(id);
   redo(db, 'render');
   assert.equal(workRevision(db), start + 3);
+});
+
+test('preview.sets: a set is replaced as a whole, outlives its clips and goes without any', t => {
+  const { db, add } = catalog(t);
+  for (const name of ['Idle', 'Walk', 'Stop']) add(name, { kind: 'animation' });
+  add('SM_Sword');
+  const clip = role => ({ role, pack: 'A', path: `/Game/${role}.${role}` });
+  saveMotionSet(db, ' Guard ', [clip('Idle'), clip('Walk')]);
+  saveMotionSet(db, 'Guard', [clip('Idle'), clip('Stop')]);
+  const saved = [{ name: 'Guard', clips: [clip('Idle'), clip('Stop')] }];
+  assert.deepEqual(motionSets(db), saved);
+  assert.throws(() => saveMotionSet(db, 'Guard', [clip('Idle'), clip('SM_Sword')]), /Unknown animation/);
+  assert.deepEqual(motionSets(db), saved, 'a refused change keeps the old set');
+  db.exec("DELETE FROM assets WHERE name = 'Stop'");
+  assert.deepEqual(motionSets(db), saved);
+  saveMotionSet(db, 'Guard', []);
+  assert.deepEqual(motionSets(db), []);
 });

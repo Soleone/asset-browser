@@ -10,6 +10,8 @@ import { promisify } from 'node:util';
 import { openCatalog, search } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
 import { planFetch } from '../src/fetch.js';
+import { generationJobs } from '../src/generate.js';
+import { meshJobs } from '../src/mesh-generate.js';
 import { addFolder, packId, scanFolders } from '../src/folders.js';
 import { serve } from '../src/server.js';
 
@@ -312,3 +314,63 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
     await assert.rejects(read('generate', { pack, prompt: 'bad seed', seed: 4294967295, takes: 2 }), /Seed/);
   } finally { await reader.cancel(); }
 });
+
+test('generate.queue: sounds, meshes and motions wait in one line', { skip: !tools }, async t => {
+  const { sounds, meshes, pack } = queueFixture(t);
+  const crate = async () => {
+    await meshes.draft({ action: 'new', kind: 'prop', prompt: 'A crate', size: 1, imageModel: 'flux2', takes: 1, check: false });
+    return meshes.list().jobs[0];
+  };
+  const jobs = [await crate(), sounds.enqueue({ pack, prompt: 'slow', duration: 0.5 }), await crate()];
+  await meshes.motion({ action: 'new', prompt: 'Walk', duration: 2, takes: 1 });
+  await sounds.wait();
+  const all = [...jobs, meshes.list().jobs[0]];
+  assert.deepEqual(all.map(({ state, error }) => error ?? state), ['done', 'done', 'done', 'done']);
+  // A mesh job stores its picture while the next job already has the GPU.
+  assert.deepEqual(all.toSorted((a, b) => a.startedAt - b.startedAt), all, 'in order');
+  assert.ok(all[2].startedAt >= jobs[1].endedAt, 'one at a time');
+});
+
+test('generate.queue-restart: what ran or waited goes on after a restart, once, but not what was stopped', async t => {
+  const { meshes, open } = queueFixture(t);
+  const make = prompt => meshes.motion({ action: 'new', prompt, duration: 2, takes: 1 });
+  const first = await make('wait');
+  const [second, stopped] = [await make('Walk'), await make('Run')];
+  const jobOf = id => meshes.list().jobs.find(job => job.motion === id);
+  while (jobOf(first.id).progress !== 'Waiting') await sleep(20);
+  meshes.stop(jobOf(stopped.id).id);
+  await meshes.shutdown();
+  assert.deepEqual(meshes.drafts().motions.flatMap(({ takes }) => takes), []);
+
+  const next = open();
+  next.resume();
+  assert.deepEqual(next.list().jobs.map(job => job.motion).reverse(), [first.id, second.id]);
+  const other = open();
+  other.resume();
+  assert.deepEqual(other.list().jobs, []);
+  next.stop(next.list().jobs.at(-1).id);
+  await next.wait();
+  assert.equal(next.drafts().motions.find(({ id }) => id === second.id).takes.length, 1);
+});
+
+function queueFixture(t) {
+  const env = { ASSET_BROWSER_GENERATE_WORKER: fake, ASSET_BROWSER_MESH_WORKER: fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url)) };
+  const before = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]));
+  Object.assign(process.env, env);
+  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-queue-'));
+  const file = join(directory, 'catalog.sqlite');
+  const db = openCatalog(file);
+  const packs = customPacks(db, file);
+  const { pack } = packs.create('Props');
+  const sounds = generationJobs(db, `${file}.previews`, packs);
+  const opened = [];
+  const open = () => { opened.push(meshJobs(db, `${file}.previews`, packs, {}, sounds)); return opened.at(-1); };
+  const meshes = open();
+  t.after(async () => {
+    await Promise.all([...opened.map(jobs => jobs.shutdown()), sounds.shutdown()]);
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+    for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+  return { sounds, meshes, pack, open };
+}

@@ -14,7 +14,24 @@ For the reasoning behind the workflow, see [Generative animation field notes](ge
 2. Choose 2 to 6 seconds and 1 to 4 takes. The model takes one to two minutes to load, then about 10 seconds a take, and up to a minute to put them on Manny. **Stop** ends the job. Turn on **Loop** for a walk or an idle: it keeps the part that repeats best, at least 1.5 seconds, and plays on without a jump.
 3. Compare the takes, which play side by side. Drag to look at hands and feet. A note under a take says when it clearly misses the description or a hand sinks into the body. No note doesn't mean it looks good.
 4. **Save** the ones you like to a pack, and **Open in Browse** to see one there. On a generated character, find it under **Mannequin previews**.
-5. **Play clips together**, on a character's page in Browse, plays an idle, walk, run and stop one after another so you can judge how they fit. It says how far the feet slide at each switch. Pick other clips below it; the choice isn't saved.
+5. **Play clips together**, on a character's page in Browse, plays its clips one after another so you can judge how they fit. It says how far the feet slide at each switch and names clips that will show in a game. Choose a group, then **Suggest clips** or pick your own, and name them to save a set. A saved set opens on any character its clips fit. See [Motion sets](#motion-sets).
+
+## Motion sets
+
+One set is one way of moving, such as “Town guard” or “Wounded”. No group has to be complete. Games and agents can rely on these role names:
+
+| Group      | Roles                                                               |
+| ---------- | ------------------------------------------------------------------- |
+| Basics     | Idle, Walk, Run, Stop                                               |
+| Directions | Walk back, Walk left, Walk right, Run back, Run left, Run right     |
+| Crouch     | Crouch idle, Crouch walk, Crouch back, Crouch left, Crouch right    |
+| Air        | Jump, Fall, Land                                                    |
+| Reactions  | Hit, Death                                                          |
+| Actions    | Any other name, a verb first: Open door, Pick up, Talk              |
+
+- Idles, movement and Fall loop. Stop, Jump, Land, Hit and Death play once.
+- Left and right go at the same speed.
+- An action starts and ends near the set's Idle, with head, hands and feet within 40 cm.
 
 ## Compare gesture experiments
 
@@ -66,7 +83,7 @@ To try a correction, edit **Effective request** and compare it with **Before you
 
 Browser history keeps the original wording and applied revisions even after a persona changes or is deleted. Older text-only saves remain separate. Clearing site storage removes the library and history, not the worker requests, logs or results on D: under `Supplydrop/Motion/runs/M80/assets`. No catalog, pack or Unreal destination is changed.
 
-- **Project:** add an optional world brief to the current project. Its technical settings and the destination for Add to stay separate from creative direction.
+- **Project:** the project chosen in Browse. Choose **Notes for…** in its menu in Generate to add an optional world brief, kept in the catalog. Notes never change the Unreal project.
 - **Persona:** choose a reusable character from a global list, or None. A performance profile is the movement part of a persona, alongside optional appearance, voice and equipment notes.
 - **Request:** describe the asset, action or temporary mood. Inspect and edit what each generator would receive. A request for the character’s weapon should yield a weapon, not a picture of its owner.
 

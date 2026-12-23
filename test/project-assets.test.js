@@ -5,9 +5,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { openCatalog, saveAssets, search } from '../src/catalog.js';
+import { openCatalog, saveAssets, search, setLabels, usedLabels } from '../src/catalog.js';
 import { setPackPreference } from '../src/pack-management.js';
-import { groupsOfAsset, projectAssets, scanProject, shownScan } from '../src/project-assets.js';
+import { groupsOfAsset, projectAssets, projectLabels, scanProject, shownScan } from '../src/project-assets.js';
 import { planRemoval, removeAssets, restoreRemoval } from '../src/project-removal.js';
 
 function fixture(t) {
@@ -62,6 +62,45 @@ test('browse.in-project: marks what the project has as of its last scan', async 
   put('Content/Ruins/SM_Wall.uasset');
   await scanProject(db, project);
   assert.deepEqual(await marks(), [false, true]);
+});
+
+test('browse.label: keeps one label per project, found by search and suggested last used first', async t => {
+  const { dir, db, save, names } = fixture(t);
+  save('sounds', [{ path: 'a.wav', kind: 'sound' }, { path: 'b.wav', kind: 'sound' }, { path: 'c.wav', kind: 'sound' }]);
+  const label = (project, path, text) => setLabels(db, project, [{ pack: 'sounds', path, label: text }], dir)[0];
+  const labels = asset => Object.fromEntries(asset.labels.map(entry => [entry.project, entry.label]));
+  const first = label('Game', 'a.wav', '  Key drop  sound ');
+  assert.deepEqual(labels(first), { Game: 'Key drop sound' });
+  assert.match(first.text, /^Label in Game: Key drop sound$/m);
+  assert.deepEqual(labels(label('Sequel', 'a.wav', 'Coin')), { Game: 'Key drop sound', Sequel: 'Coin' });
+  label('Game', 'b.wav', 'Punch');
+  assert.deepEqual(await names({ labeled: true }), ['a.wav', 'b.wav']);
+  assert.deepEqual((await search(db, 'coin', { fields: ['tags'], limit: 5, offset: 0 }, dir)).results.map(asset => asset.path), ['a.wav']);
+  db.prepare("UPDATE asset_labels SET labeledAt = '2020' WHERE label != 'Coin'").run();
+  assert.equal(label('Game', 'b.wav', 'Punch').labels[0].labeledAt, '2020', 'the same label again is not a new one');
+  assert.deepEqual(usedLabels(db), ['Coin', 'Key drop sound', 'Punch']);
+  assert.deepEqual(labels(label('Game', 'a.wav', '')), { Sequel: 'Coin' });
+  assert.throws(() => label('Game', 'gone.wav', 'x'), /Unknown asset/);
+});
+
+test('browse.label-cli: lists what a project needs, with the file to import and where it already is', async t => {
+  const { dir, db, project, put, save } = fixture(t);
+  save('sounds', [{ path: 'drop.wav', kind: 'sound', source: { file: '/sounds/drop.wav' } }]);
+  save('ruins', [{ path: '/Game/Ruins/SM_Wall.SM_Wall' }]);
+  put('Content/Ruins/SM_Wall.uasset');
+  const target = { name: 'Game', file: project };
+  assert.deepEqual(await projectLabels(db, target), []);
+  setLabels(db, 'Game', [{ pack: 'ruins', path: '/Game/Ruins/SM_Wall.SM_Wall', label: 'Boss arena' }], dir);
+  setLabels(db, 'Other', [{ pack: 'sounds', path: 'drop.wav', label: 'Coin' }], dir);
+  db.prepare("UPDATE asset_labels SET labeledAt = '2020-01-01T00:00:00.000Z'").run();
+  setLabels(db, 'Game', [{ pack: 'sounds', path: 'drop.wav', label: 'Key drop' }], dir);
+
+  const listed = await projectLabels(db, target);
+  assert.deepEqual(listed.map(({ label, file, inProject }) => ({ label, file, inProject })),
+    [{ label: 'Key drop', file: '/sounds/drop.wav', inProject: [] }, { label: 'Boss arena', file: null, inProject: ['/game/ruins/sm_wall'] }]);
+  assert.deepEqual((await projectLabels(db, target, '2020-01-01T00:00:00.000Z')).map(({ label }) => label), ['Key drop']);
+  assert.deepEqual(await projectLabels(db, target, listed[0].labeledAt), []);
+  await assert.rejects(projectLabels(db, target, 'yesterday'), /Not a time/);
 });
 
 test('browse.project-refresh: shows the last scan until the project is read again, also after a restart', async t => {

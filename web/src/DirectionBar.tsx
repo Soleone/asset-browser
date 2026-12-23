@@ -24,10 +24,9 @@ import {
   type Snapshot,
   directionError,
   directorPrompt,
+  noteFor,
   removeBrief,
-  saveBrief,
   selected,
-  setActive,
 } from "@/direction";
 import { FilterSelect } from "@/FilterSelect";
 import { PictureInput } from "@/PictureInput";
@@ -42,8 +41,8 @@ function BriefDialog({
 }: {
   layer: Layer;
   initial: Brief;
-  onSave: (draft: Brief) => void;
-  onDelete?: () => void;
+  onSave: (draft: Brief) => Promise<void>;
+  onDelete?: () => Promise<void>;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
@@ -55,11 +54,15 @@ function BriefDialog({
       <AnchoredDialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {initial.revision ? `Edit ${layer.toLowerCase()}` : `New ${layer.toLowerCase()}`}
+            {layer === "Project"
+              ? `Notes for ${initial.name}`
+              : initial.revision
+                ? "Edit persona"
+                : "New persona"}
           </DialogTitle>
           <DialogDescription>
             {layer === "Project"
-              ? "World brief for generation. Separate from Unreal import paths."
+              ? "What Generate adds to your requests for this project. The Unreal project isn’t changed."
               : "Reusable character habits and look, independent of project."}
           </DialogDescription>
         </DialogHeader>
@@ -67,22 +70,20 @@ function BriefDialog({
           className="flex flex-col gap-3 text-sm"
           onSubmit={(event) => {
             event.preventDefault();
-            try {
-              onSave(draft);
-            } catch (problem) {
-              setError((problem as Error).message);
-            }
+            onSave(draft).catch((problem: Error) => setError(problem.message));
           }}
         >
-          <label className="flex flex-col gap-1">
-            <span className="font-medium">Name</span>
-            <Input
-              required
-              value={draft.name}
-              placeholder={layer === "Project" ? "Breakwater" : "The Veteran"}
-              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-            />
-          </label>
+          {layer === "Persona" && (
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Name</span>
+              <Input
+                required
+                value={draft.name}
+                placeholder="The Veteran"
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+              />
+            </label>
+          )}
           <label className="flex flex-col gap-1">
             <span className="font-medium">General note</span>
             <Input
@@ -147,7 +148,13 @@ function BriefDialog({
                   <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>
                     Keep
                   </Button>
-                  <Button type="button" variant="destructive" onClick={onDelete}>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() =>
+                      void onDelete().catch((problem: Error) => setError(problem.message))
+                    }
+                  >
                     Confirm remove
                   </Button>
                 </>
@@ -219,73 +226,85 @@ function ExamplePictures({
   );
 }
 
-/** Compact Project brief and global Persona pickers for Generate. */
+const EDIT_NOTES = "edit-notes";
+
+/** Which project and persona direct what is generated. The project is the one chosen in Browse. */
 export function DirectionBar({
   library,
-  onChange,
+  projectItems,
+  onProject,
+  onPersonas,
+  onSaveBrief,
 }: {
   library: Library;
-  onChange: (next: Library) => void;
+  projectItems: { value: string; label: string }[];
+  onProject: (value: string) => void;
+  onPersonas: (next: Library["Persona"]) => Promise<void>;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<{ layer: Layer; draft: Brief }>();
+  const [problem, setProblem] = useState("");
+  const project = selected(library.Project);
+  const persona = selected(library.Persona);
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        {LAYERS.map((layer) => {
-          const group = library[layer];
-          const active = selected(group);
-          return (
-            <FilterSelect
-              key={layer}
-              label={layer}
-              value={active?.id ?? "none"}
-              items={[
-                { value: "none", label: `No ${layer.toLowerCase()}` },
-                ...group.records.map((r) => ({ value: r.id, label: `${layer}: ${r.name}` })),
-                ...(active ? [{ value: "edit", label: `Edit ${layer.toLowerCase()}…` }] : []),
-                { value: "new", label: `New ${layer.toLowerCase()}…` },
-              ]}
-              onChange={(value) => {
-                if (value === "new") {
-                  setEditing({
-                    layer,
-                    draft: {
-                      id: crypto.randomUUID(),
-                      revision: 0,
-                      name: "",
-                      general: "",
-                      cues: {},
-                    },
-                  });
-                } else if (value === "edit" && active) {
-                  setEditing({ layer, draft: active });
-                } else {
-                  onChange(setActive(library, layer, value === "none" ? "" : value));
-                }
-              }}
-            />
-          );
-        })}
+        <FilterSelect
+          label="Project"
+          value={project?.id ?? projectItems[0].value}
+          items={[
+            ...projectItems,
+            ...(project ? [{ value: EDIT_NOTES, label: `Notes for ${project.name}…` }] : []),
+          ]}
+          onChange={(value) => {
+            if (value === EDIT_NOTES && project) setEditing({ layer: "Project", draft: project });
+            else onProject(value);
+          }}
+        />
+        <FilterSelect
+          label="Persona"
+          value={persona?.id ?? "none"}
+          items={[
+            { value: "none", label: "No persona" },
+            ...library.Persona.records.map((r) => ({ value: r.id, label: `Persona: ${r.name}` })),
+            ...(persona ? [{ value: "edit", label: "Edit persona…" }] : []),
+            { value: "new", label: "New persona…" },
+          ]}
+          onChange={(value) => {
+            if (value === "new") {
+              setEditing({
+                layer: "Persona",
+                draft: { id: crypto.randomUUID(), revision: 0, name: "", general: "", cues: {} },
+              });
+            } else if (value === "edit" && persona) {
+              setEditing({ layer: "Persona", draft: persona });
+            } else {
+              setProblem("");
+              onPersonas({ ...library.Persona, active: value === "none" ? "" : value }).catch(
+                (failed: Error) => setProblem(failed.message),
+              );
+            }
+          }}
+        />
+        {problem && (
+          <p role="alert" className="text-sm text-destructive">
+            {problem}
+          </p>
+        )}
       </div>
       {editing && (
         <BriefDialog
           layer={editing.layer}
           initial={editing.draft}
-          onSave={(draft) => {
-            onChange({
-              ...library,
-              [editing.layer]: saveBrief(library[editing.layer], draft),
-            });
+          onSave={async (draft) => {
+            await onSaveBrief(editing.layer, draft);
             setEditing(undefined);
           }}
           onDelete={
-            editing.draft.revision
-              ? () => {
-                  onChange({
-                    ...library,
-                    [editing.layer]: removeBrief(library[editing.layer], editing.draft.id),
-                  });
+            editing.layer === "Persona" && editing.draft.revision
+              ? async () => {
+                  await onPersonas(removeBrief(library.Persona, editing.draft.id));
                   setEditing(undefined);
                 }
               : undefined
@@ -401,7 +420,7 @@ export function DirectionPreview({
   override,
   onToggleLayer,
   onOverride,
-  onUpdateLibrary,
+  onSaveBrief,
 }: {
   library: Library;
   medium: Medium;
@@ -410,14 +429,16 @@ export function DirectionPreview({
   override?: string;
   onToggleLayer: (layer: Layer, include: boolean) => void;
   onOverride: (text?: string) => void;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
 }) {
   const [promoting, setPromoting] = useState<{ layer: Layer; record: Brief; text: string }>();
+  const [promoteError, setPromoteError] = useState("");
   const activeLayers = LAYERS.flatMap((layer) => {
     const record = selected(library[layer]);
     return record ? [{ layer, record }] : [];
   });
-  if (!activeLayers.length && override === undefined) return null;
+  const withNotes = activeLayers.filter(({ record }) => noteFor(record, medium));
+  if (!withNotes.length && override === undefined) return null;
 
   const effective = override ?? snapshot.effective;
   const problem = snapshot.raw.trim()
@@ -444,9 +465,9 @@ export function DirectionPreview({
           </Button>
         )}
       </div>
-      {activeLayers.length > 0 && override === undefined && (
+      {withNotes.length > 0 && override === undefined && (
         <div className="flex flex-wrap gap-3">
-          {activeLayers.map(({ layer, record }) => (
+          {withNotes.map(({ layer, record }) => (
             <label key={layer} className="flex items-center gap-1.5 text-xs">
               <Checkbox
                 checked={!excluded.includes(layer)}
@@ -474,13 +495,10 @@ export function DirectionPreview({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() =>
-                    setPromoting({
-                      layer,
-                      record,
-                      text: record.cues[medium] || record.general,
-                    })
-                  }
+                  onClick={() => {
+                    setPromoteError("");
+                    setPromoting({ layer, record, text: noteFor(record, medium) });
+                  }}
                 >
                   Save to {record.name}…
                 </Button>
@@ -532,6 +550,11 @@ export function DirectionPreview({
                   onChange={(event) => setPromoting({ ...promoting, text: event.target.value })}
                 />
               </label>
+              {promoteError && (
+                <p role="alert" className="text-destructive">
+                  {promoteError}
+                </p>
+              )}
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setPromoting(undefined)}>
@@ -541,12 +564,13 @@ export function DirectionPreview({
                 type="button"
                 disabled={!promoting.text.trim()}
                 onClick={() => {
-                  const group = saveBrief(library[promoting.layer], {
+                  onSaveBrief(promoting.layer, {
                     ...promoting.record,
                     cues: { ...promoting.record.cues, [medium]: promoting.text.trim() },
-                  });
-                  onUpdateLibrary({ ...library, [promoting.layer]: group });
-                  setPromoting(undefined);
+                  }).then(
+                    () => setPromoting(undefined),
+                    (problem: Error) => setPromoteError(problem.message),
+                  );
                 }}
               >
                 Save preference

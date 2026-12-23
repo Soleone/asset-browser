@@ -17,8 +17,15 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview, DirectionProvenance } from "@/DirectionBar";
-import { type Layer, type Library, approved, directionError, resolveDirection } from "@/direction";
-import type { useMeshJobs } from "@/mesh-jobs";
+import {
+  type Brief,
+  type Layer,
+  type Library,
+  approved,
+  directionError,
+  resolveDirection,
+} from "@/direction";
+import { motionStatus, type useMeshJobs } from "@/mesh-jobs";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
 
@@ -28,21 +35,24 @@ const guide = "https://github.com/Soleone/asset-browser/blob/main/motion/README.
 /** Describe a motion on the left; every motion made so far on the right, one of them open with its takes playing. */
 export function GenerateMotion({
   library,
-  onUpdateLibrary,
+  onSaveBrief,
   meshes: { state, error: offline, refresh },
   visible,
+  chosen,
+  onChoose,
   onOpen,
   onChange,
 }: {
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   meshes: ReturnType<typeof useMeshJobs>;
   /** The takes only play while they can be seen. */
   visible: boolean;
+  chosen?: string;
+  onChoose: (id: string) => void;
   onOpen: (asset: Asset) => void;
   onChange: () => void;
 }) {
-  const [chosen, setChosen] = useState<string | null>(null);
   if (!state) return offline && <p role="alert">{offline}</p>;
   if (state.setup || !state.models.motion[0]?.installed) {
     return (
@@ -59,9 +69,9 @@ export function GenerateMotion({
     <div className="grid items-start gap-8 lg:grid-cols-[24rem_minmax(0,1fr)]">
       <MotionForm
         library={library}
-        onUpdateLibrary={onUpdateLibrary}
+        onSaveBrief={onSaveBrief}
         onCreated={(id) => {
-          setChosen(id);
+          onChoose(id);
           void refresh();
         }}
       />
@@ -90,12 +100,12 @@ export function GenerateMotion({
                     <button
                       type="button"
                       aria-current={motion.id === open.id}
-                      onClick={() => setChosen(motion.id)}
+                      onClick={() => onChoose(motion.id)}
                       className="flex w-full items-baseline justify-between gap-4 px-2 py-2.5 text-left text-sm hover:bg-muted aria-current:bg-muted"
                     >
                       <span className="min-w-0 truncate">{motion.prompt}</span>
                       <span className="shrink-0 text-muted-foreground">
-                        {status(
+                        {motionStatus(
                           motion,
                           state.jobs.find((job) => job.motion === motion.id && !job.endedAt),
                         )}
@@ -117,24 +127,16 @@ export function GenerateMotion({
   );
 }
 
-function status({ takes, error }: Motion, job?: MeshJob) {
-  if (job) return job.progress;
-  if (error) return "Failed";
-  const saved = takes.filter((take) => take.saved).length;
-  if (saved) return `${saved} in a pack`;
-  return takes.length === 1 ? "1 take" : `${takes.length} takes`;
-}
-
 const choices = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => ({ value: `${from + i}`, label: `${from + i}` }));
 
 function MotionForm({
   library,
-  onUpdateLibrary,
+  onSaveBrief,
   onCreated,
 }: {
   library: Library;
-  onUpdateLibrary: (next: Library) => void;
+  onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   onCreated: (id: string) => void;
 }) {
   const [prompt, setPrompt] = useState("");
@@ -212,7 +214,7 @@ function MotionForm({
             )
           }
           onOverride={setOverride}
-          onUpdateLibrary={onUpdateLibrary}
+          onSaveBrief={onSaveBrief}
         />
         <Segments label="Seconds" items={choices(2, 6)} value={duration} onChange={setDuration} />
         <label className="flex items-center justify-between gap-4 text-sm">

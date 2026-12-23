@@ -1,0 +1,120 @@
+import type { Draft, FetchJob, GenerationJob, MeshJob, MeshSnapshot } from "@/api";
+import { fetchSummary } from "@/FetchActivity";
+import type { GeneratePlace } from "@/Generate";
+import { draftState, draftStatus, draftTitle, motionStatus } from "@/mesh-jobs";
+
+/** One line of the Activity panel. */
+export type ActivityEntry = {
+  id: string;
+  medium: "prop" | "character" | "motion" | "sound" | "fetch";
+  title: string;
+  /** Its progress, or once ended what it needs from the user. */
+  status: string;
+  state: GenerationJob["state"];
+  queuedAt?: number;
+  startedAt?: number;
+  endedAt?: number;
+  draft?: Draft;
+  /** Where its result is: a place in Generate, an asset in a pack, or the details of fetches. */
+  opens?: Partial<GeneratePlace> | { pack: string; path: string } | "fetches";
+};
+
+const RECENT = 10;
+
+function meshEntry(
+  job: MeshJob,
+  { drafts, motions, jobs }: MeshSnapshot,
+): ActivityEntry | undefined {
+  const entry = {
+    id: job.id,
+    medium: job.kind,
+    title: job.prompt,
+    status: job.error ?? job.progress,
+    state: job.state,
+    queuedAt: job.queuedAt,
+    startedAt: job.startedAt,
+    endedAt: job.endedAt,
+  };
+  if (job.motion) {
+    const motion = motions.find(({ id }) => id === job.motion);
+    if (!motion) return;
+    const status = job.state === "done" ? motionStatus(motion) : entry.status;
+    return { ...entry, medium: "motion", status, opens: { tab: "motion", motion: motion.id } };
+  }
+  if (job.draft) {
+    const draft = drafts.find(({ id }) => id === job.draft);
+    if (!draft) return;
+    const status =
+      job.state === "done" ? draftStatus(draft, draftState(draft, jobs)) : entry.status;
+    const opens = { tab: draft.kind, asset: draft.id };
+    return { ...entry, medium: draft.kind, title: draftTitle(draft), status, draft, opens };
+  }
+  // Exports and previews show their result in the asset's details, so they only matter here while they run.
+  if (job.action) return job.endedAt ? undefined : { ...entry, medium: "prop" };
+  const saved = job.results.find((result) => "pack" in result);
+  return { ...entry, opens: saved && { pack: saved.pack, path: saved.path } };
+}
+
+function soundEntry(job: GenerationJob): ActivityEntry {
+  const [take] = job.results;
+  // Only takes to pick from have an id. The CLI saves its takes right away.
+  const picked = job.results.filter(({ id, path }) => id && path).length;
+  const saved = take?.path && !take.id ? { pack: job.pack, path: take.path } : undefined;
+  return {
+    id: job.id,
+    medium: "sound",
+    title: job.prompt,
+    status: job.error ?? (picked ? `${picked} in a pack` : job.progress),
+    state: job.state,
+    queuedAt: job.queuedAt,
+    startedAt: job.startedAt,
+    endedAt: job.endedAt,
+    opens: saved ?? { tab: "sound" },
+  };
+}
+
+function fetchEntry(job: FetchJob): ActivityEntry {
+  const names = job.picked.slice(0, 2).join(", ");
+  const more = job.picked.length > 2 ? ` and ${job.picked.length - 2} more` : "";
+  return {
+    id: job.id,
+    medium: "fetch",
+    title: job.download ? job.packs[0]! : names + more,
+    status: job.state === "queued" ? "Queued" : fetchSummary(job),
+    state: job.state,
+    startedAt: job.startedAt,
+    endedAt: job.endedAt,
+    opens: "fetches",
+  };
+}
+
+/** Everything the server works on by where it stands. Fetches wait in a line of their own, newest first. */
+export function activity(
+  meshes: MeshSnapshot | null,
+  sounds: GenerationJob[],
+  fetches: FetchJob[],
+) {
+  const entries = [
+    ...sounds.map(soundEntry),
+    ...(meshes?.jobs ?? [])
+      // Opening an asset's details inspects its master, which is over in a moment.
+      .filter(({ action }) => action !== "inspect")
+      .flatMap((job) => meshEntry(job, meshes!) ?? []),
+    ...fetches.toReversed().map(fetchEntry),
+  ];
+  const active = entries.filter(({ endedAt }) => !endedAt);
+  const queued = active
+    .filter(({ state, startedAt }) => state === "queued" || (state === "stopping" && !startedAt))
+    .sort((a, b) => (a.queuedAt ?? Infinity) - (b.queuedAt ?? Infinity) || 0);
+  // An asset or motion counts once: by the job that works on it, otherwise by its last one.
+  const seen = new Set(active.map(subject));
+  const finished = entries
+    .filter(({ endedAt }) => endedAt)
+    .sort((a, b) => b.endedAt! - a.endedAt!)
+    .filter((entry) => !seen.has(subject(entry)) && seen.add(subject(entry)))
+    .slice(0, RECENT);
+  return { running: active.filter((entry) => !queued.includes(entry)), queued, finished };
+}
+
+const subject = ({ id, opens }: ActivityEntry) =>
+  typeof opens === "object" && "tab" in opens ? (opens.asset ?? opens.motion ?? id) : id;

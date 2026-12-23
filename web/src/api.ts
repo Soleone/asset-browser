@@ -10,6 +10,8 @@ export type Asset = {
   aiTags: string[];
   /** Tags set by hand; labeling never changes them. */
   userTags: string[];
+  /** What the asset is for, one label per project, the newest first. */
+  labels: AssetLabel[];
   analyzer: string | null;
   match?: "direct" | "related";
   /** Whether the project searched with has it. */
@@ -28,6 +30,8 @@ export type Asset = {
   /** How far each import step got; error is set when it ran and failed. */
   steps: Record<string, { state: StepState; error: string | null }>;
 };
+
+export type AssetLabel = { project: string; label: string; labeledAt: string };
 
 /** none: the step doesn't apply to the asset; stale: it ran on an older input or version, so it runs again. */
 export type StepState = "none" | "missing" | "stale" | "failed" | "done";
@@ -51,6 +55,8 @@ export type Catalog = {
   lists: PickList[];
   /** Tags set by hand, most used first. */
   tags: TagCount[];
+  /** Labels used in any project, the last used first. */
+  labels: string[];
   packPreferences?: Record<string, PackPreference>;
   downloadedPacks?: string[];
   folderRoots?: string[];
@@ -122,10 +128,10 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
   return json;
 }
 
-import type { Library, ApprovedDirection, Layer, Snapshot } from "@/direction";
+import type { ApprovedDirection, Brief, Layer, Personas, Snapshot } from "@/direction";
 
-export const loadBriefs = () => api<Library>("/api/briefs");
-export const saveBriefs = (library: Library) => api<Library>("/api/briefs", library);
+export const loadPersonas = () => api<Personas>("/api/personas");
+export const savePersonas = (personas: Personas) => api<Personas>("/api/personas", personas);
 export const addExample = (imageData: string) =>
   api<{ id: string }>("/api/briefs/pictures", { imageData });
 export const exampleUrl = (id: string) => `/api/briefs/pictures/${id}`;
@@ -159,6 +165,8 @@ export type GenerationJob = GenerationInput & {
   id: string;
   state: "queued" | "running" | "stopping" | "stopped" | "done" | "failed";
   progress: string;
+  queuedAt: number;
+  startedAt?: number;
   results: GenerationTake[];
   error?: string;
   endedAt?: number;
@@ -176,6 +184,9 @@ export const createCustomPack = (name: string) =>
   api<{ pack: CustomPack }>("/api/custom-packs", { name });
 export const startGeneration = (input: GenerationInput, replace?: string) =>
   api<{ job: GenerationJob }>("/api/generate", { ...input, draft: true, replace });
+/** Every take goes to the pack, where startGeneration's wait to be picked. */
+export const startSavedGeneration = (input: GenerationInput) =>
+  api<{ job: GenerationJob }>("/api/generate", input);
 export const pickGenerationTake = (id: string, take: string) =>
   api<{ take: GenerationTake }>("/api/generate/pick", { id, take });
 export const discardGeneration = (id: string) =>
@@ -568,13 +579,18 @@ export const searchAssets = (
     in: string;
     /** Tags of yours, comma-separated; results have every one. */
     tag: string;
+    /** Only the assets with these catalog ids, comma-separated. */
+    ids: string;
+    /** "1" keeps assets with a label in any project. */
+    labeled: string;
     offset: number;
     limit?: string;
   },
   signal: AbortSignal,
 ) => {
-  const { tag, ...rest } = query;
+  const { tag, ids, ...rest } = query;
   const params = new URLSearchParams({ ...rest, offset: String(query.offset) });
+  if (ids) params.set("ids", ids);
   for (const each of tag.split(",").filter(Boolean)) params.append("tag", each);
   if (query.offset === 0) params.set("coverage", "1");
   return api<{ results: Asset[]; nextOffset: number | null; kindCounts?: Record<string, number> }>(
@@ -657,7 +673,13 @@ export const loadPicks = (list: string, signal?: AbortSignal) =>
   );
 
 /** engine is null when the .uproject file is gone. */
-type Project = { name: string; file: string; engine: string | null };
+type Project = {
+  name: string;
+  file: string;
+  engine: string | null;
+  /** The notes Generate adds to prompts, once any were saved. */
+  brief?: Omit<Brief, "id" | "name">;
+};
 /** canApply: serve was started with what adding needs (stage worker, scratch and cache). */
 export type Projects = { projects: Project[]; canApply: boolean };
 
@@ -668,8 +690,12 @@ export const changeFolders = (change: { add: string } | { remove: string }) =>
   api<{ folders: Folder[] }>("/api/folders", change);
 
 export const loadProjects = () => api<Projects>("/api/projects");
-export const changeProjects = (change: { add: string } | { remove: string }) =>
-  api<Projects>("/api/projects", change);
+export const changeProjects = (
+  change:
+    | { add: string }
+    | { remove: string }
+    | { brief: { project: string } & Omit<Brief, "id" | "name" | "revision"> },
+) => api<Projects>("/api/projects", change);
 
 /** assets: how many catalog assets the project has; uncataloged: its other Unreal files. */
 /** An area, a place in one, an enemy, item, weapon, kind of thing or part of the rest, with how many of its assets are more than a texture or material. */
@@ -918,6 +944,33 @@ export const changeTags = (assets: Asset[], change: TagChange) =>
     assets: assets.map(({ pack, path }) => ({ pack, path })),
     ...change,
   });
+
+/** Paths are looked up within a pack, so each pack is its own request. */
+export const addPicks = (list: string, assets: { pack: string; path: string }[]) =>
+  Promise.all(
+    [...new Set(assets.map(({ pack }) => pack))].map((pack) =>
+      api<{ added: number }>("/api/picks", {
+        list,
+        pack,
+        paths: assets.filter((asset) => asset.pack === pack).map(({ path }) => path),
+      }),
+    ),
+  );
+
+/** Sets what each asset is for in a project; an empty label takes it off. Returns like changeTags. */
+export const setLabels = (project: string, labels: { asset: Asset; label: string }[]) =>
+  api<{ labels: string[]; results: Asset[] }>("/api/labels", {
+    project,
+    assets: labels.map(({ asset: { pack, path }, label }) => ({ pack, path, label })),
+  });
+
+/** Clips that play together, one for each role. A clip can be missing from the catalog by now. */
+export type MotionSet = { name: string; clips: { role: string; pack: string; path: string }[] };
+
+export const loadMotionSets = () => api<{ sets: MotionSet[] }>("/api/motion-sets");
+/** Replaces the set of that name. Without clips the set is removed. */
+export const saveMotionSet = (set: MotionSet) =>
+  api<{ sets: MotionSet[] }>("/api/motion-sets", set);
 
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

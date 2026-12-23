@@ -10,6 +10,7 @@ const textFields = [
 const fields = SHOWCASE
   ? textFields
   : [...textFields, { value: "meaning", label: "Similar meaning" }];
+export const SEARCH_ALL = fields.map((field) => field.value).join(",");
 export const DEFAULT_IN = textFields.map((field) => field.value).join(",");
 
 export function SearchIn({

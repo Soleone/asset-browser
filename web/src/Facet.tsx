@@ -1,4 +1,4 @@
-import { ChevronDown, Settings2, Star, type LucideIcon } from "lucide-react";
+import { ChevronDown, Settings2, Star, TextSearch, type LucideIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -65,6 +65,7 @@ export function Facet({
     : selected.length === 1
       ? (items.find((item) => item.value === selected[0])?.label ?? selected[0])
       : `${selected.length} selected`;
+  const narrowed = Boolean(term.trim()) || source !== "All";
   const visible = items.filter(
     (item) =>
       (source === "All" || source === item.source) &&
@@ -83,32 +84,34 @@ export function Facet({
         ref={trigger}
         render={
           <Button
-            variant={!scope && (value || packActions?.scopeLabel) ? "secondary" : "outline"}
-            className={scope ? "w-36 justify-between" : undefined}
+            variant={value || packActions?.scopeLabel ? "secondary" : "outline"}
+            size={scope ? "icon" : "default"}
           />
         }
         aria-label={`${menuLabel}: ${summary ?? (scope ? "All text" : value ? "none" : "all")}`}
         title={
-          selected.length
-            ? `${label}: ${items
-                .filter((item) => selected.includes(item.value))
-                .map((item) => item.label)
-                .join(", ")}`
-            : summary
+          scope
+            ? `${label}: ${summary ?? "All text"}`
+            : selected.length
+              ? `${label}: ${items
+                  .filter((item) => selected.includes(item.value))
+                  .map((item) => item.label)
+                  .join(", ")}`
+              : summary
         }
       >
         {scope ? (
-          <span className="truncate">{summary ?? "All text"}</span>
+          <TextSearch />
         ) : (
           <>
-            {Icon && <Icon data-icon="inline-start" />}
+            {Icon && <Icon data-icon="inline-start" className="max-xl:hidden" />}
             {label}
             {(summary || value) && (
               <span className="max-w-28 truncate text-muted-foreground">{summary ?? "None"}</span>
             )}
+            <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
           </>
         )}
-        <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
       </PopoverTrigger>
       <FacetContent
         wide={label === "Packs"}
@@ -181,14 +184,23 @@ export function Facet({
         <div className="flex flex-wrap justify-between gap-x-3 px-1 text-xs text-muted-foreground">
           {!scope && (
             <span>
-              {term.trim() || source !== "All"
-                ? `${visible.length} of ${items.length}`
-                : items.length}{" "}
-              {noun}
+              {narrowed ? `${visible.length} of ${items.length}` : items.length} {noun}
             </span>
           )}
           <span>{scope ? "Click a field for one" : "Name for one"} · Checkboxes for several</span>
         </div>
+        {!scope && narrowed && visible.length > 0 && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={visible.every((item) => selected.includes(item.value))}
+            onClick={() =>
+              onChange([...new Set([...selected, ...visible.map((item) => item.value)])].join(","))
+            }
+          >
+            Select all listed
+          </Button>
+        )}
         {countNote && <p className="px-1 text-xs text-muted-foreground">{countNote}</p>}
         <ul
           aria-label={label}

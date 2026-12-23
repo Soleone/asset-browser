@@ -33,9 +33,10 @@ import {
   selectAnimationMesh,
   loadSimilar,
 } from "@/api";
-import { Audition } from "@/Audition";
+import { AuditionPanel } from "@/AuditionPanel";
 import { actionCounts, nameHas, uniqueNames } from "@/clips";
 import { KindIcon, kindOf } from "@/KindIcon";
+import { LabelSection, type NewLabel } from "@/Labels";
 import { MeshDelivery } from "@/MeshDelivery";
 import { MeshHistory } from "@/MeshHistory";
 import { CustomSoundDelete } from "@/GenerateSound";
@@ -70,6 +71,11 @@ type Props = {
   onGroup: (id: string) => void;
   onAddToProject: (asset: Asset) => void;
   onRemoveFromProject: (asset: Asset) => void;
+  projectItems: { value: string; label: string }[];
+  onProject: (value: string) => void;
+  /** Labels used in any project, the last used first, to suggest. */
+  labels: string[];
+  onLabel: (labels: NewLabel[]) => Promise<void>;
   /** Your tags across the catalog, most used first, to suggest. */
   tags: TagCount[];
   onRetag: (change: TagChange) => Promise<void>;
@@ -106,6 +112,10 @@ export function AssetDetail({
   onGroup,
   onAddToProject,
   onRemoveFromProject,
+  projectItems,
+  onProject,
+  labels,
+  onLabel,
   tags,
   onRetag,
   onUserTag,
@@ -150,6 +160,7 @@ export function AssetDetail({
   const measure = fact("Length") ?? fact("Size");
   const fab = fact("Fab page");
   const popup = useRef<HTMLDivElement>(null);
+  const labelInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     popup.current?.scrollTo(0, 0);
   }, [asset]);
@@ -175,6 +186,15 @@ export function AssetDetail({
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" && prev) onOpen(prev);
           if (event.key === "ArrowRight" && next) onOpen(next);
+          if (
+            event.key.toLowerCase() === "l" &&
+            !(event.ctrlKey || event.metaKey || event.altKey) &&
+            !(event.target as HTMLElement).closest("input, textarea") &&
+            labelInput.current
+          ) {
+            event.preventDefault();
+            labelInput.current.select();
+          }
         }}
       >
         {asset && (
@@ -256,7 +276,7 @@ export function AssetDetail({
             <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
               <div className="relative min-w-0">
                 {auditioning && shown ? (
-                  <Audition character={asset} clips={clips} />
+                  <AuditionPanel character={asset} clips={clips} />
                 ) : (
                   <Preview asset={asset} neighbours={neighbours} />
                 )}
@@ -269,6 +289,19 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
+                {!SHOWCASE && (
+                  <LabelSection
+                    asset={asset}
+                    project={project}
+                    projectItems={projectItems}
+                    onProject={onProject}
+                    known={labels}
+                    onChange={onLabel}
+                    // Back to the panel, so the arrow keys go on to the next asset.
+                    onSaved={() => popup.current?.focus()}
+                    inputRef={labelInput}
+                  />
+                )}
                 {groups.length > 0 && (
                   <UsedIn
                     key={assetKey(asset) + "groups"}

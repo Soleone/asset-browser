@@ -654,6 +654,15 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   const target = { project: 'Other', pack: 'Ruins', path: '/Game/Props/SM_Pillar.SM_Pillar' };
   assert.match((await post('/api/fetch/plan', { ...target, project: 'Nope' })).error, /Unknown project/);
   assert.equal((await post('/api/projects', { add: other })).canApply, true);
+  // Generate's notes belong to the same listed projects, and outlive taking one off the list.
+  const brief = { general: 'Drowned ruins', cues: { Sound: 'Dripping stone' } };
+  assert.match((await post('/api/projects', { brief: { project: 'Nope', ...brief } })).error, /Unknown project/);
+  assert.match((await post('/api/projects', { brief: { project: 'Other', general: '', cues: { Smell: 'Moss' } } })).error, /Give a general note/);
+  await post('/api/projects', { brief: { project: 'Other', general: '', cues: {} } });
+  await post('/api/projects', { brief: { project: 'Other', ...brief } });
+  await post('/api/projects', { remove: 'Other' });
+  const noted = (await post('/api/projects', { add: other })).projects;
+  assert.deepEqual(noted.map(p => [p.name, p.brief]), [['Game', undefined], ['Other', { revision: 2, ...brief }]]);
   assert.deepEqual((await post('/api/fetch/plan', target)).blockers, []);
   assert.equal((await fetch(new URL('/api/fetch', url), { method: 'POST', body: JSON.stringify(target) })).status, 415);
   const events = (await fetch(new URL('/api/fetch/events', url), { signal: AbortSignal.timeout(10_000) }))
@@ -1329,6 +1338,33 @@ test('your tags filter searches with AND, stay apart from AI tags and outlast re
   await f.cli('ingest', f.writeManifest('Orbital', [mesh('SM_Pod_Lid', ['mesh.png']), mesh('SM_Pod_Base'), mesh('SM_Cargo')]));
   const [relabeled] = (await f.cli('search', '--tag', 'premium')).results;
   assert.deepEqual([relabeled.userTags, relabeled.aiTags], [['premium', 'sci-fi'], []], 'a new picture clears only the AI tags');
+});
+
+test('browse.label-cli: labels set on the page reach an agent, locally and over --server', async t => {
+  const f = fixture(t);
+  await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Key'), mesh('SM_Chest')]));
+  mkdirSync(join(f.dir, 'Game'));
+  writeFileSync(join(f.dir, 'Game', 'Game.uproject'), '{}');
+  await f.cli('projects', 'add', join(f.dir, 'Game', 'Game.uproject'));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const post = (project, assets) => fetch(new URL('/api/labels', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project, assets }) });
+  const key = { pack: 'Dungeon', path: mesh('SM_Key').path };
+  const saved = await (await post('Game', [{ ...key, label: 'Boss door key' }])).json();
+  assert.deepEqual([saved.labels, saved.results[0].labels[0].label], [['Boss door key'], 'Boss door key']);
+  assert.equal((await post('Unlisted', [{ ...key, label: 'x' }])).status, 400);
+  assert.equal((await post('Game', [key])).status, 400);
+
+  const remote = ['--server', new URL(url).port];
+  const { labels } = await f.cli('labels', '--project', 'Game', ...remote);
+  assert.deepEqual(labels.map(({ label, path, inProject }) => [label, path, inProject]), [['Boss door key', key.path, []]]);
+  assert.deepEqual(await f.cli('labels', '--project', 'Game', '--db', join(f.dir, 'catalog.sqlite')), { labels });
+  assert.deepEqual(await f.cli('labels', '--project', 'Game', '--since', labels[0].labeledAt, ...remote), { labels: [] });
+  await assert.rejects(f.cli('labels', ...remote), /labels needs --project/);
+  const labeled = await (await fetch(new URL('/api/search?labeled=1', url))).json();
+  assert.deepEqual(labeled.results.map(asset => asset.name), ['SM_Key']);
 });
 
 test('serves the catalog to a browser and shares picked assets with agents', async t => {
