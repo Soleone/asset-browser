@@ -1,0 +1,69 @@
+"""Reads a mesh model's own color grid at every texel. It holds several times more detail than one color per vertex of
+the high mesh can carry. Runs in the TRELLIS env.
+
+usage: python full_color.py <grid.npz> <places.npy> <out.npy>
+places holds a point of the high mesh for every texel, in the mesh's own coordinates plus 10; about 0 where there is
+none. Writes the five values of the grid for each, 0 to 1: red, green, blue, roughness and metallic. Texels without a
+point get those of the nearest one that has it, so smaller versions of the texture don't pull in a background.
+"""
+import itertools, sys
+
+import cv2
+import numpy as np
+import torch
+
+BATCH = 4_000_000
+
+
+def save(path, coords, values, to_grid):
+    """to_grid is a 4x4 matrix from the mesh's coordinates to cells."""
+    np.savez_compressed(path, coords=coords.cpu().numpy().astype(np.uint16), to_grid=np.asarray(to_grid, np.float64),
+                        values=(values.clamp(0, 1) * 255).round().byte().cpu().numpy())
+
+
+def key(cells):
+    return (cells[:, 0] << 42) + (cells[:, 1] << 21) + cells[:, 2]
+
+
+def sample(points, coords, values):
+    """The cells within a cell and a half of every point, weighted smoothly by distance. The pattern of the grid doesn't
+    show then. Also the sum of the weights, 0 where there are no cells."""
+    keys, order = key(coords).sort()
+    values = values[order]
+    middle = points.floor()
+    away = points - middle - .5
+    weights = torch.stack([(.5 - away) ** 2 / 2, .75 - away ** 2, (.5 + away) ** 2 / 2])
+    sums, total = torch.zeros(len(points), values.shape[1], device="cuda"), torch.zeros(len(points), 1, device="cuda")
+    for x, y, z in itertools.product(range(3), repeat=3):
+        wanted = key(middle.long() + torch.tensor([x, y, z], device="cuda") - 1)
+        place = torch.searchsorted(keys, wanted).clamp(max=len(keys) - 1)
+        weight = (weights[x, :, 0] * weights[y, :, 1] * weights[z, :, 2] * (keys[place] == wanted))[:, None]
+        sums += weight * values[place]
+        total += weight
+    return sums / total.clamp(min=1e-9), total[:, 0]
+
+
+def read(grid, points):
+    """Where the rebuilt surface left the cells behind, coarser ones fill in."""
+    coords = torch.tensor(grid["coords"].astype(np.int64), device="cuda")
+    values = torch.tensor(grid["values"], device="cuda").float() / 255
+    out, weight = sample(points, coords, values)
+    while (missing := weight < 1e-4).any():
+        points = points / 2
+        coords, back, count = torch.unique(coords // 2, dim=0, return_inverse=True, return_counts=True)
+        values = torch.zeros(len(coords), 5, device="cuda").index_add_(0, back, values) / count[:, None]
+        out[missing], weight[missing] = sample(points[missing], coords, values)
+    return out
+
+
+if __name__ == "__main__":
+    source, places, target = sys.argv[1:]
+    grid, places = np.load(source), np.load(places)
+    found = places.min(2) > 5
+    matrix = grid["to_grid"]
+    points = torch.tensor((places[found] - 10.0) @ matrix[:3, :3].T + matrix[:3, 3], dtype=torch.float32)
+    colors = np.concatenate([read(grid, part.cuda()).cpu().numpy() for part in points.split(BATCH)])
+    _, nearest = cv2.distanceTransformWithLabels((~found).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    order = np.empty(len(colors) + 1, np.int64)
+    order[nearest[found]] = np.arange(len(colors))
+    np.save(target, colors[order[nearest]])

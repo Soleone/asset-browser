@@ -59,6 +59,10 @@ order. Keep the pair together if re-baking. Without this file, older meshes stil
 embeds separate grayscale images; GLB packs roughness in green and metallic in blue. Test both exports with
 `$MESH_MODELS/trellis2/env/bin/python test/mesh_materials_test.py` from the repository root.
 
+Textures don't come from the vertices: `<take>.grid.npz` keeps the mesh model's own color grid, which holds several
+times more detail. `cleanup.py` bakes where on the surface every texel lies, and `full_color.py` reads the grid there.
+Meshes made before it was kept still bake from their vertices.
+
 `cleanup.py --occlusion` also bakes ambient occlusion, which `make.py` always asks for. GLB packs it in red beside
 roughness and metallic. FBX has no slot for it, so it travels in the specular slot and the importer finds it by its name.
 `--glow 3` bakes an emissive texture from the base color of the parts in `--glow-colors`, or the brightest ones;

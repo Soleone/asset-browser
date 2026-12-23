@@ -5,6 +5,7 @@ For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and a UCX
 the same mesh as .glb (without the hull, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
 """
 import argparse, json, math, os, subprocess, sys, time
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -36,6 +37,7 @@ parser.add_argument("--glow-colors", nargs="+", help="colors of the parts that g
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 args.out.mkdir(parents=True, exist_ok=True)
 name = args.input.stem
+TRELLIS_PYTHON = Path(os.environ["MESH_MODELS"]) / "trellis2/env/bin/python"
 stats = {"input": str(args.input)}
 
 
@@ -111,6 +113,12 @@ if args.input.suffix == ".ply" and material_path.exists():
     for channel, data in zip(channels, values.T):
         attr = high.data.attributes.new(channel, "FLOAT", "POINT")
         attr.data.foreach_set("value", data.astype(np.float32) / 255)
+# Where on the mesh model's own surface every point is, to read its color grid there. full_color.py tells
+# them from texels without a point by the distance it adds.
+grid_path = args.input.with_suffix(".grid.npz")
+if grid_path.exists():
+    places = np.array([v.co[:] for v in high.data.vertices], np.float32) + 10
+    high.data.attributes.new("Place", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", places.ravel())
 # Exporters split vertices at flat-shaded edges and UV seams; decimation needs them welded.
 # Generated high-poly meshes also have large patches of inward-wound faces, which otherwise bake inverted normals.
 bm = bmesh.new()
@@ -145,6 +153,7 @@ if not has_image and high.data.color_attributes:
     mat.node_tree.links.new(attr.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
     high.data.materials.clear()
     high.data.materials.append(mat)
+match = lambda colors: colors
 if high.data.color_attributes:
     attribute = high.data.color_attributes[0]
     colors = np.empty(len(attribute.data) * 4, np.float32)
@@ -152,7 +161,8 @@ if high.data.color_attributes:
     colors = colors.reshape(-1, 4)
     if args.match:
         points = np.array([v.co[:] for v in high.data.vertices])
-        colors[:, :3] = tones.matching(points, colors[:, :3], picture(args.match))(colors[:, :3])
+        match = tones.matching(points, colors[:, :3], picture(args.match))
+        colors[:, :3] = match(colors[:, :3])
         attribute.data.foreach_set("color_srgb", colors.ravel())
     stats["palette"] = glow.palette(np.clip(colors[:, :3], 0, 1))
     if args.glow:
@@ -228,13 +238,12 @@ def recover_detail(low, image):
     # Use the same low mesh and UVs that will be exported. Vertex colors alone undersample eyes and teeth.
     mesh = low.data
     indices = np.array([loop.vertex_index for loop in mesh.loops]).reshape(-1, 3)
-    python = Path(os.environ["MESH_MODELS"]) / "trellis2/env/bin/python"
     with TemporaryDirectory() as temp:
         geometry = Path(temp) / "surface.npz"
         np.savez(geometry, height=height, positions=np.array([v.co[:] for v in mesh.vertices])[indices],
                  normals=np.array([v.normal[:] for v in mesh.vertices])[indices],
                  uv=np.array([p.uv[:] for p in mesh.uv_layers.active.data]).reshape(-1, 3, 2))
-        status = subprocess.check_output([python, Path(__file__).with_name("reference_detail.py"), geometry,
+        status = subprocess.check_output([TRELLIS_PYTHON, Path(__file__).with_name("reference_detail.py"), geometry,
                                          args.reference, image.filepath_raw], text=True)
     stats["reference_detail"] = status.strip() == "applied"
     if stats["reference_detail"]:
@@ -260,12 +269,64 @@ def bake_textures(low, size):
     bake.cage_extrusion = (0.01 if refitted else 0.02) * max(stats["size_m"])
     bake.margin = 16  # wide enough that lower mips of small charts do not pull in the black background
 
-    def bake_map(kind, bake_type):
-        image = bpy.data.images.new(f"T_{low.name}_{kind}", size, size)
+    def new_map(kind, float_buffer=False):
+        image = bpy.data.images.new(f"T_{low.name}_{kind}", size, size, float_buffer=float_buffer)
         image.colorspace_settings.name = "sRGB" if kind == "BaseColor" else "Non-Color"
         tex = nodes.new("ShaderNodeTexImage")
         tex.image = image
         nodes.active = tex
+        return tex
+
+    @contextmanager
+    def showing(attribute, output):
+        # Emission copies the values without lighting.
+        tree = high.active_material.node_tree
+        surface = tree.nodes["Material Output"].inputs["Surface"]
+        original = surface.links[0].from_socket
+        attr = tree.nodes.new("ShaderNodeAttribute")
+        attr.attribute_name = attribute
+        emission = tree.nodes.new("ShaderNodeEmission")
+        tree.links.new(attr.outputs[output], emission.inputs["Color"])
+        tree.links.new(emission.outputs[0], surface)
+        yield
+        tree.links.new(original, surface)
+        tree.nodes.remove(emission)
+        tree.nodes.remove(attr)
+
+    def full_color():
+        """The mesh model's own values at every texel: red, green, blue, roughness and metallic."""
+        tex = new_map("Place", float_buffer=True)
+        cycles = bpy.context.scene.cycles
+        # One sample is a point on the surface. The average of several can be anywhere, also when some of them miss,
+        # and so can what a margin makes up.
+        samples, cycles.samples = cycles.samples, 1
+        margin, bake.margin = bake.margin, 0
+        with showing("Place", "Vector"):
+            bpy.ops.object.bake(type="EMIT")
+        cycles.samples, bake.margin = samples, margin
+        pixels = np.empty(size * size * 4, np.float32)
+        tex.image.pixels.foreach_get(pixels)
+        bpy.data.images.remove(tex.image)
+        nodes.remove(tex)
+        with TemporaryDirectory() as temp:
+            places, colors = Path(temp) / "places.npy", Path(temp) / "colors.npy"
+            np.save(places, pixels.reshape(size, size, 4)[:, :, :3])
+            subprocess.check_call([TRELLIS_PYTHON, Path(__file__).with_name("full_color.py"), grid_path, places, colors])
+            values = np.load(colors).reshape(-1, 5)
+        values[:, :3] = match(values[:, :3])
+        return values
+
+    def paint_map(kind, values):
+        tex = new_map(kind)
+        pixels = np.ones((size * size, 4), np.float32)
+        pixels[:, :3] = values
+        tex.image.pixels.foreach_set(pixels.ravel())
+        store(tex.image)
+        return tex
+
+    def bake_map(kind, bake_type):
+        tex = new_map(kind)
+        image = tex.image
         bpy.ops.object.bake(type=bake_type, pass_filter={"COLOR"} if bake_type == "DIFFUSE" else set())
         if kind == "Normal":
             # Tangent-space normals with Z < 0.1 (blue < 0.55) are inverted backface/cross-wall ray hits; flatten them.
@@ -277,50 +338,41 @@ def bake_textures(low, size):
                 pixels[bad, :3] = (0.5, 0.5, 1.0)
                 image.pixels.foreach_set(pixels.ravel())
         store(image)
-        if kind == "BaseColor" and args.reference:
-            recover_detail(low, image)
-        return tex.outputs["Color"]
+        return tex
 
     def store(image):
         image.filepath_raw = str(args.out / f"{image.name}.png")
         image.file_format = "PNG"
         image.save()
 
-    links.new(bake_map("BaseColor", "DIFFUSE"), bsdf.inputs["Base Color"])
+    values = full_color() if grid_path.exists() else None
+    base = bake_map("BaseColor", "DIFFUSE") if values is None else paint_map("BaseColor", values[:, :3])
+    if args.reference:
+        recover_detail(low, base.image)
+    links.new(base.outputs["Color"], bsdf.inputs["Base Color"])
     if "glow" in stats:
-        pixels = np.array(nodes.active.image.pixels[:], np.float32).reshape(-1, 4)
+        pixels = np.array(base.image.pixels[:], np.float32).reshape(-1, 4)
         pixels[:, :3] *= glow.mask(pixels[:, :3], stats["palette"], stats["glow"]["colors"])[:, None]
-        tex = nodes.new("ShaderNodeTexImage")
-        tex.image = bpy.data.images.new(f"T_{low.name}_Emissive", size, size)
-        tex.image.pixels.foreach_set(pixels.ravel())
-        store(tex.image)
-        links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
+        links.new(paint_map("Emissive", pixels[:, :3]).outputs["Color"], bsdf.inputs["Emission Color"])
         bsdf.inputs["Emission Strength"].default_value = args.glow
     normal_map = nodes.new("ShaderNodeNormalMap")
-    links.new(bake_map("Normal", "NORMAL"), normal_map.inputs["Color"])
+    links.new(bake_map("Normal", "NORMAL").outputs["Color"], normal_map.inputs["Color"])
     links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
-    if channels:
-        # Emission copies the scalar without lighting. FBX needs separate images; glTF packs G/B on export.
-        tree = high.active_material.node_tree
-        surface = tree.nodes["Material Output"].inputs["Surface"]
-        original = surface.links[0].from_socket
-        attr = tree.nodes.new("ShaderNodeAttribute")
-        emission = tree.nodes.new("ShaderNodeEmission")
-        tree.links.new(attr.outputs["Fac"], emission.inputs["Color"])
-        tree.links.new(emission.outputs[0], surface)
-        for channel in channels:
-            attr.attribute_name = channel
-            links.new(bake_map(channel, "EMIT"), bsdf.inputs[channel])
-        tree.links.new(original, surface)
-        tree.nodes.remove(emission)
-        tree.nodes.remove(attr)
+    # FBX needs separate images; glTF packs G/B on export.
+    for column, channel in enumerate(channels):
+        if values is None:
+            with showing(channel, "Fac"):
+                tex = bake_map(channel, "EMIT")
+        else:
+            tex = paint_map(channel, values[:, 3 + column, None])
+        links.new(tex.outputs["Color"], bsdf.inputs[channel])
     if args.occlusion:
         scene = bpy.context.scene
         scene.world = scene.world or bpy.data.worlds.new("occlusion")
         # Only nearby parts shade each other: crevices go dark, the open inside of a crate doesn't go black.
         scene.world.light_settings.distance = 0.15 * max(high.dimensions)
         samples, scene.cycles.samples = scene.cycles.samples, 64
-        occlusion = bake_map("AmbientOcclusion", "AO")
+        occlusion = bake_map("AmbientOcclusion", "AO").outputs["Color"]
         scene.cycles.samples = samples
         # Where Blender's glTF export looks for it.
         group = nodes.new("ShaderNodeGroup")
@@ -378,10 +430,12 @@ def render_preview(low, path):
     size = max(stats["size_m"])
     cam.data.clip_start = size * 0.1  # the default hides things under 5 cm
     center = Vector((0, 0, stats["size_m"][2] / 2))
+    # Close enough that the sphere around it fills the view, so nothing long or flat ends up tiny and nothing is cut off.
+    distance = 1.05 * Vector(stats["size_m"]).length / 2 / math.sin(cam.data.angle / 2)
     tiles = []
     for i, yaw in enumerate((30, 120, 210, 300)):
         direction = Vector((math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.45)).normalized()
-        cam.location = center + direction * size * 2.2
+        cam.location = center + direction * distance
         cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
         tile = str(path.with_name(f"_{low.name}_tile{i}.png"))
         scene.render.filepath = tile

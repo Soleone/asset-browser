@@ -7,7 +7,8 @@ one JSON line; make.py keeps it running between jobs.
 picture and writes the same files, except the low meshes. TRELLIS only.
 
 Writes <stem>.ply (vertex base color), <stem>.material.npy
-(roughness and metallic in PLY vertex order), <stem>_<tris>.ply per "lows"
+(roughness and metallic in PLY vertex order), <stem>.grid.npz (the model's own color grid, which has more detail than
+the vertices), <stem>_<tris>.ply per "lows"
 budget (rebuilt on a coarse voxel grid, then simplified on the GPU, since Blender's decimate stalls on these meshes;
 cleanup.py picks them up), <stem>.glb to look at before any baking, and a .json with model, seed, seconds and sizes.
 The raw surface is rebuilt and tidied the way TRELLIS's own exporter does it (o_voxel.postprocess.to_glb, remesh=True):
@@ -25,6 +26,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import cumesh
+import full_color
 from simplify import drop_hidden, remesh, simplify
 import numpy as np
 import torch
@@ -37,6 +39,9 @@ MODEL = "TencentARC/Pixal3D" if PIXAL else "microsoft/TRELLIS.2-4B"
 MASTER_FACES = 1_000_000
 MAX_REBUILT_FACES = 20_000_000
 PREVIEW_FACES = 150_000
+# How closely the colors follow the picture. TRELLIS's own setting is weak and only for part of the way, which left orcs
+# orange and crystals white. Without the rescale dark things lose their accents.
+FOLLOW_PICTURE = {"guidance_strength": 3.0, "guidance_rescale": 0.7, "guidance_interval": [0.0, 1.0]}
 # Painting time grows with the square of this. A slatted crate at full detail has 34k cells: two minutes and 18 GB.
 MAX_SKIN_CELLS = 20_000
 if PIXAL:
@@ -61,7 +66,7 @@ else:
 
     def reconstruct(pipeline, image, seed, type):
         pipeline.cuda()
-        return pipeline.run(Image.open(image), seed=seed, pipeline_type=type)[0]
+        return pipeline.run(Image.open(image), seed=seed, pipeline_type=type, tex_slat_sampler_params=FOLLOW_PICTURE)[0]
 
     def unload(pipeline):
         pipeline.cpu()
@@ -104,6 +109,12 @@ def save_preview(path, vertices, faces, color):
         out.write(struct.pack("<I4s", len(scene), b"JSON") + scene + struct.pack("<I4s", len(data), b"BIN\0") + data)
 
 
+def save_grid(path, coords, attrs, turned, moved):
+    layout = pipeline.pbr_attr_layout
+    full_color.save(path, coords, torch.cat([attrs[:, layout[key]] for key in ("base_color", "roughness", "metallic")], 1),
+                    np.block([[turned, np.full((3, 1), moved)], [np.zeros((1, 3)), 1]]))
+
+
 def on_surface(points, vertices, faces):
     # The rebuilt surface sits up to a voxel off the raw one; colors sampled there come out dark in creases.
     _, face_id, uvw = cumesh.cuBVH(vertices, faces).unsigned_distance(points, return_uvw=True)
@@ -140,6 +151,7 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
     attrs = mesh.query_attrs(on_surface(vertices, raw_vertices, raw_faces_t)).clamp(0, 1)
     color = attrs[:, pipeline.pbr_attr_layout["base_color"]]
     rgba = (torch.cat([color, torch.ones_like(color[:, :1])], 1) * 255).round().byte().cpu().numpy()
+    turn = np.eye(3) if TURN is None else np.array(TURN)
     if TURN is not None:
         vertices = vertices @ torch.tensor(TURN, device="cuda").T
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -147,6 +159,8 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
     trimesh.Trimesh(vertices.cpu().numpy(), faces.cpu().numpy(), vertex_colors=rgba, process=False).export(ply)
     # Blender's PLY importer keeps RGB but not custom vertex properties. Keep linear material values alongside it.
     material = torch.cat([attrs[:, pipeline.pbr_attr_layout[k]] for k in ("roughness", "metallic")], dim=1)
+    # Its cells fill the unit cube the vertices lie in before the turn.
+    save_grid(ply.with_suffix(".grid.npz"), mesh.coords, mesh.attrs, turn.T / mesh.voxel_size, .5 / mesh.voxel_size)
     np.save(ply.with_suffix(".material.npy"), (material * 255).round().byte().cpu().numpy())
     stats = {
         "model": MODEL, "image": str(image), "seed": seed, "pipeline_type": type,
@@ -156,11 +170,11 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
         "faces": int(faces.shape[0]), "vertices": int(vertices.shape[0]), "low_resolution": low_resolution,
         "ply_sha256": sha256(ply.read_bytes()).hexdigest(),
         "material_sha256": sha256(ply.with_suffix('.material.npy').read_bytes()).hexdigest(),
+        "grid_sha256": sha256(ply.with_suffix('.grid.npz').read_bytes()).hexdigest(),
         "metallic_mean": round(float(attrs[:, pipeline.pbr_attr_layout["metallic"]].mean()), 3),
         "roughness_mean": round(float(attrs[:, pipeline.pbr_attr_layout["roughness"]].mean()), 3),
         "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
     }
-    ply.with_suffix(".json").write_text(json.dumps(stats, indent=2))
     save_preview(ply.with_suffix(".glb"), vertices, faces, color)
     # Simplifying the detailed surface tears thin walls (plank fronts, robe hems) into holes. A coarse rebuild first
     # merges them into solid shapes; cleanup.py bakes the lost detail back as a normal map.
@@ -168,10 +182,15 @@ def make_take(image, out, seed, type, lows, low_resolution, kind):
     coarse = remesh(vertices, faces, low_resolution, (low + high) / 2, float((high - low).max()))
     if kind == "prop":
         drop_hidden(coarse)
+    # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
+    stats["open_edges"] = {}
     for tris in sorted(lows, reverse=True):
         vertices, faces = simplify(coarse, tris)
+        edges = torch.sort(torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1).values
+        stats["open_edges"][tris] = int((torch.unique(edges, dim=0, return_counts=True)[1] == 1).sum())
         trimesh.Trimesh(vertices.cpu().numpy(), faces.cpu().numpy(), process=False).export(
             out.with_name(f"{out.name}_{tris}.ply"))
+    ply.with_suffix(".json").write_text(json.dumps(stats, indent=2))
 
 
 def make_skin(skin_of, image, out, seed):
@@ -204,17 +223,17 @@ def make_skin(skin_of, image, out, seed):
         pipeline.cuda()
         torch.manual_seed(seed)
         cond = pipeline.get_cond([pipeline.preprocess_image(Image.open(image))], 1024)
-        # Full guidance reaches the sides the picture doesn't show. Without the rescale dark skins lose their accents.
         texture = pipeline.decode_tex_slat(pipeline.sample_tex_slat(
-            cond, pipeline.models["tex_slat_flow_model_1024"], shape,
-            {"guidance_strength": 3.0, "guidance_rescale": 0.7, "guidance_interval": [0.0, 1.0]}), None)
+            cond, pipeline.models["tex_slat_flow_model_1024"], shape, FOLLOW_PICTURE), None)
         attrs = grid_sample_3d(texture.feats.float(), texture.coords,
                                shape=torch.Size([*texture.shape, *texture.spatial_shape]),
                                grid=((inside.cuda() + 0.5) * grid_size).reshape(1, -1, 3), mode="trilinear")[0].clamp(0, 1)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    grid = out.with_name(f"{out.name}.grid.npz")
+    save_grid(grid, texture.coords[:, 1:], texture.feats, np.eye(3) * 0.99 * grid_size, grid_size / 2)
     del texture, shape
     unload(pipeline)
     torch.cuda.empty_cache()
-    out.parent.mkdir(parents=True, exist_ok=True)
     ply, material = out.with_name(f"{out.name}.ply"), out.with_name(f"{out.name}.material.npy")
     color = attrs[:, pipeline.pbr_attr_layout["base_color"]]
     mesh.visual.vertex_colors[:, :3] = (color * 255).round().byte().cpu().numpy()
@@ -227,6 +246,7 @@ def make_skin(skin_of, image, out, seed):
         "generate_seconds": round(time.perf_counter() - started, 2),
         "faces": int(faces.shape[0]), "vertices": int(vertices.shape[0]),
         "ply_sha256": sha256(ply.read_bytes()).hexdigest(), "material_sha256": sha256(material.read_bytes()).hexdigest(),
+        "grid_sha256": sha256(grid.read_bytes()).hexdigest(),
         "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2)}, indent=2))
 
 

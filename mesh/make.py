@@ -187,6 +187,8 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
     step("Building the mesh")
     mesh_model.ask(model, image=cutout, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
                    low_resolution=KINDS[kind]["low_resolution"], kind=kind)
+    notes = json.loads(stem.with_name(f"{stem.name}.json").read_text())
+    print(json.dumps({"open_edges": notes["open_edges"][str(triangles)]}), flush=True)
 
 
 def paint_underside(mesh, look):

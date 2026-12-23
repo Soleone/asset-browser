@@ -44,7 +44,9 @@ def brightest(colors):
 
 
 def mask(srgb, colors, glowing):
-    """1 where a texel is closest to a glowing color, 0 where it is closest to another one, soft in between."""
+    """1 where a texel is closest to a glowing color, 0 where it is closest to another one, soft in between. A glowing
+    color can also be one that is too rare to be among the main ones."""
+    colors = [*colors, *(color for color in glowing if color not in colors)]
     centers = told_apart(np.array([from_hex(c) for c in colors]))
     chosen = {int(((centers - told_apart(from_hex(c)[None])) ** 2).sum(1).argmin()) for c in glowing}
     others = [i for i in range(len(colors)) if i not in chosen]

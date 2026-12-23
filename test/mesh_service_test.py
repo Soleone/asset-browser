@@ -20,7 +20,8 @@ for line in sys.stdin:
     out.parent.mkdir(parents=True, exist_ok=True)
     if request['seed'] == 1: os.abort()
     for suffix in ['.ply', '.material.npy', f"_{request['lows'][0]}.ply"]: out.with_name(out.name + suffix).write_text('x')
-    out.with_name(out.name + '.json').write_text(json.dumps(dict(seed=request['seed'], pipeline_type=request['type'], model='fake')))
+    out.with_name(out.name + '.json').write_text(json.dumps(dict(seed=request['seed'], pipeline_type=request['type'], model='fake',
+                                                                open_edges={request['lows'][0]: 3})))
     print(json.dumps({'done': str(out)}), flush=True)
 '''
 BLENDER = '''#!/usr/bin/env python3
@@ -77,12 +78,12 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.ask('load'), [{'end': None}])
         self.assertIn('GPU ran out of memory', self.mesh(seed=1)[-1]['end'])
         self.assertEqual(self.loads(), 1)
-        self.assertEqual(self.mesh(), [{'end': None}])
+        self.assertEqual(self.mesh(), [{'open_edges': 3}, {'end': None}])
         self.assertEqual(self.loads(), 2)
 
     def test_steps_run_one_at_a_time_and_only_one_model_stays_loaded(self):
         for model in ['trellis2', 'trellis2', 'pixal3d']:
-            self.assertEqual(self.mesh('--triangles', 20000, '--model', model), [{'end': None}])
+            self.assertEqual(self.mesh('--triangles', 20000, '--model', model), [{'open_edges': 3}, {'end': None}])
         image, stem = self.root / 'urn.png', self.root / 'mesh/take'
         self.assertEqual(self.loads(), 2)
         out = self.root / 'finish'
