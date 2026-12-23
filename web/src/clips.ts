@@ -1,4 +1,4 @@
-import { type Asset, type Linked, generatedMotion } from "@/api";
+import { type Asset, type Linked, type MotionSet, assetKey, generatedMotion } from "@/api";
 
 // Animation packs name clips by their action, so a word in the name is enough to sort them.
 const ACTIONS = [
@@ -45,6 +45,25 @@ export function clipsFor(role: Role, clips: Asset[]) {
   );
   const matching = [...named, ...asked];
   return { matching, others: clips.filter((clip) => !matching.includes(clip)) };
+}
+
+export const clipUrl = (clip: Asset) => clip.media.find(({ role }) => role === "animation")!.file;
+
+/** What a set plays on a character with these clips, and the roles whose clip it can't have. */
+export function openSet(set: MotionSet, clips: Asset[]) {
+  const found = set.clips.map(({ role, pack, path }) => ({
+    role,
+    clip:
+      clips.find((clip) => assetKey(clip) === assetKey({ pack, path })) ??
+      // The list holds one copy of a clip that many packs ship, maybe another pack's.
+      clips.find((clip) => clip.path.split("/").at(-1) === path.split("/").at(-1)),
+  }));
+  return {
+    chosen: Object.fromEntries(
+      found.flatMap(({ role, clip }) => (clip ? [[role, clipUrl(clip)]] : [])),
+    ) as Partial<Record<Role, string>>,
+    missing: found.filter(({ clip }) => !clip).map(({ role }) => role),
+  };
 }
 
 /** Speeding up, slowing down and coming to a stop. A role without a clip is left out, never played twice in a row. */

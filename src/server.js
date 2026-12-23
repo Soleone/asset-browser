@@ -4,7 +4,7 @@ import { basename, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { catalogAgent } from './agent.js';
-import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, packs, pickLists, picks, resolveAssetPaths, scene, search,
+import { addList, addPicks, assetAt, changeTags, coverage, describe, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
   setLabels, setPick, similar, tagCounts, usedLabels } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
@@ -185,6 +185,16 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const change = await readJson(req);
     if (change.paths === undefined) return sendJson(res, 200, { changed: setPick(db, change) });
     return sendJson(res, 200, { added: addPicks(db, change.list, change.paths, change.pack) });
+  }
+  if (url.pathname === '/api/motion-sets') {
+    if (req.method === 'POST') {
+      const { name, clips } = await readJson(req);
+      if (!Array.isArray(clips) || clips.some(clip => ['role', 'pack', 'path'].some(key => typeof clip?.[key] !== 'string'))) {
+        throw new Error('Expected clips, each with role, pack and path');
+      }
+      saveMotionSet(db, name, clips);
+    }
+    return sendJson(res, 200, { sets: motionSets(db) });
   }
   if (req.method === 'GET' && url.pathname === '/api/tags') {
     return sendJson(res, 200, { tags: tagCounts(db, { ai: url.searchParams.get('ai') === '1' }) });

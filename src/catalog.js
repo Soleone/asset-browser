@@ -9,7 +9,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 6;
+const schemaVersion = 7;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -74,6 +74,15 @@ function migrate(db) {
     );
     CREATE TABLE IF NOT EXISTS lists (
       list TEXT PRIMARY KEY
+    );
+    -- Clips that play together, one for each role such as Idle or Walk. A clip whose pack is gone keeps its row, so the
+    -- page can say what is missing.
+    CREATE TABLE IF NOT EXISTS motion_sets (
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      pack TEXT NOT NULL,
+      path TEXT NOT NULL,
+      PRIMARY KEY(name, role)
     );
     CREATE TABLE IF NOT EXISTS pack_preferences (
       pack TEXT NOT NULL PRIMARY KEY,
@@ -917,6 +926,26 @@ export function setPick(db, { list, pack, path, picked }) {
   if (!picked) return db.prepare('DELETE FROM picks WHERE list = ? AND pack = ? AND path = ?').run(list, pack, path).changes > 0;
   if (!db.prepare('SELECT 1 FROM assets WHERE pack = ? AND path = ?').get(pack, path)) throw new Error(`Unknown asset: ${path}`);
   return db.prepare('INSERT OR IGNORE INTO picks(list, pack, path) VALUES (?, ?, ?)').run(list, pack, path).changes > 0;
+}
+
+// Every set of clips that play together, by name.
+export function motionSets(db) {
+  const sets = Object.groupBy(db.prepare('SELECT name, role, pack, path FROM motion_sets ORDER BY name COLLATE NOCASE, name, rowid').all(), row => row.name);
+  return Object.entries(sets).map(([name, rows]) => ({ name, clips: rows.map(({ role, pack, path }) => ({ role, pack, path })) }));
+}
+
+// Replaces the set with these clips, each { role, pack, path }. Without clips the set is gone.
+export function saveMotionSet(db, name, clips) {
+  if (!nonempty(name)) throw new Error('Expected a set name');
+  const animation = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND kind = 'animation'");
+  const add = db.prepare('INSERT INTO motion_sets(name, role, pack, path) VALUES (?, ?, ?, ?)');
+  transaction(db, () => {
+    db.prepare('DELETE FROM motion_sets WHERE name = ?').run(name.trim());
+    for (const { role, pack, path } of clips) {
+      if (!animation.get(pack, path)) throw new Error(`Unknown animation: ${path}`);
+      add.run(name.trim(), role, pack, path);
+    }
+  });
 }
 
 // A tag of yours is one lowercase word, so "Sci Fi" and "sci-fi" are the same tag.

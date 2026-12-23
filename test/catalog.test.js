@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openCatalog, packs, scene, search, workRevision, links } from '../src/catalog.js';
+import { motionSets, openCatalog, packs, saveMotionSet, scene, search, workRevision, links } from '../src/catalog.js';
 import { redo } from '../src/steps.js';
 
 function catalog(t) {
@@ -175,4 +175,21 @@ test('the work revision moves when assets arrive, their media change or a step i
   db.prepare("INSERT INTO asset_steps(asset, step, input, producer) VALUES (?, 'render', '', '')").run(id);
   redo(db, 'render');
   assert.equal(workRevision(db), start + 3);
+});
+
+test('preview.sets: a set is replaced as a whole, outlives its clips and goes without any', t => {
+  const { db, add } = catalog(t);
+  for (const name of ['Idle', 'Walk', 'Stop']) add(name, { kind: 'animation' });
+  add('SM_Sword');
+  const clip = role => ({ role, pack: 'A', path: `/Game/${role}.${role}` });
+  saveMotionSet(db, ' Guard ', [clip('Idle'), clip('Walk')]);
+  saveMotionSet(db, 'Guard', [clip('Idle'), clip('Stop')]);
+  const saved = [{ name: 'Guard', clips: [clip('Idle'), clip('Stop')] }];
+  assert.deepEqual(motionSets(db), saved);
+  assert.throws(() => saveMotionSet(db, 'Guard', [clip('Idle'), clip('SM_Sword')]), /Unknown animation/);
+  assert.deepEqual(motionSets(db), saved, 'a refused change keeps the old set');
+  db.exec("DELETE FROM assets WHERE name = 'Stop'");
+  assert.deepEqual(motionSets(db), saved);
+  saveMotionSet(db, 'Guard', []);
+  assert.deepEqual(motionSets(db), []);
 });

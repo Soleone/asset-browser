@@ -922,5 +922,13 @@ export const setLabels = (project: string, labels: { asset: Asset; label: string
     assets: labels.map(({ asset: { pack, path }, label }) => ({ pack, path, label })),
   });
 
+/** Clips that play together, one for each role. A clip can be missing from the catalog by now. */
+export type MotionSet = { name: string; clips: { role: string; pack: string; path: string }[] };
+
+export const loadMotionSets = () => api<{ sets: MotionSet[] }>("/api/motion-sets");
+/** Replaces the set of that name. Without clips the set is removed. */
+export const saveMotionSet = (set: MotionSet) =>
+  api<{ sets: MotionSet[] }>("/api/motion-sets", set);
+
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });
