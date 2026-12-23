@@ -51,6 +51,7 @@ MESH_MODELS = ("trellis2", "pixal3d")
 POSES = {"character": POSE, "legs": HERE / "creature/pose-legs.png",
          "lizard": HERE / "creature/pose-lizard.png", "snake": HERE / "creature/pose-snake.png",
          "spider": HERE / "creature/pose-spider.png", "ant": HERE / "creature/pose-ant.png",
+         "scorpion": HERE / "creature/pose-scorpion.png",
          "beetle": HERE / "creature/pose-beetle.png"}
 # What an animal is built like: its legs and tail as shares of the ones in that picture, how many degrees the tail
 # hangs, and its teeth.
@@ -66,7 +67,7 @@ BUILDS = {
     "rat": (0.72, 1.25, 25, "fangs", "paws"),
 }
 REPTILES = ("lizard", "snake")
-BUGS = ("spider", "ant", "beetle")
+BUGS = ("spider", "scorpion", "ant", "beetle")
 HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 
 

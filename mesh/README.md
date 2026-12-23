@@ -85,7 +85,7 @@ alone does not prove that Unreal merged the bone tree.
 
 `make.py finish creature --build wolf` rigs and animates a mesh with the scripts in `creature/`, on the CPU, in about a
 minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-legs.png` or one of
-its own for a lizard, snake, spider, ant and beetle), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
+its own for a lizard, snake, spider, scorpion, ant and beetle), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
 
 | Script | What it does |
 | --- | --- |
@@ -105,13 +105,15 @@ and a right leg of very different size, or a leg that has a second end in the ai
 TRELLIS builds such lizards from pictures taken from high up or from the front, so `pose-lizard.png` is seen from the side,
 30 degrees up.
 
-Spiders, ants and beetles share only `bake.py`. `insect.py` turns the mesh by its symmetry, with the fattest part of the body
-at the back, and finds everything that sticks out by flooding outwards from the middle: the six or eight longest parts that
-reach the ground are the legs. Two matching thick parts in front are the jaws or fangs, two thin ones the feelers; a mesh
-without them gets clips without them. Every part of the shell turns as one piece, except that an ant's abdomen curls. Where a
-low belly would touch the ground, the feet first step closer to the body, and if that isn't enough the clip tips the body
-less (`tips` in the log: how much, and how much closer the feet step). Their pictures are seen from 55 degrees up and nearly from the front: six of six
-meshes from there had all their legs, and none of three from 30 degrees up. TRELLIS often adds a few short legs under the belly,
+Spiders, scorpions, ants and beetles share only `bake.py`. `insect.py` turns the mesh by its symmetry, with the fattest part
+of the body at the back, and finds everything that sticks out by flooding outwards from the middle: the six or eight longest
+parts that reach the ground are the legs. Two matching thick parts in front are the jaws or fangs, two thin ones the
+feelers; a mesh without them gets clips without them. Every part of the shell turns as one piece, except that an ant's
+abdomen curls. Where a low belly would touch the ground, the feet first step closer to the body, and if that isn't enough
+the clip tips the body less (`tips` in the log: how much, and how much closer the feet step). A scorpion's tail is the part
+that ends highest, and its arms are the ones that reach farthest forward. Each scorpion strikes along the lowest arc that
+its tail can take over its own back. Their pictures are seen from 55 degrees up and nearly from the front: six of six meshes
+from there had all their legs, and none of three from 30 degrees up. TRELLIS often adds a few short legs under the belly,
 which `insect.py` cuts off.
 
 `stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
