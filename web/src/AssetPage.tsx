@@ -27,6 +27,7 @@ import {
   takeUrl,
   giveCutout,
 } from "@/api";
+import { BuildField } from "@/BuildField";
 import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
 import { DirectionProvenance } from "@/DirectionBar";
@@ -34,8 +35,10 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
+import { useNow } from "@/hooks/use-now";
 import { GlowField } from "@/GlowField";
 import { FilterSelect } from "@/FilterSelect";
+import { startNote } from "@/loaded-model";
 import { draftState, draftTitle, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
@@ -161,6 +164,7 @@ export function AssetPage({
       (form.underside ?? "") !== (current.underside ?? "") ||
       (form.pivot ?? "stands") !== (current.pivot ?? "stands") ||
       Boolean(form.match) !== Boolean(current.match) ||
+      form.build !== current.build ||
       (draft.kind === "character" &&
         (form.assembly ?? "freeform") !== (current?.assembly ?? "freeform")) ||
       !sameGlow(form.glow, current.glow));
@@ -337,7 +341,11 @@ export function AssetPage({
                   {current?.scene ? (
                     visible && (
                       <Suspense fallback={<LoaderCircle className="motion-safe:animate-spin" />}>
-                        <TakeView url={takeUrl(draft.id, current.id, "scene")} />
+                        <TakeView
+                          key={current.id}
+                          url={takeUrl(draft.id, current.id, "scene")}
+                          clips={current.clips}
+                        />
                       </Suspense>
                     )
                   ) : current ? (
@@ -589,11 +597,7 @@ export function AssetPage({
                       label="Build with"
                       models={state.models.mesh}
                       value={form.meshModel}
-                      note={
-                        form.meshModel !== state.loadedModel || state.model === "off"
-                          ? "It has to load first, which takes a minute or two."
-                          : undefined
-                      }
+                      note={startNote(state, form.meshModel)}
                       onChange={(meshModel) =>
                         change({ meshModel, ...(!hasRough(meshModel) && { quality: "standard" }) })
                       }
@@ -649,7 +653,16 @@ export function AssetPage({
                     onChange={(assembly) => change({ assembly })}
                   />
                 )}
-                {(draft.kind === "prop" || form.assembly !== "metahuman-garment") && (
+                {draft.kind === "creature" && form.build && (
+                  <BuildField
+                    builds={Object.keys(state.creatureBuilds).filter(
+                      (build) => state.creatureBuilds[build] === state.creatureBuilds[form.build!],
+                    )}
+                    value={form.build}
+                    onChange={(build) => change({ build })}
+                  />
+                )}
+                {(draft.kind !== "character" || form.assembly !== "metahuman-garment") && (
                   <SizeField
                     kind={draft.kind}
                     value={form.size}
@@ -710,7 +723,7 @@ export function AssetPage({
                   </Button>
                   <p className="text-xs text-muted-foreground">
                     {outdated
-                      ? "Uses the full mesh you already have, so it takes under a minute."
+                      ? `Uses the full mesh you already have, so it takes ${draft.kind === "creature" ? "a minute or two" : "under a minute"}.`
                       : "Change something above first. A wrong shape needs another mesh instead."}
                   </p>
                 </div>
@@ -966,11 +979,7 @@ function madeWith(take: DraftTake, { models }: MeshSnapshot) {
 }
 
 function Progress({ text, since }: { text: string; since?: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow();
   return (
     <p role="status" className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
       <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />

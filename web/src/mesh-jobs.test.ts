@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import { type Draft, type DraftTake, type MeshJob, metahumanPreviewUrl } from "@/api";
-import { draftState, nextStep, reachedStep, usualSeconds } from "@/mesh-jobs";
+import { type Draft, type DraftTake, type MeshJob, type Motion, metahumanPreviewUrl } from "@/api";
+import { draftState, nextStep, reachedStep, usualMotionSeconds, usualSeconds } from "@/mesh-jobs";
 
 const draft = (change: Partial<Draft> = {}): Draft => ({
   id: "a",
@@ -50,6 +50,18 @@ test("generate.time: the estimate is the middle time of takes by the same model 
   const drafts = [draft({ takes: { image: [], cutout: [], mesh, finish: [] } })];
   expect(usualSeconds(drafts, "mesh", { model: "trellis2", quality: "standard" })).toBe(70);
   expect(usualSeconds([], "mesh", { model: "trellis2", quality: "standard" })).toBeUndefined();
+});
+
+test("generate.motion-progress: each phase takes its middle time, and generating counts by take", () => {
+  const motion = (seconds?: Motion["seconds"]) => ({ seconds }) as Motion;
+  const motions = [
+    motion({ take: 10, fit: 40 }),
+    motion(),
+    motion({ take: 30, fit: 20 }),
+    motion({ take: 12, fit: 30 }),
+  ];
+  expect(usualMotionSeconds(motions, 3)).toEqual({ generate: 36, fit: 30 });
+  expect(usualMotionSeconds([motion()], 3)).toBeUndefined();
 });
 
 test("generate.human-assembly: character drafts carry freeform or metahuman-garment assembly", () => {

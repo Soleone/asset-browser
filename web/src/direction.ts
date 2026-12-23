@@ -1,6 +1,6 @@
 import { type Projects, loadPersonas, savePersonas } from "@/api";
 
-export type Medium = "Prop" | "Character" | "Sound" | "Motion";
+export type Medium = "Prop" | "Character" | "Creature" | "Sound" | "Motion";
 export type Layer = "Project" | "Persona";
 export type Brief = {
   id: string;
@@ -35,8 +35,11 @@ export type ApprovedDirection = {
 };
 
 const STORAGE_KEY = "supplydrop.direction";
-export const MEDIA: Medium[] = ["Prop", "Character", "Sound", "Motion"];
+export const MEDIA: Medium[] = ["Prop", "Character", "Creature", "Sound", "Motion"];
 export const LAYERS: Layer[] = ["Project", "Persona"];
+
+/** Tells the model which lines describe the world the asset is for and which the character behind it. */
+const NOTE_LABEL: Record<Layer, string> = { Project: "Game", Persona: "Character" };
 
 export const emptyLibrary = (): Library => ({
   Project: { active: "", records: [] },
@@ -112,13 +115,15 @@ export function resolveDirection(
       ? [{ layer, id: record.id, revision: record.revision, name: record.name, text }]
       : [];
   });
-  const cues = layers.map((l) => l.text);
-  const effective = !cues.length
+  // Motion takes one plain sentence about movement, so its notes join it without labels.
+  const effective = !layers.length
     ? raw
     : medium === "Motion"
-      ? [raw.trim().replace(/\.$/, ""), ...cues].join(", ")
-      : [raw.trim(), ...cues].join("\n");
-  return { medium, raw, layers, effective, resolver: "medium-note-1" };
+      ? [raw.trim().replace(/\.$/, ""), ...layers.map(({ text }) => text)].join(", ")
+      : [raw.trim(), ...layers.map(({ layer, text }) => `${NOTE_LABEL[layer]}: ${text}`)].join(
+          "\n",
+        );
+  return { medium, raw, layers, effective, resolver: "medium-note-2" };
 }
 
 export function directionError({
@@ -157,6 +162,7 @@ export function approved(snapshot: Snapshot): ApprovedDirection {
 export function directorPrompt({ medium, raw, layers }: Snapshot) {
   const focus: Record<Medium, string> = {
     Character: "visible appearance, clothing and wear",
+    Creature: "visible fur, skin, build and wear of the animal",
     Prop: "materials, shape and wear of the object, not a portrait of the owner",
     Sound: "audible sources, timbre, space and timing, not visual details",
     Motion: "visible body movement, posture, weight and timing, no dialogue, no periods",

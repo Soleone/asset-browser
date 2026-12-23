@@ -28,7 +28,7 @@ test('generate.project, generate.direction: naming a project and a persona gives
   assert.deepEqual(briefs.look('Breakwater'), { style: 'Hand-painted', examples: [briefs.picture(picture)] });
   briefs.savePersonas({ revision: 0, active: '', records: [persona('Veteran')] });
   const chest = briefs.direct('Prop', 'a chest', { project: 'Breakwater', persona: 'veteran' });
-  assert.equal(approvedDirection('Prop', 'a chest', chest).effective, 'a chest\nCoastal fortress\nRestrained');
+  assert.equal(approvedDirection('Prop', 'a chest', chest).effective, 'a chest\nGame: Coastal fortress\nCharacter: Restrained');
   assert.equal(approvedDirection('Motion', 'Walk forward.', briefs.direct('Motion', 'Walk forward.', { project: 'Breakwater' })).effective, 'Walk forward, balancing against sea wind');
   assert.equal(briefs.direct('Prop', 'a chest', {}), undefined);
   assert.throws(() => briefs.direct('Prop', 'a chest', { project: 'Relay' }), /Unknown project Relay/);

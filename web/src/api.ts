@@ -42,9 +42,8 @@ type MeshRef = { pack: string; path: string; name: string };
 export type Scene = {
   model: string | null;
   animation: string | null;
-  /** For an animation: the skeletal meshes it can play on, and the one it does. */
+  /** For an animation: the skeletal mesh it plays on. */
   mesh: MeshRef | null;
-  meshes: MeshRef[];
   materials: Record<string, Record<string, string>>;
 };
 
@@ -174,10 +173,7 @@ export type GenerationJob = GenerationInput & {
 export type GenerationSnapshot = {
   jobs: GenerationJob[];
   setup: string | null;
-  model: ModelState;
 };
-export const setGenerationModel = (load: boolean, signal?: AbortSignal) =>
-  api<Pick<GenerationSnapshot, "model">>("/api/generate/model", { load }, signal);
 export const loadCustomPacks = (signal?: AbortSignal) =>
   api<{ packs: CustomPack[] }>("/api/custom-packs", undefined, signal);
 export const createCustomPack = (name: string) =>
@@ -197,13 +193,45 @@ export const discardGeneration = (id: string) =>
     keepalive: true,
   });
 export const stopGeneration = (id: string) => api<{ stopping: true }>("/api/generate/stop", { id });
-export type MeshKind = "prop" | "character";
+export type MeshKind = "prop" | "character" | "creature";
 export type MeshQuality = "draft" | "standard";
 export type HumanAssembly = "freeform" | "metahuman-garment";
-export type ModelState = "off" | "loading" | "ready" | "unloading";
+/** The one model in memory, and the jobs that wait for theirs. */
+export type LoadedState = {
+  model?: { id: string; state: "loading" | "ready" | "unloading"; unloadsAt?: number };
+  /** A job is running. */
+  working: boolean;
+  /** How long a model stays after the last job. Null is until it is unloaded by hand. */
+  keepMinutes: number | null;
+  /** Jobs that need the same model run together. */
+  grouped: boolean;
+  /** Waiting jobs in the order they run, with the model each needs and whether it has to load for it. */
+  order: { id: string; model?: string; loads: boolean }[];
+  /** How long each model took to load last time. */
+  loadSeconds: Record<string, number>;
+  /** How much loading grouping saves the waiting jobs. */
+  savesSeconds: number;
+  /** Sound generation is set up. */
+  sound: boolean;
+};
+/** In gigabytes. model is what the loaded one holds, unknown while it works. */
+export type VideoMemory = { used: number; total: number; model?: number };
+export type LoadedChange =
+  | { load: string }
+  | { unload: true }
+  | { keepMinutes: number | null }
+  | { grouped: boolean };
+export const changeLoaded = (change: LoadedChange) =>
+  api<LoadedState>("/api/models/loaded", change);
+export const loadVideoMemory = () =>
+  api<{ memory?: VideoMemory }>("/api/models/loaded").then(({ memory }) => memory);
 export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> & {
   /** "draft", "motion", or what is done to a master. */
   action: string;
+  /** How many takes of a motion it makes. */
+  takes?: number;
+  /** When each phase of a motion began. */
+  phases?: Partial<Record<MotionPhase, number>>;
   kind: MeshKind;
   prompt: string;
   pack?: string;
@@ -259,6 +287,10 @@ export type DraftTake = {
   /** It has the colors of its picture instead of the mesh model's. */
   match?: boolean;
   assembly?: HumanAssembly;
+  /** The animal a creature is built like. */
+  build?: string;
+  /** The animations in its file. */
+  clips?: string[];
   /** Latest Unreal 5.9 MetaHuman preview rendered for an MH Garment take. */
   metahuman?: MetahumanPreview;
   /** The main colors of a game mesh, most common first. */
@@ -297,6 +329,8 @@ type DraftSettings = {
   check?: boolean;
   /** How a character's head, hands and body are assembled. */
   assembly?: HumanAssembly;
+  /** The animal a creature is built like, for its legs, tail and teeth. */
+  build?: string;
 };
 /** An asset on its way to a pack, with every take of every step. */
 /** The mesh a skin was made for. Its master holds all looks of a mesh together. */
@@ -309,7 +343,7 @@ export type Draft = {
   prompt: string;
   direction?: ApprovedDirection;
   style: string;
-  /** Meters of a prop's longest side or a character's height, null until it is estimated. */
+  /** Meters of a prop's or creature's longest side or a character's height, null until it is estimated. */
   size?: number | null;
   createdAt: number;
   settings: DraftSettings;
@@ -396,6 +430,8 @@ export const metahumanPreviewUrl = (
   updatedAt?: number,
 ) => `/api/drafts/${draft}/${take}/metahuman/${view}${updatedAt ? `?v=${updatedAt}` : ""}`;
 
+export const motionPhases = ["load", "generate", "fit"] as const;
+type MotionPhase = (typeof motionPhases)[number];
 export type MotionTake = {
   id: string;
   seed: number;
@@ -412,6 +448,8 @@ export type Motion = {
   loop?: boolean;
   createdAt: number;
   takes: MotionTake[];
+  /** How long its last job took: each take, and the rest on Manny. */
+  seconds?: { take: number; fit: number };
   error?: string;
 };
 const motionAction = (body: Record<string, unknown>) =>
@@ -441,13 +479,11 @@ export type MeshSnapshot = {
   /** Moving the downloaded models to another folder. */
   move: { progress?: string; error?: string };
   setup: string | null;
-  model: ModelState;
-  /** Which mesh model that state is about. */
-  loadedModel: string;
-  /** The model unloads by itself after this long without work. */
-  idleMinutes: number;
+  loaded: LoadedState;
   triangleLimits: Record<MeshKind, [number, number]>;
   metahuman?: MetahumanOptions;
+  /** The animals a creature can be built like, and the body each has. */
+  creatureBuilds: Record<string, string>;
 };
 
 // Generated meshes, motions and sounds are folder files Unreal can import.
@@ -461,6 +497,8 @@ export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
   if (asset.kind === "static-mesh" && meta?.kind === "prop") return { min: 5000, max: 75000 };
   if (asset.kind === "skeletal-mesh" && meta?.kind === "character")
     return { min: 30000, max: 120000 };
+  if (asset.kind === "skeletal-mesh" && meta?.kind === "creature")
+    return { min: 10000, max: 40000 };
   return null;
 }
 
@@ -490,8 +528,6 @@ export const loadMaster = (id: string, signal: AbortSignal) =>
   api<{ jobs: MasterJob[] }>(`/api/meshes?id=${id}`, undefined, signal);
 export const loadMeshJobs = (signal?: AbortSignal) =>
   api<MeshSnapshot>("/api/drafts", undefined, signal);
-export const setMeshModel = (load: boolean) =>
-  api<Pick<MeshSnapshot, "model">>("/api/meshes/model", { load });
 export function uploadedReference(dataUrl: string) {
   if (!dataUrl.startsWith("data:image/png;base64,iVBORw0KGgo")) {
     throw new Error("Choose a readable PNG.");
@@ -514,7 +550,7 @@ export function generatedSound(asset: Asset): GeneratedSound | null {
   return { prompt: meta.prompt, duration: meta.duration, seed: meta.seed };
 }
 
-export const generatedMotion = (asset: Asset) =>
+export const generatedMotion = (asset: Pick<Asset, "kind" | "metadata">) =>
   asset.kind === "animation"
     ? ((asset.metadata.generated as { prompt: string; seed: number } | undefined) ?? null)
     : null;
@@ -530,10 +566,14 @@ export type GeneratedMesh = {
   imageModel?: string | null;
   imageSeed?: number;
   model?: string;
+  /** A creature's animations by name. */
+  clips?: Record<string, { frames: number; metres_per_second: number }>;
   createdAt?: string;
+  /** Whose work the animations build on, which has to be named wherever the model is used. */
+  credit?: string;
   delivery?: { seed?: number; quality?: MeshQuality; triangles?: number; sourceTriangles?: number };
 };
-export const generatedMesh = (asset: Asset) =>
+export const generatedMesh = (asset: Pick<Asset, "kind" | "metadata">) =>
   masterLimits(asset) && (asset.metadata.generated as GeneratedMesh);
 
 export const loadCatalog = () => api<Catalog>("/api/packs");
@@ -600,7 +640,7 @@ export const searchAssets = (
   );
 };
 
-/** skeleton: the stored Skeleton value; animations: the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
+/** skeleton: the stored Skeleton value; animations: for an animation, the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
 export const loadLinks = (asset: Asset) =>
   api<{
     uses: Linked[];
@@ -614,6 +654,16 @@ export const loadLinks = (asset: Asset) =>
     skins: Asset[];
   }>(`/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
 
+/** A clip a character can play, or a character that can play a clip. close: made for the other of Epic's mannequins. */
+export type FittingAsset = Pick<
+  Asset,
+  "pack" | "path" | "name" | "kind" | "metadata" | "previews" | "media"
+> & { close: boolean };
+/** rig: the mannequin whose bones it has, null when it has others. */
+export type Fitting = { rig: "ue5" | "ue4" | null; fits: FittingAsset[] };
+export const loadFitting = (asset: Asset) =>
+  api<Fitting>(`/api/fitting?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
+
 /** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */
 export const loadSimilar = (asset: Asset) =>
   api<{ sounds: Asset[] | null }>(
@@ -623,16 +673,17 @@ export const loadSimilar = (asset: Asset) =>
 export const loadAsset = (pack: string, path: string) =>
   api<Asset>(`/api/asset?${new URLSearchParams({ pack, path })}`);
 
-export const animationCandidates = (): string[] =>
+/** The characters listed first for every animation they fit, as asset keys. */
+export const favoriteMeshes = (): string[] =>
   JSON.parse(localStorage.getItem("meshCandidates") ?? "[]");
+/** The mesh animations last played on. Every animation tries it, so stepping through them keeps it wherever it fits. */
 export const lastMesh = () => localStorage.getItem("animationMesh");
 export function selectAnimationMesh(key: string) {
   localStorage.setItem("animationMesh", key);
 }
-export function setCandidate(key: string, enabled: boolean) {
-  const next = animationCandidates().filter((other) => other !== key);
+export function setFavoriteMesh(key: string, enabled: boolean) {
+  const next = favoriteMeshes().filter((other) => other !== key);
   if (enabled) next.push(key);
-  else if (lastMesh() === key) localStorage.removeItem("animationMesh");
   localStorage.setItem("meshCandidates", JSON.stringify(next));
   return next;
 }
@@ -643,18 +694,9 @@ export function refreshedPreview(asset: Asset) {
   scenes.clear();
   return loadAsset(asset.pack, asset.path);
 }
-// mesh and candidates are asset keys: the mesh to play an animation on, and meshes from other packs it may play on.
-export const loadScene = (
-  asset: { pack: string; path: string },
-  mesh: string | null,
-  candidates: string[],
-) => {
-  const url = `/api/scene?${new URLSearchParams([
-    ["pack", asset.pack],
-    ["path", asset.path],
-    ["mesh", mesh ?? ""],
-    ...candidates.map((key) => ["candidate", key]),
-  ])}`;
+// mesh is the asset key of the mesh to play an animation on, when that fits.
+export const loadScene = (asset: { pack: string; path: string }, mesh: string | null) => {
+  const url = `/api/scene?${new URLSearchParams({ pack: asset.pack, path: asset.path, mesh: mesh ?? "" })}`;
   let scene = scenes.get(url);
   if (!scene) scenes.set(url, (scene = api<Scene>(url)));
   return scene;
@@ -742,9 +784,13 @@ export const removeFromProject = ({ files, ...input }: RemovalInput & { files: s
 export const undoRemoval = (project: string, id: string) =>
   api<{ files: number }>("/api/projects/restore", { project, id });
 
-/** What gets added: a whole pick list or one asset. */
+/** What gets added: a whole pick list, a saved set of clips or one asset. */
 export type Nanite = "inherit" | "on" | "off";
-export type FetchTarget = { project: string } & ({ list: string } | { pack: string; path: string });
+export type FetchTarget = { project: string } & (
+  | { list: string }
+  | { set: string }
+  | { pack: string; path: string }
+);
 
 export type FetchPlan = {
   engine: string;
@@ -762,6 +808,8 @@ export type FetchPlan = {
   }[];
   conflicts: { package: string; file?: string; packs?: string[] }[];
   blockers: string[];
+  /** How many clips of a set the project already has. They stay as they are. */
+  present?: number;
 };
 
 export type FetchPhase = {
@@ -803,6 +851,8 @@ export type FetchJob = {
   result?: {
     copied?: { pack: string; files: number; kept: string | null }[];
     imported?: { to: string; nanite?: boolean }[];
+    /** Skeletons whose clips the project's characters can play from now on. */
+    linked?: string[];
     warning?: string;
   };
   error?: string;

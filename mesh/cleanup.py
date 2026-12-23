@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collision
 import glow
 import tones
+from contact_sheet import render_preview, use_cycles
 from surface_fit import refit
 
 # Where the origin of a prop that doesn't just stand on its base lies between its least and greatest x, y and z. Its front faces -y.
@@ -34,6 +35,7 @@ parser.add_argument("--tris", type=int, nargs="+", default=[5000, 20000])
 parser.add_argument("--texture", type=int, default=2048)
 parser.add_argument("--low-resolution", type=int, default=0, help="CuMesh rebuild grid, for one-cell surface refitting")
 parser.add_argument("--reference", type=Path, help="front-view character cutout for detail recovery")
+parser.add_argument("--rigged", action="store_true", help="it gets a skeleton: no glass, and it collides as a whole")
 parser.add_argument("--match", type=Path, help="cutout whose colors the mesh gets")
 parser.add_argument("--occlusion", action="store_true", help="bake ambient occlusion too")
 parser.add_argument("--pivot", choices=["stands", *PIVOTS], default="stands", help="how the prop is used, which decides its origin")
@@ -53,25 +55,6 @@ def timed(key):
 
 def tri_count(obj):
     return sum(len(p.vertices) - 2 for p in obj.data.polygons)
-
-
-def use_cycles(samples):
-    scene = bpy.context.scene
-    scene.render.engine = "CYCLES"
-    scene.cycles.samples = samples
-    prefs = bpy.context.preferences.addons["cycles"].preferences
-    for kind in ("OPTIX", "CUDA"):
-        try:
-            prefs.compute_device_type = kind
-            prefs.get_devices()
-            if any(d.type == kind for d in prefs.devices):
-                for d in prefs.devices:
-                    d.use = d.type == kind
-                scene.cycles.device = "GPU"
-                return kind
-        except TypeError:
-            continue
-    return "CPU"
 
 
 def longest_side(points):
@@ -351,7 +334,7 @@ def bake_textures(low, size):
     glass = False
     values = full_color() if grid_path.exists() else None
     # A character would show its empty head behind its glasses.
-    opacity = 1 if values is None or values.shape[1] < 6 or args.reference else values[:, 5]
+    opacity = 1 if values is None or values.shape[1] < 6 or args.rigged else values[:, 5]
     glass = bool(np.mean(opacity < 1) > .002)
     base = bake_map("BaseColor", "DIFFUSE") if values is None else paint_map("BaseColor", values[:, :3], opacity)
     if args.reference:
@@ -480,7 +463,7 @@ def add_collision(low):
     points = np.array([v.co[:] for v in mesh.vertices])
     whole = convex_hull(points)
     pieces = []
-    if not args.reference:  # characters collide by their skeleton
+    if not args.rigged:
         mesh.calc_loop_triangles()
         triangles = np.array([t.vertices[:] for t in mesh.loop_triangles])
         pieces = [convex_hull(piece) for piece in collision.parts(points, triangles, whole.calc_volume())]
@@ -512,57 +495,11 @@ def export_glb(low, path):
     bpy.ops.export_scene.gltf(filepath=str(path), use_selection=True, export_format="GLB")
 
 
-def render_preview(low, path):
-    scene = bpy.context.scene
-    for o in scene.objects:
-        o.hide_render = o is not low
-    scene.render.resolution_x = scene.render.resolution_y = 512
-    scene.render.film_transparent = False
-    world = bpy.data.worlds.new("grey")
-    world.node_tree.nodes["Background"].inputs[0].default_value = (0.4, 0.4, 0.42, 1)
-    world.node_tree.nodes["Background"].inputs[1].default_value = 1.0
-    scene.world = world
-    sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
-    sun.data.energy = 3
-    sun.rotation_euler = (math.radians(50), 0, math.radians(30))
-    scene.collection.objects.link(sun)
-    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
-    scene.collection.objects.link(cam)
-    scene.camera = cam
-    size = max(stats["size_m"])
-    cam.data.clip_start = size * 0.1  # the default hides things under 5 cm
-    center = Vector((0, 0, stats["size_m"][2] / 2))
-    # Close enough that the sphere around it fills the view, so nothing long or flat ends up tiny and nothing is cut off.
-    distance = 1.05 * Vector(stats["size_m"]).length / 2 / math.sin(cam.data.angle / 2)
-    tiles = []
-    for i, yaw in enumerate((30, 120, 210, 300)):
-        direction = Vector((math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.45)).normalized()
-        cam.location = center + direction * distance
-        cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
-        tile = str(path.with_name(f"_{low.name}_tile{i}.png"))
-        scene.render.filepath = tile
-        bpy.ops.render.render(write_still=True)
-        img = bpy.data.images.load(tile)
-        tiles.append(np.array(img.pixels[:]).reshape(512, 512, 4))
-        bpy.data.images.remove(img)
-        Path(tile).unlink()
-    sheet = np.concatenate([np.concatenate(tiles[2:], 1), np.concatenate(tiles[:2], 1)], 0)
-    out = bpy.data.images.new("sheet", 1024, 1024)
-    out.pixels = sheet.ravel()
-    out.filepath_raw = str(path)
-    out.file_format = "PNG"
-    out.save()
-    bpy.data.objects.remove(sun)
-    bpy.data.objects.remove(cam)
-    for o in scene.objects:
-        o.hide_render = False
-
-
 for tris in args.tris:
     done = timed(f"lod{tris}_s")
     low = make_low(tris)
     bake_textures(low, args.texture)
-    render_preview(low, args.out / f"{low.name}-preview.png")
+    render_preview(low, args.out / f"{low.name}-preview.png", stats["size_m"])
     if args.pivot in PIVOTS:
         low.data.transform(Matrix.Translation(-pivot(low)))
     hulls = add_collision(low)

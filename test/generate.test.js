@@ -68,32 +68,21 @@ async function serveGeneration(t, { db, file, previews, embedder = null }) {
   return { port, read };
 }
 
-test('generate.model: warm and unload the model without starting a take', { timeout: 5000 }, async t => {
-  const { port, read } = await serveGeneration(t, fixture(t));
-  const stream = await fetch(`http://127.0.0.1:${port}/api/generate/events`);
-  const reader = stream.body.getReader();
-  let events = '';
-  const waitForModel = async model => {
-    const event = `event: model\ndata: "${model}"\n\n`;
-    while (!events.includes(event)) {
-      const { value, done } = await reader.read();
-      assert.ok(!done, `stream ended before ${model}`);
-      events += Buffer.from(value).toString();
-    }
-    events = events.slice(events.indexOf(event) + event.length);
-  };
-  try {
-    assert.equal((await read('generate')).model, 'off');
-    const warm = () => read('generate/model', { load: true });
-    assert.deepEqual(await Promise.all([warm(), warm()]), [{ model: 'ready' }, { model: 'ready' }]);
-    await waitForModel('loading');
-    await waitForModel('ready');
-    assert.deepEqual((await read('generate')).jobs, []);
-    assert.deepEqual(await read('generate/model', { load: false }), { model: 'off' });
-    await waitForModel('unloading');
-    await waitForModel('off');
-    assert.deepEqual(await warm(), { model: 'ready' });
-  } finally { await reader.cancel(); }
+test('generate.loaded: a model loads and unloads by hand, only one at a time, and stays as long as chosen', { timeout: 5000 }, async t => {
+  const { read } = await serveGeneration(t, fixture(t));
+  const change = input => read('models/loaded', input);
+  assert.equal((await read('models/loaded')).model, undefined);
+  const { model } = await change({ load: 'audio' });
+  assert.deepEqual([model.id, model.state], ['audio', 'ready']);
+  assert.ok(model.unloadsAt > Date.now() + 9 * 60_000);
+  assert.ok((await read('models/loaded')).loadSeconds.audio >= 0);
+  assert.deepEqual((await read('generate')).jobs, []);
+  assert.equal((await change({ keepMinutes: null })).model.unloadsAt, undefined);
+  await assert.rejects(change({ keepMinutes: 7 }), /how long/);
+  assert.equal((await change({ unload: true })).model, undefined);
+  await change({ load: 'audio' });
+  await change({ keepMinutes: 0 });
+  while ((await read('models/loaded')).model) await sleep(5);
 });
 
 test('generate.delete: delete only sound files owned by a custom pack', { skip: !tools }, async t => {
@@ -295,7 +284,7 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
     const { job: queued } = await read('generate', { pack, prompt: 'fail' });
     let seen = '';
     while (!seen.includes('Generating take 1 of 3')) seen += Buffer.from((await reader.read()).value);
-    await assert.rejects(read('generate/model', { load: false }), /before unloading/);
+    await assert.rejects(read('models/loaded', { unload: true }), /Wait until nothing/);
     assert.deepEqual(await run('generate', '--stop', active.id, '--server', String(port)), { stopping: true });
     const since = Date.now();
     let jobs;
@@ -315,20 +304,27 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
   } finally { await reader.cancel(); }
 });
 
-test('generate.queue: sounds, meshes and motions wait in one line', { skip: !tools }, async t => {
+test('generate.queue: sounds, meshes and motions wait in one line, grouped by the model they need unless turned off', { skip: !tools }, async t => {
   const { sounds, meshes, pack } = queueFixture(t);
-  const crate = async () => {
-    await meshes.draft({ action: 'new', kind: 'prop', prompt: 'A crate', size: 1, imageModel: 'flux2', takes: 1, check: false });
-    return meshes.list().jobs[0];
+  const run = async () => {
+    const walk = async () => {
+      const { id } = await meshes.motion({ action: 'new', prompt: 'Walk', duration: 2, takes: 1 });
+      return meshes.list().jobs.find(job => job.motion === id);
+    };
+    const hit = () => sounds.enqueue({ pack, prompt: 'hit', duration: 0.5 });
+    const jobs = [await walk(), hit(), await walk(), hit()];
+    const planned = meshes.drafts().loaded.order.map(({ id }) => jobs.findIndex(job => job.id === id));
+    await sounds.wait();
+    assert.deepEqual(jobs.map(({ state, error }) => error ?? state), ['done', 'done', 'done', 'done']);
+    const ran = jobs.toSorted((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt);
+    for (const [i, job] of ran.entries()) if (i) assert.ok(job.startedAt >= ran[i - 1].endedAt, 'one at a time');
+    return { planned, ran: ran.map(job => jobs.indexOf(job)) };
   };
-  const jobs = [await crate(), sounds.enqueue({ pack, prompt: 'slow', duration: 0.5 }), await crate()];
-  await meshes.motion({ action: 'new', prompt: 'Walk', duration: 2, takes: 1 });
-  await sounds.wait();
-  const all = [...jobs, meshes.list().jobs[0]];
-  assert.deepEqual(all.map(({ state, error }) => error ?? state), ['done', 'done', 'done', 'done']);
-  // A mesh job stores its picture while the next job already has the GPU.
-  assert.deepEqual(all.toSorted((a, b) => a.startedAt - b.startedAt), all, 'in order');
-  assert.ok(all[2].startedAt >= jobs[1].endedAt, 'one at a time');
+  const grouped = await run();
+  assert.deepEqual(grouped.ran, [0, 2, 1, 3]);
+  assert.deepEqual(grouped.planned, grouped.ran.filter(job => grouped.planned.includes(job)), 'the plan is the order they run in');
+  await meshes.changeLoaded({ grouped: false });
+  assert.deepEqual((await run()).ran, [0, 1, 2, 3]);
 });
 
 test('generate.queue-restart: what ran or waited goes on after a restart, once, but not what was stopped', async t => {

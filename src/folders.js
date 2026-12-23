@@ -75,7 +75,7 @@ async function probe(kind, file) {
 function generatedModel(file) {
   try {
     const meta = JSON.parse(readFileSync(`${file}.json`, 'utf8'));
-    if (typeof meta?.prompt === 'string' && ['prop', 'character', 'motion'].includes(meta.kind)) return meta;
+    if (typeof meta?.prompt === 'string' && ['prop', 'character', 'creature', 'motion'].includes(meta.kind)) return meta;
   } catch (error) {
     if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
   }
@@ -99,7 +99,7 @@ async function withFront(previewDir, asset, file) {
 }
 
 // A generated motion is a skeleton and its clip. Any other GLB is a mesh, which keeps its own materials; a generated one
-// has its Blender render beside it, whose front is the picture, and a character is a skeletal mesh.
+// has its Blender render beside it, whose front is the picture, and a character or creature is a skeletal mesh.
 async function convertGlb(previewDir, file, stamp, rigged) {
   const { convertMedia } = await import('./media.js');
   const generated = generatedModel(file);
@@ -111,7 +111,7 @@ async function convertGlb(previewDir, file, stamp, rigged) {
   const { extension, bytes } = await convertMedia('model', rigged ?? file, { keepMaterials: true });
   const picture = pictureOf(file);
   const previews = existsSync(picture) ? [await storeFront(previewDir, picture)] : [];
-  return { kind: generated?.kind === 'character' ? 'skeletal-mesh' : 'static-mesh',
+  return { kind: ['character', 'creature'].includes(generated?.kind) ? 'skeletal-mesh' : 'static-mesh',
     source: JSON.stringify({ sizeCm: meshSizeCm(file), file, stamp, embeddedMaterials: true, generated, previewRig: rigged ? 'manny' : undefined }), previews: JSON.stringify(previews),
     previewKey: previews.join(':'), media: [{ role: 'model', file: store(previewDir, bytes, extension), bytes: bytes.length }] };
 }

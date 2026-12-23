@@ -1,7 +1,7 @@
-import { Trash2 } from "lucide-react";
+import { FolderPlus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type Asset, type MotionSet, loadMotionSets, saveMotionSet } from "@/api";
-import { type Chosen, clipUrl, openSet } from "@/clips";
+import { type MotionSet, loadMotionSets, saveMotionSet } from "@/api";
+import { type Chosen, type Clip, clipUrl, openSet } from "@/clips";
 import { FilterSelect } from "@/FilterSelect";
 import { IconButton } from "@/Tip";
 import { Button } from "@/components/ui/button";
@@ -14,10 +14,14 @@ export function MotionSets({
   clips,
   chosen,
   onChoose,
+  project,
+  onAddToProject,
 }: {
-  clips: Asset[];
+  clips: Clip[];
   chosen: Chosen;
   onChoose: (chosen: Chosen) => void;
+  project: string;
+  onAddToProject: (set: string) => void;
 }) {
   const [sets, setSets] = useState<MotionSet[]>([]);
   const [opened, setOpened] = useState(NONE);
@@ -96,6 +100,15 @@ export function MotionSets({
           >
             {!same ? "Save set" : unchanged ? "Saved" : "Replace"}
           </Button>
+          {same && unchanged && (
+            <IconButton
+              type="button"
+              label={`Add set to ${project || "a project"}…`}
+              onClick={() => onAddToProject(same.name)}
+            >
+              <FolderPlus />
+            </IconButton>
+          )}
           {current && (
             // The clips stay chosen and the name stays typed, so saving again brings it back.
             <IconButton

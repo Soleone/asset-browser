@@ -6,7 +6,7 @@ import {
   InputGroupText,
 } from "@/components/ui/input-group";
 
-/** The longest side of a prop or the height of a character. Typed in centimeters, kept in meters, and null to have it estimated. */
+/** The longest side of a prop or creature, or the height of a character. Typed in centimeters, kept in meters, and null to have it estimated. */
 export function SizeField({
   kind,
   value,
@@ -21,7 +21,7 @@ export function SizeField({
 }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm">
-      <span className="font-medium">{kind === "prop" ? "Longest side" : "Height"}</span>
+      <span className="font-medium">{kind === "character" ? "Height" : "Longest side"}</span>
       <InputGroup>
         <InputGroupInput
           type="number"

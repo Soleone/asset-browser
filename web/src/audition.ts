@@ -19,12 +19,16 @@ const TRIES = 40;
 const LOOP = 0.08;
 /** How far a hand, foot or the head may move within one switch without looking thrown, in meters. */
 const FAR = 0.4;
+/** Roles that begin or end standing, as every action does both. */
+const FROM_IDLE = ["Jump", "Hit", "Death"];
+const TO_IDLE = ["Stop", "Land", "Hit"];
 const LEGS = ["l", "r"].map((side) => ["thigh", "calf", "foot", "ball"].map((b) => `${b}_${side}`));
 
 type Joint = { at: Vector3; turn: Quaternion };
 type Frame = { root: Vector3; pelvis: Joint; legs: Joint[][] };
 /**
  * drift: how the feet say the body moves, in m/s, when a loop stays in place. velocity: how it moves either way.
+ * steps: how a loop's feet say it moves, also when it travels.
  * ends: where head, hands and toes are in the first and last frame.
  */
 export type Motion = {
@@ -32,6 +36,7 @@ export type Motion = {
   loops: boolean;
   drift: Vector3;
   velocity: Vector3;
+  steps: Vector3;
   ends: Vector3[][];
 };
 /** slide: how far the steadier foot slips during the switch, in meters. */
@@ -80,10 +85,11 @@ export function readMotion(body: Object3D, clip: AnimationClip): Motion {
   mixer.stopAllAction();
   const loops = apart(ends[0], ends[1]) < LOOP;
   const distance = ground(frames.at(-1)!.root, frames[0].root);
-  const drift = loops && distance <= 0.05 ? feetDrift(frames) : new Vector3();
+  const steps = loops ? feetDrift(frames) : new Vector3();
+  const drift = distance <= 0.05 ? steps : new Vector3();
   const travel = frames.at(-1)!.root.clone().sub(frames[0].root).setY(0);
   const velocity = travel.multiplyScalar(FPS / (count - 1)).add(drift);
-  return { frames, loops, drift, velocity, ends };
+  return { frames, loops, drift, velocity, steps, ends };
 }
 
 /** How far the mark that differs most is from its place in the other pose, in meters. */
@@ -243,19 +249,31 @@ function wrongWay(role: string, { velocity }: Motion) {
   return goes === wanted ? undefined : goes;
 }
 
-/** What will show in a game: wrong ways, loops that jump, sides at two speeds, actions far from the idle. */
+const differ = (a: number, b: number) => Math.abs(a - b) > 0.15 * Math.max(a, b);
+
+/** What will show in a game: wrong ways, loops that jump or skate, sides at two speeds, actions far from the idle. */
 export function remarks(motions: Map<string, Motion>) {
   const idle = motions.get("Idle");
   return [...motions].flatMap(([role, motion]) => {
     if (shouldLoop(role) && !motion.loops) return [`${role} doesn't loop.`];
     const goes = wrongWay(role, motion);
     if (goes) return [`${role} goes ${goes}.`];
+    const stepped = motion.steps.length();
+    if (
+      shouldLoop(role) &&
+      motion.velocity.length() > 0.2 &&
+      differ(motion.velocity.length(), stepped)
+    )
+      return [
+        `${role} travels ${motion.velocity.length().toFixed(1)} m/s, its feet step ${stepped.toFixed(1)}.`,
+      ];
     const other = role.endsWith(" left") && motions.get(role.replace("left", "right"));
     const [speed, across] = [motion, other || motion].map(({ velocity }) => velocity.length());
-    if (Math.abs(speed - across) > 0.15 * Math.max(speed, across))
+    if (differ(speed, across))
       return [`${role} goes ${speed.toFixed(1)} m/s, right ${across.toFixed(1)}.`];
-    if (!isAction(role) || !idle) return [];
+    if (!idle) return [];
     return (["starts", "ends"] as const).flatMap((when, i) => {
+      if (!isAction(role) && ![FROM_IDLE, TO_IDLE][i].includes(role)) return [];
       const gap = apart(motion.ends[i], idle.ends[0]);
       return gap > FAR ? [`${role} ${when} ${Math.round(gap * 100)} cm away from the idle.`] : [];
     });

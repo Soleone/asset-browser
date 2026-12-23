@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { links, openCatalog, store } from '../src/catalog.js';
 import { briefStore } from '../src/briefs.js';
 import { customPacks } from '../src/custom-packs.js';
+import { creatureBuilds } from '../src/drafts.js';
 import { addProject, planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
 import { meshJobs } from '../src/mesh-generate.js';
+import { brief } from '../src/openai-images.js';
 import { collection } from '../src/collection.js';
 import sharp from 'sharp';
 
@@ -510,6 +512,8 @@ test('mesh.fetch: generated meshes plan an import into a fresh folder; character
   assert.match(again.blockers.join(), /already imported/);
 });
 
+const loaded = meshes => meshes.drafts().loaded.model?.id;
+
 test('mesh.model: the service stays loaded between jobs, unloads on request and survives a stopped job', async t => {
   const { meshes, pack } = fixture(t);
   const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
@@ -517,13 +521,13 @@ test('mesh.model: the service stays loaded between jobs, unloads on request and 
     const { id } = await meshes.draft({ action: 'new', imageModel: 'flux2', auto: true, ...input, prompt });
     return meshes.list().jobs.find(job => job.draft === id);
   };
-  assert.equal(meshes.list().model, 'off');
-  await meshes.load();
-  assert.equal(meshes.list().model, 'ready');
+  assert.equal(loaded(meshes), undefined);
+  await meshes.changeLoaded({ load: 'trellis2' });
+  assert.equal(loaded(meshes), 'trellis2');
   assert.equal((await run(meshes, input)).state, 'done');
-  assert.equal(meshes.list().model, 'ready');
+  assert.equal(loaded(meshes), 'trellis2');
   await meshes.unload();
-  assert.equal(meshes.list().model, 'off');
+  assert.equal(loaded(meshes), undefined);
   const stopped = await start('wait');
   const next = await start('Goblin');
   while (stopped.progress !== 'Waiting') await new Promise(done => setTimeout(done, 5));
@@ -577,6 +581,52 @@ test('generate.steps: stop after the pictures and the mesh, keep every take, and
   assert.equal(next.saved.length, 1);
   await draft({ action: 'delete', id });
   assert.deepEqual(meshes.drafts().drafts.map(({ id }) => id), [next.id]);
+});
+
+test('generate.creature: a creature is drawn over its own pose, rigged by its build, and saved with its clips', async t => {
+  const { db, directory, meshes, pack, packs } = fixture(t);
+  const creature = { kind: 'creature', prompt: 'a gaunt wolf', size: 1.6, imageModel: 'flux2' };
+  await assert.rejects(meshes.draft({ action: 'new', ...creature, build: 'dragon' }), /built like/);
+  await assert.rejects(meshes.draft({ action: 'new', ...creature, kind: 'prop', build: 'bear' }), /Only creatures/);
+  const { id } = await meshes.draft({ action: 'new', ...creature, build: 'bear', auto: true });
+  await meshes.wait();
+  const asset = () => meshes.drafts().drafts.find(draft => draft.id === id);
+  assert.equal(asset().error, undefined);
+  assert.deepEqual([asset().takes.finish[0].build, asset().takes.finish[0].clips], ['bear', ['Idle', 'Walk']]);
+
+  // Another build only redoes the game mesh, unless it has a body the picture wasn't drawn for.
+  await assert.rejects(meshes.draft({ action: 'set', id, build: 'snake' }), /Make a new creature/);
+  await meshes.draft({ action: 'set', id, build: 'horse' });
+  await meshes.draft({ action: 'run', id, step: 'finish' });
+  await meshes.wait();
+  assert.deepEqual(Object.values(asset().takes).map(takes => takes.length), [asset().takes.image.length, 1, 1, 2]);
+  await meshes.draft({ action: 'save', id, pack: pack.pack });
+  await meshes.wait();
+  const [{ path }] = asset().saved;
+  const saved = JSON.parse(readFileSync(join(packs.target(pack.pack).directory, `${path}.json`), 'utf8'));
+  assert.deepEqual([saved.kind, saved.delivery.build, Object.keys(saved.clips)], ['creature', 'horse', ['Idle', 'Walk']]);
+  assert.match(saved.credit, /CC BY 4\.0/);
+  assert.equal(db.prepare('SELECT kind FROM assets').get().kind, 'skeletal-mesh');
+
+  // A snake's skeleton and movements are our own, so nobody needs credit.
+  const { id: snake } = await meshes.draft({ action: 'new', ...creature, prompt: 'a viper', build: 'snake', auto: true, pack: pack.pack });
+  await meshes.wait();
+  const [viper] = meshes.drafts().drafts.find(draft => draft.id === snake).saved;
+  assert.equal(JSON.parse(readFileSync(join(packs.target(pack.pack).directory, `${viper.path}.json`), 'utf8')).credit, undefined);
+
+  // Unreal gets its skeleton and clips from its own FBX, so the project needs no character skeleton.
+  mkdirSync(join(directory, 'Game', 'Content'), { recursive: true });
+  const project = join(directory, 'Game', 'Game.uproject');
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  const plan = planFetch(db, [{ pack: pack.pack, path }], project);
+  assert.deepEqual([plan.blockers, plan.generated[0].clips, plan.generated[0].skeleton], [[], ['Idle', 'Walk'], undefined]);
+});
+
+test('generate.creature: every animal has a body to be drawn over', () => {
+  for (const body of new Set(Object.values(creatureBuilds))) {
+    assert.ok(existsSync(new URL(`../mesh/creature/pose-${body}.png`, import.meta.url)), body);
+    assert.doesNotMatch(brief.creature('a beast', 'plain', body), /undefined/, body);
+  }
 });
 
 test('generate.size, generate.pivot: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {
@@ -696,7 +746,7 @@ test('generate.project: a project draws its assets in its style, with its notes 
   await meshes.wait();
   const [draft] = meshes.drafts().drafts;
   assert.equal(draft.error, undefined);
-  assert.deepEqual([draft.style, draft.examples.length, draft.takes.image.map(take => take.prompt)], ['Hand-painted', 1, Array(2).fill('Chest Lid\nCoastal fortress')]);
+  assert.deepEqual([draft.style, draft.examples.length, draft.takes.image.map(take => take.prompt)], ['Hand-painted', 1, Array(2).fill('Chest Lid\nGame: Coastal fortress')]);
   const { args } = JSON.parse(readFileSync(join(directory, 'asked.json')));
   assert.match(args.at(-1), /Image 1 shows another asset of the same game.*style: Hand-painted/s);
   assert.equal(args[args.indexOf('-i') + 1], 'image-1.png');

@@ -16,7 +16,7 @@ import { type Preset, qualityPreset } from "@/QualityPicker";
 
 /** One asset of a propose_generation call. src/agent.js has checked it. */
 export type Proposal = {
-  type: GeneratePlace["tab"];
+  type: Exclude<GeneratePlace["tab"], "creature">;
   prompt: string;
   size?: number;
   quality?: Preset;

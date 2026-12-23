@@ -99,8 +99,7 @@ export function fetchSummary(job: FetchJob) {
     const imported = job.result?.imported?.length ?? 0;
     const summary = imported ? `${imported} ${imported === 1 ? "asset" : "assets"} imported` : "";
     const results = [files || !imported ? `${files} files copied` : "", summary].filter(Boolean);
-    const warning = imported ? " (warning)" : " (rescan warning)";
-    return `Added to ${job.project}: ${results.join(", ")}${job.result?.warning ? warning : ""}`;
+    return `Added to ${job.project}: ${results.join(", ")}${job.result?.warning ? " (warning)" : ""}`;
   }
   if (job.state === "failed") return `Adding to ${job.project} failed`;
   if (job.state === "stopped") return `Stopped adding to ${job.project}`;
@@ -241,6 +240,11 @@ export function FetchActivity({
                     <p key={to} className="text-xs text-muted-foreground">
                       {to}
                       {nanite !== undefined && ` · Nanite ${nanite ? "on" : "off"}`}
+                    </p>
+                  ))}
+                  {job.result?.linked?.map((skeleton) => (
+                    <p key={skeleton} className="text-xs text-muted-foreground">
+                      Your characters can now play clips on {skeleton}
                     </p>
                   ))}
                   {(job.error || job.result?.warning) && (

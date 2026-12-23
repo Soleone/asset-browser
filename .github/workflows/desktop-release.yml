@@ -25,11 +25,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: rustup default stable-x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          shared-key: desktop
+          # Only caches saved on main reach later tags, see desktop-cache.yml.
+          save-if: false
       - run: pnpm install --frozen-lockfile
       - name: Build the installer and sign the updater
         env:

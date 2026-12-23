@@ -6,7 +6,7 @@ import { draftState, draftStatus, draftTitle, motionStatus } from "@/mesh-jobs";
 /** One line of the Activity panel. */
 export type ActivityEntry = {
   id: string;
-  medium: "prop" | "character" | "motion" | "sound" | "fetch";
+  medium: "prop" | "character" | "creature" | "motion" | "sound" | "fetch";
   title: string;
   /** Its progress, or once ended what it needs from the user. */
   status: string;
@@ -14,6 +14,8 @@ export type ActivityEntry = {
   queuedAt?: number;
   startedAt?: number;
   endedAt?: number;
+  /** The model it waits for. */
+  model?: string;
   draft?: Draft;
   /** Where its result is: a place in Generate, an asset in a pack, or the details of fetches. */
   opens?: Partial<GeneratePlace> | { pack: string; path: string } | "fetches";
@@ -88,7 +90,7 @@ function fetchEntry(job: FetchJob): ActivityEntry {
   };
 }
 
-/** Everything the server works on by where it stands. Fetches wait in a line of their own, newest first. */
+/** Everything the server works on by where it stands. Fetches wait in a line of their own, newest first, after the rest. */
 export function activity(
   meshes: MeshSnapshot | null,
   sounds: GenerationJob[],
@@ -103,9 +105,12 @@ export function activity(
     ...fetches.toReversed().map(fetchEntry),
   ];
   const active = entries.filter(({ endedAt }) => !endedAt);
+  const order = new Map(meshes?.loaded.order.map(({ id, model }, at) => [id, { at, model }]));
+  const at = ({ id }: ActivityEntry) => order.get(id)?.at ?? Infinity;
   const queued = active
     .filter(({ state, startedAt }) => state === "queued" || (state === "stopping" && !startedAt))
-    .sort((a, b) => (a.queuedAt ?? Infinity) - (b.queuedAt ?? Infinity) || 0);
+    .map((entry) => ({ ...entry, model: order.get(entry.id)?.model }))
+    .sort((a, b) => at(a) - at(b) || (a.queuedAt ?? Infinity) - (b.queuedAt ?? Infinity) || 0);
   // An asset or motion counts once: by the job that works on it, otherwise by its last one.
   const seen = new Set(active.map(subject));
   const finished = entries
@@ -113,8 +118,20 @@ export function activity(
     .sort((a, b) => b.endedAt! - a.endedAt!)
     .filter((entry) => !seen.has(subject(entry)) && seen.add(subject(entry)))
     .slice(0, RECENT);
-  return { running: active.filter((entry) => !queued.includes(entry)), queued, finished };
+  const waiting = new Set(queued.map(({ id }) => id));
+  return { running: active.filter(({ id }) => !waiting.has(id)), queued, finished };
 }
 
 const subject = ({ id, opens }: ActivityEntry) =>
   typeof opens === "object" && "tab" in opens ? (opens.asset ?? opens.motion ?? id) : id;
+
+/** Waiting jobs in runs that share a model, in the order they run. */
+export function byModel(queued: ActivityEntry[]) {
+  const runs: { model?: string; entries: ActivityEntry[] }[] = [];
+  for (const entry of queued) {
+    const last = runs.at(-1);
+    if (last && last.model === entry.model) last.entries.push(entry);
+    else runs.push({ model: entry.model, entries: [entry] });
+  }
+  return runs;
+}

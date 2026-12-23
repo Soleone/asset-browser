@@ -11,10 +11,10 @@ For the reasoning behind the workflow, see [Generative animation field notes](ge
 **Start with walking and whole-body movement, not hand acting.** Text like “point, then signal stop” is treated as one movement, and fingers don't move. See [what failed](generative-animation.md#point-then-stop).
 
 1. Open **Generate**, then **Motion**. Describe one movement in a single sentence, for example *A tired traveler walks forward slowly with loose arms and a slight stoop.*
-2. Choose 2 to 6 seconds and 1 to 4 takes. The model takes one to two minutes to load, then about 10 seconds a take, and up to a minute to put them on Manny. **Stop** ends the job. Turn on **Loop** for a walk or an idle: it keeps the part that repeats best, at least 1.5 seconds, and plays on without a jump.
+2. Choose 2 to 6 seconds and 1 to 4 takes. The model takes one to two minutes to load for the first motion and stays loaded for the next, then it needs about 10 seconds a take, and up to a minute to put them on Manny. The page shows which part it is at, and after your first motion how long each usually takes. Each take appears as soon as it is ready. **Stop** ends the job and keeps those. Turn on **Loop** for a walk or an idle: it keeps the part that repeats best, at least 1.5 seconds, and plays on without a jump.
 3. Compare the takes, which play side by side. Drag to look at hands and feet. A note under a take says when it clearly misses the description or a hand sinks into the body. No note doesn't mean it looks good.
-4. **Save** the ones you like to a pack, and **Open in Browse** to see one there. On a generated character, find it under **Mannequin previews**.
-5. **Play clips together**, on a character's page in Browse, plays its clips one after another so you can judge how they fit. It says how far the feet slide at each switch and names clips that will show in a game. Choose a group, then **Suggest clips** or pick your own, and name them to save a set. A saved set opens on any character its clips fit. See [Motion sets](#motion-sets).
+4. **Save** the ones you like to a pack, and **Open in Browse** to see one there. On a generated character, find it in its list of clips.
+5. **Play clips together**, on a character's page in Browse, plays its clips one after another so you can judge how they fit. It says how far the feet slide at each switch and names clips that will show in a game. Choose a group, then **Suggest clips** or pick your own, and name them to save a set. **Suggest clips** plays the likely clips on this character first and leaves out those that go another way than their name says. A saved set opens on any character its clips fit. See [Motion sets](#motion-sets).
 
 ## Motion sets
 
@@ -31,7 +31,11 @@ One set is one way of moving, such as “Town guard” or “Wounded”. No grou
 
 - Idles, movement and Fall loop. Stop, Jump, Land, Hit and Death play once.
 - Left and right go at the same speed.
-- An action starts and ends near the set's Idle, with head, hands and feet within 40 cm.
+- An action starts and ends near the set's Idle, with head, hands and feet within 40 cm. Stop, Land and Hit end there, and Jump, Hit and Death start there.
+
+**Take a set into a game.** Open or save the set, then click the folder button beside its name, or run `asset-browser fetch --set "Town guard" --project Game --apply`. Clips the project already has stay as they are, so add a set again after changing it. Then `asset-browser sets "Town guard" --project Game` lists the project's animation for each role, which is what an agent needs to wire them up.
+
+Clips from different packs come with their own copy of the mannequin's skeleton. With the project open in Unreal and `characterSkeleton` set in its [`asset-browser.json`](asset-browser-guide.md), adding clips links their skeletons to that one, so your characters can play them. Otherwise open your character's skeleton in Unreal and add the others under **Compatible Skeletons** in the Retarget Manager. Clips on a skeleton with other bones or another rest pose, such as the UE4 mannequin's, aren't linked: retarget those. The m/s beside each clip in the preview is the speed to give the character while it plays.
 
 ## Compare gesture experiments
 

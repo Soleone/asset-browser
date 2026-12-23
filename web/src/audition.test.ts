@@ -138,6 +138,14 @@ test("preview.remarks: a wrong way, a loop that jumps, sides at two speeds and a
       frames(20, () => 0),
     ),
   );
+  const hurried = readMotion(
+    legs(),
+    clip(
+      frames(30, pace),
+      frames(30, (i) => pace(i + 15)),
+      frames(30, (i) => i * 0.08),
+    ),
+  );
   expect(
     remarks(
       new Map([
@@ -147,13 +155,18 @@ test("preview.remarks: a wrong way, a loop that jumps, sides at two speeds and a
         ["Walk left", sidestep(pace)],
         ["Walk right", sidestep((i) => -pace(i) / 2)],
         ["Stop", jumps],
+        ["Crouch walk", hurried],
         ["Open door", reach],
+        ["Land", reach],
+        ["Jump", reach],
       ]),
     ),
   ).toEqual([
     "Walk back doesn't loop.",
     "Run back goes forward.",
     "Walk left goes 1.2 m/s, right 0.6.",
+    "Crouch walk travels 2.4 m/s, its feet step 1.2.",
     "Open door ends 60 cm away from the idle.",
+    "Land ends 60 cm away from the idle.",
   ]);
 });

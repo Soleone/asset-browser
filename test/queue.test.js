@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
@@ -113,6 +113,9 @@ console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map(
   const start = (args, extra = {}, stdio = 'ignore') => spawn(process.execPath, argv(args), { env: { ...env, ...extra }, stdio });
   return { cache, db, invoke, log, root, runArgs, scratch, start };
 }
+
+// Tests mostly wait on their own processes and share no state, so a few run at once.
+describe('queue', { concurrency: 4 }, () => {
 
 test('import.fab-stopped: shows export progress and a separate outcome when the editor gives up', async t => {
   const f = await fixture(t, listings);
@@ -494,4 +497,6 @@ test('import.pack-actions: a pack goes first, tries again, is left out or delete
   assert.throws(() => queueDiscard(db, ids[1], scratch), /keeps no files/);
   queueFirst(db, ids[0]);
   assert.equal(phases()[0], 'Clutter 1: waiting');
+});
+
 });

@@ -6,11 +6,12 @@ import type { Brief, Layer, Library } from "@/direction";
 import { GenerateMesh } from "@/GenerateMesh";
 import { GenerateMotion } from "@/GenerateMotion";
 import { GenerateSound } from "@/GenerateSound";
+import { LoadedModel } from "@/LoadedModel";
 import type { useMeshJobs } from "@/mesh-jobs";
 import type { useSoundJobs } from "@/sound-jobs";
 
 export type GeneratePlace = {
-  tab: "prop" | "character" | "motion" | "sound";
+  tab: "prop" | "character" | "creature" | "motion" | "sound";
   /** An asset or motion in progress that is open. */
   asset?: string;
   motion?: string;
@@ -54,7 +55,7 @@ export function Generate({
   const { tab, asset } = place;
   // Motion and Sound keep the last mesh form mounted.
   const [kind, setKind] = useState<MeshKind>("prop");
-  if ((tab === "prop" || tab === "character") && tab !== kind) setKind(tab);
+  if (tab !== "motion" && tab !== "sound" && tab !== kind) setKind(tab);
   return (
     <main hidden={!visible} className="mx-auto w-full max-w-screen-2xl flex-1 p-4">
       <Tabs value={tab} onValueChange={(next) => onPlace({ tab: next as GeneratePlace["tab"] })}>
@@ -64,16 +65,20 @@ export function Generate({
           <TabsList aria-label="What to generate">
             <TabsTrigger value="prop">Prop</TabsTrigger>
             <TabsTrigger value="character">Character</TabsTrigger>
+            <TabsTrigger value="creature">Creature</TabsTrigger>
             <TabsTrigger value="motion">Motion</TabsTrigger>
             <TabsTrigger value="sound">Sound</TabsTrigger>
           </TabsList>
-          <DirectionBar
-            library={library}
-            projectItems={projectItems}
-            onProject={onProject}
-            onPersonas={onPersonas}
-            onSaveBrief={onSaveBrief}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {meshes.state && <LoadedModel state={meshes.state} refresh={meshes.refresh} />}
+            <DirectionBar
+              library={library}
+              projectItems={projectItems}
+              onProject={onProject}
+              onPersonas={onPersonas}
+              onSaveBrief={onSaveBrief}
+            />
+          </div>
         </div>
         <TabsContent value={kind} keepMounted>
           <GenerateMesh
@@ -108,7 +113,7 @@ export function Generate({
               initial={place.sound ?? {}}
               library={library}
               onSaveBrief={onSaveBrief}
-              waiting={meshes.state?.jobs.some((job) => !job.endedAt) ?? false}
+              meshes={meshes}
               onBrowse={onBrowse}
               onChange={onChange}
             />

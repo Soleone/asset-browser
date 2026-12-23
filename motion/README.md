@@ -7,7 +7,7 @@ Text to animation for UE5 Manny, on this machine with an NVIDIA GPU. `mesh/make.
 
 **Add to project** makes the FBX for Unreal with `fbx.py`, from the saved GLB.
 
-The model takes one to two minutes to load, then about 10 seconds a take, and up to a minute to put them on Manny. The same description, length and seed give the same take again. Fingers don't move.
+The model takes one to two minutes to load and stays loaded for the next motion. Then it needs about 10 seconds a take, and up to a minute to put them on Manny. A take goes on Manny while the next is generated, and shows up as soon as it is ready. The same description, length and seed give the same take again. Fingers don't move.
 
 ## Setup
 

@@ -1,16 +1,29 @@
-import { Activity, AudioLines, Box, FolderDown, PersonStanding, Waves, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { stopFetch, stopGeneration, stopMesh } from "@/api";
+import {
+  Activity,
+  AudioLines,
+  Box,
+  FolderDown,
+  PawPrint,
+  PersonStanding,
+  Waves,
+  X,
+} from "lucide-react";
+import { useState } from "react";
+import { type MeshSnapshot, changeLoaded, stopFetch, stopGeneration, stopMesh } from "@/api";
 import { AssetPicture } from "@/AssetGrid";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { elapsed } from "@/FetchActivity";
-import type { ActivityEntry, activity } from "@/activity";
+import { type ActivityEntry, type activity, byModel } from "@/activity";
+import { Switch } from "@/components/ui/switch";
+import { useNow } from "@/hooks/use-now";
+import { modelLabel, usualLoad } from "@/loaded-model";
 import { IconButton, Tip } from "@/Tip";
 
 const icons = {
   prop: Box,
   character: PersonStanding,
+  creature: PawPrint,
   motion: Waves,
   sound: AudioLines,
   fetch: FolderDown,
@@ -20,10 +33,12 @@ const stops = { sound: stopGeneration, fetch: stopFetch };
 /** What is being generated or fetched, what comes next and what is ready, from anywhere in the app. */
 export function ActivityPanel({
   jobs: { running, queued, finished },
+  state,
   onOpen,
   refresh,
 }: {
   jobs: ReturnType<typeof activity>;
+  state: MeshSnapshot | null;
   onOpen: (target: NonNullable<ActivityEntry["opens"]>) => Promise<void> | void;
   refresh: () => Promise<void>;
 }) {
@@ -103,7 +118,22 @@ export function ActivityPanel({
           </p>
         )}
         <ActivityGroup title="Working">{running.map(row)}</ActivityGroup>
-        <ActivityGroup title="Up next">{queued.map(row)}</ActivityGroup>
+        <ActivityGroup title="Up next">
+          {state && new Set(queued.flatMap(({ model }) => model ?? [])).size > 1
+            ? [
+                <GroupSwitch key="group" state={state} refresh={refresh} onError={setError} />,
+                ...byModel(queued).flatMap(({ model, entries }) => [
+                  <ModelRow
+                    key={`${entries[0]!.id} model`}
+                    state={state}
+                    model={model}
+                    id={entries[0]!.id}
+                  />,
+                  ...entries.map(row),
+                ]),
+              ]
+            : queued.map(row)}
+        </ActivityGroup>
         <ActivityGroup title="Finished">{finished.map(row)}</ActivityGroup>
       </PopoverContent>
     </Popover>
@@ -117,6 +147,53 @@ function ActivityGroup({ title, children }: { title: string; children: React.Rea
       <h3 className="px-1.5 text-xs font-medium text-muted-foreground">{title}</h3>
       <ul className="flex flex-col">{children}</ul>
     </section>
+  );
+}
+
+/** Whether jobs that share a model run together, and what that saves. */
+function GroupSwitch({
+  state: { loaded },
+  refresh,
+  onError,
+}: {
+  state: MeshSnapshot;
+  refresh: () => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const saves = loaded.savesSeconds > 0 && elapsed(0, loaded.savesSeconds * 1000);
+  return (
+    <li>
+      <label className="flex items-center justify-between gap-3 p-1.5">
+        <span className="flex flex-col">
+          Group by model
+          {saves && (
+            <span className="text-xs text-muted-foreground">
+              {loaded.grouped ? "Saves" : "Would save"} about {saves} of loading
+            </span>
+          )}
+        </span>
+        <Switch
+          checked={loaded.grouped}
+          onCheckedChange={(grouped) =>
+            void changeLoaded({ grouped }).then(refresh, (problem: Error) =>
+              onError(problem.message),
+            )
+          }
+        />
+      </label>
+    </li>
+  );
+}
+
+/** Heads the waiting jobs that share a model. */
+function ModelRow({ state, model, id }: { state: MeshSnapshot; model?: string; id: string }) {
+  const loads = state.loaded.order.find((job) => job.id === id)?.loads;
+  const time = model && usualLoad(state.loaded, model);
+  return (
+    <li className="flex justify-between gap-3 border-t px-1.5 pt-2 pb-1 text-xs text-muted-foreground">
+      <span className="font-medium">{model ? modelLabel(state, model) : "Without a model"}</span>
+      {model && <span>{loads ? `Loads${time ? ` in ${time}` : " first"}` : "Loaded"}</span>}
+    </li>
   );
 }
 
@@ -175,10 +252,6 @@ function ActivityRow({
 }
 
 function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow();
   return <span className="tabular-nums"> · {elapsed(since, now)}</span>;
 }

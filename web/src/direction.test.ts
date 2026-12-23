@@ -25,7 +25,7 @@ describe("generate.direction", () => {
 
     const brief = { revision: 2, general: "Drowned ruins", cues: { Sound: "Dripping stone" } };
     const noted = directed([{ ...game, brief }]);
-    expect(noted.effective).toBe("A lantern\nDrowned ruins");
+    expect(noted.effective).toBe("A lantern\nGame: Drowned ruins");
     expect(approved(noted).layers).toEqual([{ layer: "Project", id: "SoulsLoop", revision: 2 }]);
   });
 
@@ -50,14 +50,16 @@ describe("generate.direction", () => {
     };
 
     const full = resolveDirection(lib, "Sound", "Draw sidearm.", []);
-    expect(full.effective).toBe("Draw sidearm.\nStone reflections.\nMuted handling.");
+    expect(full.effective).toBe(
+      "Draw sidearm.\nGame: Stone reflections.\nCharacter: Muted handling.",
+    );
     expect(approved(full).layers).toEqual([
       { layer: "Project", id: "fort", revision: 1 },
       { layer: "Persona", id: "vet", revision: 1 },
     ]);
 
     const noPersona = resolveDirection(lib, "Sound", "Draw sidearm.", ["Persona"]);
-    expect(noPersona.effective).toBe("Draw sidearm.\nStone reflections.");
+    expect(noPersona.effective).toBe("Draw sidearm.\nGame: Stone reflections.");
 
     const none = resolveDirection(lib, "Sound", "Draw sidearm.", ["Project", "Persona"]);
     expect(none.effective).toBe("Draw sidearm.");
@@ -67,7 +69,10 @@ describe("generate.direction", () => {
     expect(overridden.effective).toBe("Loud rattling draw.");
     expect(overridden.raw).toBe("Draw sidearm.");
 
-    // Motion enforces one sentence.
+    // Motion enforces one sentence, so its notes carry no labels.
+    expect(resolveDirection(lib, "Motion", "Walk forward.", []).effective).toBe(
+      "Walk forward, balancing against sea wind, steady gestures",
+    );
     const badMotion = resolveDirection(lib, "Motion", "Walk forward.", []);
     expect(directionError({ ...badMotion, effective: "Walk forward. Turn around." })).toMatch(
       /one sentence/,

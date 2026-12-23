@@ -70,9 +70,9 @@ export function briefStore(db, root) {
         .map(({ layer, id, revision, general, cues }) => ({ layer, id, revision, text: cues[medium]?.trim() || general.trim() }))
         .filter(({ text }) => text);
       if (!layers.length) return undefined;
-      const cues = layers.map(({ text }) => text);
-      return { medium, raw, effective: medium === 'Motion' ? [motionSentence(raw), ...cues].join(', ') : [raw.trim(), ...cues].join('\n'),
-        resolver: 'medium-note-1', overridden: false, layers: layers.map(({ layer, id, revision }) => ({ layer, id, revision })) };
+      return { medium, raw, effective: medium === 'Motion' ? [motionSentence(raw), ...layers.map(({ text }) => text)].join(', ')
+        : [raw.trim(), ...layers.map(({ layer, text }) => `${layer === 'Project' ? 'Game' : 'Character'}: ${text}`)].join('\n'),
+        resolver: 'medium-note-2', overridden: false, layers: layers.map(({ layer, id, revision }) => ({ layer, id, revision })) };
     },
   };
 }

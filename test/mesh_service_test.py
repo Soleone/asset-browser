@@ -25,10 +25,39 @@ for line in sys.stdin:
                                                                 grids={request['lows'][0]: request['low_resolution']})))
     print(json.dumps({'done': str(out)}), flush=True)
 '''
+# The second take waits until the first is on Manny, so it only gets there when takes don't wait for each other.
+KIMODO = '''#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+with open(os.environ['LOADS'], 'a') as loads: loads.write('k')
+print(json.dumps({'gb': 6}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    out = Path(request['out'])
+    for take in range(request['takes']):
+        (out / f'{take}.json').write_text(json.dumps({'seed': take, 'warnings': []}))
+        print(f'take: {take}', flush=True)
+        deadline = time.monotonic() + 10
+        while not (out / f'{take}.glb').exists():
+            if request['prompt'] == 'fail' or time.monotonic() > deadline: sys.exit(1)
+            time.sleep(.01)
+    print(json.dumps({'gb': 6}), flush=True)
+'''
+PAINTER = '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ['LOADS'], 'a') as loads: loads.write('p')
+print('{}', flush=True)
+for line in sys.stdin:
+    print('step: Drawing', flush=True)
+    print('{}', flush=True)
+'''
 BLENDER = '''#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
 args = sys.argv[sys.argv.index('--') + 1:]
+if 'fit.py' in ' '.join(sys.argv):
+    Path(args[0] + '.glb').write_text('x')
+    sys.exit()
 mesh, out = map(Path, args[:2])
 tris = args[args.index('--tris') + 1]
 out.mkdir(parents=True)
@@ -42,7 +71,8 @@ class ServiceTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for path, text in [('trellis2/env/bin/python', TRELLIS), ('pixal3d/env/bin/python', TRELLIS), ('blender', BLENDER)]:
+        for path, text in [('trellis2/env/bin/python', TRELLIS), ('pixal3d/env/bin/python', TRELLIS), ('blender', BLENDER),
+                           ('kimodo/.venv/bin/python', KIMODO), ('image/.venv/bin/python', PAINTER)]:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text)
             (self.root / path).chmod(0o700)
@@ -73,20 +103,20 @@ class ServiceTest(unittest.TestCase):
         return self.ask('mesh', 'prop', image, self.root / 'mesh/take', '--seed', seed, *options)
 
     def loads(self):
-        return len((self.root / 'loads').read_text())
+        return (self.root / 'loads').read_text()
 
     def test_a_crash_fails_only_its_step_and_the_model_reloads(self):
-        self.assertEqual(self.ask('load'), [{'end': None}])
+        self.assertEqual(self.ask('load', 'trellis2'), [{'end': None}])
         self.assertIn('GPU ran out of memory', self.mesh(seed=1)[-1]['end'])
-        self.assertEqual(self.loads(), 1)
+        self.assertEqual(self.loads(), 'x')
         self.assertEqual(self.mesh(), [{'open_edges': 3}, {'end': None}])
-        self.assertEqual(self.loads(), 2)
+        self.assertEqual(self.loads(), 'xx')
 
     def test_steps_run_one_at_a_time_and_only_one_model_stays_loaded(self):
         for model in ['trellis2', 'trellis2', 'pixal3d']:
             self.assertEqual(self.mesh('--triangles', 20000, '--model', model), [{'open_edges': 3}, {'end': None}])
         image, stem = self.root / 'urn.png', self.root / 'mesh/take'
-        self.assertEqual(self.loads(), 2)
+        self.assertEqual(self.loads(), 'xx')
         out = self.root / 'finish'
         result, end = self.ask('finish', 'prop', out, stem, image, image, '--size', 1, '--triangles', 20000)
         self.assertIsNone(end['end'])
@@ -105,15 +135,38 @@ class ServiceTest(unittest.TestCase):
         stem.with_suffix('.json').write_text(json.dumps(dict(seed=1, pipeline_type='x', model='fake')))
         self.assertEqual(finish('old', 20000), 192)
 
+    def test_a_motion_take_does_not_wait_for_the_next(self):
+        def motion(prompt):
+            return self.ask('motion', self.root / prompt, 'manny.glb', f'--prompt={prompt}', '--takes', 2, '--seed', 0)
+        *takes, end = motion('walk')
+        self.assertIsNone(end['end'])
+        self.assertEqual([Path(take['glb']).name for take in takes], ['0.glb', '1.glb'])
+        first, end = motion('fail')
+        self.assertEqual(Path(first['glb']).name, '0.glb')
+        self.assertIn('The motion model stopped', end['end'])
+
+    def test_motion_and_pictures_keep_their_model_and_klein_draws_beside_a_mesh_model(self):
+        def motion(name):
+            return self.ask('motion', self.root / name, 'manny.glb', '--prompt=walk', '--takes', 1, '--seed', 0)[-1]
+        def draw(name):
+            return self.ask('images', 'prop', self.root / name, 'an urn', '--takes', 1)[-1]
+        for work in [motion, draw]:
+            self.assertEqual([work(f'{work.__name__}{i}') for i in range(2)], [{'end': None}] * 2)
+        self.assertEqual(self.loads(), 'kp')
+        self.ask('load', 'trellis2')
+        draw('beside')
+        self.ask('load', 'trellis2')
+        self.assertEqual(self.loads(), 'kpxp')
+
     def test_errors_leave_the_service_running(self):
         self.assertIn('5000 to 75000', self.mesh('--triangles', 10)[-1]['end'])
         error = self.mesh('--model', 'pixal3d', '--quality', 'draft')[-1]['end']
         self.assertIn('Pixal3D does not support draft', error)
         self.assertFalse((self.root / 'loads').exists())
-        self.assertIsNone(self.ask('load')[-1]['end'])
+        self.assertIsNone(self.ask('load', 'trellis2')[-1]['end'])
 
     def test_closing_stdin_ends_the_model_too(self):
-        self.ask('load')
+        self.ask('load', 'trellis2')
         self.service.stdin.close()
         self.service.wait(5)
         self.assertEqual(self.service.stdout.read(), '')

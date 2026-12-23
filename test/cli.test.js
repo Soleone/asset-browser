@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, ut
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
@@ -16,7 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { labelInput } from '../src/labelers.js';
 import { applyFetch } from '../src/fetch.js';
-import { openCatalog } from '../src/catalog.js';
+import { openCatalog, saveMotionSet } from '../src/catalog.js';
 import { editorLock, initQueue, queueAdd } from '../src/queue.js';
 import { packRevision, retainPack } from '../src/retained-packs.js';
 
@@ -77,7 +77,7 @@ function fixture(t, env = {}) {
   return {
     dir,
     run(...args) {
-      if (args[0] === 'fetch' && !args.some(arg => /^--(server|db)(=|$)/.test(arg))) args.push('--db', join(dir, 'catalog.sqlite'));
+      if (['fetch', 'sets'].includes(args[0]) && !args.some(arg => /^--(server|db)(=|$)/.test(arg))) args.push('--db', join(dir, 'catalog.sqlite'));
       return run(process.execPath, [cli, ...args], {
         env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
       });
@@ -91,6 +91,9 @@ function fixture(t, env = {}) {
     },
   };
 }
+
+// Tests mostly wait on their own processes and share no state, so a few run at once.
+describe('CLI', { concurrency: 4 }, () => {
 
 test('desktop backend exits cleanly when its parent closes stdin', { timeout: 10_000 }, async t => {
   const { dir } = fixture(t);
@@ -433,10 +436,8 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   await writeGlb(join(f.dir, 'MI_Baked.glb'), 'MI_Baked');
   await writeRig(join(f.dir, 'A_Walk.glb'), ['pelvis', 'spine'], true);
   await writeRig(join(f.dir, 'SK_Human.glb'), ['pelvis', 'spine']);
-  await writeRig(join(f.dir, 'SK_Crate.glb'), ['lid']);
   await f.cli('ingest', f.writeManifest('Humans', [
     { path: '/Game/SK_Human.SK_Human', name: 'SK_Human', kind: 'skeletal-mesh', media: [{ role: 'model', file: 'SK_Human.glb' }] },
-    { path: '/Game/SK_Crate.SK_Crate', name: 'SK_Crate', kind: 'skeletal-mesh', media: [{ role: 'model', file: 'SK_Crate.glb' }] },
   ]));
   for (const name of ['T_Skin', 'T_Skin_N']) {
     await sharp({ create: { width: 4, height: 4, channels: 3, background: '#808080' } }).png().toFile(join(f.dir, `${name}.png`));
@@ -469,8 +470,7 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
-  const scene = async (path, mesh = '', candidates = []) => (await fetch(new URL(`/api/scene?${new URLSearchParams([
-    ['pack', 'Ogres'], ['path', path], ['mesh', mesh], ...candidates.map(c => ['candidate', c])])}`, url))).json();
+  const scene = async (path, mesh = '') => (await fetch(new URL(`/api/scene?${new URLSearchParams({ pack: 'Ogres', path, mesh })}`, url))).json();
   const file = async name => {
     const asset = (await f.cli('search', name)).results.find(a => a.name === name);
     return (asset.media[0]?.file ?? asset.previews[0]).replace(/.*[\\/]/, '/previews/');
@@ -482,12 +482,6 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     animation: await file('A_Walk'),
     materials: { MI_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin_N') } },
     mesh: { pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' },
-    meshes: [{ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre', name: 'SK_Ogre' },
-      { pack: 'Ogres', path: '/Game/Arms/SK_Arms.SK_Arms', name: 'SK_Arms' },
-      { pack: 'Ogres', path: '/Game/Frost/SK_Ogre_Frost.SK_Ogre_Frost', name: 'SK_Ogre_Frost' },
-      { pack: 'Ogres', path: '/Game/Base/SK_Ogre_Base.SK_Ogre_Base', name: 'SK_Ogre_Base' },
-      { pack: 'Ogres', path: '/Game/SK_Ogre_Chief.SK_Ogre_Chief', name: 'SK_Ogre_Chief' },
-      { pack: 'Ogres', path: '/Game/Demo/SK_Mannequin.SK_Mannequin', name: 'SK_Mannequin' }],
   });
   assert.deepEqual(await scene('/Game/BS_Walk.BS_Walk'), walk, 'a blend space plays the clip it uses');
   const links = await (await fetch(new URL(`/api/links?${new URLSearchParams({ pack: 'Ogres', path: '/Game/A_Walk.A_Walk' })}`, url))).json();
@@ -497,13 +491,12 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
   const opened = await (await fetch(new URL(`/api/asset?${new URLSearchParams({ pack: 'Ogres', path: '/Game/SK_Ogre.SK_Ogre' })}`, url))).json();
   assert.deepEqual([opened.name, opened.facts[0]], ['SK_Ogre', ['Kind', 'skeletal mesh']], 'a link opens an asset by pack and path');
   assert.deepEqual((await f.cli('search', '--skeleton', skeleton)).results.map(a => a.name).sort(), ['A_Walk', 'BS_Walk', 'SK_Arms', 'SK_Mannequin', 'SK_Ogre', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Ogre_Frost']);
+  const { rig, fits } = await (await fetch(new URL(`/api/fitting?${new URLSearchParams({ pack: 'Ogres', path: '/Game/A_Walk.A_Walk' })}`, url))).json();
+  assert.deepEqual([rig, fits.map(a => a.name)], [null, ['SK_Ogre', 'SK_Arms', 'SK_Mannequin', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Ogre_Frost']], 'its default mesh leads the others it can play on');
+  assert.equal(fits[0].media[0].file, await file('SK_Ogre'));
   const chief = await scene('/Game/A_Walk.A_Walk', 'Ogres\n/Game/SK_Ogre_Chief.SK_Ogre_Chief');
   assert.deepEqual([chief.mesh.name, chief.model], ['SK_Ogre_Chief', await file('SK_Ogre_Chief')], 'the chosen mesh plays it');
-  const human = await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human',
-    ['Humans\n/Game/SK_Human.SK_Human', 'Humans\n/Game/SK_Crate.SK_Crate']);
-  assert.deepEqual(human.meshes.map(m => m.name), ['SK_Ogre', 'SK_Arms', 'SK_Ogre_Frost', 'SK_Ogre_Base', 'SK_Ogre_Chief', 'SK_Mannequin', 'SK_Human'], 'a candidate with the bones joins, one without does not');
-  assert.deepEqual([human.mesh.name, human.model], ['SK_Human', await file('SK_Human')]);
-  assert.deepEqual((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a mesh from another pack plays only as a candidate');
+  assert.equal((await scene('/Game/A_Walk.A_Walk', 'Humans\n/Game/SK_Human.SK_Human')).mesh.name, 'SK_Ogre', 'a chosen mesh with other bones is passed over');
   assert.deepEqual((await scene('/Game/M_Skin.M_Skin')).materials, { M_Skin: { baseColor: await file('T_Skin'), normal: await file('T_Skin') } });
   assert.deepEqual((await scene('/Game/MI_Baked.MI_Baked')).materials, { MI_Baked: { material: await file('MI_Baked') } }, 'a baked material replaces its texture maps');
   assert.deepEqual(await (await fetch(new URL('/api/mannequin', url))).json(), { model: await file('SK_Mannequin') }, 'the mannequin stands in for a person');
@@ -713,6 +706,61 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   const { jobs } = await f.cli('fetch', '--status', '--server', new URL(url).port);
   assert.deepEqual([jobs[0].source, jobs[0].state, jobs[0].picked], ['cli', 'done', ['SM_Pillar']]);
   assert.deepEqual((await post('/api/projects', { remove: 'Other' })).projects.map(p => p.name), ['Game']);
+});
+
+test('browse.add-set: a set of clips is added whole, and what the project has stays', async t => {
+  const f = fixture(t);
+  const clips = { Hero: ['A_Walk', 'A_Left'], Civil: ['A_Idle'] };
+  for (const [pack, names] of Object.entries(clips)) {
+    const metadata = { fabTitle: pack, fabUrl: `https://www.fab.com/listings/${pack}`, fabEngineVersion: 'UE_5.8' };
+    await f.cli('ingest', f.writeManifest(pack, names.map(name => ({ ...mesh(name), kind: 'animation', metadata: { ...metadata, Skeleton: "/Script/Engine.Skeleton'/Game/Props/SK_Man.SK_Man'" } })),
+      Object.fromEntries([...names.map(name => [`/Game/Props/${name}`, { uses: ['/Game/Props/SK_Man'], bytes: 1 }]), ['/Game/Props/SK_Man', { uses: [], bytes: 1 }]])));
+  }
+  const clip = (role, pack, name) => ({ role, pack, path: `/Game/Props/${name}.${name}` });
+  const db = openCatalog(join(f.dir, 'catalog.sqlite'));
+  saveMotionSet(db, 'Guard', [clip('Idle', 'Civil', 'A_Idle'), clip('Walk', 'Hero', 'A_Walk'), clip('Walk left', 'Hero', 'A_Left'), clip('Talk', 'Civil', 'A_Idle')]);
+  db.close();
+  const project = join(f.dir, 'Game', 'Game.uproject');
+  const content = join(f.dir, 'Game', 'Content', 'Props');
+  mkdirSync(content, { recursive: true });
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  writeFileSync(join(content, 'A_Walk.uasset'), 'mine');
+  await f.cli('projects', 'add', project);
+  const worker = join(f.dir, 'stage.mjs');
+  writeFileSync(worker, `#!${process.execPath}
+import { mkdirSync, writeFileSync } from 'node:fs';
+const { manifest, picked, listingId } = JSON.parse(process.argv[2]);
+mkdirSync('Content/Props', { recursive: true });
+const packages = { '/Game/Props/SK_Man': { uses: [], bytes: 1 } };
+for (const path of picked) packages[path.split('.')[0]] = { uses: ['/Game/Props/SK_Man'], bytes: 1 };
+for (const name of Object.keys(packages)) writeFileSync(name.replace('/Game', 'Content') + '.uasset', listingId);
+writeFileSync(manifest, JSON.stringify({ packages }));
+`, { mode: 0o700 });
+  const fetchSet = (...args) => f.cli('fetch', '--project', 'Game', '--set', 'Guard', ...args);
+  const planned = await fetchSet();
+  assert.deepEqual([planned.blockers, planned.conflicts, planned.present], [[], [], 1]);
+  assert.deepEqual(planned.packs.map(pack => pack.packages.map(p => p.package)), [['/Game/Props/A_Idle', '/Game/Props/SK_Man'], ['/Game/Props/A_Left']]);
+  const applied = await fetchSet('--apply', '--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache'));
+  assert.deepEqual(applied.copied.map(({ pack, packages }) => [pack, packages]), [['Civil', 2], ['Hero', 1]]);
+  assert.equal(readFileSync(join(content, 'A_Walk.uasset'), 'utf8'), 'mine');
+  assert.equal(readFileSync(join(content, 'SK_Man.uasset'), 'utf8'), 'Civil');
+  assert.deepEqual((await fetchSet()).blockers, ['Everything here is already in the project']);
+  rmSync(join(content, 'A_Left.uasset'));
+  const { sets: [set] } = await f.cli('sets', 'Guard', '--project', 'Game');
+  assert.deepEqual(set.clips.map(({ role, inProject }) => [role, inProject]),
+    [['Idle', '/Game/Props/A_Idle'], ['Walk', '/Game/Props/A_Walk'], ['Walk left', null], ['Talk', '/Game/Props/A_Idle']]);
+  await assert.rejects(f.cli('fetch', '--project', 'Game', '--set', 'Wolf'), /Unknown set Wolf/);
+  // Civil's idle came on its own copy of the skeleton, which nothing links while the project is closed.
+  assert.equal(applied.warning, undefined, 'the project names no characterSkeleton');
+  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ characterSkeleton: '/Game/Props/SK_Hero' }));
+  writeFileSync(join(content, 'SK_Hero.uasset'), '/Game/Props/SK_Man_Arms\0');
+  const skeletons = { character: '/Game/Props/SK_Hero', others: ['/Game/Props/SK_Man'] };
+  assert.deepEqual((await fetchSet()).skeletons, skeletons);
+  const again = await fetchSet('--apply', '--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache'));
+  assert.match(again.warning, /SK_Hero in Unreal and add \/Game\/Props\/SK_Man under Compatible Skeletons/);
+  writeFileSync(join(content, 'SK_Hero.uasset'), '/Game/Props/SK_Man\0');
+  assert.equal((await fetchSet()).skeletons, undefined, 'already linked');
+  await assert.rejects(fetchSet('--list', 'tavern'), /Use --set alone/);
 });
 
 test('fetch stops a stalled dependency phase and retains the workspace', async t => {
@@ -1401,4 +1449,6 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   assert.deepEqual(remotePick, { ...shared, list: 'remote', url: new URL('/?list=remote&only=1', url).href });
   await assert.rejects(f.cli('picks', ...remote, '--db', 'unused'), /Use --server or --db/);
   await assert.rejects(f.cli('fetch', ...remote, '--list', 'remote', '--project', 'Game', '--apply'), /Start serve with --stage-worker, --scratch and --cache/);
+});
+
 });

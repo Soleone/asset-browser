@@ -4,15 +4,25 @@ export const defaultStyle = 'Dark fantasy dungeon, weathered';
 
 const background = 'soft even neutral lighting, no cast shadows';
 const pose = 'Keep exactly the same pose with arms down and out, the same body proportions, size and position in the frame, the same front view and the plain grey background. Full body';
+const creaturePose = {
+  legs: 'all four legs apart with clear gaps between them, and its one tail raised exactly where the model has it. A single animal with four legs and one tail',
+  lizard: 'its four legs reaching out to the sides with a clear gap between each leg and the body, and its one tail stretched out behind it. A single animal with four legs and one tail',
+  snake: 'its head where the model has its eyes and mouth, and its body in exactly the same curves, never touching itself. A single animal without legs, with one head at the near end and the thin tip of its one tail at the far end',
+  spider: 'its eight legs spread wide with clear gaps between them, every foot on the ground. A single spider with exactly eight legs, four on each side, and one round abdomen',
+  scorpion: 'its eight walking legs spread wide with clear gaps between them, every foot on the ground, its two pincer arms held forward and off the ground, and its tail raised in the same curve behind it. A single scorpion with exactly eight legs, four on each side, two pincers with two fingers each, and one tail with a stinger',
+  ant: 'its six legs spread wide with clear gaps between them, every foot on the ground. A single insect with exactly six legs, three on each side, two antennae, a thin waist and one abdomen',
+  beetle: 'its six legs spread wide with clear gaps between them, every foot on the ground. A single insect with exactly six legs, three on each side, and closed wing cases',
+};
 export const brief = {
   prop: (subject, style = defaultStyle) => `${subject}. A single object, the whole object in frame and centered, isolated on a plain light grey background, three-quarter view from slightly above, soft even neutral studio lighting, no cast shadows, no text. Game prop, style: ${style}. Realistic PBR materials.`,
   character: (subject, style = defaultStyle) => `Turn the grey mannequin into ${subject}. ${pose}, hands empty, all five fingers of each hand straight, spread apart and separate like the mannequin's, ${background}. Game character, style: ${style}. Realistic PBR materials.`,
   // Only the clothes are kept: a MetaHuman lends its own head and hands.
   garment: (subject, style = defaultStyle) => `Dress the grey mannequin in the outfit of ${subject}. Draw only clothing and armor. The mannequin's head, neck and hands stay bare and plain grey: no face, hair, hood, hat, helmet, mask or gloves. The collar ends below the neck and the sleeves reach the wrists. ${pose}, ${background}. Game character outfit, style: ${style}. Realistic PBR materials.`,
+  creature: (subject, style = defaultStyle, body = 'legs') => `Turn the grey animal model into ${subject}. Keep exactly the same pose, size and position in the frame, the same three-quarter view, ${creaturePose[body]}, plain light grey background, soft even neutral studio lighting, no cast shadows, no text. Mouth closed, no long whiskers. Game creature, style: ${style}. Realistic PBR materials.`,
 };
 // A skin keeps the mesh, so its picture may only differ in color and material.
 export const skinBrief = (kind, look) => {
-  const thing = kind === 'character' ? 'character' : 'object';
+  const thing = kind === 'prop' ? 'object' : kind;
   return `Repaint this ${thing} as: ${look}. Change only the colors and materials. Keep the exact same ${thing}, outline, position, size, camera angle and every shape detail. Plain light grey background, flat even lighting.`;
 };
 const changeBrief = change => `Change this picture: ${change}. Keep everything else exactly as it is: the same subject, shapes, colors, materials, pose, position, size in the frame, camera angle and light. The whole subject stays in frame on its plain light grey background. No text.`;
@@ -26,23 +36,25 @@ const exampleBrief = (count, first) => `Image${count > 1 ? `s ${first} to ${firs
 export const isGarment = ({ kind, assembly }) => kind === 'character' && assembly === 'metahuman-garment';
 
 // What every painter is told, so any of them draws what the mesh step expects: one whole object on a plain background,
-// lit flat. Characters are drawn over the mannequin picture, which comes before the examples. over is a picture to
-// change as the prompt says, with part the whole that the prompt is a part of, with back the front of what to draw from behind, and original the asset a skin is for.
-export function pictureBrief({ kind, prompt, style, assembly, over, part, back, original, examples = [] }) {
+// lit flat. Characters and creatures are drawn over a picture of their pose, which comes before the examples, and body
+// says which one a creature has. over is a picture to change as the prompt says, with part the whole that the prompt is
+// a part of, with back the front of what to draw from behind, and original the asset a skin is for.
+export function pictureBrief({ kind, prompt, style, assembly, body, over, part, back, original, examples = [] }) {
   if (back) return backBrief(kind);
   if (over) return part ? partBrief(prompt) : changeBrief(prompt);
   if (original) return skinBrief(kind, prompt);
-  const asked = brief[isGarment({ kind, assembly }) ? 'garment' : kind](prompt, style);
+  const asked = brief[isGarment({ kind, assembly }) ? 'garment' : kind](prompt, style, body);
   if (!examples.length) return asked;
   // FLUX.2 follows a word like realistic over the pictures.
-  return exampleBrief(examples.length, kind === 'character' ? 2 : 1) + asked.replace(' Realistic PBR materials.', '');
+  return exampleBrief(examples.length, kind === 'prop' ? 1 : 2) + asked.replace(' Realistic PBR materials.', '');
 }
 
-// Draws with the ChatGPT plan's image model and returns PNG bytes. pose is the mannequin picture, for a new character.
+// Draws with the ChatGPT plan's image model and returns PNG bytes. pose is the picture a new character or creature is
+// drawn over.
 export async function drawWithOpenAI({ takes, pose, signal, ...asked }) {
-  const { over, examples = [] } = asked;
+  const { kind, over, examples = [] } = asked;
   const paint = codexPainter(signal);
-  const ask = `Use your built-in image_gen tool once to draw one square image of this brief, then stop: ${pose ? 'Image 1 is a grey mannequin. ' : ''}${pictureBrief(asked)}`;
+  const ask = `Use your built-in image_gen tool once to draw one square image of this brief, then stop: ${pose ? `Image 1 is a grey ${kind === 'creature' ? 'animal model' : 'mannequin'}. ` : ''}${pictureBrief(asked)}`;
   const shown = over ? [over] : [...(pose ? [pose] : []), ...examples];
   // One request per picture, so a slow or refused one doesn't take the others with it.
   const drawn = await Promise.allSettled(Array.from({ length: takes }, () => paint(ask, shown)));

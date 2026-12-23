@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { type Asset, type MeshKind, setMeshModel } from "@/api";
+import type { Asset, MeshKind } from "@/api";
 import { AssetComposer } from "@/AssetComposer";
 import { AssetGrid } from "@/AssetGrid";
 import { AssetPage } from "@/AssetPage";
 import type { Brief, Layer, Library } from "@/direction";
-import { type useMeshJobs, activeMesh } from "@/mesh-jobs";
-import { ModelControl } from "@/ModelControl";
+import type { useMeshJobs } from "@/mesh-jobs";
 import { ModelsDialog } from "@/ModelsDialog";
 
 const guide = "https://github.com/Soleone/asset-browser/blob/main/mesh/README.md";
@@ -60,8 +59,6 @@ export function GenerateMesh({
       />
     );
   const problem = error || offline;
-  const busy = state.jobs.some(activeMesh);
-  const model = state.models.mesh.find(({ id }) => id === state.loadedModel)?.label ?? "TRELLIS.2";
   return (
     <div className="grid items-start gap-8 lg:grid-cols-[24rem_minmax(0,1fr)]">
       <AssetComposer
@@ -79,22 +76,7 @@ export function GenerateMesh({
           </p>
         )}
         <AssetGrid key={kind} kind={kind} state={state} onOpen={onAsset} onError={setError}>
-          <div className="flex flex-wrap items-center gap-2">
-            <ModelControl
-              name={model}
-              state={state.model}
-              note={
-                state.model === "ready" && !busy
-                  ? `Unloads after ${state.idleMinutes} idle minutes`
-                  : undefined
-              }
-              disabled={busy}
-              onChange={(load) =>
-                void setMeshModel(load).then(refresh, (failure: Error) => setError(failure.message))
-              }
-            />
-            <ModelsDialog models={state.models} move={state.move} refresh={refresh} />
-          </div>
+          <ModelsDialog models={state.models} move={state.move} refresh={refresh} />
         </AssetGrid>
       </section>
     </div>

@@ -66,7 +66,7 @@ def replay(path, target, grid, kind):
     else:
         surface = cumesh.CuMesh()
         surface.init(v, f)
-    if kind == "prop":
+    if kind != "character":
         grid = path.with_suffix('.grid.npz')
         drop_hidden(surface, np.load(grid) if grid.exists() else None)
     points, triangles = simplify(surface, target)

@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import type { Draft, FetchJob, GenerationJob, MeshJob, MeshSnapshot } from "@/api";
-import { activity } from "@/activity";
+import type { Draft, FetchJob, GenerationJob, LoadedState, MeshJob, MeshSnapshot } from "@/api";
+import { activity, byModel } from "@/activity";
 
 const draft = (id: string) =>
   ({
@@ -21,8 +21,13 @@ const job = (id: string, change: Partial<MeshJob>) =>
     results: [],
     ...change,
   }) as MeshJob;
-const snapshot = (jobs: MeshJob[]) =>
-  ({ jobs, drafts: ["urn", "axe"].map(draft), motions: [] }) as unknown as MeshSnapshot;
+const snapshot = (jobs: MeshJob[], order: Partial<LoadedState["order"][number]>[] = []) =>
+  ({
+    jobs,
+    drafts: ["urn", "axe"].map(draft),
+    motions: [],
+    loaded: { order },
+  }) as unknown as MeshSnapshot;
 const ids = (entries: { id: string }[]) => entries.map(({ id }) => id);
 
 test("generate.activity: the queue is in running order and an asset shows once", () => {
@@ -77,5 +82,26 @@ test("generate.activity-open: a finished job says what it needs and leads there"
   expect(finished.map(({ status, opens }) => [status, opens])).toEqual([
     ["Pick a picture", { tab: "prop", asset: "urn" }],
     ["", { pack: "Props", path: "a.glb" }],
+  ]);
+});
+
+test("generate.queue: waiting jobs show in the order the server runs them, by the model they share", () => {
+  const { queued } = activity(
+    snapshot(
+      ["one", "two", "three"].map((id, at) =>
+        job(id, { action: "export", state: "queued", queuedAt: at }),
+      ),
+      [
+        { id: "one", model: "kimodo" },
+        { id: "three", model: "kimodo" },
+        { id: "two", model: "audio" },
+      ],
+    ),
+    [],
+    [],
+  );
+  expect(byModel(queued).map(({ model, entries }) => [model, ids(entries)])).toEqual([
+    ["kimodo", ["one", "three"]],
+    ["audio", ["two"]],
   ]);
 });

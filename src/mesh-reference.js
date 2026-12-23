@@ -1,5 +1,4 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import sharp from 'sharp';
 import { nativePath } from './windows.js';
 
 const maxBytes = 16 * 1024 * 1024;
@@ -17,6 +16,7 @@ export async function uploadedPicture(imageData) {
   if (typeof imageData !== 'string' || imageData.length > 4 * Math.ceil(maxBytes / 3)) throw new Error(invalid);
   const bytes = Buffer.from(imageData, 'base64');
   if (bytes.length > maxBytes || bytes.toString('base64') !== imageData || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error(invalid);
+  const { default: sharp } = await import('sharp');
   // Decode pixels, not just the header. Never re-encode the picture the mesh is built from.
   try { await sharp(bytes, { limitInputPixels: 16_000_000, failOn: 'warning' }).raw().toBuffer(); }
   catch (cause) { throw new Error(invalid, { cause }); }
@@ -25,6 +25,7 @@ export async function uploadedPicture(imageData) {
 
 export async function uploadedCutout(imageData) {
   const bytes = await uploadedPicture(imageData);
+  const { default: sharp } = await import('sharp');
   if ((await sharp(bytes).stats()).isOpaque) throw new Error('Choose a PNG with a transparent background');
   return bytes;
 }

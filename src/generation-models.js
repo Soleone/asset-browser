@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+import { nativePath } from './windows.js';
 
 // What can draw a reference image and build a mesh. folder is where mesh/make.py looks for it under meshModels; takes is
 // how many pictures one run draws unless asked otherwise. rough says a mesh model has a fast mode with less detail, back that it can be shown a second picture from behind. gigabytes is its size on disk with its Python environment.
@@ -116,7 +117,8 @@ export function modelLibrary(db, root, python) {
     async files(command = 'show') {
       if (!root) throw new Error('Set meshModels in the Asset Browser config first');
       const [cmd, args] = python('model_files.py', [command]);
-      return JSON.parse((await promisify(execFile)(cmd, args, { windowsHide: true })).stdout);
+      const files = JSON.parse((await promisify(execFile)(cmd, args, { windowsHide: true })).stdout);
+      return { ...files, folder: nativePath(files.folder) };
     },
     /** The one a new asset starts with. */
     first: type => list()[type].find(({ on }) => on)?.id,

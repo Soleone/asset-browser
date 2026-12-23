@@ -16,6 +16,7 @@ def retain(path, high, source, cutout, kind, settings, height, reconstruction):
                   occlusion=settings.get('occlusion', False), glow=settings.get('glow'),
                   match=settings.get('match', False), pivot=settings.get('pivot', 'stands'),
                   **({'assembly': settings['assembly']} if settings.get('assembly') and settings['assembly'] != 'freeform' else {}),
+                  **({'build': settings['build'], 'size': settings['size']} if settings.get('build') else {}),
                   reconstruction={k: v for k, v in reconstruction.items() if k != 'image'}, sha256={})
     with ZipFile(path, 'x') as archive:
         for name, file in files.items():

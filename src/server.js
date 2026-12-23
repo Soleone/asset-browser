@@ -5,10 +5,10 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { catalogAgent } from './agent.js';
-import { addList, addPicks, assetAt, changeTags, coverage, describe, embedAssets, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
+import { addList, addPicks, assetAt, changeTags, coverage, describe, embedAssets, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
   setLabels, setPick, similar, tagCounts, usedLabels } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject } from './fetch.js';
+import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setInProject } from './fetch.js';
 import { groupsOfAsset, projectAssets, projectLabels, scanProject, shownScan } from './project-assets.js';
 import { planRemoval, removeAssets, restoreRemoval } from './project-removal.js';
 import { fetchJobs } from './fetch-jobs.js';
@@ -72,7 +72,7 @@ function listedProject(db, name) {
 
 function fetchPlan(db, previewDir, input) {
   const target = listedProject(db, input.project);
-  return planFetch(db, fetchChoices(db, input, previewDir), target, input.nanite, input.update);
+  return planFetch(db, fetchChoices(db, input, previewDir), target, input.nanite, input.update, { keepExisting: input.set !== undefined });
 }
 
 const scanSummary = ({ revision, ids, uncataloged, groups }) => ({ revision, assets: ids.size, uncataloged,
@@ -157,13 +157,18 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, { ...found, mesh: found.mesh && forPage(found.mesh), animations: found.animations.map(forPage), skins: found.skins.map(forPage), uses: found.uses.map(page), usedBy: found.usedBy.map(page),
       canDeleteSound: sounds?.canDeleteSound(pack, path) ?? false, draft: meshes?.draftOf(pack, path) });
   }
+  if (req.method === 'GET' && url.pathname === '/api/fitting') {
+    const { rig, fits } = fitting(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
+    return sendJson(res, 200, { rig, fits: fits.map(asset => ({ ...asset, previews: asset.previews.map(pageUrl),
+      media: asset.media.map(entry => ({ ...entry, file: pageUrl(entry.file) })) })) });
+  }
   if (req.method === 'GET' && url.pathname === '/api/similar') {
     const found = await similar(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
     return sendJson(res, 200, { sounds: found && found.map(forPage) });
   }
   if (req.method === 'GET' && url.pathname === '/api/scene') {
     const found = scene(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir,
-      { mesh: url.searchParams.get('mesh'), candidates: url.searchParams.getAll('candidate') });
+      url.searchParams.get('mesh'));
     const materials = Object.fromEntries(Object.entries(found.materials).map(([name, maps]) =>
       [name, Object.fromEntries(Object.entries(maps).map(([map, file]) => [map, pageUrl(file)]))]));
     return sendJson(res, 200, { ...found, model: pageUrl(found.model), animation: pageUrl(found.animation), materials });
@@ -205,7 +210,9 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
       }
       saveMotionSet(db, name, clips);
     }
-    return sendJson(res, 200, { sets: motionSets(db) });
+    const name = url.searchParams.get('project');
+    const project = name && listedProject(db, name);
+    return sendJson(res, 200, { sets: motionSets(db).map(set => project ? setInProject(db, set, project) : set) });
   }
   if (req.method === 'GET' && url.pathname === '/api/tags') {
     return sendJson(res, 200, { tags: tagCounts(db, { ai: url.searchParams.get('ai') === '1' }) });
@@ -313,16 +320,6 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     generation.discard((await readJson(req)).id);
     return sendJson(res, 200, { discarded: true });
   }
-  if (generation && req.method === 'POST' && url.pathname === '/api/generate/model') {
-    const { load } = await readJson(req);
-    if (typeof load !== 'boolean') throw new Error('Choose whether to load or unload the model');
-    if (load) {
-      if (importing?.busy()) throw new Error('Stop the import before loading the sound model');
-      if (meshes.busy()) throw new Error('Wait for mesh generation to finish before loading the sound model');
-      await generation.warm();
-    } else await generation.stopModel();
-    return sendJson(res, 200, { model: generation.list().model });
-  }
   if (meshes && req.method === 'GET' && url.pathname === '/api/meshes') {
     const status = meshes.list();
     const id = url.searchParams.get('id');
@@ -370,16 +367,14 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     // A take never changes once made.
     return sendFile(res, file, draftFile[3] === 'scene' ? 'model/gltf-binary' : 'image/png', forever);
   }
-  if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/model') {
-    const { load } = await readJson(req);
-    if (typeof load !== 'boolean') throw new Error('Choose whether to load or unload the model');
-    if (load) {
-      if (importing?.busy()) throw new Error('Stop the import before loading the mesh model');
-      if (generation.busy()) throw new Error('Wait for sound generation to finish before loading the mesh model');
-      await generation.unload();
-      await meshes.load();
-    } else await meshes.unload();
-    return sendJson(res, 200, { model: meshes.list().model });
+  if (meshes && url.pathname === '/api/models/loaded') {
+    if (req.method === 'GET') return sendJson(res, 200, { ...meshes.drafts().loaded, memory: await meshes.memory() });
+    if (req.method === 'POST') {
+      const input = await readJson(req);
+      if (input.load && importing?.busy()) throw new Error('Stop the import before loading a model');
+      await meshes.changeLoaded(input);
+      return sendJson(res, 200, meshes.drafts().loaded);
+    }
   }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/stop') {
     meshes.stop((await readJson(req)).id);

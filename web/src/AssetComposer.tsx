@@ -7,6 +7,7 @@ import {
   type MeshSnapshot,
   createDraft,
 } from "@/api";
+import { BuildField } from "@/BuildField";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -16,11 +17,13 @@ import {
   type Brief,
   type Layer,
   type Library,
+  type Medium,
   approved,
   directionError,
   resolveDirection,
   selected,
 } from "@/direction";
+import { startNote } from "@/loaded-model";
 import { chosenModel, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { type OwnPicture, PictureInput } from "@/PictureInput";
@@ -29,9 +32,28 @@ import { Segments } from "@/Segments";
 import { SizeField } from "@/SizeField";
 import { IconButton } from "@/Tip";
 
-const examples: Record<MeshKind, string> = {
-  prop: "An old wooden treasure chest bound with rusted iron bands",
-  character: "A wiry green-skinned goblin warrior with leather scraps",
+const wording: Record<
+  MeshKind,
+  { medium: Medium; question: string; example: string; create: string }
+> = {
+  prop: {
+    medium: "Prop",
+    question: "What should it be?",
+    example: "An old wooden treasure chest bound with rusted iron bands",
+    create: "Create prop",
+  },
+  character: {
+    medium: "Character",
+    question: "Who should it be?",
+    example: "A wiry green-skinned goblin warrior with leather scraps",
+    create: "Create character",
+  },
+  creature: {
+    medium: "Creature",
+    question: "What animal should it be?",
+    example: "A gaunt grey wolf with a scarred muzzle and matted fur",
+    create: "Create creature",
+  },
 };
 
 /** Describes a new asset. It starts drawing at once and then waits in the list beside it. */
@@ -49,7 +71,7 @@ export function AssetComposer({
   onCreated: (draft: Draft) => void;
 }) {
   const limits = state.triangleLimits[kind];
-  const medium = kind === "prop" ? "Prop" : "Character";
+  const { medium, question, example, create: createLabel } = wording[kind];
   const [prompt, setPrompt] = useState("");
   const [excluded, setExcluded] = useState<Layer[]>([]);
   const [override, setOverride] = useState<string>();
@@ -62,6 +84,7 @@ export function AssetComposer({
       ? "metahuman-garment"
       : "freeform",
   );
+  const [build, setBuild] = useState(Object.keys(state.creatureBuilds)[0]);
   const [size, setSize] = useState<number | null>(null);
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
@@ -70,6 +93,9 @@ export function AssetComposer({
   const [submitting, setSubmitting] = useState(false);
   const painter = chosenModel(state.models, "image", imageModel);
   const builder = chosenModel(state.models, "mesh", meshModel);
+  // The first model it needs before it stops. OpenAI draws elsewhere.
+  const needs =
+    !picture && painter.id !== "openai" ? painter.id : picture || auto ? builder.id : undefined;
   const resolved = resolveDirection(library, medium, prompt, excluded);
   const hasDirection = !picture && (resolved.layers.length > 0 || override !== undefined);
   const project = picture || excluded.includes("Project") ? undefined : selected(library.Project);
@@ -91,7 +117,8 @@ export function AssetComposer({
         auto,
         check,
         ...(kind === "character" && { assembly }),
-        ...(assembly === "freeform" || kind === "prop" ? { size } : {}),
+        ...(kind === "creature" && { build }),
+        ...(kind !== "character" || assembly === "freeform" ? { size } : {}),
         ...(picture
           ? { imageData: picture.data }
           : {
@@ -124,15 +151,13 @@ export function AssetComposer({
     >
       <fieldset disabled={submitting} className="flex min-w-0 flex-col gap-6">
         <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">
-            {kind === "prop" ? "What should it be?" : "Who should it be?"}
-          </span>
+          <span className="font-medium">{question}</span>
           <Textarea
             required
             rows={4}
             maxLength={2000}
             value={prompt}
-            placeholder={examples[kind]}
+            placeholder={example}
             onChange={(event) => setPrompt(event.target.value)}
           />
         </label>
@@ -237,7 +262,15 @@ export function AssetComposer({
           />
         )}
 
-        {(kind === "prop" || assembly === "freeform") && (
+        {kind === "creature" && (
+          <BuildField
+            builds={Object.keys(state.creatureBuilds)}
+            value={build}
+            onChange={setBuild}
+          />
+        )}
+
+        {(kind !== "character" || assembly === "freeform") && (
           <SizeField kind={kind} value={size} onChange={setSize} />
         )}
 
@@ -264,8 +297,9 @@ export function AssetComposer({
             </p>
           </div>
           <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
-            {submitting ? "Starting…" : kind === "prop" ? "Create prop" : "Create character"}
+            {submitting ? "Starting…" : createLabel}
           </Button>
+          {needs && <p className="text-xs text-muted-foreground">{startNote(state, needs)}</p>}
         </div>
       </fieldset>
       {error && (

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -94,6 +95,8 @@ test('browse.add-motion: a saved motion is planned onto the project skeleton, on
   assert.equal(item.skeleton, '/Game/Mannequin/SK_Mannequin');
   mkdirSync(join(directory, 'Game', 'Content', item.to.replace('/Game/', '')), { recursive: true });
   assert.deepEqual(plan().blockers, ['Generated asset already imported. Normal fetch cannot overwrite it.']);
+  const kept = planFetch(db, [{ pack: id, path }], project, 'inherit', undefined, { keepExisting: true });
+  assert.deepEqual([kept.present, kept.conflicts, kept.blockers], [1, [], ['Everything here is already in the project']]);
 });
 
 test('generate.motion: takes stay to pick from, also after a restart, and saved ones outlive the motion', async t => {
@@ -143,6 +146,37 @@ test('generate motion: the command waits for its takes and saves the best one to
   await assert.rejects(motionCommand(['Walk slowly', '--pack', 'Elsewhere'], 4317, api), /No custom pack/);
   const { takes } = await motionCommand(['Walk slowly', '--takes', '2', '--pack', 'guard'], 4317, api);
   assert.deepEqual(takes.map(take => [take.warnings.length, Boolean(take.saved)]), [[0, true], [1, false]]);
+});
+
+test('generate.motion-progress: a take is there before the rest, survives a stop, and is not made twice after a restart', async t => {
+  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  const file = join(folder(t), 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => db.close());
+  const open = () => { const meshes = meshJobs(db, `${file}.previews`, customPacks(db, file), {}); t.after(() => meshes.shutdown()); return meshes; };
+  const takes = meshes => meshes.drafts().motions[0].takes;
+  const firstTake = async meshes => {
+    while (meshes.list().jobs[0].progress !== 'Waiting' || !takes(meshes).length) await sleep(20);
+  };
+  const meshes = open();
+  const { id } = await meshes.motion({ action: 'new', prompt: 'wait after one', duration: 4, takes: 2 });
+  await firstTake(meshes);
+  assert.deepEqual(Object.keys(meshes.list().jobs[0].phases), ['load', 'generate']);
+  await meshes.shutdown();
+
+  const next = open();
+  next.resume();
+  assert.equal(next.list().jobs[0].phases, undefined);
+  while (next.list().jobs[0].progress !== 'Waiting') await sleep(20);
+  next.stop(next.list().jobs[0].id);
+  await next.wait();
+  assert.equal(takes(next).length, 1);
+  assert.equal(next.drafts().motions[0].seconds, undefined, 'a stopped job says nothing about the usual time');
+  await next.motion({ action: 'delete', id });
+
+  await next.motion({ action: 'new', prompt: 'Walk', duration: 4, takes: 2 });
+  await next.wait();
+  assert.deepEqual(Object.keys(next.drafts().motions[0].seconds), ['take', 'fit']);
 });
 
 test('generate.motion-loop: a loop is made as one, and saved as one', async t => {

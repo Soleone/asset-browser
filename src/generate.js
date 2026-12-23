@@ -10,6 +10,8 @@ import { generationQueue } from './generation-queue.js';
 import { startWorker } from './sounds.js';
 
 const model = 'stabilityai/stable-audio-3-medium';
+/** What the queue calls the sound model. */
+export const soundModel = 'audio';
 const maxSeed = 2 ** 32 - 1;
 
 export function soundRequest({ pack, prompt, duration = 3, takes = 1, seed, stereo = false }) {
@@ -66,57 +68,51 @@ export function generationJobs(db, previews, packs, configuredPython) {
   const picks = new Set();
   const pages = new Set();
   const closing = new AbortController();
-  const queue = generationQueue();
+  const queue = generationQueue(db);
   let worker;
-  let idle;
   let draining;
   let loading;
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
-  const modelState = () => loading ? 'loading' : draining ? 'unloading' : worker ? 'ready' : 'off';
-  const list = () => ({ jobs: [...recent.values()].reverse().filter(job => !drafts.get(job.id)?.discarded), setup: setup(), model: modelState() });
+  const list = () => ({ jobs: [...recent.values()].reverse().filter(job => !drafts.get(job.id)?.discarded), setup: setup() });
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const broadcast = (event, data) => {
     for (const page of pages) if (!page.write(frame(event, data))) page.destroy();
   };
   const publish = job => broadcast('job', job);
-  const publishModel = () => broadcast('model', modelState());
   const unload = () => {
-    clearTimeout(idle);
     if (!worker) return draining;
     const old = worker;
     worker = undefined;
+    queue.tell(soundModel, 'unloading', unload);
     draining = old.close().finally(() => {
       draining = undefined;
-      publishModel();
+      queue.tell(soundModel, 'off', unload);
     });
-    publishModel();
     return draining;
-  };
-  const resetIdle = () => {
-    clearTimeout(idle);
-    if (worker && !hasJobs()) idle = setTimeout(unload, 5 * 60_000).unref();
   };
   const warm = () => {
     closing.signal.throwIfAborted();
     const missing = setup();
     if (missing) throw new Error(missing);
     if (loading) return loading;
-    if (worker) return resetIdle();
+    if (worker) return;
     loading = (async () => {
       await draining;
+      await queue.makeRoom(soundModel);
       closing.signal.throwIfAborted();
+      queue.tell(soundModel, 'loading', unload);
       worker = startAudioWorker({ task: 'generation', module: 'generate', python, fake, env, signal: closing.signal });
       const answer = await worker.next();
       if (!answer.ready) throw new Error(answer.error || 'The generator did not report that it was ready');
+      queue.tell(soundModel, 'ready', unload);
+      queue.holds(answer.gb);
     })().catch(async error => {
       await unload();
       throw error;
     }).finally(() => {
       loading = undefined;
-      resetIdle();
-      publishModel();
+      queue.rest();
     });
-    publishModel();
     return loading;
   };
 
@@ -171,8 +167,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       if (stopped()) return;
       job.state = 'running';
       job.startedAt = Date.now();
-      clearTimeout(idle);
-      if (modelState() !== 'ready') {
+      if (loading || !worker) {
         job.progress = 'Loading Stable Audio 3 Medium';
         publish(job);
       }
@@ -187,6 +182,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
           const seed = job.seed === undefined ? undefined : job.seed + i;
           const answer = await worker.ask(JSON.stringify({ prompt: direction?.effective ?? job.prompt, duration: job.duration, seed, stereo: job.stereo, out: temporary }));
           if (answer.error) throw new Error(answer.error);
+          queue.holds(answer.gb);
           if (answer.file !== temporary || !Number.isInteger(answer.seed) || answer.seed < 0 || answer.seed > maxSeed
             || (seed !== undefined && seed !== answer.seed)) throw new Error('Invalid response from the generation worker');
           if (closing.signal.aborted || draft?.discarded) break;
@@ -215,7 +211,6 @@ export function generationJobs(db, previews, packs, configuredPython) {
       job.endedAt = Date.now();
       if (draft?.discarded) removeDraft(job.id);
       else publish(job);
-      resetIdle();
     }
   }
 
@@ -225,10 +220,6 @@ export function generationJobs(db, previews, packs, configuredPython) {
     // Leaves the GPU to another job, also while the model is still loading for a sound tab just opened.
     async release() {
       await loading?.catch(() => {});
-      await unload();
-    },
-    async stopModel() {
-      if (loading || hasJobs()) throw new Error('Wait until model loading or generation finishes before unloading');
       await unload();
     },
     enqueue(input, { draft = false, replace, direction } = {}) {
@@ -248,7 +239,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       recent.set(job.id, job);
       if (recent.size > 24) removeDraft([...recent.values()].find(job => job.endedAt).id);
       publish(job);
-      queue.add(() => run(job, snapshot));
+      queue.add(job.id, () => run(job, snapshot), { needs: soundModel });
       return job;
     },
     wait: queue.done,

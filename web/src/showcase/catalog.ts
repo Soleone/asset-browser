@@ -119,6 +119,7 @@ export function showcaseRequest(path: string, body?: unknown): unknown {
   if (route === "/api/packs") return catalog;
   if (route === "/api/search") return search(params);
   if (route === "/api/mannequin") return { model: null };
+  if (route === "/api/fitting") return { rig: null, fits: [] };
   if (route === "/api/asset" || route === "/api/links" || route === "/api/scene") {
     const asset = assets.find(
       (row) => row.pack === params.get("pack") && row.path === params.get("path"),
@@ -131,7 +132,6 @@ export function showcaseRequest(path: string, body?: unknown): unknown {
       model: asset.media.find(({ role }) => role === "model")?.file ?? null,
       animation: null,
       mesh: null,
-      meshes: [],
       materials: {},
     } satisfies Scene;
   }

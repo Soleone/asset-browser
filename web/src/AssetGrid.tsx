@@ -1,4 +1,4 @@
-import { Box, LoaderCircle, PersonStanding } from "lucide-react";
+import { Box, LoaderCircle, PawPrint, PersonStanding } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { type Draft, type MeshKind, type MeshSnapshot, stopMesh, takeUrl } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,7 @@ const filters = [
 
 export function AssetPicture({ draft }: { draft: Draft }) {
   const take = pickedTake(draft, "cutout") ?? pickedTake(draft, "image");
-  const Icon = draft.kind === "prop" ? Box : PersonStanding;
+  const Icon = { prop: Box, character: PersonStanding, creature: PawPrint }[draft.kind];
   return take ? (
     <img
       src={takeUrl(draft.id, take.id, "picture")}

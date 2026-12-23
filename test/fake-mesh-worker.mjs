@@ -7,12 +7,13 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import sharp from 'sharp';
 
 const png = color => sharp({ create: { width: 8, height: 8, channels: 3, background: color } }).png().toBuffer();
-let loaded = false;
-function load() {
-  if (loaded) return;
-  console.log('model: loading');
-  loaded = true;
-  console.log('model: ready');
+let loaded;
+function load(name) {
+  if (loaded === name) return;
+  if (loaded) console.log('model: off');
+  console.log(`model: loading ${name}`);
+  loaded = name;
+  console.log(`model: ready ${name}`);
 }
 
 async function scene() {
@@ -25,6 +26,7 @@ async function scene() {
 }
 
 async function motion(out, options) {
+  load('kimodo');
   if (options.includes('--prompt=wait')) { console.log('step: Waiting'); await new Promise(() => {}); }
   if (options.includes('--prompt=Loop') !== options.includes('--loop')) throw new Error('Expected --loop only for a loop');
   if (options.includes('--prompt=fail')) throw new Error('Fake motion failure');
@@ -39,15 +41,18 @@ async function motion(out, options) {
   doc.createAnimation('0').addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(root).setTargetPath('translation').setSampler(sampler));
   mkdirSync(out, { recursive: true });
   const option = name => Number(options[options.indexOf(name) + 1]);
+  console.log('phase: generate');
   for (let i = 0; i < option('--takes'); i++) {
+    if (i && options.includes('--prompt=wait after one')) { console.log('step: Waiting'); await new Promise(() => {}); }
     const glb = join(out, `${i}.glb`);
     writeFileSync(glb, await new NodeIO().writeBinary(doc));
     console.log(JSON.stringify({ seed: option('--seed') + i, warnings: i ? ['Barely moves.'] : [], glb }));
   }
+  console.log('phase: fit');
 }
 
 async function execute([step, kind, out, ...rest]) {
-  if (step === 'load') return load();
+  if (step === 'load') return load(kind);
   if (step === 'motion') return motion(kind, rest);
   if (step === 'cutout') {
     console.log('step: Cutting out the reference');
@@ -55,7 +60,7 @@ async function execute([step, kind, out, ...rest]) {
     return writeFileSync(out, await png('#805040'));
   }
   if (step === 'mesh') {
-    load();
+    load(rest.includes('--model') ? rest[rest.indexOf('--model') + 1] : 'trellis2');
     console.log('step: Building the mesh');
     const [stem] = rest;
     mkdirSync(dirname(stem), { recursive: true });
@@ -106,6 +111,10 @@ async function execute([step, kind, out, ...rest]) {
       result.delivery.requestedTriangles = Number(rest[1]);
       result.delivery.route = rest[2];
       writeFileSync(result.fbx, `export ${rest[1]} ${rest[2]}`);
+    }
+    if (kind === 'creature') {
+      result.clips = { Idle: { frames: 82, metres_per_second: 0 }, Walk: { frames: 24, metres_per_second: 0.8 } };
+      result.delivery.build = option('--build');
     }
     if (kind === 'character') {
       result.reference_detail = false;

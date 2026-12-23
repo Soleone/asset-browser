@@ -20,12 +20,16 @@ export function GroupParts({
   const [whole] = value.split("/");
   const parts = partsOf(groups, whole);
   useEffect(() => {
+    const element = row.current;
+    if (!element) return;
     // Buttons that wrapped below the first line are cut off.
     const observer = new ResizeObserver(() => {
-      const [all, ...rest] = [...row.current!.children] as HTMLElement[];
-      setFits(rest.filter((part) => part.offsetTop === all.offsetTop).length);
+      const current = row.current;
+      if (!current) return;
+      const [all, ...rest] = [...current.children] as HTMLElement[];
+      if (all) setFits(rest.filter((part) => part.offsetTop === all.offsetTop).length);
     });
-    observer.observe(row.current!);
+    observer.observe(element);
     return () => observer.disconnect();
   }, [groups, whole]);
 

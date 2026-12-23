@@ -21,14 +21,15 @@ The Generate page and `asset-browser draft` turn a description into a game-ready
 A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over the retained picture, the retained cutout lends its outline, and TRELLIS.2's texture stage paints the retained surface. Its shape encoder reads that surface in, so the mesh itself never changes.
 
 Each step is a command of `make.py` (`images`, `cutout`, `mesh` and `finish`) and runs in its own Python environment in WSL.
-The app keeps `make.py serve` running, so TRELLIS loads once and waits in system memory between jobs. If TRELLIS crashes,
-usually out of GPU memory, that step fails and the model starts again with the next one. Settings per kind are in the
-`KINDS` table:
+The app keeps `make.py serve` running, which keeps the last model loaded, of any kind; TRELLIS waits in system memory between
+jobs. If TRELLIS crashes, usually out of GPU memory, that step fails and the model starts again with the next one. Settings per
+kind are in the `KINDS` table:
 
 | Kind | Triangles | Rebuild grid | Texture |
 | --- | ---: | ---: | ---: |
 | Prop | 5,000 | 192 | 2048 |
 | Character | 30,000 | 512 | 4096 |
+| Creature | 10,000 | 192 | 2048 |
 
 Props stay low because the baked normal map carries the detail. Characters need more triangles and a finer grid,
 or faces turn to mush up close.
@@ -94,6 +95,48 @@ imported instance sets. It is made once and never overwritten, so edits to it sh
 check the saved parent graph and linear scalar maps in a fresh project. On characters, check that the imported
 bone tree starts at `root`, not `pelvis`, and includes `ik_foot_root` and `ik_hand_root`. An assigned skeleton
 alone does not prove that Unreal merged the bone tree.
+
+## Creatures
+
+`make.py finish creature --build wolf` rigs and animates a mesh with the scripts in `creature/`, on the CPU, in about a
+minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-legs.png` or one of
+its own for a lizard, snake, spider, scorpion, ant and beetle), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
+
+| Script | What it does |
+| --- | --- |
+| `prep.py` | Turns the mesh to face -Y at 1.5 m, the length every later step is tuned for. `gate.py` refuses fused legs and large holes. |
+| `shape.py` | Gives it the legs and tail of its build, since the pose picture gives every animal the same ones. `BUILDS` in `make.py` lists them. |
+| `mouth.py` | Cuts the closed muzzle open and adds a lining, teeth and a tongue, each small enough to stay hidden in the closed mouth. |
+| `rig.py` | Finds the joints from the surface (`fit.py`) and weights the skin (`weights.py`). |
+| `plant.py` | Idle, Walk, Trot (`walk.py`) and Run, with feet locked to the ground at one speed. Hooves gallop and keep their front knees straight under load. |
+| `clips.py` | The other clips, keyed by hand in degrees and hip heights in `CLIPS`. Hooves kick instead of swiping and pouncing. |
+| `bake.py` | Back to the asked size; writes GLB, FBX, the preview and `rigged.json` with each clip's length and speed. |
+
+Lizards and snakes share only `mouth.py` and `bake.py` with those. `straighten.py` finds the line through the middle of the
+body and lays it out straight, whatever curve it was drawn in; `reptile.py` puts a chain of joints along it, finds a
+lizard's legs by flooding up from the toes, and makes all clips by bending that line, so a snake follows its own track.
+`straighten.py` refuses a lizard with loose parts, fewer than four legs on the ground, a left
+and a right leg of very different size, or a leg that has a second end in the air.
+TRELLIS builds such lizards from pictures taken from high up or from the front, so `pose-lizard.png` is seen from the side,
+30 degrees up.
+
+Spiders, scorpions, ants and beetles share only `bake.py`. `insect.py` turns the mesh by its symmetry, with the fattest part
+of the body at the back, and finds everything that sticks out by flooding outwards from the middle: the six or eight longest
+parts that reach the ground are the legs. Two matching thick parts in front are the jaws or fangs, two thin ones the
+feelers; a mesh without them gets clips without them. Every part of the shell turns as one piece, except that an ant's
+abdomen curls. Where a low belly would touch the ground, the feet first step closer to the body, and if that isn't enough
+the clip tips the body less (`tips` in the log: how much, and how much closer the feet step). A scorpion's tail is the part
+that ends highest, and its arms are the ones that reach farthest forward. Each scorpion strikes along the lowest arc that
+its tail can take over its own back. Their pictures are seen from 55 degrees up and nearly from the front: six of six meshes
+from there had all their legs, and none of three from 30 degrees up. TRELLIS often adds a few short legs under the belly,
+which `insect.py` cuts off.
+
+`stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
+the take gets a warning, mostly for Run on bulky bodies. `fox.npz` holds the skeleton, the coarse skin and three clips of
+the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox): model by PixelMannen (CC0),
+rig and animation by tomkranis, glTF conversion by AsoboStudio and scurest
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). What is made from it needs that credit; it is saved with each
+creature on four upright legs; the others use none of it.
 
 ## Timing
 

@@ -91,7 +91,7 @@ else:
 
 
 def answer(value):
-    print(json.dumps(value), file=answers, flush=True)
+    print(json.dumps({**value, "gb": round(torch.cuda.memory_reserved() / 2**30, 1)}), file=answers, flush=True)
 
 
 def save_preview(path, vertices, faces, color):
@@ -198,7 +198,7 @@ def make_take(image, back, out, seed, type, lows, low_resolution, kind):
     # merges them into solid shapes; cleanup.py bakes the lost detail back as a normal map.
     low, high = vertices.min(0).values, vertices.max(0).values
     coarse = remesh(vertices, faces, low_resolution, (low + high) / 2, float((high - low).max()))
-    if kind == "prop":
+    if kind != "character":
         drop_hidden(coarse, np.load(ply.with_suffix(".grid.npz")))
     # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
     stats["open_edges"] = {}

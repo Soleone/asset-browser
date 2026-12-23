@@ -13,7 +13,7 @@ import {
 export const activeMesh = (job: MeshJob) => (!job.action || job.action === "draft") && !job.endedAt;
 
 /** Assets in progress and mesh jobs, also those of the CLI. Steps take a while, so the page asks instead of listening. */
-export function useMeshJobs(enabled: boolean) {
+export function useMeshJobs(enabled: boolean, soundsRunning: boolean) {
   const [state, setState] = useState<MeshSnapshot | null>(null);
   const [error, setError] = useState("");
   const refresh = useCallback(
@@ -28,12 +28,12 @@ export function useMeshJobs(enabled: boolean) {
     [],
   );
   const busy =
+    soundsRunning ||
     state?.jobs.some((job) => !job.endedAt) ||
     state?.checking.length ||
     Object.values(state?.models ?? {}).some((models) => models.some(({ progress }) => progress)) ||
     state?.move.progress ||
-    state?.model === "loading" ||
-    state?.model === "unloading";
+    (state?.loaded.model && state.loaded.model.state !== "ready");
   useEffect(() => {
     if (!enabled) return;
     void refresh();
@@ -103,10 +103,23 @@ export function motionStatus({ takes, error }: Motion, job?: MeshJob) {
 
 /** The middle time of earlier takes like this one, in seconds. */
 export function usualSeconds(drafts: Draft[], step: DraftStep, like: Partial<DraftTake>) {
-  const times = drafts
-    .flatMap((draft) => draft.takes[step])
-    .filter((take) => take.model === like.model && take.quality === like.quality)
-    .flatMap((take) => take.seconds ?? [])
-    .sort((a, b) => a - b);
-  return times[Math.floor(times.length / 2)];
+  return middle(
+    drafts
+      .flatMap((draft) => draft.takes[step])
+      .filter((take) => take.model === like.model && take.quality === like.quality)
+      .flatMap((take) => take.seconds ?? []),
+  );
 }
+
+/** The middle time of the phases after loading in earlier motions, in seconds, or nothing before the first one. */
+export function usualMotionSeconds(motions: Motion[], takes: number) {
+  const times = motions.flatMap(({ seconds }) => seconds ?? []);
+  if (!times.length) return;
+  return {
+    generate: middle(times.map(({ take }) => take))! * takes,
+    fit: middle(times.map(({ fit }) => fit))!,
+  };
+}
+
+const middle = (times: number[]): number | undefined =>
+  times.toSorted((a, b) => a - b)[Math.floor(times.length / 2)];
