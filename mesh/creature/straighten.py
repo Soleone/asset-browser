@@ -279,8 +279,11 @@ def main(src, out, kind):
         v[:, 2] -= v[:, 2].min()
         p = surface_points(v, f, 60000)
         wide = trunk(p, u, half, low)
-        if len(limbs(p, wide)) < 4:
+        legs = [len(leg) for leg in limbs(p, wide)]
+        if len(legs) < 4:
             raise Reject('This mesh does not stand on four separate legs')
+        if any(min(pair) < 0.7 * max(pair) for pair in zip(legs[:2], legs[2:])):
+            raise Reject('The left and right legs of this mesh do not match')
         if loose_end(p, wide):
             raise Reject('A leg of this mesh is put together wrong')
     v[:, 1] -= LENGTH / 2
