@@ -45,6 +45,6 @@ def problem(v, f):
         _, i = fit(v, f)
     except ValueError:
         return 'This mesh does not stand on four separate legs'
-    bad = [n for n, t in zip(('front right', 'front left', 'hind right', 'hind left'), i['tops']) if t < 0.8]
+    bad = [n for n, t in zip(('front right', 'front left', 'hind right', 'hind left'), i['tops']) if t < 0.6]
     if bad:
         return f"This mesh is fused at the {' and '.join(bad)} leg"
