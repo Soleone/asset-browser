@@ -33,8 +33,11 @@ function fixture(t) {
   return { db, directory, previews: `${file}.previews`, packs, pack, meshes: startJobs(t, db, `${file}.previews`, packs) };
 }
 
-const run = async (meshes, input) => {
-  const job = meshes.enqueue({ ...(!input.action && !input.image && !input.imageData && { imageOrigin: 'local' }), ...input });
+// Works on a master, or makes an asset in one go and saves it. Resolves to the job.
+const run = async (meshes, { action, ...input }) => {
+  const job = action ? meshes.master({ action, ...input })
+    : await meshes.draft({ action: 'new', imageModel: 'flux2', takes: 1, ...(input.kind === 'prop' && { size: 1 }), auto: true, ...input })
+      .then(({ id }) => meshes.list().jobs.find(job => job.draft === id));
   await meshes.wait();
   return job;
 };
@@ -215,7 +218,7 @@ test('collection: draw with OpenAI, then locally once it is at its usage limit',
 
 test('mesh.master: switch one delivery, restore after failure, reuse after restart and purge privately', async t => {
   const { db, meshes, pack, packs, previews } = fixture(t);
-  const input = { kind: 'prop', prompt: 'Chest', size: 0.7, pack: pack.title };
+  const input = { kind: 'prop', prompt: 'Chest', size: 0.7, triangles: 5000, pack: pack.title };
   const [original] = (await run(meshes, input)).results;
   const glb = readFileSync(original.file);
   const receipt = readFileSync(`${original.file}.json`);
@@ -242,9 +245,6 @@ test('mesh.master: switch one delivery, restore after failure, reuse after resta
   assert.equal((await run(fresh, { ...target, action: 'purge' })).results[0].available, false);
   assert.match((await run(fresh, request)).error, /still be fetched/);
   assert.equal(readFileSync(original.fbx, 'utf8'), 'fbx');
-  const portable = (await run(fresh, { ...input, retain: false })).results[0];
-  assert.equal(portable.master, undefined);
-  assert.equal((await run(fresh, { ...target, path: portable.path, action: 'inspect' })).results[0].bytes, 0);
   assert.deepEqual(readdirSync(packs.masterRoot), []);
 });
 
@@ -274,19 +274,9 @@ test('mesh.master: recover an interrupted swap and refuse to overwrite an extern
   assert.equal(readFileSync(asset.fbx, 'utf8'), 'hand-edited');
 });
 
-test('mesh.images: a prompt without a pack gives image takes to pick from', async t => {
-  const { meshes } = fixture(t);
-  const job = await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', takes: 3 });
-  assert.equal(job.state, 'done', job.error);
-  assert.equal(job.results.length, 3);
-  for (const { image } of job.results) assert.ok(existsSync(image));
-  assert.equal(meshes.image(job.id, 1), job.results[1].image);
-});
-
-test('mesh.build: a picked image becomes a mesh in the pack, with its picture, FBX and reference', async t => {
+test('mesh.build: a description becomes a mesh in the pack, with its picture, FBX and reference', async t => {
   const { db, previews, meshes, pack, packs } = fixture(t);
-  const [{ image }] = (await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', takes: 1 })).results;
-  const job = await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', pack: pack.title, image, size: 0.6 });
+  const job = await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', pack: pack.title, size: 0.6, triangles: 5000 });
   assert.equal(job.state, 'done', job.error);
   const [result] = job.results;
   assert.equal(result.kind, 'static-mesh');
@@ -295,7 +285,7 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   assert.deepEqual(readdirSync(directory).sort(), ['an-iron-bound-chest_1-preview.png', 'an-iron-bound-chest_1-reference.png',
     'an-iron-bound-chest_1.fbx', 'an-iron-bound-chest_1.glb', 'an-iron-bound-chest_1.glb.json']);
   const meta = JSON.parse(readFileSync(join(directory, 'an-iron-bound-chest_1.glb.json'), 'utf8'));
-  assert.deepEqual([meta.kind, meta.size, meta.pick], ['prop', 0.6, 'fake-s42']);
+  assert.deepEqual([meta.kind, meta.size, meta.openEdges], ['prop', 0.6, 3]);
   assert.equal(meta.imageOrigin, 'local');
   assert.equal(meta.imageSeed, 0);
   assert.equal(meta.delivery.triangles, 1);
@@ -303,71 +293,13 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   // A rescan after Unreal import must not split the embedded FBX maps into more assets.
   const extracted = result.fbx.replace(/\.fbx$/, '.fbm');
   mkdirSync(extracted);
-  writeFileSync(join(extracted, 'T_reference-s42_5000_BaseColor.png'), readFileSync(image));
+  writeFileSync(join(extracted, 'T_reference-s42_5000_BaseColor.png'), readFileSync(result.file.replace('.glb', '-reference.png')));
   await scanFolders(db, previews, { log: () => {}, signal: new AbortController().signal });
   const rows = db.prepare('SELECT path, kind, source, previews, media FROM assets WHERE pack = ?').all(pack.pack);
   assert.deepEqual(rows.map(row => [row.path, row.kind]), [['an-iron-bound-chest_1.glb', 'static-mesh']]);
   assert.equal(JSON.parse(rows[0].previews).length, 1);
   assert.equal(JSON.parse(rows[0].media)[0].role, 'model');
   assert.equal(JSON.parse(rows[0].source).generated.prompt, 'An iron-bound chest');
-});
-
-test('generate.models: OpenAI draws takes that keep their origin when picked, and its failure names the local painter', async t => {
-  const { meshes, pack, directory } = fixture(t);
-  await fakeCodex(t, directory);
-  const input = { kind: 'prop', prompt: 'Old chest', imageOrigin: 'openai' };
-  const [take] = (await run(meshes, input)).results;
-  assert.equal(take.imageOrigin, 'openai');
-  assert.equal(meshes.list().model, 'off');
-  const [{ file }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', pack: pack.title, size: 1, image: take.image })).results;
-  assert.equal(JSON.parse(readFileSync(file + '.json')).imageOrigin, 'openai');
-  assert.match((await run(meshes, input)).error, /usage limit.*FLUX\.2 klein/);
-  assert.throws(() => meshes.enqueue({ ...input, takes: 5 }), /up to 4/);
-});
-
-test('generate.reference: queued images keep their bytes, not a path or an inferred provider', async t => {
-  const { meshes, pack, directory } = fixture(t);
-  const input = { kind: 'prop', prompt: 'Old chest', pack: pack.title, size: 1 };
-  const [{ image }] = (await run(meshes, { kind: 'prop', prompt: 'Chest', takes: 1 })).results;
-  const bytes = readFileSync(image);
-  const path = join(directory, 'openai.png');
-  writeFileSync(path, bytes);
-  const first = meshes.enqueue({ ...input, image: path });
-  writeFileSync(path, 'replaced');
-  const imageData = bytes.toString('base64');
-  const second = meshes.enqueue({ ...input, imageData, imageOrigin: 'openai' });
-  assert.ok(!JSON.stringify(meshes.list()).includes(imageData));
-  await meshes.wait();
-  for (const job of [first, second]) {
-    assert.equal(job.state, 'done', job.error);
-    const [{ file }] = job.results;
-    assert.deepEqual(readFileSync(file.replace(/\.glb$/, '-reference.png')), bytes);
-    const meta = JSON.parse(readFileSync(file + '.json'));
-    assert.equal(meta.imageOrigin, job === first ? 'supplied' : 'openai');
-    assert.equal(meta.imageModel, null);
-    assert.equal(meta.imageSeed, undefined);
-  }
-});
-
-test('mesh.failure: invalid or stopped uploads leave the pack alone and the queue usable', async t => {
-  const { meshes, pack, packs } = fixture(t);
-  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
-  const drawn = { ...input, imageOrigin: 'local' };
-  assert.throws(() => meshes.enqueue({ ...input, imageData: 'a'.repeat(23_000_000) }), /16 MiB/);
-  assert.throws(() => meshes.enqueue({ ...input, imageOrigin: 'supplied' }), /Choose an image/);
-  const broken = meshes.enqueue({ ...input, imageData: 'iVBORw0KGgo=' });
-  const stopped = meshes.enqueue(drawn);
-  meshes.stop(stopped.id);
-  await meshes.wait();
-  assert.match(broken.error, /readable PNG/);
-  assert.equal(stopped.state, 'stopped');
-  const { directory } = packs.target(pack.pack);
-  assert.deepEqual(readdirSync(directory), []);
-  writeFileSync(join(directory, 'goblin_1.glb'), 'prior');
-  const next = await run(meshes, input);
-  assert.equal(next.results[0].path, 'goblin_2.glb');
-  assert.equal(readFileSync(join(directory, 'goblin_1.glb'), 'utf8'), 'prior');
-  assert.deepEqual(readdirSync(directory).filter(name => name.startsWith('goblin_1')), ['goblin_1.glb']);
 });
 
 test('mesh.publish: a broken GLB fails indexing without leaving a partial pack', async t => {
@@ -388,18 +320,8 @@ test('mesh.character: without an image it draws one, builds and rigs into a skel
   assert.equal(job.results[0].kind, 'skeletal-mesh');
   const meta = JSON.parse(readFileSync(job.results[0].file + '.json', 'utf8'));
   assert.equal(meta.referenceDetail, false);
-  assert.equal(meta.candidates[meta.pick].stretched_edges, 16);
+  assert.equal(meta.pose.stretched_edges, 16);
   assert.deepEqual(meta.rig, { spanRatio: 1.01, limbOffsetCm: { lowerarm_l: 0.8 } });
-});
-
-test('mesh.request: rejects impossible sizes, unknown kinds and missing images; reports pipeline failures', async t => {
-  const { meshes, pack } = fixture(t);
-  assert.throws(() => meshes.enqueue({ kind: 'prop', prompt: 'A stool', pack: pack.title, size: 0 }), /longest side/);
-  assert.throws(() => meshes.enqueue({ kind: 'vehicle', prompt: 'A cart' }), /kind/);
-  assert.throws(() => meshes.enqueue({ kind: 'prop', prompt: 'A stool', pack: pack.title, size: 1, image: '/nope.png' }), /No image/);
-  const job = await run(meshes, { kind: 'prop', prompt: 'fail' });
-  assert.equal(job.state, 'failed');
-  assert.match(job.error, /Fake model failure/);
 });
 
 test('mesh.fetch: generated meshes plan an import into a fresh folder; characters need the project skeleton', async t => {
@@ -431,7 +353,11 @@ test('mesh.fetch: generated meshes plan an import into a fresh folder; character
 
 test('mesh.model: the service stays loaded between jobs, unloads on request and survives a stopped job', async t => {
   const { meshes, pack } = fixture(t);
-  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title, imageOrigin: 'local' };
+  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
+  const start = async prompt => {
+    const { id } = await meshes.draft({ action: 'new', imageModel: 'flux2', auto: true, ...input, prompt });
+    return meshes.list().jobs.find(job => job.draft === id);
+  };
   assert.equal(meshes.list().model, 'off');
   await meshes.load();
   assert.equal(meshes.list().model, 'ready');
@@ -439,26 +365,14 @@ test('mesh.model: the service stays loaded between jobs, unloads on request and 
   assert.equal(meshes.list().model, 'ready');
   await meshes.unload();
   assert.equal(meshes.list().model, 'off');
-  const stopped = meshes.enqueue({ ...input, prompt: 'wait' });
-  const next = meshes.enqueue(input);
+  const stopped = await start('wait');
+  const next = await start('Goblin');
   while (stopped.progress !== 'Waiting') await new Promise(done => setTimeout(done, 5));
   await assert.rejects(() => meshes.unload(), /Stop mesh generation/);
   meshes.stop(stopped.id);
   await meshes.wait();
   assert.equal(stopped.state, 'stopped');
   assert.equal(next.state, 'done', next.error);
-});
-
-test('mesh.quality: the chosen quality, takes and triangles reach the service and are checked first', async t => {
-  const { meshes, pack } = fixture(t);
-  const input = { kind: 'prop', prompt: 'An urn', pack: pack.title, size: 0.5 };
-  assert.throws(() => meshes.enqueue({ ...input, quality: 'ultra' }), /draft or standard/);
-  assert.throws(() => meshes.enqueue({ ...input, triangles: 100 }), /5000 to 75000/);
-  assert.throws(() => meshes.enqueue({ ...input, takes: 7 }), /1 to 6 mesh takes/);
-  const job = await run(meshes, { ...input, quality: 'draft', takes: 2, triangles: 20000 });
-  assert.equal(job.state, 'done', job.error);
-  const { delivery } = JSON.parse(readFileSync(job.results[0].file + '.json', 'utf8'));
-  assert.deepEqual([delivery.quality, delivery.requestedTriangles, delivery.takes], ['draft', 20000, 2]);
 });
 
 test('generate.steps: stop after the pictures and the mesh, keep every take, and redo only what follows a change', async t => {
@@ -605,4 +519,37 @@ test('generate.models: a picture OpenAI refuses does not take the others with it
   const { takes, error } = meshes.drafts().drafts.find(draft => draft.id === id);
   assert.equal(error, undefined);
   assert.equal(takes.image.length, 1);
+});
+
+test('generate.reference: a picture brought along is built from as it is, and a broken one starts nothing', async t => {
+  const { meshes, pack } = fixture(t);
+  const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#246' } }).png().toBuffer();
+  const input = { kind: 'prop', prompt: 'Old chest', pack: pack.title, imageData: bytes.toString('base64') };
+  const [{ file }] = (await run(meshes, input)).results;
+  assert.deepEqual(readFileSync(file.replace(/\.glb$/, '-reference.png')), bytes);
+  assert.equal(JSON.parse(readFileSync(file + '.json')).imageOrigin, 'supplied');
+  await assert.rejects(run(meshes, { ...input, imageData: 'iVBORw0KGgo=' }), /readable PNG/);
+  await assert.rejects(run(meshes, { ...input, imageData: 'a'.repeat(23_000_000) }), /16 MiB/);
+  assert.equal(meshes.drafts().drafts.length, 1);
+});
+
+test('mesh.publish: an existing file is never overwritten', async t => {
+  const { meshes, pack, packs } = fixture(t);
+  const { directory } = packs.target(pack.pack);
+  writeFileSync(join(directory, 'goblin_1.glb'), 'prior');
+  const job = await run(meshes, { kind: 'character', prompt: 'Goblin', pack: pack.title });
+  assert.equal(job.results[0].path, 'goblin_2.glb');
+  assert.equal(readFileSync(join(directory, 'goblin_1.glb'), 'utf8'), 'prior');
+  assert.deepEqual(readdirSync(directory).filter(name => name.startsWith('goblin_1')), ['goblin_1.glb']);
+});
+
+test('mesh.request: rejects impossible sizes and unknown kinds; reports pipeline failures', async t => {
+  const { meshes, pack } = fixture(t);
+  await assert.rejects(run(meshes, { kind: 'prop', prompt: 'A stool', pack: pack.title, size: 0 }), /longest side/);
+  await assert.rejects(run(meshes, { kind: 'vehicle', prompt: 'A cart' }), /kind/);
+  await assert.rejects(run(meshes, { kind: 'prop', prompt: 'An urn', quality: 'ultra' }), /draft or standard/);
+  await assert.rejects(run(meshes, { kind: 'prop', prompt: 'An urn', triangles: 100 }), /5000 to 75000/);
+  const job = await run(meshes, { kind: 'prop', prompt: 'fail' });
+  assert.equal(job.state, 'failed');
+  assert.match(job.error, /Fake model failure/);
 });

@@ -6,18 +6,15 @@ usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] 
                                      [--skin-of m]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
                                      [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"]
-       python3 make.py build <kind> <out> <image> [--size m] [--quality standard] [--takes n] [--triangles n]
        python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] [--loop] --seed n
        python3 make.py serve
 kind is prop or character. Props need --size, the real length of their longest side in meters. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
 Python env, so this file needs only the standard library. Progress goes to stdout as "step: ..." lines and each result
-as one JSON line. build writes <out>/{cutout,mesh,clean/<take>,rig} and <out>/<image>.json, which lists every take's
-open edges and the pick. Characters also report pose and reference checks for each take.
+as one JSON line, with the open edges of the mesh and, for characters, its pose and reference checks.
 serve keeps the mesh model loaded between jobs: it takes the arguments of one command per stdin line, as a JSON array,
 and ends each with a JSON line holding "end" (null, or the error). ["load"] only loads the model. "model: loading
 <name>", "model: ready <name>" and "model: off" lines follow its state. Closing stdin stops everything, even mid-job.
 motion writes takes of an animation for UE5 Manny, whose mesh it needs, with the scripts in ../motion.
-cutout, mesh and finish are build's steps one at a time, for a pipeline that stops between them.
 --skin-of takes the retained inputs of a finished asset: images paints over its picture, cutout keeps its outline and
 mesh keeps its shape, with new colors and materials.
 """
@@ -26,7 +23,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from selection import pick_character
 from master import retain, restore
 
 HERE = Path(__file__).parent
@@ -64,14 +60,9 @@ KINDS = {
 }
 # What TRELLIS spends on the surface every later step copies. Most of the time goes here, not into triangles.
 QUALITIES = {
-    "draft": {"type": "512", "takes": 1},
-    "standard": {"type": "1024_cascade", "takes": 3},
+    "draft": "512",
+    "standard": "1024_cascade",
 }
-SEEDS = [42, 1, 2, 3, 4, 5]
-
-
-class TrellisStopped(Exception):
-    pass
 
 
 def trellis_env():
@@ -119,7 +110,7 @@ class MeshModel:
             self.worker.wait()
             self.worker = None
             print("model: off", flush=True)
-            raise TrellisStopped("The mesh model stopped, usually because the GPU ran out of memory")
+            raise RuntimeError("The mesh model stopped, usually because the GPU ran out of memory")
 
     def ask(self, model="trellis2", **request):
         self.load(model)
@@ -169,46 +160,6 @@ def images(kind, out, prompt, model, takes, seed, skin_of):
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in range(seed, seed + takes)]}), flush=True)
 
 
-def build(kind, out, image, size, quality, takes, triangles, keep):
-    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True)
-    check_triangles(kind, settings["tris"])
-    measure = real_size(kind, size)
-    mesh_model.load()
-    step("Cutting out the reference")
-    cutout = out / "cutout" / f"{image.stem}.png"
-    mesh_model.ask(cutout=image, out=cutout)
-    seeds = SEEDS[:takes or QUALITIES[quality]["takes"]]
-    candidates, lost = {}, 0
-    for i, seed in enumerate(seeds):
-        take = f"{image.stem}-s{seed}"
-        of = f"take {i + 1} of {len(seeds)}"
-        step(f"Building {of}")
-        try:
-            mesh_model.ask(image=cutout, out=out / "mesh" / take, seed=seed, type=QUALITIES[quality]["type"],
-                        lows=[settings["tris"]], low_resolution=settings["low_resolution"], kind=kind)
-        except TrellisStopped as error:
-            print(f"Skipping {take}: {error}", file=sys.stderr)
-            lost += 1
-            continue
-        candidates[take] = clean(kind, out, take, cutout, measure, settings, of)
-        # Props keep the first take with the fewest open edges, so none can beat one without any.
-        if kind == "prop" and not candidates[take]["open_edges"]:
-            break
-    if not candidates:
-        raise TrellisStopped("The mesh model stopped on every take, usually because the GPU ran out of memory")
-    result = deliver(kind, out, candidates, cutout, settings, "grid")
-    result["delivery"]["quality"] = quality
-    if lost:
-        result["delivery"]["warnings"].append(f"{lost} of {len(seeds)} takes failed; picked from the rest.")
-    if keep:
-        pick = result["pick"]
-        archive = out / f"{image.stem}.master"
-        retain(archive, out / "mesh" / f"{pick}.ply", image, cutout, kind, settings, candidates[pick]["height"],
-               json.loads((out / "mesh" / f"{pick}.json").read_text()))
-        result["master"] = str(archive)
-    finish(out, image.stem, result)
-
-
 def cut_out(image, out, skin_of):
     step("Cutting out the reference")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -229,7 +180,7 @@ def build_skin(cutout, stem, seed, master):
 def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
     triangles = triangles or KINDS[kind]["tris"]
     check_triangles(kind, triangles)
-    pipeline_type = QUALITIES[quality]["type"]
+    pipeline_type = QUALITIES[quality]
     if model == "pixal3d" and pipeline_type not in ("1024_cascade", "1536_cascade"):
         raise ValueError(f"Pixal3D does not support {quality} quality ({pipeline_type}); use standard")
     mesh_model.load(model)
@@ -271,10 +222,8 @@ def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside
             shutil.copyfile(file, inputs / file.name)
     if underside:
         paint_underside(inputs / f"{stem.name}.ply", underside)
-    take = clean(kind, out, stem.name, cutout, measure, settings, "the mesh")
-    if take.get("rig_failed"):
-        raise ValueError("The rig didn't fit this mesh, often because an arm or leg is missing. Try another mesh take.")
-    result = deliver(kind, out, {stem.name: take}, cutout, settings, "grid")
+    take = clean(kind, out, stem.name, cutout, measure, settings)
+    result = deliver(kind, out, stem.name, take, cutout, settings, "grid")
     result["master"] = str(out / "winner.master")
     result["delivery"]["underside"] = underside
     settings["glow"] = result["delivery"]["glow"]
@@ -312,8 +261,8 @@ def replay(kind, out, archive, target, route):
                 "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow"),
                 "assembly": recipe.get("assembly", "freeform")}
     cutout = out / "winner.png"
-    take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings, "the winning take")
-    result = deliver(kind, out, {"winner": take}, cutout, settings, route)
+    take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings)
+    result = deliver(kind, out, "winner", take, cutout, settings, route)
     if not 0 < result["delivery"]["triangles"] <= target * 1.05:
         raise ValueError("Invalid export triangle count")
     if kind == "character" and (take["forearm_cm"] > 2 or take["max_stretch_mm"] > 100):
@@ -321,9 +270,9 @@ def replay(kind, out, archive, target, route):
     finish(out, "winner", result)
 
 
-def clean(kind, out, take, cutout, measure, settings, of):
+def clean(kind, out, take, cutout, measure, settings):
     """Unwraps, bakes and (characters) rigs one take; returns the measurements takes are compared by."""
-    step(f"Baking {of}")
+    step("Baking the mesh")
     tris = settings["tris"]
     folder = out / "clean" / take
     options = ["--reference", cutout] if kind == "character" else []
@@ -340,26 +289,22 @@ def clean(kind, out, take, cutout, measure, settings, of):
     if kind == "prop":
         return {"open_edges": edges, "height": stats["height_m"]}
     assembly = settings.get("assembly", "freeform")
-    step(f"Assembling {of}" if assembly != "freeform" else f"Rigging and checking {of}")
+    step("Assembling the character" if assembly != "freeform" else "Rigging and checking the character")
     try:
         if assembly != "freeform":
             mh_head, mh_body = metahuman_base_paths()
             blender("human_assemble.py", assembly, mh_head, mh_body, folder / f"{take}_{tris}.fbx", out / "rig")
         else:
             blender("rig.py", MANNEQUIN, folder / f"{take}_{tris}.fbx", out / "rig")
-    except subprocess.CalledProcessError:
-        # A malformed candidate (e.g. a missing arm) must not discard the other rigs.
-        print(f"Skipping {take}: rigging failed", file=sys.stderr)
-        return {"open_edges": edges, "height": stats["height_m"], "rig_failed": True}
+    except subprocess.CalledProcessError as error:
+        raise ValueError("The rig didn't fit this mesh, often because an arm or leg is missing. Try another mesh take.") from error
     rig = json.loads((out / "rig" / f"{take}.json").read_text())
     return {"open_edges": edges, "height": stats["height_m"], "reference_detail": stats["reference_detail"],
             "forearm_cm": max(rig["limb_offset_cm"][f"lowerarm_{s}"] for s in ("l", "r")),
             "max_stretch_mm": rig["max_stretch_mm"], "stretched_edges": rig["stretched_edges"]}
 
 
-def deliver(kind, out, candidates, cutout, settings, route):
-    edges = {take: candidate["open_edges"] for take, candidate in candidates.items()}
-    pick = pick_character(candidates) if kind == "character" else min(edges, key=edges.get)
+def deliver(kind, out, pick, measured, cutout, settings, route):
     tris = settings["tris"]
     lod = f"lod{tris}"
     low = out / "clean" / pick / f"{pick}_{tris}"
@@ -373,7 +318,7 @@ def deliver(kind, out, candidates, cutout, settings, route):
         warnings.append("Surface refit skipped; kept original simplified geometry.")
     if not (out / "mesh" / f"{pick}.material.npy").exists():
         warnings.append("Missing scalar maps; used matte fallback.")
-    result = {"kind": kind, "image": str(cutout), "open_edges": edges, "pick": pick, "glb": f"{low}.glb",
+    result = {"kind": kind, "image": str(cutout), "open_edges": measured["open_edges"], "glb": f"{low}.glb",
               "preview": f"{low}-preview.png", "fbx": f"{low}.fbx", "stats": str(stats_file), "palette": stats.get("palette"),
               "delivery": {"seed": reconstruction["seed"], "pipeline": reconstruction["pipeline_type"],
                            "model": reconstruction["model"], "cutoutModel": "ZhengPeng7/BiRefNet",
@@ -384,15 +329,14 @@ def deliver(kind, out, candidates, cutout, settings, route):
                            "route": route, "recipe": 1, "refit": stats.get(f"{lod}_refit", False),
                            "glow": stats.get("glow"), "warnings": warnings}}
     if kind == "character":
-        picked = candidates[pick]
-        if not picked["reference_detail"]:
+        if not measured["reference_detail"]:
             warnings.append("Reference alignment failed; kept baked color.")
-        if picked["forearm_cm"] > 2:
+        if measured["forearm_cm"] > 2:
             warnings.append("Forearm offset exceeds 2 cm.")
-        if picked["max_stretch_mm"] > 100:
+        if measured["max_stretch_mm"] > 100:
             warnings.append("Pose test stretched an edge by more than 10 cm.")
-        result["candidates"] = candidates
-        result["reference_detail"] = picked["reference_detail"]
+        result["pose"] = {key: measured[key] for key in ("forearm_cm", "max_stretch_mm", "stretched_edges")}
+        result["reference_detail"] = measured["reference_detail"]
         result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")
         result["rig"] = str(out / "rig" / f"{pick}.json")
         hands_fbx = out / "rig" / f"{pick}_hands.fbx"
@@ -448,8 +392,6 @@ def execute(argv):
         blender("preview.py", args.fbx)
     elif args.step == "export":
         replay(args.kind, args.out, args.archive, args.target, args.route)
-    elif args.step == "build":
-        build(args.kind, args.out, args.image, args.size, args.quality, args.takes, args.triangles, args.retain)
     elif args.step == "motion":
         motion(args.out, args.body, args.prompt, args.duration, args.takes, args.seed, args.loop)
     elif args.step == "load":
@@ -522,15 +464,6 @@ p.add_argument("--seed", type=int, required=True)
 p.add_argument("--loop", action="store_true", help="keep the part that repeats, and make it repeat without a jump")
 sub.add_parser("load")
 sub.add_parser("serve")
-p = sub.add_parser("build")
-p.add_argument("kind", choices=KINDS)
-p.add_argument("out", type=Path)
-p.add_argument("image", type=Path)
-p.add_argument("--size", type=float)
-p.add_argument("--quality", choices=QUALITIES, default="standard")
-p.add_argument("--takes", type=int, choices=range(1, len(SEEDS) + 1), help="most takes to choose the best from")
-p.add_argument("--triangles", type=int)
-p.add_argument('--retain', action='store_true')
 p = sub.add_parser('preview')
 p.add_argument('fbx', type=Path)
 p = sub.add_parser('export')

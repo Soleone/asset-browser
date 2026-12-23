@@ -114,25 +114,17 @@ asset-browser draft set <id> --underside "plain weathered planks"               
 asset-browser draft set <id> --size 0.8      # meters of the longest side; "auto" estimates it again
 asset-browser draft save <id> --pack "Dungeon Props"
 asset-browser draft new "polished gold" --skin-of "Dungeon Props/iron-key_1.glb"     # another look for a saved mesh
+asset-browser draft new "a wooden stool" --kind prop --style "Bright cartoon" --auto --pack "Dungeon Props"
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
-
-`asset-browser generate --kind` is the older one-shot way: it builds up to three meshes with TRELLIS.2 and saves the best. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
 
 For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
 
 > Match this front-facing A-pose and joint positions. One full-body [character], [distinctive silhouette and materials]. Show both feet and hands, with clear space between limbs and torso. Neutral diffuse light, plain contrasting backdrop, no floor shadow, no text or props. Leave a narrow margin all around.
 
-For props, omit the guide and ask for a single three-quarter view. Reject cropped feet, fused limbs, hidden handles, strong highlights and shapes that disappear at thumbnail size. Save the best take as PNG. In the CLI, use `--image ./take.png --image-origin openai` for a known OpenAI take, `--image-origin local --image-seed 0` for a known FLUX.2 klein 4B take with seed zero, or omit origin for unknown sources. Images drawn by Asset Browser with an intact matching JSON receipt carry their origin and seed automatically. A filename never identifies the provider.
-
-With `generate`, pick the reference yourself, or let the build draw one:
+For props, omit the guide and ask for a single three-quarter view. Reject cropped feet, fused limbs, hidden handles, strong highlights and shapes that disappear at thumbnail size. Save the best take as PNG. In the CLI, use `draft new ... --image ./take.png`.
 
 ```sh
-asset-browser packs create "Dungeon Props"
-asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --takes 4
-asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --image /tmp/asset-browser-mesh-x/images/an-old-wooden-treasure-chest-bound-with-2.png
-asset-browser generate "a wiry green-skinned goblin warrior with leather scraps" --kind character --pack "Dungeon Props"
-asset-browser generate "a heap of old bones" --kind prop --pack "Dungeon Props" --size 0.9 --quality draft --triangles 20000
 asset-browser models                # which models are loaded
 asset-browser models unload mesh    # or: load|unload sound|mesh
 asset-browser models list           # every model Generate knows, installed or not
@@ -142,7 +134,7 @@ asset-browser models folder         # where the downloads are, and their sizes
 asset-browser models move /mnt/d/models
 ```
 
-The first `generate` prints the paths of its reference images. The second builds the one you picked: a prop's `--size` is the length of its longest side in meters, also when it lies flat, and is estimated when you leave it out, which is better than a guess. Characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. `--images local` draws with FLUX.2 klein instead of OpenAI. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
+`--auto` goes through every step without stopping, and with `--pack` it saves the result too. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
 
 Check the saved `.glb.json` for `imageOrigin`, `imageSeed` (if known), selected reconstruction seed, requested and actual triangle counts and warnings in `delivery`. An unknown image model is null. Older packs may lack these fields. Check the mesh in motion and from behind before accepting it; the automatic checks cannot certify anatomy or catch all holes.
 
@@ -150,7 +142,7 @@ Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blend
 
 #### Change the delivery without regenerating
 
-New builds keep the winning inputs. Add `--no-master` to `generate` to skip that. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
+Every saved mesh keeps the inputs it was made from. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
 
 ```sh
 asset-browser master inspect "Dungeon Props" chest_1.glb

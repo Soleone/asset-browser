@@ -61,7 +61,6 @@ async function execute([step, kind, out, ...rest]) {
     mkdirSync(dirname(stem), { recursive: true });
     return writeFileSync(`${stem}.glb`, await scene());
   }
-  if (step === 'build') load();
   mkdirSync(out, { recursive: true });
   if (step === 'images') {
     const [description] = rest;
@@ -80,22 +79,20 @@ async function execute([step, kind, out, ...rest]) {
     console.log(JSON.stringify({ images }));
   } else {
     const [image] = rest;
-    console.log('step: Building meshes');
+    console.log('step: Building the game mesh');
     const low = join(out, 'fake_5000');
     writeFileSync(`${low}.glb`, process.env.FAKE_INVALID_GLB ? 'invalid' : await scene());
     writeFileSync(`${low}.fbx`, 'fbx');
     writeFileSync(`${low}-preview.png`, await png('#404040'));
-    const result = { kind, delivery: { triangles: 1, seed: 42, warnings: ['Test warning'] }, image: join(out, basename(image)), open_edges: { 'fake-s42': 3 }, pick: 'fake-s42',
+    const result = { kind, delivery: { triangles: 1, seed: 42, warnings: ['Test warning'] }, image: join(out, basename(image)), open_edges: 3,
       glb: `${low}.glb`, preview: `${low}-preview.png`, fbx: `${low}.fbx` };
     const option = name => rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined;
     result.delivery.requestedTriangles = Number(option('--triangles') ?? (kind === 'character' ? 30000 : 5000));
-    result.delivery.quality = option('--quality');
-    if (option('--takes')) result.delivery.takes = Number(option('--takes'));
     result.delivery.route = 'grid';
     result.palette = ['#202020', '#40e0d0'];
     result.delivery.underside = rest.find(value => String(value).startsWith('--underside='))?.slice(12);
     if (option('--glow')) result.delivery.glow = { strength: Number(option('--glow')), colors: rest.includes('--glow-colors') ? rest.slice(rest.indexOf('--glow-colors') + 1) : ['#40e0d0'] };
-    if (rest.includes('--retain') || step === 'finish') {
+    if (step === 'finish') {
       result.master = join(out, 'winner.master');
       writeFileSync(result.master, 'winning master');
     }
@@ -106,7 +103,7 @@ async function execute([step, kind, out, ...rest]) {
     }
     if (kind === 'character') {
       result.reference_detail = false;
-      result.candidates = { 'fake-s42': { open_edges: 3, reference_detail: false, forearm_cm: 0.8, max_stretch_mm: 31, stretched_edges: 16 } };
+      result.pose = { forearm_cm: 0.8, max_stretch_mm: 31, stretched_edges: 16 };
       result.rig = join(out, 'rig.json');
       writeFileSync(result.rig, JSON.stringify({ span_ratio: 1.01, limb_offset_cm: { lowerarm_l: 0.8 } }));
     }

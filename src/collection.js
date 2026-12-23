@@ -5,7 +5,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { judgeGlow, judgeMesh, judgePictures, sizeGuide, validSize } from './checks.js';
-import { qualities } from './mesh-generate.js';
 import { UsageLimit, asker, parseVision } from './labelers.js';
 
 const text = { type: 'string' };
@@ -115,7 +114,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
   if (positionals.length !== 1 || !brief.trim() || brief.length > 16000 || !pack?.trim() || !['prop', 'character'].includes(kind)
     || !Number.isInteger(port) || port < 1 || port > 65535 || (!values.auto && !values.status)
     || (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 50))
-    || (values.quality && !qualities.includes(values.quality))) {
+    || (values.quality && !['draft', 'standard'].includes(values.quality))) {
     throw new Error('Use generate collection <brief> --kind prop|character --pack <name> [--count 1..50] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] --auto or --status');
   }
   // Not part of the run's identity, so an interrupted run can go on with other settings.

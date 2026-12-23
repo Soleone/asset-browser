@@ -164,8 +164,8 @@ export async function masterAction(db, packs, job, build) {
     const built = await build(kind, archive);
     if (built.delivery.requestedTriangles !== target || built.delivery.route !== job.route) throw new Error('Unexpected export recipe');
     if (!existsSync(archive)) throw new Error('Master removed during export');
-    cache(dir, nativePath(built.fbx), { ...built.delivery, openEdges: built.open_edges[built.pick],
-      referenceDetail: built.reference_detail, validation: built.candidates?.[built.pick] });
+    cache(dir, nativePath(built.fbx), { ...built.delivery, openEdges: built.open_edges,
+      referenceDetail: built.reference_detail, validation: built.pose });
   }
   const delivery = json(join(destination, 'delivery.json'));
   const mesh = join(destination, 'mesh');

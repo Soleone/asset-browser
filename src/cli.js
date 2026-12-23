@@ -16,7 +16,6 @@ import { meshJobs } from './mesh-generate.js';
 import { saveMotion } from './motion.js';
 import { collection } from './collection.js';
 import { draftCommand } from './draft-cli.js';
-import { reference } from './mesh-reference.js';
 import { addProject, applyFetch, fetchChoices, planFetch, planPackDownload, projectFile, projects, removeProject } from './fetch.js';
 import { parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
@@ -36,10 +35,7 @@ const help = `Usage:
   asset-browser packs custom [--db path | --server port]
   asset-browser packs create <name> [--db path | --server port]
   asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] --auto | --status
-  asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]
-  asset-browser generate <prompt> --kind prop|character [--images openai|local] [--takes n]       reference images to pick from
-  asset-browser generate <prompt> --kind prop|character --pack <name> [--images openai|local | --image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--size meters]
-                         [--quality draft|standard] [--takes n] [--triangles n] [--no-master] [--db path | --server port]
+  asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--db path | --server port]          a sound
   asset-browser draft new <description> --kind prop|character [--size meters] [--style text] [--images model | --image file.png]
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--auto [--pack name]] [--server port]
   asset-browser draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]
@@ -247,7 +243,7 @@ async function generateOnServer(port, input) {
   return generationResult(job);
 }
 
-async function meshOnServer(port, input) {
+async function masterOnServer(port, input) {
   let { job } = await serverJson(port, 'meshes', input);
   let last;
   while (!job.endedAt) {
@@ -296,7 +292,7 @@ async function main([command, ...args]) {
     ['packs', ['scope', 'query', 'cache', 'scratch', 'server', 'stage-worker', 'min-free-gib', 'plan', 'no-pin']],
     ['coverage', ['kind', 'pack']], ['audit-materials', ['pack', 'path']], ['analyze', ['pack', 'model', 'openai-url', 'limit']], ['unreal-exporter', []],
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['projects', []], ['folders', []], ['fetch', ['list', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
-    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop', 'kind', 'image', 'image-origin', 'image-seed', 'images', 'size', 'quality', 'triangles', 'no-master']], ['generated', ['server', 'pack', 'prompt', 'seed']],
+    ['generate', ['pack', 'duration', 'takes', 'seed', 'server', 'status', 'stop']], ['generated', ['server', 'pack', 'prompt', 'seed']],
     ['master', ['triangles', 'route', 'server']], ['models', ['server']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
@@ -306,7 +302,7 @@ async function main([command, ...args]) {
   const options = [...commandOptions.get(command)];
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin', 'no-master'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
   if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
@@ -314,10 +310,7 @@ async function main([command, ...args]) {
       : ['remove', 'download', 'create'].includes(positionals[0]) ? positionals.length !== 2 : positionals.length > 1)
     : command === 'generate' ? (values.status || values.stop !== undefined
       ? positionals.length > 0 || (values.status && values.stop !== undefined) || Object.keys(values).some(key => !['status', 'stop', 'server'].includes(key))
-      : positionals.length !== 1 || (!values.pack && !values.kind) || (values.kind && (values.duration || values.seed))
-        || (!values.kind && (values.image || values.images || values.size || values.quality || values.triangles))
-        || (values.image ? values.images !== undefined : values['image-origin'] !== undefined || values['image-seed'] !== undefined)
-        || (values.images && !['openai', 'local'].includes(values.images)))
+      : positionals.length !== 1 || !values.pack)
     : command === 'master' ? positionals.length !== 3 || !['inspect', 'purge', 'export', 'preview'].includes(positionals[0])
       || (positionals[0] === 'export' ? !values.triangles : values.triangles !== undefined || values.route !== undefined)
     : command === 'models' ? positionals.length > 0 && !(positionals.length === 1 && ['list', 'folder'].includes(positionals[0]))
@@ -335,13 +328,9 @@ async function main([command, ...args]) {
   const packScope = values['pack-scope'];
   const packAction = command === 'packs' && ['custom', 'create'].includes(positionals[0]) ? positionals[0] : null;
   const generationStatus = command === 'generate' && (values.status || values.stop !== undefined);
-  const meshInput = command === 'master' ? { action: positionals[0], pack: positionals[1], path: positionals[2], route: values.route,
-    triangles: integer(values.triangles, undefined, 'triangles', 5000, 120000) }
-    : command === 'generate' && !generationStatus && values.kind && { kind: values.kind, prompt: positionals[0], pack, retain: !values['no-master'],
-    image: values.image && resolve(values.image), imageOrigin: values['image-origin'] ?? values.images,
-    imageSeed: integer(values['image-seed'], undefined, 'image-seed', 0, Number.MAX_SAFE_INTEGER), size: values.size === undefined ? undefined : Number(values.size),
-    quality: values.quality, triangles: integer(values.triangles, undefined, 'triangles', 1, 120000), takes: integer(values.takes, undefined, 'takes', 1, 8) };
-  const generationInput = command === 'generate' && !generationStatus && !meshInput && { pack, prompt: positionals[0],
+  const masterInput = command === 'master' && { action: positionals[0], pack: positionals[1], path: positionals[2], route: values.route,
+    triangles: integer(values.triangles, undefined, 'triangles', 5000, 120000) };
+  const generationInput = command === 'generate' && !generationStatus && { pack, prompt: positionals[0],
     duration: values.duration === undefined ? 3 : Number(values.duration),
     takes: integer(values.takes, 1, 'takes', 1, 4), seed: integer(values.seed, undefined, 'seed', 0, 2 ** 32 - 1) };
   const motion = command === 'generated' && positionals[0] === 'motion' && { pack, prompt: values.prompt,
@@ -428,7 +417,7 @@ async function main([command, ...args]) {
     console.log(JSON.stringify(await response.json(), null, 2));
     return;
   }
-  const unknownKind = command !== 'generate' && values.kind?.replace(/^-/, '').split(',').find(kind => !kinds.includes(kind));
+  const unknownKind = values.kind?.replace(/^-/, '').split(',').find(kind => !kinds.includes(kind));
   if (unknownKind) throw new Error(`Unknown kind: ${unknownKind}`);
   const limit = integer(values.limit, command === 'analyze' ? 50 : 30, 'limit', 1, 1000);
   const offset = integer(values.offset, 0, 'offset', 0, Number.MAX_SAFE_INTEGER);
@@ -437,16 +426,8 @@ async function main([command, ...args]) {
   const includeMannequin = values['include-mannequin'];
   if (values.server !== undefined) {
     const port = integer(values.server, null, 'server', 1, 65535);
-    if (generationInput || generatedAsset || meshInput || motion) {
-      if ((meshInput?.action || meshInput?.retain === false) && !(await serverJson(port, 'meshes')).masters) throw new Error('Restart with a master-aware server or use --db');
-      // A WSL image path may be private to the client, not visible to the Windows server.
-      if (meshInput?.image) {
-        if (!(await serverJson(port, 'meshes')).acceptsImageData) throw new Error('Restart with the updated Asset Browser server or use --db for a local image build');
-        const { bytes, imageOrigin, imageSeed } = reference(meshInput);
-        Object.assign(meshInput, { imageData: bytes.toString('base64'), imageOrigin, imageSeed });
-        delete meshInput.image;
-      }
-      const result = meshInput ? await meshOnServer(port, meshInput) : generationInput ? await generateOnServer(port, generationInput)
+    if (generationInput || generatedAsset || masterInput || motion) {
+      const result = masterInput ? await masterOnServer(port, masterInput) : generationInput ? await generateOnServer(port, generationInput)
         : motion ? await serverJson(port, 'generated/motion', motion) : await serverJson(port, 'generated/delete', generatedAsset);
       if (result.error) process.exitCode = 1;
       console.log(JSON.stringify(result, null, 2));
@@ -531,14 +512,14 @@ async function main([command, ...args]) {
     if (packAction) result = packAction === 'create' ? { pack: sounds.create(positionals[1]) } : { packs: sounds.list() };
     if (generatedAsset) result = sounds.delete(generatedAsset);
     if (motion) result = await saveMotion(db, previews, sounds, motion);
-    if (meshInput) {
+    if (masterInput) {
       const meshes = meshJobs(db, previews, sounds, config);
       let job;
       const interrupt = () => { if (job && !job.endedAt && job.state !== 'stopping') meshes.stop(job.id); };
       process.once('SIGINT', interrupt).once('SIGTERM', interrupt);
       const progress = setInterval(() => { if (job?.progress !== progress.last) console.error(progress.last = job?.progress); }, 2000);
       try {
-        job = meshes.enqueue(meshInput);
+        job = meshes.master(masterInput);
         await meshes.wait();
         result = generationResult(job);
       } finally {

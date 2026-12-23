@@ -177,34 +177,20 @@ export type MeshKind = "prop" | "character";
 export type MeshQuality = "draft" | "standard";
 export type HumanAssembly = "freeform" | "metahuman-garment";
 export type ModelState = "off" | "loading" | "ready" | "unloading";
-type MeshInput = {
+export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> & {
+  /** "draft", "motion", or what is done to a master. */
+  action: string;
   kind: MeshKind;
   prompt: string;
   pack?: string;
-  image?: string;
-  imageData?: string;
-  retain?: boolean;
-  imageOrigin?: "supplied" | "openai" | "local";
-  /** Meters of its longest side. Estimated without. */
-  size?: number;
-  /** Images to draw without a pack, else the most meshes to choose the best from. */
-  takes?: number;
-  quality?: MeshQuality;
   triangles?: number;
+  draft?: string;
+  motion?: string;
+  step?: DraftStep | "save";
+  startedAt?: number;
+  /** The mesh it saved. */
+  results: { pack: string; path: string; kind: string; warnings?: string[] }[];
 };
-/** An images-only job lists drawn images; a build lists the mesh it saved. */
-type MeshResult =
-  | { image: string }
-  | { pack: string; path: string; kind: string; warnings?: string[] };
-export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
-  MeshInput & {
-    action?: string;
-    draft?: string;
-    motion?: string;
-    step?: DraftStep | "save";
-    startedAt?: number;
-    results: MeshResult[];
-  };
 /** Parts in these colors give off light. Without colors, the brightest parts do. */
 export type Glow = { strength: number; colors?: string[] };
 export const draftSteps = ["image", "cutout", "mesh", "finish"] as const;

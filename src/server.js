@@ -285,8 +285,8 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, status);
   }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes') {
-    if (importing?.busy()) throw new Error('Stop the import before generating meshes');
-    return sendJson(res, 200, { job: meshes.enqueue(await readJson(req, 22 * 1024 * 1024)) });
+    if (importing?.busy()) throw new Error('Stop the import before using a master');
+    return sendJson(res, 200, { job: meshes.master(await readJson(req)) });
   }
   if (meshes && req.method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, await meshes.modelFiles());
   if (meshes && req.method === 'POST' && url.pathname === '/api/models/pick-folder') return sendJson(res, 200, await meshes.modelFiles('pick'));
@@ -326,13 +326,6 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (!file) return sendJson(res, 404, { error: 'That take no longer exists' });
     // A take never changes once made.
     res.writeHead(200, { 'Content-Type': draftFile[3] === 'scene' ? 'model/gltf-binary' : 'image/png', 'Cache-Control': 'max-age=31536000, immutable' });
-    return createReadStream(file).on('error', () => res.end()).pipe(res);
-  }
-  const meshImage = url.pathname.match(/^\/api\/meshes\/image\/([\w-]+)\/(\d+)$/);
-  if (meshes && req.method === 'GET' && meshImage) {
-    const file = meshes.image(meshImage[1], Number(meshImage[2]));
-    if (!file) return sendJson(res, 404, { error: 'That image is no longer available' });
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
     return createReadStream(file).on('error', () => res.end()).pipe(res);
   }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/model') {

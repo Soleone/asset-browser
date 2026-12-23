@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { reference } from './mesh-reference.js';
+import { readPicture } from './mesh-reference.js';
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const number = value => value === undefined ? undefined : Number(value);
@@ -43,7 +43,7 @@ export async function draftCommand(args, defaultPort, api) {
       if (!path) throw new Error('--skin-of needs a saved mesh, like "Dungeon Props/iron-key_1.glb"');
       return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, takes: settings.takes, skinOf: { pack, path } }));
     }
-    const image = values.image && { imageData: reference({ image: resolve(values.image) }).bytes.toString('base64') };
+    const image = values.image && { imageData: readPicture(resolve(values.image)) };
     return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, ...settings, ...image }));
   }
   if (action === 'show' && rest.length === 1) {

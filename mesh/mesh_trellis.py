@@ -1,8 +1,7 @@
-"""Stage 2: reference image -> cutout -> high-poly mesh with TRELLIS.2-4B (MIT), or with Pixal3D (MIT) when started
+"""Stage 2: cutout -> high-poly mesh with TRELLIS.2-4B (MIT), or with Pixal3D (MIT) when started
 with "pixal3d", in that model's env. Loads once, then takes one JSON request per line on stdin and answers each with
 one JSON line; make.py keeps it running between jobs.
 
-{"cutout": <image>, "out": <png>} cuts the object out with BiRefNet, so the model doesn't build the floor or shadows in.
 {"image": <cutout>, "out": <stem>, "seed", "type", "lows", "low_resolution", "kind"} builds one take.
 {"skin_of": <high.ply>, "image": <cutout>, "out": <stem>, "seed"} paints an earlier take's surface to match a new
 picture and writes the same files, except the low meshes. TRELLIS only.
@@ -103,13 +102,6 @@ def save_preview(path, vertices, faces, color):
     with open(path, "wb") as out:
         out.write(struct.pack("<4sII", b"glTF", 2, 28 + len(scene) + len(data)))
         out.write(struct.pack("<I4s", len(scene), b"JSON") + scene + struct.pack("<I4s", len(data), b"BIN\0") + data)
-
-
-def cut_out(image, out):
-    out.parent.mkdir(parents=True, exist_ok=True)
-    pipeline.rembg_model.to("cuda")
-    pipeline.rembg_model(Image.open(image).convert("RGB")).save(out)
-    pipeline.rembg_model.cpu()
 
 
 def on_surface(points, vertices, faces):
@@ -245,9 +237,6 @@ answer({"ready": MODEL})
 for line in sys.stdin:
     request = json.loads(line)
     request["out"] = Path(request["out"])
-    if "cutout" in request:
-        cut_out(request["cutout"], request["out"])
-    else:
-        (make_skin if "skin_of" in request else make_take)(**request)
-        torch.cuda.empty_cache()
+    (make_skin if "skin_of" in request else make_take)(**request)
+    torch.cuda.empty_cache()
     answer({"done": str(request["out"])})

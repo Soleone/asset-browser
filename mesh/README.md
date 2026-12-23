@@ -1,28 +1,25 @@
 # Mesh generation
 
-`asset-browser generate --kind prop|character` turns a description into a game-ready mesh in a custom pack:
+The Generate page and `asset-browser draft` turn a description into a game-ready mesh in a custom pack:
 
-1. [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0) draws reference images.
-   Characters are drawn over the UE5 mannequin's A-pose, so they fit its skeleton.
+1. An image model draws pictures. Characters are drawn over the UE5 mannequin's A-pose, so they fit its skeleton.
 2. [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) (MIT) cuts the object out.
-3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds up to three meshes from different seeds.
+3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds the mesh.
 4. Blender unwraps the low-poly mesh with xatlas and bakes base color, normal, roughness and metallic maps.
-   It adds a convex collision hull and writes FBX for Unreal, GLB for Browse and a preview render.
-5. Props keep the take with the fewest open edges, and stop at the first one without any. For characters, `rig.py` transfers mannequin skin weights,
-   smooths them along connected edges, limits them to eight influences and tests both legs in bent poses.
-   `selection.py` compares all rigged takes. It avoids large increases in open edges, stretch spikes over 10 cm
-   and forearm offsets over 2 cm, then prefers successful reference alignment. It counts edges growing by over
-   2 cm in either pose and breaks near ties (within 10%) by open edges. These are heuristics, not a cloth or
-   animation simulation. Check `candidates` in the published `.glb.json` for per-take measurements.
+   It adds collision and writes FBX for Unreal, GLB for Browse and a preview render.
+5. For characters, `rig.py` transfers mannequin skin weights, smooths them along connected edges, limits them to eight
+   influences and tests both legs in bent poses. A stretch spike over 10 cm, a forearm offset over 2 cm or a failed
+   reference alignment becomes a warning on the take. `stretched_edges` counts edges growing by over 2 cm in either pose.
+   These are heuristics, not a cloth or animation simulation. The published `.glb.json` keeps them under `pose`.
    Bulky coats stay on the body when an arm lifts, while wide sleeves and shoulder plates follow the arm.
    `clothing_vertices` in the rig JSON counts what was moved off the arms. A sleeve the mesh model fused to the coat still stretches.
 
 A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over the retained picture, the retained cutout lends its outline, and TRELLIS.2's texture stage paints the retained surface. Its shape encoder reads that surface in, so the mesh itself never changes.
 
-The Generate page and `asset-browser draft` run these one at a time with `make.py images`, `cutout`, `mesh` and `finish`, so someone
-can look in between. `make.py build` chains them; each one runs in its own Python environment in WSL. The app keeps `make.py serve`
-running, so TRELLIS loads once and waits in system memory between jobs. If TRELLIS crashes, usually out of GPU memory,
-that take is skipped and the model starts again for the next one. Settings per kind are in the `KINDS` table:
+Each step is a command of `make.py` (`images`, `cutout`, `mesh` and `finish`) and runs in its own Python environment in WSL.
+The app keeps `make.py serve` running, so TRELLIS loads once and waits in system memory between jobs. If TRELLIS crashes,
+usually out of GPU memory, that step fails and the model starts again with the next one. Settings per kind are in the
+`KINDS` table:
 
 | Kind | Triangles | Rebuild grid | Texture |
 | --- | ---: | ---: | ---: |
@@ -44,11 +41,10 @@ and new intersections between triangles without shared vertices. If the checks d
 original mesh. This improves fit without adding triangles; it doesn't repair existing holes or restore missing
 anatomy. Check `lod<budget>_refit` in the cleanup JSON. For manual bakes pass the same `--low-resolution` as
 in `mesh_trellis.py`; omit it to keep the original positions. `make.py` passes it automatically.
-`QUALITIES` sets what TRELLIS itself spends: `standard` runs `1024_cascade` with up to three takes, `draft` runs `512`
-with one. The high-poly mesh always keeps up to 1M faces. In a benchmark of props from 100k to 1M faces, the size
+`QUALITIES` sets what TRELLIS itself spends: `standard` runs `1024_cascade`, `draft` runs `512`. The high-poly mesh always keeps up to 1M faces. In a benchmark of props from 100k to 1M faces, the size
 changed the GPU work by about a second and the bake by about 5 s per take, while 100k lost visible detail.
 
-For a replayable build pass `--retain` to `make.py build`. Only the winning take goes into `<image>.master`: colored high PLY, aligned scalar data if present, matching simplified PLY, source, cutout and a checksummed recipe. No model tensors. `python3 mesh/make.py export prop /tmp/new-job <image>.master 75000 direct` runs the CuMesh environment and Blender, without loading AI models. Use an empty output folder. `grid` at the original target reads the saved simplified PLY. The application also caches the original FBX for exact restoration. Run `python3 test/mesh_master_test.py` for archive integrity and a model-free replay check.
+`make.py finish` writes everything needed to do it again into `winner.master`: colored high PLY, aligned scalar data if present, matching simplified PLY, source, cutout and a checksummed recipe. No model tensors. `python3 mesh/make.py export prop /tmp/new-job winner.master 75000 direct` runs the CuMesh environment and Blender, without loading AI models. Use an empty output folder. `grid` at the original target reads the saved simplified PLY. The application also caches the original FBX for exact restoration. Run `python3 test/mesh_master_test.py` for archive integrity and a model-free replay check.
 
 Test the geometry guards with `$MESH_MODELS/blender -b --python-exit-code 1 --python test/mesh_surface_test.py`.
 
