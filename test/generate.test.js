@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openCatalog, search } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
+import { planFetch } from '../src/fetch.js';
 import { addFolder, packId, scanFolders } from '../src/folders.js';
 import { serve } from '../src/server.js';
 
@@ -169,6 +170,12 @@ test('generate.discard: preview drafts, pick only the wanted take, and discard o
   assert.equal(saved.preview, wanted.preview);
   assert.equal((await read('search?q=scraping&in=source')).results.length, 1);
   assert.equal(JSON.parse(readFileSync(`${saved.file}.json`, 'utf8')).seed, wanted.seed);
+  // browse.add-sound: it goes into a project like the other generated assets.
+  const project = join(directory, 'Game.uproject');
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  const { blockers, packs, generated } = planFetch(db, [saved], project);
+  assert.deepEqual([blockers, packs], [[], []]);
+  assert.deepEqual(generated, [{ pack, path: saved.path, kind: 'sound', sound: saved.file, to: `/Game/Generated/Foley/scraping_latch_${wanted.seed}` }]);
   assert.deepEqual(readdirSync(packDir).sort(), [saved.path, `${saved.path}.json`]);
 
   // A rejected submission must not discard the takes the user was reviewing.

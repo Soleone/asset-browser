@@ -2,7 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -42,7 +42,7 @@ export const packsFolder = project => projectSettings(project).packsFolder;
 
 // The folder in a project that one generated asset is imported into.
 export const generatedFolder = (folder = '/Game', pack, path) =>
-  `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
+  `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, extname(path)).replace(/\W+/g, '_')}`;
 
 // Generated meshes import from their FBX into a fresh folder each: re-importing over old textures keeps stale ones.
 // A motion has no FBX until it is added.
@@ -61,6 +61,10 @@ function planGenerated(db, picks, project, content, nanite) {
     if (kind === 'animation') {
       if (!existsSync(nativePath(file))) blockers.push(`${path}: its file is missing at ${file}`);
       return { pack, path, kind, clip: file, to, skeleton: characterSkeleton };
+    }
+    if (kind === 'sound') {
+      if (!existsSync(nativePath(file))) blockers.push(`${path}: its file is missing at ${file}`);
+      return { pack, path, kind, sound: file, to };
     }
     const fbx = file.replace(/\.glb$/i, '.fbx');
     if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
@@ -88,7 +92,7 @@ function planGenerated(db, picks, project, content, nanite) {
   });
   if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
   if (nanite !== 'inherit' && !items.some(item => item.kind === 'static-mesh')) throw new Error('Nanite overrides need a generated static mesh');
-  if (items.some(item => item.kind !== 'static-mesh' && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
+  if (items.some(item => !['static-mesh', 'sound'].includes(item.kind) && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
     blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters and motions`);
   }
   return { items, blockers, conflicts };
@@ -171,10 +175,10 @@ function catalogPackages(db, pack) {
 export function planFetch(db, chosen, project, nanite = 'inherit', update) {
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
-  const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated.kind') IS NOT NULL");
+  const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated') IS NOT NULL");
   const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content, nanite);
   let review;
-  if (chosen.length === 1 && generated.items.length && generated.items[0].kind !== 'animation' && engine === '5.9') {
+  if (chosen.length === 1 && generated.items.length && generated.items[0].fbx && engine === '5.9') {
     try {
       const candidate = reviewUpdate(project, generated.items[0]);
       if (candidate.recover || !generated.blockers.length) review = candidate;
@@ -313,8 +317,8 @@ async function importGenerated(plan, { onPhase, ...options }) {
 }
 
 async function runImport(editor, generated) {
-  const items = generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman, poses }) => ({
-    fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow,
+  const items = generated.map(({ fbx, sound, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman, poses }) => ({
+    ...(fbx && { fbx: windowsPath(nativePath(fbx)) }), ...(sound && { sound: windowsPath(nativePath(sound)) }), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow,
     ...(assembly && { assembly }),
     ...(handsFbx && { handsFbx: windowsPath(nativePath(handsFbx)) }),
     ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([k, v]) => [k, windowsPath(nativePath(v))])) }),

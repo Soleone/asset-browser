@@ -64,6 +64,14 @@ test("browse.add-motion: a saved motion can be added, a clip from an ordinary fo
   ).toBe(true);
 });
 
+test("browse.add-sound: a generated sound can be added, one from an ordinary folder cannot", () => {
+  const file = "sounds/bell.wav";
+  expect(canAddToProject({ kind: "sound", metadata: { file } })).toBe(false);
+  expect(
+    canAddToProject({ kind: "sound", metadata: { file, generated: { prompt: "A bell" } } }),
+  ).toBe(true);
+});
+
 test("browse.update: normal adds never send approval; updates send the reviewed token", async () => {
   const bodies: unknown[] = [];
   vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {

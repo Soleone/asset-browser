@@ -1,7 +1,7 @@
-"""Imports generated meshes (asset-browser generate --kind) into the open editor, ready to place.
+"""Imports generated meshes, motions and sounds into the open editor, ready to place.
 
 fetch sends this file with a call to run(items) appended; each item is {"fbx", "to", "kind"} plus "skeleton" and
-"postProcess" for characters, or "skeleton" and "poses" for motions. Runs inside the project's editor through MCP and saves what it imports.
+"postProcess" for characters, or "skeleton" and "poses" for motions. A sound has "sound", its WAV, instead of "fbx". Runs inside the project's editor through MCP and saves what it imports.
 """
 from contextlib import contextmanager
 from hashlib import sha256
@@ -241,6 +241,22 @@ def import_motion(item):
     return {"to": item["to"], "assets": imported, "warnings": []}
 
 
+def import_sound(item):
+    task = unreal.AssetImportTask()
+    task.filename = item["sound"]
+    task.destination_path = item["to"]
+    task.destination_name = item["to"].rsplit("/", 1)[-1]
+    task.automated = True
+    task.save = False
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    imported = [str(path) for path in task.imported_object_paths]
+    if len(imported) != 1 or not isinstance(unreal.load_asset(imported[0]), unreal.SoundWave):
+        raise RuntimeError(f"Expected one sound from {item['sound']}, got {imported or 'nothing'}; see the Output Log")
+    if not unreal.EditorAssetLibrary.save_directory(item["to"]):
+        raise RuntimeError(f"Could not save {item['to']}")
+    return {"to": item["to"], "assets": imported, "warnings": []}
+
+
 def import_metahuman_garment(item):
     """Import a UE 5.9 MetaHuman preset + AI-generated garment/hands onto metahuman_base_skel."""
     to = item["to"]
@@ -354,6 +370,8 @@ def import_one(item, *, reuse_parent=False):
         raise RuntimeError('Recover the interrupted update before importing this mesh.')
     if folder.exists() or unreal.EditorAssetLibrary.list_assets(item['to'], recursive=True):
         raise RuntimeError(f"{item['to']} already exists. Fetch will not overwrite it.")
+    if item["kind"] == "sound":
+        return import_sound(item)
     if item.get('sha256') and sha256(Path(item['fbx']).read_bytes()).hexdigest() != item['sha256']:
         raise RuntimeError('FBX changed since planning. Check the master and plan the import again.')
     if item.get('assembly') == 'metahuman-garment':
