@@ -11,11 +11,14 @@ import {
 } from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { type Asset } from "@/api";
-import { FPS, type Cue, canAudition, plan, readMotion } from "@/audition";
+import { FPS, type Cue, canAudition, plan, readMotion, remarks } from "@/audition";
 import { IconButton } from "@/Tip";
 import { Button } from "@/components/ui/button";
 import { fitClip } from "@/viewers/fit-clip";
 import { Fit, type Materials, Studio, WithMaterials, dress, sceneOf } from "@/viewers/ModelView";
+
+/** Roles that end with no foot on the ground, so none can slide. */
+const UNPLANTED = ["Jump", "Fall", "Death"];
 
 export type Step = { role: string; url: string };
 
@@ -41,7 +44,12 @@ export default function AuditionView({ character, steps }: { character: Asset; s
           tracks.filter((track) => track.name !== "root.position"),
         ),
     );
-    return { clips, order, ...plan(order.map((i) => motions[i])) };
+    return {
+      clips,
+      order,
+      notes: remarks(new Map(steps.map(({ role }, i) => [role, motions[order[i]]]))),
+      ...plan(order.map((i) => motions[i])),
+    };
   }, [able, body, file, files, steps, urls]);
   const [paused, setPaused] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -115,11 +123,21 @@ export default function AuditionView({ character, steps }: { character: Asset; s
           aria-label="Switches"
           className="grid gap-x-4 gap-y-1 text-sm text-muted-foreground sm:grid-cols-2"
         >
-          {played.switches.map(({ slide }, i) => (
-            <li key={i} className="tabular-nums">
-              {steps[i].role} to {steps[(i + 1) % steps.length].role.toLowerCase()}: feet slide{" "}
-              {Math.round(slide * 100)} cm
-            </li>
+          {played.switches.map(
+            ({ slide }, i) =>
+              !UNPLANTED.includes(steps[i].role) && (
+                <li key={i} className="tabular-nums">
+                  {steps[i].role} to {steps[(i + 1) % steps.length].role.toLowerCase()}: feet slide{" "}
+                  {Math.round(slide * 100)} cm
+                </li>
+              ),
+          )}
+        </ul>
+      )}
+      {played.notes.length > 0 && (
+        <ul aria-label="Worth a look" className="flex flex-col gap-1 text-sm">
+          {played.notes.map((note) => (
+            <li key={note}>{note}</li>
           ))}
         </ul>
       )}

@@ -1,13 +1,12 @@
 import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type Asset, type MotionSet, loadMotionSets, saveMotionSet } from "@/api";
-import { ROLES, type Role, clipUrl, openSet } from "@/clips";
+import { type Chosen, clipUrl, openSet } from "@/clips";
 import { FilterSelect } from "@/FilterSelect";
 import { IconButton } from "@/Tip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-type Chosen = Partial<Record<Role, string>>;
 const NONE = "";
 
 /** Saves the chosen clips under a name, and opens saved ones on any character they fit. */
@@ -40,8 +39,8 @@ export function MotionSets({
     );
   }, []);
   const name = draft.trim();
-  const picked = ROLES.flatMap((role) => {
-    const clip = clips.find((clip) => clipUrl(clip) === chosen[role]);
+  const picked = Object.entries(chosen).flatMap(([role, url]) => {
+    const clip = clips.find((clip) => clipUrl(clip) === url);
     return clip ? [{ role, pack: clip.pack, path: clip.path }] : [];
   });
   const current = sets.find((set) => set.name === opened);
@@ -49,7 +48,11 @@ export function MotionSets({
   const same = sets.find((set) => set.name === name);
   const saved = same && openSet(same, clips);
   const unchanged =
-    saved && !saved.missing.length && ROLES.every((role) => saved.chosen[role] === chosen[role]);
+    saved &&
+    !saved.missing.length &&
+    Object.keys({ ...saved.chosen, ...chosen }).every(
+      (role) => saved.chosen[role] === chosen[role],
+    );
   return (
     <div className="flex flex-col gap-2 border-t pt-3 text-sm">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -107,7 +110,7 @@ export function MotionSets({
       </div>
       {missing.length > 0 && (
         <p role="status" className="text-muted-foreground">
-          {missing.join(" and ")} left out: this character has no such clip, or its pack is gone.
+          Left out {missing.join(", ")}: this character has no such clip, or its pack is gone.
         </p>
       )}
       {error && (

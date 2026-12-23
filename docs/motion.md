@@ -14,7 +14,24 @@ For the reasoning behind the workflow, see [Generative animation field notes](ge
 2. Choose 2 to 6 seconds and 1 to 4 takes. The model takes one to two minutes to load, then about 10 seconds a take, and up to a minute to put them on Manny. **Stop** ends the job. Turn on **Loop** for a walk or an idle: it keeps the part that repeats best, at least 1.5 seconds, and plays on without a jump.
 3. Compare the takes, which play side by side. Drag to look at hands and feet. A note under a take says when it clearly misses the description or a hand sinks into the body. No note doesn't mean it looks good.
 4. **Save** the ones you like to a pack, and **Open in Browse** to see one there. On a generated character, find it under **Mannequin previews**.
-5. **Play clips together**, on a character's page in Browse, plays an idle, walk, run and stop one after another so you can judge how they fit. It says how far the feet slide at each switch. Pick other clips below it, then name them to save a set. A saved set opens on any character its clips fit.
+5. **Play clips together**, on a character's page in Browse, plays its clips one after another so you can judge how they fit. It says how far the feet slide at each switch and names clips that will show in a game. Choose a group, then **Suggest clips** or pick your own, and name them to save a set. A saved set opens on any character its clips fit. See [Motion sets](#motion-sets).
+
+## Motion sets
+
+One set is one way of moving, such as “Town guard” or “Wounded”. No group has to be complete. Games and agents can rely on these role names:
+
+| Group      | Roles                                                               |
+| ---------- | ------------------------------------------------------------------- |
+| Basics     | Idle, Walk, Run, Stop                                               |
+| Directions | Walk back, Walk left, Walk right, Run back, Run left, Run right     |
+| Crouch     | Crouch idle, Crouch walk, Crouch back, Crouch left, Crouch right    |
+| Air        | Jump, Fall, Land                                                    |
+| Reactions  | Hit, Death                                                          |
+| Actions    | Any other name, a verb first: Open door, Pick up, Talk              |
+
+- Idles, movement and Fall loop. Stop, Jump, Land, Hit and Death play once.
+- Left and right go at the same speed.
+- An action starts and ends near the set's Idle, with head, hands and feet within 40 cm.
 
 ## Compare gesture experiments
 
