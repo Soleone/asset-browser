@@ -100,6 +100,9 @@ minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-le
 Lizards and snakes share only `mouth.py` and `bake.py` with those. `straighten.py` finds the line through the middle of the
 body and lays it out straight, whatever curve it was drawn in; `reptile.py` puts a chain of joints along it, finds a
 lizard's legs by flooding up from the toes, and makes all clips by bending that line, so a snake follows its own track.
+`straighten.py` refuses a lizard with loose parts, fewer than four legs on the ground, or a leg that has a second end in the air.
+TRELLIS builds such lizards from pictures taken from high up or from the front, so `pose-lizard.png` is seen from the side,
+30 degrees up.
 
 `stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
 the take gets a warning, mostly for Run on bulky bodies. `fox.npz` holds the skeleton, the coarse skin and three clips of

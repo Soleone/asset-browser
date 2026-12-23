@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from fit import surface_points
 from plant import strain
-from straighten import flood, limbs
+from straighten import flood, limbs, trunk
 from walk import curve, tip
 from weights import along as bone_shares, step
 FPS = 24
@@ -61,12 +61,9 @@ class Spine:
 def find_legs(v, f, d):
     """Shoulder, elbow, wrist and toe tip of each leg, and how thick the leg is there. Left is +X."""
     p = surface_points(v, f, 60000)
-    wide = np.interp(p[:, 1], d['y'], d['half'])
-    found = limbs(p, wide)
-    if len(found) < 4:
-        raise ValueError('This mesh does not stand on four separate legs')
+    wide = trunk(p, d['y'], d['half'], d['belly'])
     legs = {}
-    for name, leg in zip(('FL', 'HL', 'FR', 'HR'), found):
+    for name, leg in zip(('FL', 'HL', 'FR', 'HR'), limbs(p, wide), strict=True):
         q = p[leg]
         feet = q[q[:, 2] < 0.03]
         toe = feet[np.argmin(feet[:, 1])]
@@ -210,13 +207,20 @@ class Rig:
         w[:, 1:self.count + 1] = (behind[:-1] - behind[1:]).T
         w[:, self.jaw] = w[:, 1] * jaw
         w[:, 1] *= 1 - jaw
-        wide = np.maximum(np.interp(v[:, 1], d['y'], d['half']), 0.004)
-        for name, (j, rad) in self.legs.items():
-            side = 1 if name[1] == 'L' else -1
+        half = np.interp(v[:, 1], d['y'], d['half'])
+        under = trunk(v, d['y'], d['half'], d['belly']) < half
+        wide = np.maximum(half, 0.004)
+        lines = {}
+        for name, (j, _) in self.legs.items():
             line = np.inf * np.ones(len(v))
             for a, b in zip(j, j[1:]):
                 h = np.clip((v - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
                 line = np.minimum(line, np.linalg.norm(v - a - h[:, None] * (b - a), axis=1))
+            lines[name] = line
+        nearest = np.min(list(lines.values()), 0)
+        for name, (j, rad) in self.legs.items():
+            side = 1 if name[1] == 'L' else -1
+            line = lines[name]
             out = side * v[:, 0] / wide
             # next to the trunk only the leg itself counts, further out everything on this side
             near = 1.3 * rad[0] + 0.1 * step((out - 1.3) / 0.4)
@@ -225,6 +229,8 @@ class Rig:
             g = np.maximum(g, step((0.045 - v[:, 2]) / 0.02) * step((out - 1.05) / 0.15))
             other = [np.linalg.norm(v - o[1], axis=1) for m, (o, _) in self.legs.items() if m != name and m[1] == name[1]][0]
             g = g * (np.linalg.norm(v - j[1], axis=1) < other)
+            # below the belly there are only legs
+            g = np.where(under, line == nearest, g)
             b = self.bones[name]
             w *= 1 - g[:, None]
             share = bone_shares(v, j, rad, 0.5)

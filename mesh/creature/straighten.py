@@ -64,7 +64,7 @@ def centreline(p, legs):
     else:
         end = far(far(0))
     d = flood(cells, end)[inv] * cell
-    if np.isinf(d).mean() > 0.05:
+    if np.isinf(d).mean() > 0.01:
         raise Reject('This mesh is in several pieces')
     body = np.isfinite(d)
     if legs:
@@ -115,8 +115,13 @@ def along(p, line, flat):
     off = q - pick(c)
     return (s, (off * side).sum(1), p[:, 2] if flat else (off * np.cross(side, w)).sum(1), u[-1])
 
+def trunk(p, y, half, belly):
+    """The trunk's half width at each point. What is well below a raised belly is beside the trunk, however close to the middle."""
+    low = np.interp(p[:, 1], y, belly)
+    return np.where((low > 0.06) & (p[:, 2] < 0.7 * low), 0.002, np.interp(p[:, 1], y, half))
+
 def limbs(p, half):
-    """The points of each of the four legs, or fewer: front left, hind left, front right, hind right. half: the trunk's half width at each point."""
+    """The points of each of the four legs, or fewer: front left, hind left, front right, hind right. half: see trunk."""
     out = []
     for side in (1, -1):
         mine = np.flatnonzero(side * p[:, 0] > 1.25 * half)
@@ -128,11 +133,37 @@ def limbs(p, half):
             found = np.isfinite(flood(cells, int(left.argmax())))
             left &= ~found
             parts.append(mine[found[inv]])
-        # a leg reaches the ground
-        parts = sorted((x for x in parts if p[x, 2].min() < 0.03), key=len)[-2:]
+        # a leg reaches the ground, and is more than a speck
+        parts = sorted((x for x in parts if p[x, 2].min() < 0.03 and len(x) > 0.004 * len(p)), key=len)[-2:]
         root = lambda x: p[x[np.argsort(abs(p[x, 0]) / half[x])[:len(x) // 10 + 1]], 1].mean()
         out += sorted(parts, key=root)
     return out
+
+def loose_end(p, half):
+    """Whether a leg has a part that ends in the air, like a forearm joined on by its middle. half as in limbs."""
+    size = 0.014
+    cells, inv = np.unique(np.floor(p / size).astype(int), axis=0, return_inverse=True)
+    inv = inv.ravel()
+    ix = {tuple(c): i for i, c in enumerate(cells)}
+    near = [[j for o in np.ndindex(3, 3, 3) if (j := ix.get((x + o[0] - 1, y + o[1] - 1, z + o[2] - 1))) is not None] for x, y, z in cells]
+    for leg in limbs(p, half):
+        raised = set(inv[leg[p[leg, 2] > 0.05]])
+        d = flood(cells, inv[leg[p[leg, 2].argmin()]])
+        # From the farthest cell back to the foot: parts grow from their ends until they meet. The shorter one ends there.
+        part = {}
+
+        def end(i):
+            while part[i] != i:
+                i = part[i]
+            return i
+        for i in np.argsort(-d):
+            ends = {end(j) for j in near[i] if j in part}
+            part[i] = max(ends, key=d.__getitem__, default=i)
+            for e in ends - {part[i]}:
+                part[e] = part[i]
+                if e in raised and np.isfinite(d[e]) and (d[e] - d[i]) * size > 0.042:
+                    return True
+    return False
 
 def stiff_legs(v, f, was, half):
     """Laying the body straight bends whatever reaches out from it. Puts each leg back in its old shape where it joins the body."""
@@ -234,22 +265,29 @@ def main(src, out, kind):
         near = [q[abs(q[:, 2] - m) < 0.4 * h] for q, m, h in zip(near, mid, high - low)]
     half = fill(np.array([np.percentile(abs(q[:, 0]), 85) if len(q) > 8 else np.nan for q in near]))
     if flat:
-        # A trunk is about as wide as it is high. Where legs join it, its width lies between the slices around them.
-        leg = half > np.maximum(0.8 * (high - low), 0.04 * LENGTH)
+        # Legs join the trunk above the lower flanks, so where it is much wider than those, that is legs. The trunk's width lies between the slices around them.
+        flank = fill(np.array([np.percentile(x, 25) if len(x := abs(q[abs(q[:, 2] - a - 0.25 * h) < 0.1 * h, 0])) > 8 else np.nan for q, a, h in zip(near, low, high - low)]))
+        leg = half > np.maximum(1.5 * flank, 0.04 * LENGTH)
         leg = np.convolve(leg, [1, 1, 1], 'same') > 0
         first = np.flatnonzero(leg & (u > 0.1 * LENGTH))
         neck = int(np.clip(first[0] - 1, lo, hi)) if len(first) else hi
-        half = np.interp(u, u[~leg], half[~leg])
+        half, low = (np.interp(u, u[~leg], x[~leg]) for x in (half, low))
     else:
         neck = lo + int(np.argmin(smooth(half[:, None], 1)[lo:hi + 1, 0]))
     if flat:
-        v = stiff_legs(v, f, was, lambda p: np.interp(p[:, 1], u, half))
+        v = stiff_legs(v, f, was, lambda p: trunk(p, u, half, low))
         v[:, 2] -= v[:, 2].min()
+        p = surface_points(v, f, 60000)
+        wide = trunk(p, u, half, low)
+        if len(limbs(p, wide)) < 4:
+            raise Reject('This mesh does not stand on four separate legs')
+        if loose_end(p, wide):
+            raise Reject('A leg of this mesh is put together wrong')
     v[:, 1] -= LENGTH / 2
     print('neck at', round(neck / 60, 3), 'half width', half[::6].round(3), 'middle', mid[::6].round(3), 'size', np.ptp(v, 0).round(3))
     save(body, v, out / 'shape.blend')
     np.savez(out / 'shape.npz', v=v, f=f)
-    np.savez(out / 'spine.npz', y=u - LENGTH / 2, half=half, mid=mid, head=np.array([0, u[neck] - LENGTH / 2, mid[neck]]))
+    np.savez(out / 'spine.npz', y=u - LENGTH / 2, half=half, mid=mid, belly=low, head=np.array([0, u[neck] - LENGTH / 2, mid[neck]]))
 
 if __name__ == '__main__':
     src, out, kind = sys.argv[sys.argv.index('--') + 1:]
