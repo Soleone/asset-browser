@@ -217,7 +217,7 @@ class Rig:
                 h = np.clip((v - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
                 line = np.minimum(line, np.linalg.norm(v - a - h[:, None] * (b - a), axis=1))
             lines[name] = line
-        nearest = np.min(list(lines.values()), 0)
+        nearest = np.min([*lines.values(), np.full(len(v), np.inf)], 0)
         for name, (j, rad) in self.legs.items():
             side = 1 if name[1] == 'L' else -1
             line = lines[name]
