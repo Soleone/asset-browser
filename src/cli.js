@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // The server and the generators load where they run: they take longer to load than most commands take.
 import { parseArgs } from 'node:util';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { analyze } from './analyzer.js';
@@ -14,14 +13,15 @@ import { addFolder, folders, removeFolder } from './folders.js';
 import { customPacks } from './custom-packs.js';
 import { collection } from './collection.js';
 import { draftCommand, motionCommand } from './draft-cli.js';
-import { addProject, applyFetch, fetchChoices, findProject, planFetch, planPackDownload, projectFile, projects, removeProject, setInProject } from './fetch.js';
-import { defaultLlms, parseVision } from './labelers.js';
+import { addProject, applyFetch, fabWorker, fetchChoices, findProject, planFetch, planPackDownload, projectFile, projects, removeProject, setInProject } from './fetch.js';
+import { chosenLlms, parseVision } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
 import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
 import { downloadedPackIds, packInventory, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { projectLabels } from './project-assets.js';
 import { usageWindows } from './usage.js';
+import { applyToEnvironment, configFile, readConfig, settingFlags } from './settings.js';
 import { steps } from './steps.js';
 
 const help = `Usage:
@@ -155,42 +155,16 @@ The settings file can also hold "llms", who plans collections ("smart") and who 
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or SUPPLYDROP_OPENAI_URL for a Chat Completions endpoint.`;
 
-// Settings that would otherwise be typed on every run, by the flag each one fills in.
-const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'supplydrop', 'config.json');
-const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null, audioModels: null, generatedSounds: null, generatePython: null, meshModels: null,
-  vision: 'vision', llms: null, limits: null, editors: 'editors' };
-
-function readConfig(file) {
-  if (!existsSync(file)) return {};
-  let config;
-  try { config = JSON.parse(readFileSync(file, 'utf8')); }
-  catch (error) { throw new Error(`Could not read ${file}: ${error.message}`); }
-  for (const [key, value] of Object.entries(config)) {
-    if (!(key in settingFlags)) throw new Error(`Unknown setting ${key} in ${file}`);
-    if (key === 'vision') {
-      if (!Array.isArray(value) || !value.length) throw new Error(`vision in ${file} must list lanes like "codex:gpt-6-luna:medium"`);
-      value.forEach(parseVision);
-    } else if (key === 'llms') {
-      for (const [role, specs] of Object.entries(value)) {
-        if (!Object.hasOwn(defaultLlms, role) || !Array.isArray(specs) || !specs.length) {
-          throw new Error(`llms in ${file} takes ${Object.keys(defaultLlms).join(' and ')}, each a list of models like "claude:claude-haiku-5-5:medium", the first choice first`);
-        }
-        specs.forEach(parseVision);
-      }
-    } else if (key === 'limits') {
-      for (const [provider, { windows, reserve, parallel, ...rest }] of Object.entries(value)) {
-        if (!['codex', 'claude'].includes(provider) || Object.keys(rest).length
-          || (windows !== undefined && !(Number.isInteger(windows) && windows >= 1))
-          || (reserve !== undefined && !(Number.isInteger(reserve) && reserve >= 0 && reserve < 100))
-          || (parallel !== undefined && !(Number.isInteger(parallel) && parallel >= 1 && parallel <= 8))) {
-          throw new Error(`limits in ${file} take codex and claude, each with windows (1 or more), reserve (a percent from 0 to 99) and parallel (1 to 8)`);
-        }
-      }
-    } else if (key === 'editors') {
-      if (!(Number.isInteger(value) && value >= 1 && value <= 6)) throw new Error(`editors in ${file} must be an integer from 1 to 6`);
-    } else if (key !== 'port' && !isAbsolute(value)) throw new Error(`${key} in ${file} must be an absolute path`);
+// The flags someone typed, and the settings for the ones they didn't.
+function withSettings(given, config, options) {
+  const values = { ...given };
+  for (const [key, flag] of Object.entries(settingFlags)) {
+    if (options.includes(flag) && values[flag] === undefined && config[key] !== undefined && !(flag === 'db' && process.env.SUPPLYDROP_DB)) {
+      values[flag] = flag === 'vision' ? config[key] : String(config[key]);
+    }
   }
-  return config;
+  if (options.includes('stage-worker') && values.scratch && values.cache) values['stage-worker'] ??= fabWorker;
+  return values;
 }
 
 // Labeling sends pictures to a provider, so it only runs with the lanes someone chose.
@@ -314,8 +288,8 @@ async function main([command, ...args]) {
   }
   if (command === 'generate' && args[0] === 'collection' && args[1] && !args[1].startsWith('--')) {
     const file = configFile();
-    const { port = 4317, llms } = readConfig(file);
-    const state = await collection(args.slice(1), join(file, '..', 'collections'), port, serverJson, serverPicture, { llms });
+    const { port = 4317, vision, llms } = readConfig(file);
+    const state = await collection(args.slice(1), join(file, '..', 'collections'), port, serverJson, serverPicture, { llms: chosenLlms({ vision, llms }) });
     console.log(JSON.stringify(state, null, 2));
     if (!args.includes('--status') && state.items.some(item => !item.done)) process.exitCode = 1;
     return;
@@ -439,13 +413,9 @@ async function main([command, ...args]) {
     if (await fetchServerAvailable(port)) values.server = String(port);
     else console.error(`No Supplydrop server on port ${port}; using the local catalog.`);
   }
-  if (config.unrealExe) process.env.SUPPLYDROP_UNREAL_EXE ??= config.unrealExe;
-  if (config.audioModels) process.env.SUPPLYDROP_AUDIO_MODELS ??= config.audioModels;
-  for (const [key, flag] of Object.entries(settingFlags)) {
-    if (options.includes(flag) && values[flag] === undefined && config[key] !== undefined && !(flag === 'db' && process.env.SUPPLYDROP_DB)) {
-      values[flag] = flag === 'vision' ? config[key] : String(config[key]);
-    }
-  }
+  applyToEnvironment(config);
+  const given = { ...values };
+  Object.assign(values, withSettings(given, config, options));
   if (command === 'unreal-exporter') {
     console.log(JSON.stringify({ script: fileURLToPath(new URL('../unreal/export_catalog.py', import.meta.url)) }));
     return;
@@ -532,30 +502,57 @@ async function main([command, ...args]) {
   const db = openCatalog(file, { readOnly: command === 'audit-materials' || (command === 'backfill-materials' && !values.apply) });
   const sounds = customPacks(db, file, config.generatedSounds);
   if (command === 'serve') {
-    const stageFlags = ['stage-worker', 'scratch', 'cache'];
-    const missing = stageFlags.filter(name => !values[name]);
-    const stage = !missing.length;
-    if (!stage && missing.length < stageFlags.length) console.error(`supplydrop: Unreal steps are off, because these are not set: ${missing.join(', ')}`);
-    const minFreeGib = integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000);
-    const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file, minFreeGib, meshModels: config.meshModels };
     initQueue(db);
-    // What import from the page runs with: the settings file's, as import without flags would.
-    const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib,
-      executablePath: process.env.SUPPLYDROP_CHROME,
-      stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
     const { serve } = await import('./server.js');
-    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing, { ...config, file }).catch(error => {
+    const embedder = await loadEmbedder();
+    const minFreeGib = integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000);
+    const open = (config, values, port) => {
+      const { 'stage-worker': stageWorker, scratch, cache } = values;
+      const stage = stageWorker && scratch && cache;
+      if (!stage && (stageWorker || scratch || cache)) {
+        console.error(`supplydrop: Unreal steps are off, because these are not set: ${['stage-worker', 'scratch', 'cache'].filter(name => !values[name]).join(', ')}`);
+      }
+      const fetching = stage && { worker: resolve(stageWorker), scratch: resolve(scratch), cache: resolve(cache), catalog: file, minFreeGib, meshModels: config.meshModels };
+      // What import from the page runs with: the settings file's, as import without flags would.
+      const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib,
+        executablePath: process.env.SUPPLYDROP_CHROME, stage: stage && { stageWorker, scratchRoot: scratch, cacheRoot: cache } };
+      return serve(db, previews, port, embedder, fetching, importing, { ...config, llms: chosenLlms(config), file }, reopenWhenIdle);
+    };
+    const close = async server => {
+      server.close();
+      server.stopAgent();
+      await Promise.all([server.imports.stop(), server.stopFetch(), server.stopGeneration()]);
+    };
+    let server = await open(config, values, integer(values.port, 4317, 'port', 0, 65535)).catch(error => {
       if (error.code !== 'EADDRINUSE') throw error;
       throw new Error(`Port ${error.port} is taken. If Supplydrop is already running, open http://127.0.0.1:${error.port}/. If not, set another port in ${configFile()}`);
     });
-    console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
+    const { port } = server.address();
+    console.log(JSON.stringify({ url: `http://127.0.0.1:${port}/` }));
     let stopping = false;
+    let reopening;
+    // Settings changed on the page take effect by opening the server anew, once nothing is running.
+    function reopenWhenIdle() {
+      reopening ??= (async () => {
+        do await sleep(200); while (server.busy() && !stopping);
+        if (stopping) return;
+        reopening = undefined;
+        const config = readConfig(configFile());
+        const closed = new Promise(done => server.once('close', done));
+        await close(server);
+        server.closeAllConnections();
+        await closed;
+        applyToEnvironment(config);
+        server = await open(config, withSettings(given, config, options), port);
+      })().catch(error => {
+        console.error(`supplydrop: could not apply the settings: ${error.message}`);
+        process.exit(1);
+      });
+    }
     const stop = () => {
       if (stopping) return;
       stopping = true;
-      server.close();
-      server.stopAgent();
-      void Promise.all([server.imports.stop(), server.stopFetch(), server.stopGeneration()]).finally(() => {
+      void close(server).finally(() => {
         db.close();
         process.exit();
       });

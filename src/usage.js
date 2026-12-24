@@ -4,10 +4,12 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { codexExecutable } from './labelers.js';
+import { agentCommand } from './windows.js';
 
 // How much of each provider's 5-hour and weekly window is used. Codex says so itself.
 async function readCodex() {
-  const child = spawn(codexExecutable(), ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, timeout: 20_000 });
+  const [file, ...before] = agentCommand(codexExecutable());
+  const child = spawn(file, [...before, 'app-server'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, timeout: 20_000 });
   const failed = new Promise((_, reject) => {
     child.on('error', reject);
     child.on('close', () => reject(new Error('codex app-server stopped without an answer')));

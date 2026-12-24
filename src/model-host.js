@@ -56,7 +56,7 @@ export function modelHost(folder) {
     read: file => inWsl ? execFileSync('wsl.exe', ['-e', 'cat', `${folder}/${file}`], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }) : readFileSync(join(folder, file)),
     /** The models that are there and not half installed. */
     installed() {
-      if (native && !existsSync(folder)) return [];
+      if (!inWsl && !existsSync(folder)) return [];
       if (!inWsl) return readdirSync(folder).filter(name => !existsSync(join(folder, name, '.installing')));
       const names = execFileSync('wsl.exe', ['-e', 'sh', '-c', 'cd "$1" && ls -d * */.installing 2>/dev/null; true', 'sh', folder], { encoding: 'utf8', windowsHide: true }).split('\n');
       return names.filter(name => !names.includes(`${name}/.installing`));

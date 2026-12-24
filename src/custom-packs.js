@@ -53,6 +53,7 @@ export function customPacks(db, catalog, configured) {
       const count = db.prepare("SELECT count(*) AS sounds FROM assets WHERE pack = ? AND kind = 'sound'");
       return targets().sort((a, b) => a.title.localeCompare(b.title)).map(pack => ({ ...pack, sounds: count.get(pack.pack).sounds }));
     },
+    root,
     masterRoot: `${root}.masters`,
     draftRoot: `${root}.drafts`,
     motionRoot: `${root}.motions`,

@@ -51,7 +51,10 @@ test('generate.model-install: an installed model is offered; a failed one says w
   const { root, models, named, settled } = library(t, { uv: 'case "$*" in *"hf download"*) [ -e "$MESH_MODELS/accepted" ] || { echo "Access to this model is restricted" >&2; exit 1; };; esac' });
   hidreamCode(root);
   await models.change('install', 'hidream');
-  await assert.rejects(models.change('install', 'flux3'), /Wait for the other model/);
+  await models.change('install', 'flux3');
+  assert.equal(named('flux3').progress, 'Waiting for the others');
+  await models.change('cancel', 'flux3');
+  assert.equal(named('flux3').progress, undefined);
   const failed = await settled('hidream');
   assert.deepEqual([failed.installed, failed.on, failed.error], [false, false, 'Access to this model is restricted']);
   writeFileSync(join(root, 'accepted'), '');
@@ -62,6 +65,14 @@ test('generate.model-install: an installed model is offered; a failed one says w
   assert.equal(named('flux3').installed, false);
 });
 
+test('generate.model-install: the next model starts when the one before it is done', async t => {
+  const { root, models, settled } = library(t);
+  hidreamCode(root);
+  await models.change('install', 'hidream');
+  await models.change('install', 'flux3');
+  assert.deepEqual([(await settled('flux3')).installed, (await settled('hidream')).installed], [true, true]);
+});
+
 test('generate.model-install: cancelling ends the download and keeps what is there', async t => {
   const { root, models, named } = library(t, { uv: 'echo $$ > "$MESH_MODELS/pid"; sleep 60' });
   await models.change('install', 'flux3');
@@ -70,17 +81,6 @@ test('generate.model-install: cancelling ends the download and keeps what is the
   await models.change('cancel', 'flux3');
   assert.ok(Date.now() - started < 10_000);
   assert.deepEqual([named('flux3').installed, named('flux3').error, existsSync(join(root, 'flux3'))], [false, undefined, true]);
-});
-
-test('generate.model-folder: picking a folder or cancelling leaves downloads in place', async t => {
-  const { directory, root, models } = library(t);
-  const picker = join(directory, 'bin/powershell.exe');
-  writeFileSync(picker, '#!/bin/sh\necho "D:/My Models"\n', { mode: 0o755 });
-  writeFileSync(join(directory, 'bin/wslpath'), '#!/bin/sh\necho "/mnt/d/${2#D:/}"\n', { mode: 0o755 });
-  assert.deepEqual(await models.files('pick'), { folder: '/mnt/d/My Models' });
-  writeFileSync(picker, '#!/bin/sh\nexit 0\n');
-  assert.deepEqual(await models.files('pick'), { folder: null });
-  assert.equal((await models.files()).folder, realpathSync(root));
 });
 
 test('generate.model-folder: moving takes every download along, also from other folders and to another disk, and back', async t => {

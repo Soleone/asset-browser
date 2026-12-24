@@ -1,6 +1,6 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { basename, extname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,8 @@ import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
 import { editorLock } from './queue.js';
 import { pruneRetainedPacks } from './retained-packs.js';
+import { changeConfig, configFile, readConfig } from './settings.js';
+import { appVersion, computer, editedSettings, pickFolder, showFolder, shownSettings } from './setup.js';
 
 // The page is the web/ app, built by `pnpm build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
@@ -80,7 +82,7 @@ const scanSummary = ({ revision, ids, uncataloged, groups }) => ({ revision, ass
 
 let directing = false;
 
-async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, meshes, agent, req, res) {
+async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, meshes, agent, setup, req, res) {
   const briefs = sounds && briefStore(db, sounds.briefRoot);
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
@@ -331,7 +333,6 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, { job: meshes.master(await readJson(req)) });
   }
   if (meshes && req.method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, await meshes.modelFiles());
-  if (meshes && req.method === 'POST' && url.pathname === '/api/models/pick-folder') return sendJson(res, 200, await meshes.modelFiles('pick'));
   if (meshes && req.method === 'POST' && url.pathname === '/api/models') {
     const { action, id } = await readJson(req);
     return sendJson(res, 200, { models: await meshes.changeModel(action, id) });
@@ -446,6 +447,28 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const { step, pack } = await readJson(req);
     return sendJson(res, 200, { redone: importing.redo(step, pack || null) });
   }
+  if (setup && url.pathname === '/api/setup') {
+    if (req.method === 'POST') {
+      changeConfig(configFile(), editedSettings(await readJson(req)));
+      setup.reopen();
+    }
+    return sendJson(res, 200, { version: appVersion, desktop: process.env.SUPPLYDROP_DESKTOP === '1', startedAt: setup.startedAt, waiting: setup.busy(),
+      settings: shownSettings(readConfig(configFile())), places: setup.places });
+  }
+  if (setup && req.method === 'GET' && url.pathname === '/api/setup/computer') return sendJson(res, 200, await computer());
+  if (setup && req.method === 'POST' && url.pathname === '/api/setup/pick-folder') return sendJson(res, 200, { folder: await pickFolder() });
+  if (setup && req.method === 'POST' && url.pathname === '/api/setup/show') {
+    const { place } = await readJson(req);
+    if (!Object.hasOwn(setup.places, place)) throw new Error('Unknown place');
+    showFolder(place === 'made' ? setup.places.made : dirname(setup.places[place]));
+    return sendJson(res, 200, { shown: true });
+  }
+  if (setup && req.method === 'POST' && url.pathname === '/api/setup/update') {
+    if (process.env.SUPPLYDROP_DESKTOP !== '1') throw new Error('Only the Windows app updates itself');
+    // The desktop window reads this line and asks before it installs anything.
+    console.log(JSON.stringify({ checkForUpdates: true }));
+    return sendJson(res, 200, { checking: true });
+  }
   sendJson(res, 404, { error: 'Not found' });
 }
 
@@ -471,8 +494,8 @@ function profileServer(server) {
 
 // fetching holds the stage worker, scratch and cache directories that adding to a project from the page needs, and the
 // catalog file whose lock keeps it from starting a scratch editor while the import runs one. importing holds the settings
-// the import runs with when started from the page.
-export function serve(db, previewDir, port, embedder, fetching, importing, soundSettings) {
+// the import runs with when started from the page. reopen makes changed settings take effect.
+export function serve(db, previewDir, port, embedder, fetching, importing, soundSettings, reopen) {
   const adds = fetchJobs(db, fetching);
   const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
@@ -485,9 +508,12 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
     for (const { pack } of sounds.list()) await embedAssets(db, embedder, { pack });
   })().catch(error => console.error(`supplydrop: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
   const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, { packs: sounds, sounds: generation, meshes }, soundSettings.file);
+  const busy = () => Boolean(imports?.busy() || generation?.busy() || meshes?.busy() || meshes?.installing() || adds.list().jobs.some(job => !job.endedAt));
+  const setup = reopen && { reopen, busy, startedAt: Date.now(),
+    places: { settings: configFile(), catalog: soundSettings.file, made: sounds.root, log: `${soundSettings.file}.queue.log` } };
   const server = createServer((req, res) => {
     if (embedder && sounds && req.url.startsWith('/api/search')) void embedGenerated();
-    return route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, agent, req, res)
+    return route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, agent, setup, req, res)
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); });
   });
   return new Promise((done, fail) => {
@@ -507,7 +533,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
         const timer = setInterval(prune, 15 * 60_000).unref();
         server.once('close', () => clearInterval(timer));
       }
-      done(Object.assign(server, { imports, stopFetch: adds.shutdown, // Together, since they wait in the same line.
+      done(Object.assign(server, { imports, busy, stopFetch: adds.shutdown, // Together, since they wait in the same line.
         stopGeneration: () => Promise.all([meshes?.shutdown(), generation?.shutdown()]), stopAgent: () => agent?.stop() }));
     });
   });

@@ -18,7 +18,7 @@ import { modelHost } from './model-host.js';
 import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
-const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
+export const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
 const importScript = fileURLToPath(new URL('../unreal/import_generated.py', import.meta.url));
 const linkScript = fileURLToPath(new URL('../unreal/link_skeletons.py', import.meta.url));
 const motionScript = fileURLToPath(new URL('../motion/fbx.py', import.meta.url));

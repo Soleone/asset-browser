@@ -29,7 +29,7 @@ const patient = ask => async (...args) => {
 
 class Stopped extends Error {}
 
-export async function collection(args, root, defaultPort, api, readPicture, { decide, llms, poll = 2000 } = {}) {
+export async function collection(args, root, defaultPort, api, readPicture, { decide, llms = defaultLlms, poll = 2000 } = {}) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
     ...Object.fromEntries(['pack', 'kind', 'server', 'count', 'run', 'quality', 'triangles', 'mesh-model', 'project'].map(key => [key, { type: 'string' }])),
     auto: { type: 'boolean' }, status: { type: 'boolean' }, vision: { type: 'string', multiple: true }, images: { type: 'string', multiple: true },
@@ -66,7 +66,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
     if (settings.meshModel && !server.models.mesh.some(({ id, on }) => on && id === settings.meshModel)) throw new Error('Choose a mesh model that is installed and on');
 
     // Planning is for the smart model, looking at the results for the small one.
-    const [plan, look] = decide ? [decide, decide] : ['smart', 'small'].map(role => patient(askFirst(values.vision ?? { ...defaultLlms, ...llms }[role])));
+    const [plan, look] = decide ? [decide, decide] : ['smart', 'small'].map(role => patient(askFirst(values.vision ?? llms[role])));
     const state = existsSync(file) ? load() : { ...spec, id, items: [] };
     function save() {
       writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2) + '\n');

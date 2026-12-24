@@ -3,10 +3,15 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { agentCommand } from './windows.js';
 
 // The command-line agents that answer every question the app asks a language model: Codex (ChatGPT), Claude Code (Claude)
 // and Pi, which reaches many providers.
-const exec = promisify(execFile);
+const execute = promisify(execFile);
+const exec = (command, args, options) => {
+  const [file, ...before] = agentCommand(command);
+  return execute(file, [...before, ...args], { windowsHide: true, ...options });
+};
 const label = {
   type: 'object', additionalProperties: false, required: ['image', 'caption', 'tags'],
   properties: { image: { type: 'integer' }, caption: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } } },
@@ -149,15 +154,15 @@ function codexAsker({ model, effort, signal }) {
   };
 }
 
+const claudeExecutable = () => process.env.SUPPLYDROP_CLAUDE || 'claude';
+const claudeSignedIn = (executable, signal) => checkSignIn(executable, ['auth', 'status'], signal, stdout => JSON.parse(stdout).authMethod === 'claude.ai',
+  'Claude Code must be signed in with a Claude subscription, not an API key');
+
 function claudeAsker({ model, effort, signal }) {
-  const executable = process.env.SUPPLYDROP_CLAUDE || 'claude';
+  const executable = claudeExecutable();
   let signedIn = false;
   return async (question, answerSchema, images = [], onUsage) => {
-    if (!signedIn) {
-      await checkSignIn(executable, ['auth', 'status'], signal, stdout => JSON.parse(stdout).authMethod === 'claude.ai',
-        'Claude Code must be signed in with a Claude subscription, not an API key');
-      signedIn = true;
-    }
+    if (!signedIn) { await claudeSignedIn(executable, signal); signedIn = true; }
     return inBatchDirectory(images, async (cwd, filenames) => {
       // Safe and restricted mode: no user settings, hooks, MCP servers or tools beyond reading this directory.
       const { stdout } = await run(executable, ['-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', 'Read',
@@ -181,8 +186,10 @@ function fits(schema, value) {
 }
 
 // Pi can't hold a model to a schema, so it is asked for in words and checked here.
+const piExecutable = () => process.env.SUPPLYDROP_PI || 'pi';
+
 function piAsker({ model, effort, signal }) {
-  const executable = process.env.SUPPLYDROP_PI || 'pi';
+  const executable = piExecutable();
   let signedIn = false;
   return async (question, answerSchema, images = []) => {
     if (!signedIn) {
@@ -220,6 +227,12 @@ export function codexPainter(signal) {
   };
 }
 
+// Pi signs in for each model, so without one it only says whether it is there.
+const signIns = {
+  codex: () => codexSignedIn(codexExecutable()),
+  claude: () => claudeSignedIn(claudeExecutable()),
+  pi: () => checkSignIn(piExecutable(), ['--version'], undefined, () => true, "Pi doesn't start"),
+};
 const providers = { codex: codexAsker, claude: claudeAsker, pi: piAsker };
 const providerNames = { codex: 'ChatGPT', claude: 'Claude', pi: 'Pi' };
 
@@ -257,11 +270,27 @@ export function firstAvailable(lanes, limited = new Map()) {
       }
     }
     const [next] = [...limited.values()].filter(({ until }) => until > Date.now()).sort((a, b) => a.until - b.until);
-    throw next?.error ?? unavailable;
+    throw next?.error ?? unavailable ?? new Unavailable('Choose an agent in Settings first');
   };
 }
 
+/** Whether an agent is installed and signed in, and if not, why. */
+export async function agentReady(name) {
+  try {
+    await signIns[name]();
+    return { installed: true, ready: true };
+  } catch (error) {
+    return { installed: !/isn't installed$/.test(error.message), ready: false, problem: error.message };
+  }
+}
+
 export const askFirst = (specs, signal, limited) => firstAvailable(specs.map(spec => asker(parseVision(spec), signal)), limited);
+
+/** The models for each role: the ones set, or else the usual ones of the agents someone chose to describe their assets. */
+export function chosenLlms({ vision = [], llms }) {
+  const chosen = new Set(vision.map(spec => parseVision(spec).provider));
+  return { ...Object.fromEntries(Object.entries(defaultLlms).map(([role, specs]) => [role, specs.filter(spec => chosen.has(parseVision(spec).provider))])), ...llms };
+}
 
 /** The names of who a list of specs sends its questions to. */
 export const askedNames = specs => [...new Set(specs.map(spec => providerNames[parseVision(spec).provider]))];

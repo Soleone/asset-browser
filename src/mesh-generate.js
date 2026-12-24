@@ -93,10 +93,10 @@ function unfinishedJobs(db) {
 // Prop, character and creature generation: pictures from a prompt, then a mesh from a picked one, cleaned up, rigged
 // where it moves and saved into a custom pack. mesh/make.py stays running between jobs with the last model loaded.
 // settings.meshModels is the folder mesh/setup.sh filled.
-export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, scratch }, sounds) {
+export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = defaultLlms, scratch }, sounds) {
   const fake = process.env.SUPPLYDROP_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
-  const setup = () => fake || meshModels ? null : 'In the Supplydrop config, set meshModels to the folder with the models. Restart Supplydrop after saving.';
+  const setup = () => fake || meshModels ? null : 'Choose what to make in Settings first.';
   const recent = new Map();
   // What the jobs that haven't ended are doing: controls stops one, running is their promises, saving can't be stopped.
   const controls = new Map();
@@ -112,7 +112,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
   let worker;
   let loading;
   let draining;
-  const { small } = { ...defaultLlms, ...llms };
+  const { small } = llms;
   // Which of them are at their usage limit, for every job.
   const limited = new Map();
   const look = signal => askFirst(small, signal, limited);
@@ -723,6 +723,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
       }
     },
     busy: () => Boolean(loading) || hasJobs(),
+    installing: models.busy,
     list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), triangleLimits, collections: 'drafts' }),
     master(input) {
       const request = masterRequest(input);

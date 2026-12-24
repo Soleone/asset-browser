@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { askFirst, chosenLlms, defaultLlms } from '../src/labelers.js';
+import { editedSettings } from '../src/setup.js';
+import { agentCommand } from '../src/windows.js';
+
+const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+
+function folder(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-setup-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+test('settings.save: a change is kept in the settings file and takes effect on the same address, without a restart', async t => {
+  const dir = folder(t);
+  const file = join(dir, 'supplydrop', 'config.json');
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, XDG_CONFIG_HOME: dir, SUPPLYDROP_DB: join(dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const get = async path => (await fetch(new URL(path, url))).json();
+  const change = async body => (await fetch(new URL('api/setup', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const reopened = async before => {
+    for (;;) {
+      const now = await get('api/setup').catch(() => null);
+      if (now && now.startedAt !== before) return now;
+      await new Promise(done => setTimeout(done, 50));
+    }
+  };
+  const before = await get('api/setup');
+  assert.deepEqual([before.settings, (await get('api/projects')).canApply], [{}, false]);
+  assert.match((await change({ port: 1 })).error, /Unknown setting port/);
+  assert.match((await change({ unrealExe: dir })).error, /No Unreal Engine/);
+  assert.equal(existsSync(file), false);
+
+  await change({ scratch: join(dir, 'work'), cache: join(dir, 'packs'), vision: ['codex:gpt-6-luna:medium'] });
+  const after = await reopened(before.startedAt);
+  assert.deepEqual(after.settings, { scratch: join(dir, 'work'), cache: join(dir, 'packs'), vision: ['codex:gpt-6-luna:medium'] });
+  assert.deepEqual([existsSync(join(dir, 'work')), (await get('api/projects')).canApply], [true, true]);
+
+  await change({ vision: null });
+  assert.equal((await reopened(after.startedAt)).settings.vision, undefined);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8'))), ['scratch', 'cache']);
+});
+
+test('settings.unreal: a version folder and a project folder are enough', t => {
+  const dir = folder(t);
+  const editor = join(dir, 'UE_5.9', 'Engine', 'Binaries', 'Win64', 'UnrealEditor.exe');
+  mkdirSync(join(editor, '..'), { recursive: true });
+  writeFileSync(editor, '');
+  writeFileSync(join(dir, 'Heroes.uproject'), '{}');
+  assert.deepEqual(editedSettings({ unrealExe: join(dir, 'UE_5.9'), metahumanProject: dir, cache: '' }), { unrealExe: editor, metahumanProject: join(dir, 'Heroes.uproject'), cache: null });
+});
+
+test('settings.agent: nothing is asked of an agent nobody chose', async () => {
+  assert.deepEqual(chosenLlms({}), { smart: [], small: [] });
+  await assert.rejects(askFirst([])('Anyone?', {}), /Choose an agent/);
+  assert.deepEqual(chosenLlms({ vision: ['claude:claude-haiku-5-5:medium'] }).small, ['claude:claude-haiku-5-5:medium']);
+  assert.deepEqual(chosenLlms({ vision: ['codex:a:low', 'claude:b:low'] }), defaultLlms);
+  const llms = { smart: ['pi:x/y:low'], small: ['pi:x/z:low'] };
+  assert.deepEqual(chosenLlms({ vision: ['codex:a:low'], llms }), llms);
+});
+
+test('settings.agent: an agent npm installed on Windows is run with Node', t => {
+  const dir = folder(t);
+  writeFileSync(join(dir, 'codex.cmd'), '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\codex\\bin\\codex.js" %*\r\n');
+  assert.deepEqual(agentCommand('codex', dir, true), [process.execPath, join(dir, 'node_modules/codex/bin/codex.js')]);
+  assert.deepEqual([agentCommand('claude', dir, true), agentCommand('/usr/bin/codex', dir, true)], [['claude'], ['/usr/bin/codex']]);
+});

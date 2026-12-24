@@ -37,6 +37,8 @@ export function modelLibrary(db, root, python) {
   const groups = { image: imageModels, mesh: meshModels, motion: motionModels, ...(host.native && { sound: soundModels }) };
   let folders;
   let current;
+  // What was asked for while another one was being installed.
+  const waiting = [];
   const failures = {};
 
   function list() {
@@ -44,7 +46,7 @@ export function modelLibrary(db, root, python) {
     const hidden = db.prepare('SELECT id FROM hidden_models').all().map(({ id }) => id);
     return Object.fromEntries(Object.entries(groups).map(([type, models]) => [type, Object.entries(models).map(([id, { folder, native, gigabytes, ...model }]) => {
       const installed = !folder || folders.includes(folder);
-      return { id, ...model, gigabytes: native && !host.native ? undefined : gigabytes, installed, on: installed && !hidden.includes(id), progress: current?.id === id ? current.progress : undefined, error: failures[id] };
+      return { id, ...model, gigabytes: native && !host.native ? undefined : gigabytes, installed, on: installed && !hidden.includes(id), progress: current?.id === id ? current.progress : waiting.includes(id) ? 'Waiting for the others' : undefined, error: failures[id] };
     })]));
   }
   function find(id) {
@@ -57,14 +59,15 @@ export function modelLibrary(db, root, python) {
 
   // One at a time, as current. id is the model being installed, or 'move'.
   function start(id, script, args) {
-    if (!root) throw new Error('Set meshModels in the Supplydrop config first');
-    if (current) throw new Error(current.id === 'move' ? 'Wait until the models have moved' : 'Wait for the other model to finish installing');
+    if (!root) throw new Error('Choose a folder for the models in Settings first');
+    if (current) throw new Error(current.id === 'move' ? 'Wait until the models have moved' : 'Wait until the models are installed');
     delete failures[id];
     const started = current = { id, progress: 'Starting', stderr: '' };
     started.closed = run(started, script, args).catch(error => { started.stderr = error.message; return 1; }).then(code => {
       if (code !== 0 && !started.cancelled) failures[id] = started.stderr.split(/[\r\n]+/).filter(line => line.trim()).slice(-4).join('\n') || 'It stopped before it was done';
       current = undefined;
       folders = undefined;
+      if (waiting.length) install(waiting.shift());
     });
   }
   async function run(started, script, args) {
@@ -79,6 +82,8 @@ export function modelLibrary(db, root, python) {
     return new Promise(done => child.on('close', done));
   }
 
+  const install = id => start(id, 'install.py', [id, String(find(id).model.gigabytes)]);
+
   const actions = {
     on(id) {
       if (!find(id).model.installed) throw new Error('Install it first');
@@ -90,9 +95,11 @@ export function modelLibrary(db, root, python) {
     },
     install(id) {
       const { model } = find(id);
+      if (model.progress) return;
       if (model.installed) throw new Error('It is already installed');
       if (!model.gigabytes) throw new Error('mesh/README.md and motion/README.md say how to install this one');
-      start(id, 'install.py', [id, String(model.gigabytes)]);
+      if (current && current.id !== 'move') waiting.push(id);
+      else install(id);
     },
     /** Moves every downloaded model to a folder, where later ones go too. */
     move(folder) {
@@ -101,6 +108,7 @@ export function modelLibrary(db, root, python) {
     },
     // What was downloaded or moved stays, so doing it again goes on from there.
     async cancel(id) {
+      if (waiting.includes(id)) return void waiting.splice(waiting.indexOf(id), 1);
       if (current?.id !== id) throw new Error('That is not running');
       const { child, closed } = current;
       current.cancelled = true;
@@ -114,10 +122,10 @@ export function modelLibrary(db, root, python) {
     list,
     move: () => ({ progress: current?.id === 'move' ? current.progress : undefined, error: failures.move }),
     /** Which folder downloads go to, what is free there, and the size of each model and whether it is somewhere else. */
-    async files(command = 'show') {
-      if (!root) throw new Error('Set meshModels in the Supplydrop config first');
+    async files() {
+      if (!root) throw new Error('Choose a folder for the models in Settings first');
       await host.prepare();
-      const [cmd, args, env] = python('model_files.py', [command]);
+      const [cmd, args, env] = python('model_files.py', ['show']);
       const files = JSON.parse((await promisify(execFile)(cmd, args, { env, windowsHide: true })).stdout);
       return { ...files, folder: nativePath(files.folder) };
     },
@@ -128,6 +136,10 @@ export function modelLibrary(db, root, python) {
       await actions[action](id);
       return list();
     },
-    shutdown: () => current && actions.cancel(current.id),
+    busy: () => Boolean(current),
+    shutdown() {
+      waiting.length = 0;
+      return current && actions.cancel(current.id);
+    },
   };
 }
