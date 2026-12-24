@@ -19,7 +19,7 @@ if wings:
         (Path(out) / 'reject.txt').write_text(str(reason))
         sys.exit()
 as_loaded = v.copy()
-p = surface_points(v, f, 20000)
+p = surface_points(v, f)
 xy = p[:, :2] - p[:, :2].mean(0)
 w, e = np.linalg.eigh(xy.T @ xy)
 a0 = np.arctan2(*e[:, 1][::-1])

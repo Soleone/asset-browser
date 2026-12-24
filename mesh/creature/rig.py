@@ -18,7 +18,7 @@ names = [str(n) for n in F['names']]
 par = F['parents'].copy()
 old = F['bind'].astype(float)
 nf = len(names)
-J, info = fit(v, f) if half_human else fit(mesh['closed_v'], mesh['closed_f'])
+J, info = fit(v, f) if half_human else fit(mesh['closed_v'], mesh['closed_f'], np.load(folder / 'shape.npz')['tail'])
 J['b_Jaw'] = J['b_Head_05'] if half_human else mesh['hinge']
 if feet == 'hooves':
     # what looks like the front knee of a horse is its wrist, halfway up the leg

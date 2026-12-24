@@ -73,6 +73,6 @@ if wings := bpy.data.objects.get('Wings'):
     # they come down with the back
     for w in wings.data.vertices:
         w.co.z += (k - 1) * (knee - foot)
-np.savez(out + '/shape.npz', v=tail, f=f)
+np.savez(out + '/shape.npz', v=tail, f=f, tail=tail[np.argmin(np.linalg.norm(v - info['tail'], axis=1))])
 bpy.ops.wm.save_as_mainfile(filepath=out + '/shape.blend')
 print('shape crumbs removed', len(lost), 'height', round(H, 2), 'to', round(float(np.ptp(tail[:, 2])), 2))

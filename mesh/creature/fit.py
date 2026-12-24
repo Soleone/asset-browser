@@ -130,7 +130,8 @@ def spine(p, y, cell):
     q = p[abs(p[:, 1] - y) < cell]
     return q
 
-def fit(v, f):
+def fit(v, f, tail=None):
+    """The joints, and what was measured on the way. tail: the tip of the tail if it is known, since a short one is easily missed."""
     p = surface_points(v, f)
     z0 = p[:, 2].min()
     p[:, 2] -= z0
@@ -191,8 +192,12 @@ def fit(v, f):
         c = np.c_[np.interp(p[:, 2], t[:, 0], t[:, 1]), np.interp(p[:, 2], t[:, 0], t[:, 2])]
         r = 0.75 * np.maximum(np.interp(p[:, 2], t[:, 0], t[:, 3]), np.interp(p[:, 2], t[:, 0], t[:, 4]))
         keep &= ~((np.linalg.norm(p[:, :2] - c, axis=1) < r) & (p[:, 2] < t[-1, 0] + 0.03 * H))
+    # nor is a thick thigh, which bulges out behind its leg: below the rump a tail hangs near the middle
+    apart = np.ptp([np.median(t[:, 1]) for t in T[2:]])
+    keep &= (p[:, 2] > rump[2]) | (abs(p[:, 0] - rump[0]) < 0.25 * apart)
     tl = p[keep]
-    far = tl[np.argmax(np.linalg.norm(tl - rump, axis=1))]
+    far = tl[np.argmax(np.linalg.norm(tl - rump, axis=1))] if tail is None else \
+        p[np.argmin(np.linalg.norm(p - tail + [0, 0, z0], axis=1))]
     l = centreline(p, far, rump, 0.03 * H)
     u = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l, axis=0), axis=1))]
     out['b_Tail01_012'], out['b_Tail02_013'], out['b_Tail03_014'] = (np.array([np.interp(k * u[-1], u, l[:, i]) for i
