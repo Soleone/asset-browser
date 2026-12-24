@@ -23,6 +23,7 @@ import {
   directionError,
   resolveDirection,
 } from "@/direction";
+import { JobProgress } from "@/JobProgress";
 import { SOUND_MODEL, startNote } from "@/loaded-model";
 import type { useMeshJobs } from "@/mesh-jobs";
 import { PackField, usePackTarget } from "@/PackTarget";
@@ -30,7 +31,7 @@ import type { useSoundJobs } from "@/sound-jobs";
 import { SoundView } from "@/viewers/SoundView";
 
 const guide =
-  "https://github.com/Soleone/asset-browser/blob/main/audio/README.md#sound-generation-spike";
+  "https://github.com/Soleone/supplydrop/blob/main/audio/README.md#sound-generation-spike";
 
 /** Text to sound takes; the ones picked are saved to a custom pack. */
 export function GenerateSound({
@@ -279,11 +280,14 @@ export function GenerateSound({
               ? "Starting…"
               : !connected
                 ? "Reconnecting…"
-                : running
-                  ? job?.progress
-                  : meshes.state && startNote(meshes.state, SOUND_MODEL)}
+                : !running && meshes.state && startNote(meshes.state, SOUND_MODEL)}
           </p>
         </div>
+        {running && job && connected && meshes.state && (
+          <div className="mt-4">
+            <JobProgress job={job} state={meshes.state} />
+          </div>
+        )}
         {problem && (
           <p role="alert" className="mt-3 wrap-anywhere text-sm text-destructive">
             {problem}

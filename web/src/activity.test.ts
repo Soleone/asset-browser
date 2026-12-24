@@ -92,9 +92,17 @@ test("generate.queue: waiting jobs show in the order the server runs them, by th
         job(id, { action: "export", state: "queued", queuedAt: at }),
       ),
       [
-        { id: "one", model: "kimodo" },
-        { id: "three", model: "kimodo" },
-        { id: "two", model: "audio" },
+        {
+          id: "one",
+          model: "kimodo",
+          steps: [
+            { id: "load", usual: 60 },
+            { id: "take", usual: 30 },
+          ],
+          later: [{ id: "save", usual: 5 }],
+        },
+        { id: "three", model: "kimodo", steps: [{ id: "take" }], later: [] },
+        { id: "two", model: "audio", steps: [{ id: "take", usual: 5 }], later: [] },
       ],
     ),
     [],
@@ -103,5 +111,11 @@ test("generate.queue: waiting jobs show in the order the server runs them, by th
   expect(byModel(queued).map(({ model, entries }) => [model, ids(entries)])).toEqual([
     ["kimodo", ["one", "three"]],
     ["audio", ["two"]],
+  ]);
+  // Others can go between a job's turns. Nothing after a job that never ran before can say when it starts.
+  expect(queued.map(({ ahead, takes }) => [ahead, takes])).toEqual([
+    [0, 95],
+    [90, undefined],
+    [undefined, 5],
   ]);
 });

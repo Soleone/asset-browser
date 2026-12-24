@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Asset Browser",
+  "productName": "Supplydrop",
   "version": "0.9.1",
-  "identifier": "xyz.soleone.asset-browser",
+  "identifier": "xyz.soleone.supplydrop",
   "build": { "beforeBuildCommand": "pnpm desktop:prepare" },
   "app": { "windows": [] },
   "bundle": {

@@ -36,7 +36,7 @@ export async function connectPython(url, { name, file, pid }, label) {
     return body.result;
   }
   const identity = await request('initialize', { protocolVersion: '2025-11-25', capabilities: {},
-    clientInfo: { name: 'asset-browser', version: '0.1' } }, 1500);
+    clientInfo: { name: 'supplydrop', version: '0.1' } }, 1500);
   const instance = identity._meta?.['com.epicgames.unrealengine/instance'];
   if (instance?.projectName !== name || instance.processId !== pid || instance.projectFile?.replaceAll('/', '\\').toLowerCase() !== file.toLowerCase() || !session) {
     throw new Error(`MCP endpoint does not belong to ${file} (PID ${pid})`);

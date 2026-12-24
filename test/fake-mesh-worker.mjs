@@ -81,6 +81,7 @@ async function execute([step, kind, out, ...rest]) {
     console.log('step: Drawing images');
     const images = [];
     for (let i = 0; i < takes; i++) {
+      console.log(`phase: image ${i + 1}`);
       images.push(join(out, `fake-${i}.png`));
       const bytes = await png('#806040');
       writeFileSync(images[i], bytes);

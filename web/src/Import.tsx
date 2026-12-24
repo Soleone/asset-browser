@@ -289,7 +289,7 @@ export function ImportDialog({
                 {shownLog.length
                   ? shownLog.map((line, i) => (
                       <p key={i} className={trouble.test(line) ? "" : "text-muted-foreground"}>
-                        {line.replace(/^\S+ asset-browser: /, "")}
+                        {line.replace(/^\S+ supplydrop: /, "")}
                       </p>
                     ))
                   : "Nothing logged yet."}

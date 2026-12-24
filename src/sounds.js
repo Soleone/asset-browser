@@ -3,11 +3,11 @@ import { startAudioWorker } from './audio-worker.js';
 import { saveSoundCaption, saveSoundVector } from './catalog.js';
 import { inputOf, pending, record, redoneFirst, steps } from './steps.js';
 
-// The audio models run in Python, in the environment audio/README.md sets up in the folder ASSET_BROWSER_AUDIO_MODELS
-// names. ASSET_BROWSER_AUDIO_WORKER names a Node script that stands in for the worker (tests use a fake).
+// The audio models run in Python, in the environment audio/README.md sets up in the folder SUPPLYDROP_AUDIO_MODELS
+// names. SUPPLYDROP_AUDIO_WORKER names a Node script that stands in for the worker (tests use a fake).
 export function startWorker(task, signal) {
-  const fake = process.env.ASSET_BROWSER_AUDIO_WORKER;
-  const models = process.env.ASSET_BROWSER_AUDIO_MODELS;
+  const fake = process.env.SUPPLYDROP_AUDIO_WORKER;
+  const models = process.env.SUPPLYDROP_AUDIO_MODELS;
   const python = models && join(models, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   if (!fake && !models) throw new Error('set audioModels in the settings to the folder audio/README.md sets up');
   return startAudioWorker({ task, module: 'worker', python, fake, signal,

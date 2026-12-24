@@ -7,7 +7,7 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import { useUnrealBones } from '../src/mesh-preview.js';
 
 test('preview.manny: a character keeps the pose it was fitted in, in metres and on Unreal bone axes', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-preview-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-preview-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, 'character.glb');
   const doc = new Document();

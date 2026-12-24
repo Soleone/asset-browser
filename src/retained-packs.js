@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 
 export const fabId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const idleLimit = 24 * 60 * 60_000;
-const markerName = 'asset-browser-retained.json';
+const markerName = 'supplydrop-retained.json';
 const keptPath = (scratch, pack) => scratch && fabId.test(pack) ? join(scratch, 'fetch-cache', pack) : null;
 
 function cachePacks(scratch) {

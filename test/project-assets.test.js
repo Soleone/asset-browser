@@ -34,7 +34,7 @@ test('browse.project-assets: finds pack assets, generated meshes and renamed sou
   save(join(dir, 'generated') + '/Dungeon Props', [{ path: 'iron-chest_1.glb' }, { path: 'iron-chest_2.glb' }]);
   save(join(dir, 'sounds'), [{ path: 'coin.wav', kind: 'sound', source: { file: wav, stamp: '1' } },
     { path: 'gone.wav', kind: 'sound', source: { file: join(dir, 'gone.wav'), stamp: '1' } }]);
-  put('asset-browser.json', JSON.stringify({ packsFolder: '/Game/Packs' }));
+  put('supplydrop.json', JSON.stringify({ packsFolder: '/Game/Packs' }));
   put('Content/Packs/Ruins/sm_wall.uasset');
   put('Content/Ruins/SM_Arch.uasset');
   put('Content/Packs/Ruins/SM_Arch.uasset');
@@ -265,6 +265,6 @@ test('browse.remove: takes what nothing else uses, refuses what is used, and und
   rmSync(join(content, 'Ruins/SM_Crate.uasset'));
   await restoreRemoval(project, id);
   assert.deepEqual(crate.map(file => existsSync(join(content, file))), [true, true, true]);
-  assert.equal(existsSync(join(dir, 'Game', 'Saved', 'AssetBrowserRemoved', id)), false);
+  assert.equal(existsSync(join(dir, 'Game', 'Saved', 'SupplydropRemoved', id)), false);
   await assert.rejects(restoreRemoval(project, '../..'), /no longer kept/);
 });

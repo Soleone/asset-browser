@@ -274,7 +274,7 @@ export async function runStageWorker(row, workspace, options, extra = {}) {
     workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json'), ...extra };
   // Room for the worker's 90 minute download and 90 minute export.
   const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 4 * 3600_000,
-    env: { ...process.env, ASSET_BROWSER_UNREAL_PORT: String(options.port) } });
+    env: { ...process.env, SUPPLYDROP_UNREAL_PORT: String(options.port) } });
   createInterface({ input: worker.child.stderr }).on('line', line => {
     if (line.startsWith('progress: ')) (options.log ?? log)(line.slice(10));
     else if (line.startsWith('status: ')) {
@@ -420,7 +420,7 @@ const draw = () => {
   drawn = lines.length;
 };
 const log = message => {
-  const line = `asset-browser: ${new Date().toTimeString().slice(0, 5)} ${message}`;
+  const line = `supplydrop: ${new Date().toTimeString().slice(0, 5)} ${message}`;
   erase();
   console.error(line);
   draw();
@@ -430,7 +430,7 @@ const log = message => {
 const duration = ms => ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3600_000).toFixed(1)} hours`;
 const clock = time => new Date(time).toTimeString().slice(0, 5);
 
-const errorRetryMs = Number(process.env.ASSET_BROWSER_ERROR_RETRY_MS || 600_000);
+const errorRetryMs = Number(process.env.SUPPLYDROP_ERROR_RETRY_MS || 600_000);
 
 export function stagePaths(file, { stageWorker, scratchRoot, cacheRoot, minFreeGib, signal }) {
   if (!stageWorker || !scratchRoot || !cacheRoot) throw new Error('Staging requires --stage-worker, --scratch and --cache');
@@ -468,6 +468,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab and exported again` : ''}`);
     }
     const analyzers = visions.map(vision => vision.analyzer);
+    if (!visions.length) log('labeling is off: "vision" in the settings file names no provider');
     const getPause = db.prepare('SELECT * FROM vision_pause WHERE analyzer = ?');
     const clearPause = db.prepare('DELETE FROM vision_pause WHERE analyzer = ?');
     // A pause without a reset time stopped its lane for that run; a new run tries again.
@@ -679,7 +680,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           publish();
         }
       };
-      const firstPort = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
+      const firstPort = Number(process.env.SUPPLYDROP_UNREAL_PORT || 8016);
       for (let i = 1; i <= editors; i++) slots.set(i, { step: 'idle' });
       // Each editor gets its own block of ten MCP ports, so a port Windows still holds after a close is skipped.
       await Promise.all(Array.from({ length: editors }, (_, i) => slot(i + 1, firstPort + i * 10)));

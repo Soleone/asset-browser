@@ -6,4 +6,4 @@
 export const DEFAULT_THEME = "gilt";
 
 /** Where the visitor's choice is remembered in localStorage. */
-export const THEME_STORAGE_KEY = "asset-browser.theme";
+export const THEME_STORAGE_KEY = "supplydrop.theme";

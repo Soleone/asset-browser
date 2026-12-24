@@ -106,7 +106,7 @@ export async function runMaterialBackfill(db, file, jobs, settings) {
           if (realpathSync(workspace) !== workspace) throw new Error('Backfill workspace is not a real directory');
           if (existsSync(manifest)) break;
           try {
-            await runStageWorker(listing, workspace, { ...options, port: process.env.ASSET_BROWSER_UNREAL_PORT || 8016,
+            await runStageWorker(listing, workspace, { ...options, port: process.env.SUPPLYDROP_UNREAL_PORT || 8016,
               log, onStatus: (...status) => log(`${title}: ${status.join(', ')}`) }, { materialBackfill: true });
             break;
           } catch (error) {

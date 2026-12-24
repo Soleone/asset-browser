@@ -33,9 +33,9 @@ One set is one way of moving, such as “Town guard” or “Wounded”. No grou
 - Left and right go at the same speed.
 - An action starts and ends near the set's Idle, with head, hands and feet within 40 cm. Stop, Land and Hit end there, and Jump, Hit and Death start there.
 
-**Take a set into a game.** Open or save the set, then click the folder button beside its name, or run `asset-browser fetch --set "Town guard" --project Game --apply`. Clips the project already has stay as they are, so add a set again after changing it. Then `asset-browser sets "Town guard" --project Game` lists the project's animation for each role, which is what an agent needs to wire them up.
+**Take a set into a game.** Open or save the set, then click the folder button beside its name, or run `supplydrop fetch --set "Town guard" --project Game --apply`. Clips the project already has stay as they are, so add a set again after changing it. Then `supplydrop sets "Town guard" --project Game` lists the project's animation for each role, which is what an agent needs to wire them up.
 
-Clips from different packs come with their own copy of the mannequin's skeleton. With the project open in Unreal and `characterSkeleton` set in its [`asset-browser.json`](asset-browser-guide.md), adding clips links their skeletons to that one, so your characters can play them. Otherwise open your character's skeleton in Unreal and add the others under **Compatible Skeletons** in the Retarget Manager. Clips on a skeleton with other bones or another rest pose, such as the UE4 mannequin's, aren't linked: retarget those. The m/s beside each clip in the preview is the speed to give the character while it plays.
+Clips from different packs come with their own copy of the mannequin's skeleton. With the project open in Unreal and `characterSkeleton` set in its [`supplydrop.json`](supplydrop-guide.md), adding clips links their skeletons to that one, so your characters can play them. Otherwise open your character's skeleton in Unreal and add the others under **Compatible Skeletons** in the Retarget Manager. Clips on a skeleton with other bones or another rest pose, such as the UE4 mannequin's, aren't linked: retarget those. The m/s beside each clip in the preview is the speed to give the character while it plays.
 
 ## Compare gesture experiments
 

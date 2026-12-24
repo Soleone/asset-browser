@@ -1,6 +1,6 @@
 # Mesh generation
 
-The Generate page and `asset-browser draft` turn a description into a game-ready mesh in a custom pack:
+The Generate page and `supplydrop draft` turn a description into a game-ready mesh in a custom pack:
 
 1. An image model draws pictures. Characters are drawn over the UE5 mannequin's A-pose, so they fit its skeleton.
    `open_hands.py` straightens and spreads the mannequin's fingers first: over its own curled hands, characters got mittens.
@@ -211,13 +211,13 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
 6. Optional: copy the TRELLIS weights to WSL's own disk, in `$MESH_MODELS/trellis2/hf`, laid out like `HF_HOME`
    (`hub/models--microsoft--TRELLIS.2-4B`, `--TRELLIS-image-large`, `--facebook--dinov3-vitl16-pretrain-lvd1689m` and
    `--ZhengPeng7--BiRefNet`, 17 GB). `make.py` uses them from there when the folder exists.
-7. Set `meshModels` to the models folder, as a WSL path, in `asset-browser config`. That applies to the Windows app
+7. Set `meshModels` to the models folder, as a WSL path, in `supplydrop config`. That applies to the Windows app
    too, which runs the pipeline through `wsl.exe`. Set `audioModels` (for the `hf` cache) or `HF_HOME`.
 
 ### Other models
 
 Each is optional: a folder in `$MESH_MODELS` with its Python environment in `env` and its files in `model`, or links to them.
-**Models** on the Generate page or `asset-browser models install <model>` installs one with `install.py`, which needs `uv` and `git` in WSL.
+**Models** on the Generate page or `supplydrop models install <model>` installs one with `install.py`, which needs `uv` and `git` in WSL.
 While it is incomplete the folder holds `.installing`. To remove one, delete its folder and restart the app.
 After **Change folder** in **Models**, everything here except `env` is a link into the chosen folder, which `$MESH_MODELS/downloads` links to
 (`model_files.py`, also for `trellis2/hf`). Delete the model's folder there too.

@@ -8,7 +8,7 @@ import { record, redo, stateOf } from '../src/steps.js';
 import { redoStep } from '../src/queue.js';
 
 test('each step is redone when its input or version changes, and a failure waits for a redo', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  const dir = mkdtempSync(join(tmpdir(), 'supplydrop-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const db = openCatalog(join(dir, 'catalog.sqlite'));
   const manifest = join(dir, 'manifest.json');
@@ -43,7 +43,7 @@ test('each step is redone when its input or version changes, and a failure waits
 });
 
 test('a pack the user redoes goes ahead of packs with fewer steps left', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  const dir = mkdtempSync(join(tmpdir(), 'supplydrop-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const db = openCatalog(join(dir, 'catalog.sqlite'));
   for (const [pack, names] of [['Big', ['M_A', 'M_B']], ['Small', ['M_C']]]) {

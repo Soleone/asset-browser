@@ -9,7 +9,7 @@ import { approvedDirection } from '../src/direction.js';
 import { addProject } from '../src/fetch.js';
 
 function store(t) {
-  const root = mkdtempSync(join(tmpdir(), 'asset-browser-briefs-'));
+  const root = mkdtempSync(join(tmpdir(), 'supplydrop-briefs-'));
   const db = openCatalog(join(root, 'catalog.sqlite'));
   t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
   writeFileSync(join(root, 'Breakwater.uproject'), '{}');

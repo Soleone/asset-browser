@@ -25,7 +25,7 @@ export const modelLabel = (state: Snapshot, id: string) =>
     .find((model) => model.id === id)?.label ??
   id;
 
-/** How long a model took to load last time, or nothing before its first. */
+/** How long a model usually takes to load, or nothing before its first. */
 export const usualLoad = ({ loadSeconds }: LoadedState, id: string) =>
   loadSeconds[id] === undefined ? undefined : `about ${elapsed(0, loadSeconds[id] * 1000)}`;
 

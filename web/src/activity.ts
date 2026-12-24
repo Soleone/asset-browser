@@ -1,6 +1,7 @@
-import type { Draft, FetchJob, GenerationJob, MeshJob, MeshSnapshot } from "@/api";
+import type { Draft, FetchJob, GenerationJob, JobStep, MeshJob, MeshSnapshot } from "@/api";
 import { fetchSummary } from "@/FetchActivity";
 import type { GeneratePlace } from "@/Generate";
+import { usualTotal } from "@/job-time";
 import { draftState, draftStatus, draftTitle, motionStatus } from "@/mesh-jobs";
 
 /** One line of the Activity panel. */
@@ -16,6 +17,13 @@ export type ActivityEntry = {
   endedAt?: number;
   /** The model it waits for. */
   model?: string;
+  /** What a running job does. */
+  steps?: JobStep[];
+  /** Waits for the GPU, also between its steps. */
+  waits?: boolean;
+  /** How many seconds the waiting jobs before it take, and it itself. Unknown before each of their steps ran once. */
+  ahead?: number;
+  takes?: number;
   draft?: Draft;
   /** Where its result is: a place in Generate, an asset in a pack, or the details of fetches. */
   opens?: Partial<GeneratePlace> | { pack: string; path: string } | "fetches";
@@ -36,6 +44,7 @@ function meshEntry(
     queuedAt: job.queuedAt,
     startedAt: job.startedAt,
     endedAt: job.endedAt,
+    steps: job.steps,
   };
   if (job.motion) {
     const motion = motions.find(({ id }) => id === job.motion);
@@ -71,6 +80,7 @@ function soundEntry(job: GenerationJob): ActivityEntry {
     queuedAt: job.queuedAt,
     startedAt: job.startedAt,
     endedAt: job.endedAt,
+    steps: job.steps,
     opens: saved ?? { tab: "sound" },
   };
 }
@@ -105,11 +115,19 @@ export function activity(
     ...fetches.toReversed().map(fetchEntry),
   ];
   const active = entries.filter(({ endedAt }) => !endedAt);
-  const order = new Map(meshes?.loaded.order.map(({ id, model }, at) => [id, { at, model }]));
+  let ahead: number | undefined = 0;
+  const order = new Map(
+    meshes?.loaded.order.map(({ id, model, steps, later }, at) => {
+      const turn = usualTotal(steps);
+      const place = { at, model, ahead, waits: true, takes: usualTotal([...steps, ...later]) };
+      ahead = ahead === undefined || !turn ? undefined : ahead + turn;
+      return [id, place];
+    }),
+  );
   const at = ({ id }: ActivityEntry) => order.get(id)?.at ?? Infinity;
   const queued = active
     .filter(({ state, startedAt }) => state === "queued" || (state === "stopping" && !startedAt))
-    .map((entry) => ({ ...entry, model: order.get(entry.id)?.model }))
+    .map((entry) => ({ takes: usualTotal(entry.steps), ...entry, ...order.get(entry.id) }))
     .sort((a, b) => at(a) - at(b) || (a.queuedAt ?? Infinity) - (b.queuedAt ?? Infinity) || 0);
   // An asset or motion counts once: by the job that works on it, otherwise by its last one.
   const seen = new Set(active.map(subject));
@@ -119,7 +137,10 @@ export function activity(
     .filter((entry) => !seen.has(subject(entry)) && seen.add(subject(entry)))
     .slice(0, RECENT);
   const waiting = new Set(queued.map(({ id }) => id));
-  return { running: active.filter(({ id }) => !waiting.has(id)), queued, finished };
+  const running = active
+    .filter(({ id }) => !waiting.has(id))
+    .map((entry) => ({ ...entry, ...order.get(entry.id) }));
+  return { running, queued, finished };
 }
 
 const subject = ({ id, opens }: ActivityEntry) =>

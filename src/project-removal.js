@@ -6,7 +6,7 @@ import { lastScan, listContent } from './project-assets.js';
 import { filesIn, lastTag, mapInBatches, mentioned, parse, previewsOnMesh, readPackage } from './project-groups.js';
 
 // Removed files wait here in their Content folders, so a removal can be undone. Unreal projects don't commit Saved.
-const removedFolder = project => join(dirname(project), 'Saved', 'AssetBrowserRemoved');
+const removedFolder = project => join(dirname(project), 'Saved', 'SupplydropRemoved');
 
 // What names each package: other packages, placed actors, and the project's code, settings, data and scripts.
 async function findUsers(project, { packages, actors }, { matched, inPack }) {
@@ -33,7 +33,7 @@ async function findUsers(project, { packages, actors }, { matched, inPack }) {
   });
   const texts = await Promise.all([['Source', /\.(?:cpp|h|cs)$/i], ['Config', /\.ini$/i], ['data', /\.json$/i], ['scripts', /\.\w+$/]]
     .map(([folder, named]) => filesIn(join(root, folder), named)));
-  const settings = join(root, 'asset-browser.json');
+  const settings = join(root, 'supplydrop.json');
   if (existsSync(settings)) texts.push([settings]);
   await mapInBatches(texts.flat(), async file => add({ label: relative(root, file).replaceAll('\\', '/') }, mentioned(await readFile(file))));
   // Plugins can have content of their own.

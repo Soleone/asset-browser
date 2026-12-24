@@ -93,7 +93,7 @@ jobs:
           const signature = readFileSync(`release/${installer}.sig`, 'utf8').trim();
           if (!signature) throw new Error('Missing installer signature');
           const version = GITHUB_REF_NAME.slice(1);
-          const file = `AssetBrowser_${version}_x64-setup.exe`;
+          const file = `Supplydrop_${version}_x64-setup.exe`;
           renameSync(`release/${installer}`, `release/${file}`);
           writeFileSync('release/latest.json', JSON.stringify({
             version,
@@ -117,7 +117,7 @@ jobs:
                 | select(length > 0) | "## " + title + "\n\n" + join("\n") + "\n";
               section("New"; "feat"), section("Faster"; "perf"), section("Fixed"; "fix"), "[All changes](" + .html_url + ")"
             ' > "$RUNNER_TEMP/notes.md"
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Asset Browser ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Supplydrop ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           gh release upload "$GITHUB_REF_NAME" release/*-setup.exe release/latest.json --clobber
           # A slower older build must not displace a newer version as latest.

@@ -24,13 +24,13 @@ test("generate.saved: only the approved wording reaches the fake worker; a pick 
   const db = openCatalog(file);
   const packs = customPacks(db, file);
   const { pack } = packs.create("Foley");
-  const original = process.env.ASSET_BROWSER_GENERATE_WORKER;
-  process.env.ASSET_BROWSER_GENERATE_WORKER = fileURLToPath(
+  const original = process.env.SUPPLYDROP_GENERATE_WORKER;
+  process.env.SUPPLYDROP_GENERATE_WORKER = fileURLToPath(
     new URL("../../test/fake-generate-worker.mjs", import.meta.url),
   );
   t.after(() => {
-    if (original === undefined) delete process.env.ASSET_BROWSER_GENERATE_WORKER;
-    else process.env.ASSET_BROWSER_GENERATE_WORKER = original;
+    if (original === undefined) delete process.env.SUPPLYDROP_GENERATE_WORKER;
+    else process.env.SUPPLYDROP_GENERATE_WORKER = original;
   });
   const jobs = generationJobs(db, `${file}.previews`, packs);
   try {

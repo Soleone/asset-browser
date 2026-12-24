@@ -16,9 +16,9 @@ import { collection } from '../src/collection.js';
 import sharp from 'sharp';
 
 // A test that forgets to choose the local painter must fail, not draw or ask on someone's plan.
-process.env.ASSET_BROWSER_CODEX = '/no-codex-in-tests';
-process.env.ASSET_BROWSER_CLAUDE = '/no-claude-in-tests';
-process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+process.env.SUPPLYDROP_CODEX = '/no-codex-in-tests';
+process.env.SUPPLYDROP_CLAUDE = '/no-claude-in-tests';
+process.env.SUPPLYDROP_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
 
 // The mesh service outlives its jobs, so each test ends the one it started.
 function startJobs(t, db, previews, packs) {
@@ -28,7 +28,7 @@ function startJobs(t, db, previews, packs) {
 }
 
 function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-mesh-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-mesh-'));
   const file = join(directory, 'catalog.sqlite');
   const db = openCatalog(file);
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -55,15 +55,15 @@ async function fakeCodex(t, directory) {
   writeFileSync(codex, `#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
-fs.writeFileSync(${JSON.stringify(join(directory, 'asked.json'))}, JSON.stringify({ args: process.argv }));
+fs.writeFileSync(${JSON.stringify(join(directory, 'asked.json'))}, JSON.stringify({ args: process.argv, images: fs.readdirSync('.').map(name => fs.readFileSync(name, 'base64')) }));
 fs.mkdirSync(${JSON.stringify(join(home, 'generated_images'))}, { recursive: true });
 try { fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}); }
 catch { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
 fs.copyFileSync(${JSON.stringify(png)}, ${JSON.stringify(join(home, 'generated_images', 't1', 'a.png'))});
 console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mode: 0o755 });
-  const env = { ASSET_BROWSER_CODEX: process.env.ASSET_BROWSER_CODEX, CODEX_HOME: process.env.CODEX_HOME };
+  const env = { SUPPLYDROP_CODEX: process.env.SUPPLYDROP_CODEX, CODEX_HOME: process.env.CODEX_HOME };
   t.after(() => Object.entries(env).forEach(([name, value]) => value === undefined ? delete process.env[name] : process.env[name] = value));
-  Object.assign(process.env, { ASSET_BROWSER_CODEX: codex, CODEX_HOME: home });
+  Object.assign(process.env, { SUPPLYDROP_CODEX: codex, CODEX_HOME: home });
 }
 
 // A server for collections, without HTTP in between.
@@ -227,15 +227,15 @@ const [answer, ...rest] = JSON.parse(fs.readFileSync(file));
 fs.writeFileSync(file, JSON.stringify(rest));
 if (!answer) { console.error('No answer left'); process.exit(1); }
 fs.writeFileSync('answer.json', JSON.stringify(answer));`, { mode: 0o755 });
-  const before = process.env.ASSET_BROWSER_CODEX;
-  t.after(() => { process.env.ASSET_BROWSER_CODEX = before; });
-  process.env.ASSET_BROWSER_CODEX = codex;
+  const before = process.env.SUPPLYDROP_CODEX;
+  t.after(() => { process.env.SUPPLYDROP_CODEX = before; });
+  process.env.SUPPLYDROP_CODEX = codex;
 }
 const seen = (usable, more) => ({ pictures: [{ image: 1, shows: '', usable, reason: usable ? 'whole' : 'cropped' }], pick: Number(usable), redraw: usable ? '' : 'a flat slab', glows: false, ...more });
 const mesh = (usable, colors = '') => ({ usable, reason: usable ? 'fine' : 'a hole', colors });
 const lid = { action: 'new', kind: 'prop', prompt: 'Chest Lid', size: 1, pivot: 'lid', imageModel: 'flux2', takes: 1, check: true };
 
-test('generate.check: in one go, a wrong picture is drawn again and a wrong mesh is built again', async t => {
+test('generate.check, generate.estimate: in one go, a wrong picture is drawn again and a wrong mesh is built again', async t => {
   const { directory, meshes, pack } = fixture(t);
   seeingCodex(t, directory, [seen(false), seen(true, { glows: true }), { glows: 'the runes', colors: [1] }, mesh(false),
     { glows: 'the runes', colors: [1] }, mesh(true, 'The handle is far paler')]);
@@ -249,6 +249,8 @@ test('generate.check: in one go, a wrong picture is drawn again and a wrong mesh
   assert.deepEqual(draft.takes.finish.at(-1).review, { ok: true, reason: 'fine', colors: 'The handle is far paler' });
   assert.deepEqual(draft.settings.glow.colors, ['#202020']);
   assert.equal(draft.saved.length, 1);
+  const { steps } = meshes.list().jobs[0];
+  assert.ok(steps.every(({ endedAt }) => endedAt), 'nothing it planned is left over');
 });
 
 test('generate.check: a build in one go still finishes when nothing can check it, and says so', async t => {
@@ -336,12 +338,12 @@ test('collection: a judge at its usage limit hands the question to the next visi
     writeFileSync(join(bin, name), `#!/usr/bin/env node\n${body}\n`, { mode: 0o755 });
     return join(bin, name);
   };
-  const env = { codex: process.env.ASSET_BROWSER_CODEX, claude: process.env.ASSET_BROWSER_CLAUDE };
+  const env = { codex: process.env.SUPPLYDROP_CODEX, claude: process.env.SUPPLYDROP_CLAUDE };
   t.after(() => Object.entries(env).forEach(([name, value]) => value === undefined
-    ? delete process.env[`ASSET_BROWSER_${name.toUpperCase()}`] : process.env[`ASSET_BROWSER_${name.toUpperCase()}`] = value));
-  process.env.ASSET_BROWSER_CODEX = fake('codex', `if (process.argv[2] === 'login') console.log('Logged in using ChatGPT');
+    ? delete process.env[`SUPPLYDROP_${name.toUpperCase()}`] : process.env[`SUPPLYDROP_${name.toUpperCase()}`] = value));
+  process.env.SUPPLYDROP_CODEX = fake('codex', `if (process.argv[2] === 'login') console.log('Logged in using ChatGPT');
 else { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }`);
-  process.env.ASSET_BROWSER_CLAUDE = fake('claude', `if (process.argv[2] === 'auth') console.log(JSON.stringify({ authMethod: 'claude.ai' }));
+  process.env.SUPPLYDROP_CLAUDE = fake('claude', `if (process.argv[2] === 'auth') console.log(JSON.stringify({ authMethod: 'claude.ai' }));
 else console.log(JSON.stringify({ is_error: false, usage: { input_tokens: 7 }, structured_output: { style: 'Worn', assets: [{ prompt: 'Barrel', size: 1 }] } }));`);
   const args = ['a barrel', '--kind', 'prop', '--pack', 'Barrels', '--count', '1', '--auto',
     '--vision', 'codex:gpt-6-luna:medium', '--vision', 'claude:claude-sonnet-5-5:medium'];
@@ -499,7 +501,7 @@ test('mesh.fetch: generated meshes plan an import into a fresh folder; character
   const project = join(directory, 'Game', 'Game.uproject');
   mkdirSync(join(directory, 'Game'));
   writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
-  writeFileSync(join(directory, 'Game', 'asset-browser.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
+  writeFileSync(join(directory, 'Game', 'supplydrop.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
   const prop = (await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', pack: pack.title, size: 0.6 })).results[0];
   const character = (await run(meshes, { kind: 'character', prompt: 'A goblin warrior', pack: pack.title })).results[0];
   const plan = planFetch(db, [{ pack: prop.pack, path: prop.path }], project);
@@ -514,7 +516,7 @@ test('mesh.fetch: generated meshes plan an import into a fresh folder; character
   assert.equal(planFetch(db, [prop, character], project, 'on').generated[1].nanite, undefined);
   assert.throws(() => planFetch(db, [character], project, 'on'), /generated static mesh/);
   assert.match(planFetch(db, [{ pack: character.pack, path: character.path }], project).blockers[0], /characterSkeleton/);
-  writeFileSync(join(directory, 'Game', 'asset-browser.json'), JSON.stringify({ characterSkeleton: '/Game/Mannequin/SK_Mannequin' }));
+  writeFileSync(join(directory, 'Game', 'supplydrop.json'), JSON.stringify({ characterSkeleton: '/Game/Mannequin/SK_Mannequin' }));
   mkdirSync(join(directory, 'Game', 'Content', 'Generated', 'Dungeon_Props', 'an_iron_bound_chest_1'), { recursive: true });
   const again = planFetch(db, [{ pack: prop.pack, path: prop.path }, { pack: character.pack, path: character.path }], project);
   assert.equal(again.generated[1].skeleton, '/Game/Mannequin/SK_Mannequin');
@@ -648,16 +650,16 @@ test('generate.creature: every animal has a body to be drawn over', () => {
 
 test('generate.size, generate.pivot: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {
   const { db, directory, meshes, packs, previews } = fixture(t);
-  const env = process.env.ASSET_BROWSER_CODEX;
-  t.after(() => { process.env.ASSET_BROWSER_CODEX = env; });
+  const env = process.env.SUPPLYDROP_CODEX;
+  t.after(() => { process.env.SUPPLYDROP_CODEX = env; });
   const prop = { kind: 'prop', prompt: 'a key', imageModel: 'flux2' };
   const { id } = await meshes.draft({ action: 'new', ...prop, auto: true });
   await meshes.wait();
   const asset = () => meshes.drafts().drafts.find(draft => draft.id === id);
   assert.match(asset().error.message, /Couldn't estimate the size/);
 
-  process.env.ASSET_BROWSER_CODEX = join(directory, 'codex-size');
-  writeFileSync(process.env.ASSET_BROWSER_CODEX, `#!/usr/bin/env node
+  process.env.SUPPLYDROP_CODEX = join(directory, 'codex-size');
+  writeFileSync(process.env.SUPPLYDROP_CODEX, `#!/usr/bin/env node
 if (process.argv[2] === 'login') console.log('Logged in using ChatGPT');
 else require('node:fs').writeFileSync('answer.json', JSON.stringify({ object: 'door key', longest: 'shaft', meters: 0.1, use: 'hangs' }));`, { mode: 0o755 });
   await meshes.draft({ action: 'run', id });
@@ -734,7 +736,7 @@ test('generate.back: a character is drawn from behind too, and a back that fails
   const [{ takes }] = meshes.drafts().drafts;
   assert.ok(existsSync(meshes.draftFile(id, takes.cutout[0].id, 'back')));
   assert.equal(takes.mesh.length, 1);
-  writeFileSync(process.env.ASSET_BROWSER_CODEX, '#!/usr/bin/env node\nprocess.exit(1);');
+  writeFileSync(process.env.SUPPLYDROP_CODEX, '#!/usr/bin/env node\nprocess.exit(1);');
   await meshes.draft({ action: 'set', id, imageModel: 'openai' });
   await meshes.draft({ action: 'run', id, step: 'cutout' });
   await meshes.wait();
@@ -850,7 +852,27 @@ test('generate.models: a picture OpenAI refuses does not take the others with it
   assert.equal(takes.image.length, 1);
 });
 
-test('generate.reference: a picture brought along is built from as it is, and a broken one starts nothing', async t => {
+test('generate.reference: OpenAI looks at the picture while drawing a prop, and nothing else draws from one', async t => {
+  const { meshes, directory } = fixture(t);
+  await fakeCodex(t, directory);
+  const picture = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#274' } }).png().toBuffer();
+  const input = { action: 'new', kind: 'prop', prompt: 'A lantern for this room', imageModel: 'openai', takes: 1, referenceData: picture.toString('base64') };
+  await assert.rejects(meshes.draft({ ...input, kind: 'character' }), /only props/);
+  await assert.rejects(meshes.draft({ ...input, imageModel: 'flux2' }), /Only OpenAI/);
+  await assert.rejects(meshes.draft({ ...input, referenceData: 'SGVsbG8=' }), /readable PNG/);
+  const { id } = await meshes.draft(input);
+  await meshes.wait();
+  const [made] = meshes.drafts().drafts;
+  assert.equal(made.error, undefined);
+  assert.equal(made.takes.image[0].model, 'openai');
+  assert.deepEqual(readFileSync(meshes.draftReferenceFile(id)), picture);
+  const asked = JSON.parse(readFileSync(join(directory, 'asked.json')));
+  assert.deepEqual(asked.images, [picture.toString('base64')]);
+  assert.match(asked.args.at(-1), /Image 1 is only a reference.*A lantern for this room/);
+  await assert.rejects(meshes.draft({ action: 'set', id, imageModel: 'flux2' }), /Only OpenAI/);
+});
+
+test('generate.picture: a picture brought along is built from as it is, and a broken one starts nothing', async t => {
   const { meshes, pack } = fixture(t);
   const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#246' } }).png().toBuffer();
   const input = { kind: 'prop', prompt: 'Old chest', pack: pack.title, imageData: bytes.toString('base64') };

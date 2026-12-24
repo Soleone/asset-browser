@@ -72,7 +72,7 @@ export function RemoveDialog({
             Remove {assets.length === 1 ? assets[0].name : `${assets.length} assets`} from {project}
           </DialogTitle>
           <DialogDescription>
-            The files move to Saved/AssetBrowserRemoved in the project, so you can undo it.
+            The files move to Saved/SupplydropRemoved in the project, so you can undo it.
             Materials and textures nothing else uses go along.
           </DialogDescription>
         </DialogHeader>

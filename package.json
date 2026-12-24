@@ -1,10 +1,11 @@
 {
-  "name": "asset-browser",
+  "name": "supplydrop",
   "version": "0.9.1",
-  "description": "An agent-friendly local catalog for Unreal assets",
+  "description": "Call in the assets your game needs",
+  "license": "MIT",
   "type": "module",
   "bin": {
-    "asset-browser": "src/cli.js"
+    "supplydrop": "src/cli.js"
   },
   "engines": {
     "node": ">=24"
@@ -19,7 +20,8 @@
     "motion/*.py",
     "motion/README.md",
     "unreal",
-    "web/dist"
+    "web/dist",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "scripts": {
     "build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build",

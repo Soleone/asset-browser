@@ -96,7 +96,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   }
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(503, { 'Content-Type': 'text/plain' });
-    return res.end('The Asset Browser page is not built. Run pnpm build in the asset-browser checkout.');
+    return res.end('The Supplydrop page is not built. Run pnpm build in the supplydrop checkout.');
   }
   if (req.method === 'GET' && preview) {
     return sendFile(res, join(previewDir, preview[1] + preview[2]), mediaTypes[preview[2]], forever);
@@ -360,6 +360,12 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (!file) return sendJson(res, 404, { error: 'That MetaHuman render is no longer available' });
     return sendFile(res, file, 'image/png', 'no-store');
   }
+  const draftReference = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/reference$/);
+  if (meshes && req.method === 'GET' && draftReference) {
+    const file = meshes.draftReferenceFile(draftReference[1]);
+    if (!file) return sendJson(res, 404, { error: 'That asset has no reference picture' });
+    return sendFile(res, file, 'image/png', forever);
+  }
   const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene|back)$/);
   if (meshes && req.method === 'GET' && draftFile) {
     const file = meshes.draftFile(...draftFile.slice(1));
@@ -477,7 +483,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   let embedding;
   const embedGenerated = () => embedding ??= (async () => {
     for (const { pack } of sounds.list()) await embedAssets(db, embedder, { pack });
-  })().catch(error => console.error(`asset-browser: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
+  })().catch(error => console.error(`supplydrop: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
   const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, { packs: sounds, sounds: generation, meshes }, soundSettings.file);
   const server = createServer((req, res) => {
     if (embedder && sounds && req.url.startsWith('/api/search')) void embedGenerated();
@@ -486,7 +492,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   });
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
-      if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
+      if (process.env.SUPPLYDROP_PROFILE_IMPORT === '1') profileServer(server);
       meshes?.resume();
       if (fetching) {
         const prune = () => {
@@ -495,7 +501,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
             if (!lock) return;
             try { pruneRetainedPacks(db, fetching.scratch); }
             finally { lock.close(); }
-          } catch (error) { console.error(`asset-browser: could not clean the fetch cache: ${error.message}`); }
+          } catch (error) { console.error(`supplydrop: could not clean the fetch cache: ${error.message}`); }
         };
         prune();
         const timer = setInterval(prune, 15 * 60_000).unref();

@@ -89,7 +89,7 @@ function parseLabels(provider, labels, count) {
 // Copies the images into a fresh directory as image-1.png, image-2.png, ... so no user path reaches the model or its flags.
 // An image is a file path or the bytes of a PNG.
 async function inBatchDirectory(images, run) {
-  const cwd = await mkdtemp(join(tmpdir(), 'asset-browser-vision-'));
+  const cwd = await mkdtemp(join(tmpdir(), 'supplydrop-vision-'));
   try {
     const filenames = await Promise.all(images.map(async (image, i) => {
       const filename = `image-${i + 1}${typeof image === 'string' ? /\.(png|jpe?g|webp)$/i.exec(image)?.[0] ?? '.png' : '.png'}`;
@@ -112,7 +112,7 @@ async function run(executable, args, { cwd, signal, provider }) {
   }
 }
 
-const codexExecutable = () => process.env.ASSET_BROWSER_CODEX || 'codex';
+export const codexExecutable = () => process.env.SUPPLYDROP_CODEX || 'codex';
 const codexExec = ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
   '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only', '--skip-git-repo-check', '--json'];
 // -i accepts comma-separated filenames, which is why only the batch's own names go there.
@@ -150,7 +150,7 @@ function codexAsker({ model, effort, signal }) {
 }
 
 function claudeAsker({ model, effort, signal }) {
-  const executable = process.env.ASSET_BROWSER_CLAUDE || 'claude';
+  const executable = process.env.SUPPLYDROP_CLAUDE || 'claude';
   let signedIn = false;
   return async (question, answerSchema, images = [], onUsage) => {
     if (!signedIn) {
@@ -182,7 +182,7 @@ function fits(schema, value) {
 
 // Pi can't hold a model to a schema, so it is asked for in words and checked here.
 function piAsker({ model, effort, signal }) {
-  const executable = process.env.ASSET_BROWSER_PI || 'pi';
+  const executable = process.env.SUPPLYDROP_PI || 'pi';
   let signedIn = false;
   return async (question, answerSchema, images = []) => {
     if (!signedIn) {

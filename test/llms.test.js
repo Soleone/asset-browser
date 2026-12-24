@@ -9,12 +9,12 @@ const schema = { type: 'object', properties: { legs: { type: 'integer' } }, requ
 
 // Stand-ins for the agents. Each body runs once the agent is signed in, and what it was asked is in asked(name).
 function agents(t, bodies) {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-llms-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-llms-'));
   const before = { ...process.env };
   t.after(() => { process.env = before; rmSync(directory, { recursive: true, force: true }); });
   const signIn = { codex: `console.log('Logged in using ChatGPT')`, claude: `console.log(JSON.stringify({ authMethod: 'claude.ai' }))`, pi: '' };
   for (const name of Object.keys(signIn)) {
-    const file = process.env[`ASSET_BROWSER_${name.toUpperCase()}`] = join(directory, name);
+    const file = process.env[`SUPPLYDROP_${name.toUpperCase()}`] = join(directory, name);
     if (bodies[name]) writeFileSync(file, `#!/usr/bin/env node
 if (['login', 'auth'].includes(process.argv[2])) { ${signIn[name]}; process.exit(0); }
 require('node:fs').appendFileSync(${JSON.stringify(`${file}.asked`)}, JSON.stringify(process.argv.slice(2)) + '\\n');

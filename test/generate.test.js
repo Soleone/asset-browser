@@ -21,7 +21,7 @@ const fake = fileURLToPath(new URL('./fake-generate-worker.mjs', import.meta.url
 const tools = ['ffmpeg', 'ffprobe'].every(tool => spawnSync(tool, ['-version']).status === 0);
 
 function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-generation-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-generation-'));
   const file = join(directory, 'catalog.sqlite');
   const db = openCatalog(file);
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
@@ -50,11 +50,11 @@ test('generate.target: custom packs include empty packs and reject unsafe names,
 });
 
 async function serveGeneration(t, { db, file, previews, embedder = null }) {
-  const original = process.env.ASSET_BROWSER_GENERATE_WORKER;
-  process.env.ASSET_BROWSER_GENERATE_WORKER = fake;
+  const original = process.env.SUPPLYDROP_GENERATE_WORKER;
+  process.env.SUPPLYDROP_GENERATE_WORKER = fake;
   const server = await serve(db, previews, 0, embedder, null, null, { file });
-  if (original === undefined) delete process.env.ASSET_BROWSER_GENERATE_WORKER;
-  else process.env.ASSET_BROWSER_GENERATE_WORKER = original;
+  if (original === undefined) delete process.env.SUPPLYDROP_GENERATE_WORKER;
+  else process.env.SUPPLYDROP_GENERATE_WORKER = original;
   const port = server.address().port;
   t.after(async () => { await server.stopGeneration(); server.close(); });
   const read = async (route, body) => {
@@ -202,8 +202,8 @@ test('generate.discard: preview drafts, pick only the wanted take, and discard o
 
 test('generate.closest: takes are scored against the description, and a picked take keeps its score', { skip: !tools, timeout: 15_000 }, async t => {
   const { db, file, previews } = fixture(t);
-  process.env.ASSET_BROWSER_AUDIO_WORKER = fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url));
-  t.after(() => { delete process.env.ASSET_BROWSER_AUDIO_WORKER; });
+  process.env.SUPPLYDROP_AUDIO_WORKER = fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url));
+  t.after(() => { delete process.env.SUPPLYDROP_AUDIO_WORKER; });
   const { read } = await serveGeneration(t, { db, file, previews });
   const { pack } = (await read('custom-packs', { name: 'Foley' })).pack;
   const make = async takes => {
@@ -224,7 +224,7 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
   const { db, file, directory, previews } = fixture(t);
   const { port, read } = await serveGeneration(t, { db, file, previews });
   const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args], {
-    env: { ...process.env, XDG_CONFIG_HOME: directory, ASSET_BROWSER_GENERATE_WORKER: fake },
+    env: { ...process.env, XDG_CONFIG_HOME: directory, SUPPLYDROP_GENERATE_WORKER: fake },
   })).stdout);
   const { pack } = (await run('packs', 'create', 'Jail Foley', '--server', String(port))).pack;
   assert.deepEqual(await read('custom-packs'), await run('packs', 'custom', '--db', file));
@@ -350,10 +350,10 @@ test('generate.queue-restart: what ran or waited goes on after a restart, once, 
 });
 
 function queueFixture(t) {
-  const env = { ASSET_BROWSER_GENERATE_WORKER: fake, ASSET_BROWSER_MESH_WORKER: fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url)) };
+  const env = { SUPPLYDROP_GENERATE_WORKER: fake, SUPPLYDROP_MESH_WORKER: fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url)) };
   const before = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]));
   Object.assign(process.env, env);
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-queue-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-queue-'));
   const file = join(directory, 'catalog.sqlite');
   const db = openCatalog(file);
   const packs = customPacks(db, file);

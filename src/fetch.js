@@ -28,11 +28,11 @@ const phaseMinutes = { starting: 20, downloading: 91, dependencies: 16, exportin
 const phaseLimits = Object.fromEntries(Object.entries(phaseMinutes).map(([phase, minutes]) => [phase, minutes * 60_000]));
 const stalled = (phase, ms) => new Error(`Fetch stalled in ${phase} after ${ms / 1000} seconds`);
 
-// A project's asset-browser.json, beside the .uproject. {"packsFolder": "/Game/Packs"} keeps every fetched pack under
+// A project's supplydrop.json, beside the .uproject. {"packsFolder": "/Game/Packs"} keeps every fetched pack under
 // one folder: /Game/DarkRuins/SM_Wall lands at /Game/Packs/DarkRuins/SM_Wall. Generated characters and motions are imported
 // on "characterSkeleton", which also learns to play the clips of fetched packs, characters with "characterPostProcess" as their post-process Anim Blueprint.
 function projectSettings(project) {
-  const settings = join(dirname(project), 'asset-browser.json');
+  const settings = join(dirname(project), 'supplydrop.json');
   if (!existsSync(settings)) return {};
   const values = JSON.parse(readFileSync(settings, 'utf8'));
   for (const key of ['packsFolder', 'characterSkeleton', 'characterPostProcess']) {
@@ -100,7 +100,7 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
   if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
   if (nanite !== 'inherit' && !items.some(item => item.kind === 'static-mesh')) throw new Error('Nanite overrides need a generated static mesh');
   if (items.some(item => !['static-mesh', 'sound'].includes(item.kind) && !item.clips && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
-    blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters and motions`);
+    blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'supplydrop.json')} to import generated characters and motions`);
   }
   return { items, blockers, conflicts };
 }
@@ -159,7 +159,7 @@ export function projectFile(db, value) {
   const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(value);
   if (listed) return nativePath(listed.file);
   if (value.endsWith('.uproject')) return resolve(nativePath(value));
-  throw new Error(`Unknown project ${value}; add it with asset-browser projects add <file.uproject>`);
+  throw new Error(`Unknown project ${value}; add it with supplydrop projects add <file.uproject>`);
 }
 
 export function fetchChoices(db, { list, path, pack, set }, previewDir) {
@@ -365,7 +365,7 @@ async function updateEditor({ project, skeletons }, roots) {
 
 // Makes the FBX of a motion, and beside it the poses Unreal's import is checked against.
 async function motionFbx(clip, fbx, { meshModels, signal }) {
-  if (!meshModels) throw new Error('Set meshModels in the Asset Browser config first. Its Blender turns a motion into an FBX.');
+  if (!meshModels) throw new Error('Set meshModels in the Supplydrop config first. Its Blender turns a motion into an FBX.');
   const command = [`${meshModels}/blender`, '-b', '--factory-startup', '--python-exit-code', '1', '--python', linuxPath(motionScript), '--', linuxPath(clip), linuxPath(fbx)];
   const [cmd, ...args] = process.platform === 'win32' ? ['wsl.exe', '-e', ...command] : command;
   try { await exec(cmd, args, { signal, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 32 << 20 }); }
@@ -446,7 +446,7 @@ async function stageFetch(worker, request, { signal, onLine, bundled, limits }) 
   const stop = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   stop.throwIfAborted();
   const staged = exec(...workerCommand(worker, [JSON.stringify(request)]), { cwd: request.workspace,
-    ...(bundled && { env: { ...process.env, ASSET_BROWSER_FETCH_PARENT: '1' } }) });
+    ...(bundled && { env: { ...process.env, SUPPLYDROP_FETCH_PARENT: '1' } }) });
   let phase;
   let timer;
   const enter = next => {

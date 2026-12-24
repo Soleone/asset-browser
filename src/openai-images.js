@@ -54,17 +54,22 @@ const backBrief = kind => `Draw the exact same ${kind === 'character' ? 'charact
 // Pictures of a project's finished assets show how the next one should look. first is the number of the first one.
 const exampleBrief = (count, first) => `Image${count > 1 ? `s ${first} to ${first + count - 1} show other assets` : ` ${first} shows another asset`} of the same game. Draw this one in exactly the same art style: the same outlines, shading, colors, wear and amount of detail. Do not copy the object, its parts or its outline. `;
 
+// The reference can be anything, such as a screenshot of a level, so its light and surroundings must stay out.
+const referenceBrief = 'Image 1 is only a reference. Take from it what the description below asks for. If the description names nothing, match its art style, colors, materials and wear, also where the style below says otherwise. Never copy its background, lighting, framing or anything else in it. The brief: ';
+
 export const isGarment = ({ kind, assembly }) => kind === 'character' && assembly === 'metahuman-garment';
 
 // What every painter is told, so any of them draws what the mesh step expects: one whole object on a plain background,
 // lit flat. Characters and creatures are drawn over a picture of their pose, which comes before the examples, and body
 // says which one a creature has. over is a picture to change as the prompt says, with part the whole that the prompt is
 // a part of, with back the front of what to draw from behind, and original the asset a skin is for.
-export function pictureBrief({ kind, prompt, style, assembly, body, heads, over, part, back, original, examples = [] }) {
+// reference is a picture to look at, for props drawn by OpenAI only and never with examples.
+export function pictureBrief({ kind, prompt, style, assembly, body, heads, over, part, back, original, reference, examples = [] }) {
   if (back) return backBrief(kind);
   if (over) return part ? partBrief(prompt) : changeBrief(prompt);
   if (original) return skinBrief(kind, prompt);
   const asked = brief[isGarment({ kind, assembly }) ? 'garment' : kind](prompt, style, body, heads);
+  if (reference) return referenceBrief + asked;
   if (!examples.length) return asked;
   // FLUX.2 follows a word like realistic over the pictures.
   return exampleBrief(examples.length, kind === 'prop' ? 1 : 2) + asked.replace(' Realistic PBR materials.', '');
@@ -73,10 +78,10 @@ export function pictureBrief({ kind, prompt, style, assembly, body, heads, over,
 // Draws with the ChatGPT plan's image model and returns PNG bytes. pose is the picture a new character or creature is
 // drawn over.
 export async function drawWithOpenAI({ takes, pose, signal, ...asked }) {
-  const { kind, over, examples = [] } = asked;
+  const { kind, over, reference, examples = [] } = asked;
   const paint = codexPainter(signal);
   const ask = `Use your built-in image_gen tool once to draw one square image of this brief, then stop: ${pose ? `Image 1 is a grey ${kind === 'creature' ? 'animal model' : 'mannequin'}. ` : ''}${pictureBrief(asked)}`;
-  const shown = over ? [over] : [...(pose ? [pose] : []), ...examples];
+  const shown = over ? [over] : [pose, reference, ...examples].filter(Boolean);
   // One request per picture, so a slow or refused one doesn't take the others with it.
   const drawn = await Promise.allSettled(Array.from({ length: takes }, () => paint(ask, shown)));
   const pictures = drawn.flatMap(({ value }) => value?.slice(0, 1) ?? []);

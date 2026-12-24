@@ -16,7 +16,8 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/compone
 import { elapsed } from "@/FetchActivity";
 import { type ActivityEntry, type activity, byModel } from "@/activity";
 import { Switch } from "@/components/ui/switch";
-import { useNow } from "@/hooks/use-now";
+import { JobLine, JobSteps, Ticking } from "@/JobProgress";
+import { jobTime, roughly, thisTurn, timeLeft, timeTaken, waitText } from "@/job-time";
 import { modelLabel, usualLoad } from "@/loaded-model";
 import { IconButton, Tip } from "@/Tip";
 
@@ -48,6 +49,9 @@ export function ActivityPanel({
   const working = running.length + queued.length;
   const isNew = ({ endedAt = 0 }: ActivityEntry) => endedAt > seenAt;
   const fresh = finished.filter(isNew).length;
+  // Drawing online, adding and downloading don't need the GPU, so what waits for it only depends on this one.
+  const generating = running.find(({ id }) => id === state?.loaded.running);
+  const shown = generating ?? running.find(({ medium }) => medium !== "fetch");
 
   const change = (next: boolean) => {
     setOpen(next);
@@ -76,6 +80,8 @@ export function ActivityPanel({
       key={entry.id}
       entry={entry}
       isNew={isNew(entry)}
+      state={state}
+      generating={generating}
       onOpen={entry.opens && (() => void show(entry.opens!))}
       onStop={() => stop(entry)}
     />
@@ -98,6 +104,14 @@ export function ActivityPanel({
           {working > 0 && (
             <span aria-label={`${working} running or queued`} className="tabular-nums">
               {working}
+              {shown && (
+                <Ticking>
+                  {(now) => {
+                    const time = timeLeft(jobTime(shown.steps, now));
+                    return time && ` · ${time}`;
+                  }}
+                </Ticking>
+              )}
             </span>
           )}
         </PopoverTrigger>
@@ -117,7 +131,9 @@ export function ActivityPanel({
             Nothing is running. What you generate, add to a project or download shows up here.
           </p>
         )}
-        <ActivityGroup title="Working">{running.map(row)}</ActivityGroup>
+        <ActivityGroup title="Working" note={<AllDone entries={[...running, ...queued]} />}>
+          {running.map(row)}
+        </ActivityGroup>
         <ActivityGroup title="Up next">
           {state && new Set(queued.flatMap(({ model }) => model ?? [])).size > 1
             ? [
@@ -140,11 +156,42 @@ export function ActivityPanel({
   );
 }
 
-function ActivityGroup({ title, children }: { title: string; children: React.ReactNode[] }) {
+/** When everything that is generated is done, unless that can't be told. */
+function AllDone({ entries }: { entries: ActivityEntry[] }) {
+  const jobs = entries.filter(({ medium }) => medium !== "fetch");
+  if (jobs.length < 2) return null;
+  return (
+    <Ticking>
+      {(now) => {
+        let total = 0;
+        for (const { state, waits, steps, takes } of jobs) {
+          const { left, over } = jobTime(steps, now);
+          const needs = waits || state === "queued" ? takes : left;
+          if (needs === undefined || over) return null;
+          total += needs;
+        }
+        return total > 0 && `All done in about ${roughly(total)}`;
+      }}
+    </Ticking>
+  );
+}
+
+function ActivityGroup({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note?: React.ReactNode;
+  children: React.ReactNode[];
+}) {
   if (!children.length) return null;
   return (
     <section aria-label={title} className="flex flex-col gap-1">
-      <h3 className="px-1.5 text-xs font-medium text-muted-foreground">{title}</h3>
+      <div className="flex justify-between gap-3 px-1.5 text-xs font-medium text-muted-foreground">
+        <h3>{title}</h3>
+        <span className="tabular-nums">{note}</span>
+      </div>
       <ul className="flex flex-col">{children}</ul>
     </section>
   );
@@ -200,58 +247,88 @@ function ModelRow({ state, model, id }: { state: MeshSnapshot; model?: string; i
 function ActivityRow({
   entry,
   isNew,
+  state,
+  generating,
   onOpen,
   onStop,
 }: {
   entry: ActivityEntry;
   isNew: boolean;
+  state: MeshSnapshot | null;
+  /** The job that has the GPU. */
+  generating?: ActivityEntry;
   onOpen?: () => void;
   onStop: () => void;
 }) {
   const Icon = icons[entry.medium];
   return (
-    <li className="flex items-center gap-1 rounded-md hover:bg-muted">
-      <button
-        type="button"
-        disabled={!onOpen}
-        onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-1.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-muted">
-          {entry.draft ? (
-            <AssetPicture draft={entry.draft} />
-          ) : (
-            <Icon className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
-          )}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate font-medium">{entry.title}</span>
-          <span
-            className={`truncate text-xs ${entry.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}
-          >
-            {entry.status}
-            {entry.startedAt && !entry.endedAt && <Elapsed since={entry.startedAt} />}
-          </span>
-        </span>
-        {isNew && (
-          <span role="img" aria-label="New" className="size-2 shrink-0 rounded-full bg-primary" />
-        )}
-      </button>
-      {!entry.endedAt && (
-        <IconButton
-          label={entry.state === "queued" ? "Remove from queue" : "Stop"}
-          variant="ghost"
-          disabled={entry.state === "stopping"}
-          onClick={onStop}
+    <li>
+      <div className="flex items-center gap-1 rounded-md hover:bg-muted">
+        <button
+          type="button"
+          disabled={!onOpen}
+          onClick={onOpen}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-1.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <X />
-        </IconButton>
+          <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-muted">
+            {entry.draft ? (
+              <AssetPicture draft={entry.draft} />
+            ) : (
+              <Icon className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+            )}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate font-medium">{entry.title}</span>
+            {entry.state === "running" && entry.medium !== "fetch" && !entry.waits ? (
+              <span className="text-xs">
+                <JobLine {...entry} />
+              </span>
+            ) : (
+              <span
+                className={`truncate text-xs tabular-nums ${entry.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}
+              >
+                <EntryStatus entry={entry} generating={generating} />
+              </span>
+            )}
+          </span>
+          {isNew && (
+            <span role="img" aria-label="New" className="size-2 shrink-0 rounded-full bg-primary" />
+          )}
+        </button>
+        {!entry.endedAt && (
+          <IconButton
+            label={entry.state === "queued" ? "Remove from queue" : "Stop"}
+            variant="ghost"
+            disabled={entry.state === "stopping"}
+            onClick={onStop}
+          >
+            <X />
+          </IconButton>
+        )}
+      </div>
+      {state && entry.state === "running" && entry.steps && entry.steps.length > 1 && (
+        <div className="pt-1 pr-10 pb-2 pl-14.5">
+          <JobSteps steps={entry.steps} state={state} />
+        </div>
       )}
     </li>
   );
 }
 
-function Elapsed({ since }: { since: number }) {
-  const now = useNow();
-  return <span className="tabular-nums"> · {elapsed(since, now)}</span>;
+function EntryStatus({ entry, generating }: { entry: ActivityEntry; generating?: ActivityEntry }) {
+  const { state, medium, status, steps, waits, startedAt, endedAt } = entry;
+  if (state === "done" && steps?.some((step) => step.endedAt))
+    return `${status} · ${timeTaken(steps)}`;
+  if ((state === "queued" || (state === "running" && waits)) && medium !== "fetch")
+    return (
+      <Ticking>
+        {(now) => waitText(generating && jobTime(thisTurn(generating.steps), now), entry) ?? status}
+      </Ticking>
+    );
+  if (!startedAt || endedAt) return status;
+  return (
+    <>
+      {status} · <Ticking>{(now) => elapsed(startedAt, now)}</Ticking>
+    </>
+  );
 }

@@ -29,58 +29,58 @@ import { serve } from './server.js';
 import { steps } from './steps.js';
 
 const help = `Usage:
-  asset-browser ingest <manifest.json> [--db path]
-  asset-browser search <words> [--tag tag ...] [--ai-tag tag ...] [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
+  supplydrop ingest <manifest.json> [--db path]
+  supplydrop search <words> [--tag tag ...] [--ai-tag tag ...] [--kind kinds] [--pack packs] [--skeleton value] [--hide-composites]
                        [--min-animations n] [--with-animation words ...] [--include-mannequin]
                        [--pack-scope scope] [--in fields | --text-only] [--limit 30] [--offset 0]
                        [--with-coverage] [--cache path] [--db path | --server port]
-  asset-browser packs custom [--db path | --server port]
-  asset-browser packs create <name> [--db path | --server port]
-  asset-browser generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto | --status
-  asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--stereo] [--project name] [--persona name] [--db path | --server port]          a sound
-  asset-browser generate motion <one sentence> [--duration 2-6] [--takes 1-4] [--loop] [--pack name] [--project name] [--persona name] [--server port]
+  supplydrop packs custom [--db path | --server port]
+  supplydrop packs create <name> [--db path | --server port]
+  supplydrop generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto | --status
+  supplydrop generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--stereo] [--project name] [--persona name] [--db path | --server port]          a sound
+  supplydrop generate motion <one sentence> [--duration 2-6] [--takes 1-4] [--loop] [--pack name] [--project name] [--persona name] [--server port]
                                                                           takes of an animation; with --pack, the best one is saved to it
-  asset-browser draft new <description> --kind prop|character|creature [--size meters] [--build wolf|lion|bear|horse|deer|bull|boar|badger|rat|lizard|snake|spider|scorpion|crab|ant|beetle|wasp|dragonfly|moth|bird|bat|wyvern|griffin|pegasus|dragon|raptor|rex|ostrich|triceratops|stegosaurus|sauropod|hydra|centaur|naga|arachne] [--heads 1|2|3|5] [--style text] [--images model | --image file.png]
+  supplydrop draft new <description> --kind prop|character|creature [--size meters] [--build wolf|lion|bear|horse|deer|bull|boar|badger|rat|lizard|snake|spider|scorpion|crab|ant|beetle|wasp|dragonfly|moth|bird|bat|wyvern|griffin|pegasus|dragon|raptor|rex|ostrich|triceratops|stegosaurus|sauropod|hydra|centaur|naga|arachne] [--heads 1|2|3|5] [--style text] [--images model | --image file.png | --images openai --reference file.png]
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] [--persona name] [--auto [--pack name]] [--unchecked] [--server port]
                                                                           a project or persona as named on the Generate page
-  asset-browser draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]
-  asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | change <id> <what to change about its picture> | part <id> <which part of its picture> [--auto [--pack name]] | cutout <id> <file.png> | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
-  asset-browser draft set <id> [the options of new] [--prompt text] [--glow strength [--glow-colors '#40e0d0,...']] [--underside text] [--match-colors on|off] [--back on|off] [--pivot stands|hangs|wall|door|lid]
+  supplydrop draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]
+  supplydrop draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | change <id> <what to change about its picture> | part <id> <which part of its picture> [--auto [--pack name]] | cutout <id> <file.png> | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
+  supplydrop draft set <id> [the options of new] [--prompt text] [--glow strength [--glow-colors '#40e0d0,...']] [--underside text] [--match-colors on|off] [--back on|off] [--pivot stands|hangs|wall|door|lid]
                                                                           one asset step by step, as on the Generate page
-  asset-browser models [load <model> | unload] [--server port]             which model is loaded, and what waits for one
-  asset-browser models list | on|off|install|cancel <model> [--server port]   which models Generate offers, and installing more
-  asset-browser models folder | move <folder> | cancel move [--server port]   where downloaded models are kept
-  asset-browser master inspect|purge|preview <pack> <file.glb> [--db path | --server port]
-  asset-browser master export <pack> <file.glb> --triangles n [--route grid|direct] [--db path | --server port]
-  asset-browser generate --status | --stop <job-id> [--server port]
-  asset-browser generated delete <pack> <path> [--db path | --server port]
-  asset-browser generated motion <motion.glb> --pack <name> --prompt text --seed n [--db path | --server port]   save a generated motion to a pack
-  asset-browser packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
-  asset-browser packs set <pack-id> <favorite|hidden|keep> <true|false> [--db path | --server port]
-  asset-browser packs remove <pack-id> [--scratch path] [--db path | --server port]
-  asset-browser packs download <pack-id> [--plan] [--no-pin] [--stage-worker path --scratch path --cache path] [--min-free-gib 10] [--db path | --server port]
-  asset-browser coverage [--kind kind] [--pack pack] [--db path]
-  asset-browser audit-materials [--pack pack] [--path /Game/... ...] [--db path]
-  asset-browser backfill-materials <audit.json> [--pack listingId] [--path /Game/... ...] [--limit packs] [--apply]
+  supplydrop models [load <model> | unload] [--server port]             which model is loaded, and what waits for one
+  supplydrop models list | on|off|install|cancel <model> [--server port]   which models Generate offers, and installing more
+  supplydrop models folder | move <folder> | cancel move [--server port]   where downloaded models are kept
+  supplydrop master inspect|purge|preview <pack> <file.glb> [--db path | --server port]
+  supplydrop master export <pack> <file.glb> --triangles n [--route grid|direct] [--db path | --server port]
+  supplydrop generate --status | --stop <job-id> [--server port]
+  supplydrop generated delete <pack> <path> [--db path | --server port]
+  supplydrop generated motion <motion.glb> --pack <name> --prompt text --seed n [--db path | --server port]   save a generated motion to a pack
+  supplydrop packs [pack-id] [--scope scope] [--query title] [--cache path] [--db path | --server port]
+  supplydrop packs set <pack-id> <favorite|hidden|keep> <true|false> [--db path | --server port]
+  supplydrop packs remove <pack-id> [--scratch path] [--db path | --server port]
+  supplydrop packs download <pack-id> [--plan] [--no-pin] [--stage-worker path --scratch path --cache path] [--min-free-gib 10] [--db path | --server port]
+  supplydrop coverage [--kind kind] [--pack pack] [--db path]
+  supplydrop audit-materials [--pack pack] [--path /Game/... ...] [--db path]
+  supplydrop backfill-materials <audit.json> [--pack listingId] [--path /Game/... ...] [--limit packs] [--apply]
                         [--stage-worker path --scratch dir --cache dir] [--min-free-gib 10] [--db path]
-  asset-browser analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
-  asset-browser serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--min-free-gib 10] [--db path]
-  asset-browser selection [--server port]
-  asset-browser tags [--ai] [--db path | --server port]
-  asset-browser tag /Game/path ... [--add tag ...] [--remove tag ...] [--pack pack] [--db path | --server port]
-  asset-browser labels --project name [--since time] [--db path | --server port]
-  asset-browser picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
-  asset-browser sets [name] [--project name] [--db path | --server port]
-  asset-browser projects [add path/Game.uproject | remove name] [--db path]
-  asset-browser folders [add path | remove path] [--db path]
-  asset-browser fetch (--list name | --set name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject) [--nanite inherit|on|off] [--update <review.token>]
+  supplydrop analyze [--pack pack] [--model name] [--openai-url url] [--limit 50] [--db path]
+  supplydrop serve [--port 4317] [--stage-worker path --scratch dir --cache dir] [--min-free-gib 10] [--db path]
+  supplydrop selection [--server port]
+  supplydrop tags [--ai] [--db path | --server port]
+  supplydrop tag /Game/path ... [--add tag ...] [--remove tag ...] [--pack pack] [--db path | --server port]
+  supplydrop labels --project name [--since time] [--db path | --server port]
+  supplydrop picks [list [--add /Game/path ...] [--pack pack]] [--db path | --server port]
+  supplydrop sets [name] [--project name] [--db path | --server port]
+  supplydrop projects [add path/Game.uproject | remove name] [--db path]
+  supplydrop folders [add path | remove path] [--db path]
+  supplydrop fetch (--list name | --set name | --path /Game/... [--path /Game/... ...] [--pack pack]) --project (name | path/Game.uproject) [--nanite inherit|on|off] [--update <review.token>]
                       [--apply [--stage-worker path --scratch dir --cache dir]] [--db path | --server port]
-  asset-browser fetch --status [--server port]
-  asset-browser config
-  asset-browser unreal-exporter
-  asset-browser import [--redo step ... [--pack listingId]] [--no-stage | --stage-worker path --scratch dir --cache dir]
+  supplydrop fetch --status [--server port]
+  supplydrop config
+  supplydrop unreal-exporter
+  supplydrop import [--redo step ... [--pack listingId]] [--no-stage | --stage-worker path --scratch dir --cache dir]
                        [--vision codex:gpt-6-luna:medium ...] [--min-free-gib 10] [--editors 1] [--no-wait] [--retry-vision] [--db path]
-  asset-browser status [--vision codex:gpt-6-luna:medium ...] [--db path]
+  supplydrop status [--vision codex:gpt-6-luna:medium ...] [--db path]
 
 Search returns word matches first, then assets with a similar meaning once import has embedded them. Each result's text says
 everything known about the asset; --hide-composites leaves out sound cues, blend spaces and montages, which only arrange sounds or clips already listed.
@@ -110,10 +110,10 @@ stays for reuse, under <scratch>/fetch-cache. The project needs none of it. An u
 a pinned one stays. Unpinning does not delete it. To free the space now, run packs remove <pack-id> for each copied pack:
 it deletes only that kept copy and leaves the catalog, the pin, the project's files and Fab's own download cache alone.
 Use fetch, not import, to add to a game project.
-An asset-browser.json beside the .uproject with {"packsFolder": "/Game/Packs"} puts every pack under that folder
+A supplydrop.json beside the .uproject with {"packsFolder": "/Game/Packs"} puts every pack under that folder
 (/Game/DarkRuins/SM_Wall arrives as /Game/Packs/DarkRuins/SM_Wall): the scratch editor moves the packages before they are copied.
 From WSL with a running server:
-  asset-browser fetch --server 4317 --project Game --path '/Game/Pack/SM_Crate.SM_Crate' --apply
+  supplydrop fetch --server 4317 --project Game --path '/Game/Pack/SM_Crate.SM_Crate' --apply
 Sets lists the clips a character plays together, each with its role, such as Idle, Walk left or Open door. --project adds
 inProject, the package each clip has in that project, or null while it isn't there. fetch --set adds a whole set; what the
 project already has stays, so run it again after changing the set.
@@ -129,10 +129,10 @@ Selection prints the latest browser selection (pack, path and name) from the run
 It uses the configured port or 4317 unless --server is given.
 Picks --add adds assets to a list (made on first use) and prints a link that opens the page showing only that list.
 Config prints the settings file, which can hold db, port, stageWorker, scratch, cache, unrealExe, audioModels, generatedSounds, generatePython and meshModels
-(absolute paths), so commands need no flags for them; flags and ASSET_BROWSER_DB win over it.
+(absolute paths), so commands need no flags for them; flags and SUPPLYDROP_DB win over it.
 Import does every step still missing: it reads the Fab library (a short editor window), brings in the listed folders, queues packs it hasn't seen
 or that Fab updated, downloads and exports them, renders models, animations and materials from their exported files in a
-headless browser (Edge on Windows, else the Chromium in ASSET_BROWSER_CHROME), labels pictures, captions sounds and finds
+headless browser (Edge on Windows, else the Chromium in SUPPLYDROP_CHROME), labels pictures, captions sounds and finds
 sounds that sound alike (with the models in the audioModels folder, see audio/README.md) and embeds the text for search
 by meaning. Without a stage worker, or with --no-stage, it opens no editor and does the steps for
 what the catalog already holds. A step's result is
@@ -152,14 +152,15 @@ Search --pack and --kind take a comma-separated list, or one to leave out after 
 Pack scopes: all (excludes hidden), favorites, downloaded, pinned, hidden, including-hidden. Downloaded checks
 for files in the configured Fab cache; it does not guarantee offline staging. Search --in takes comma-separated
 name, caption, tags, source, meaning. Packs prints JSON with preferences, verified storage and filtered totals.
+Labeling sends pictures of your assets to the providers you name with --vision or in the settings file, and is off without any.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 The settings file can also hold "llms", who plans collections ("smart") and who checks generated assets and estimates sizes
 ("small"), each a list of provider:model:effort with provider codex, claude or pi, where the next is asked while one can't answer.
 Kinds: ${kinds.join(', ')}
-Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
+Analyze defaults to local Ollama. Use --openai-url or SUPPLYDROP_OPENAI_URL for a Chat Completions endpoint.`;
 
 // Settings that would otherwise be typed on every run, by the flag each one fills in.
-const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'asset-browser', 'config.json');
+const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'supplydrop', 'config.json');
 const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scratch: 'scratch', cache: 'cache', unrealExe: null, audioModels: null, generatedSounds: null, generatePython: null, meshModels: null,
   vision: 'vision', llms: null, limits: null, editors: 'editors' };
 
@@ -194,7 +195,8 @@ function readConfig(file) {
   return config;
 }
 
-const visionsOf = lanes => [...new Set(lanes ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
+// Labeling sends pictures to a provider, so it only runs with the lanes someone chose.
+const visionsOf = (lanes = []) => [...new Set(lanes)].map(parseVision);
 
 function integer(value, fallback, name, min, max) {
   if (value === undefined) return fallback;
@@ -229,10 +231,10 @@ async function fetchServerAvailable(port) {
   const response = await fetch(`http://127.0.0.1:${port}/api/fetch`, { redirect: 'error', signal: AbortSignal.timeout(5_000) })
     .catch(error => {
       if (error.cause?.code === 'ECONNREFUSED') return null;
-      throw new Error(`Could not check Asset Browser on port ${port}`, { cause: error });
+      throw new Error(`Could not check Supplydrop on port ${port}`, { cause: error });
     });
   if (!response) return false;
-  if (!response.ok || !Object.hasOwn(await response.json(), 'job')) throw new Error(`Expected Asset Browser on port ${port}`);
+  if (!response.ok || !Object.hasOwn(await response.json(), 'job')) throw new Error(`Expected Supplydrop on port ${port}`);
   return true;
 }
 
@@ -437,12 +439,12 @@ async function main([command, ...args]) {
   if ((['fetch', 'labels', 'sets', 'generate', 'generated', 'master'].includes(command) || packAction) && values.server === undefined && values.db === undefined) {
     const port = integer(String(config.port ?? 4317), null, 'server', 1, 65535);
     if (await fetchServerAvailable(port)) values.server = String(port);
-    else console.error(`No Asset Browser server on port ${port}; using the local catalog.`);
+    else console.error(`No Supplydrop server on port ${port}; using the local catalog.`);
   }
-  if (config.unrealExe) process.env.ASSET_BROWSER_UNREAL_EXE ??= config.unrealExe;
-  if (config.audioModels) process.env.ASSET_BROWSER_AUDIO_MODELS ??= config.audioModels;
+  if (config.unrealExe) process.env.SUPPLYDROP_UNREAL_EXE ??= config.unrealExe;
+  if (config.audioModels) process.env.SUPPLYDROP_AUDIO_MODELS ??= config.audioModels;
   for (const [key, flag] of Object.entries(settingFlags)) {
-    if (options.includes(flag) && values[flag] === undefined && config[key] !== undefined && !(flag === 'db' && process.env.ASSET_BROWSER_DB)) {
+    if (options.includes(flag) && values[flag] === undefined && config[key] !== undefined && !(flag === 'db' && process.env.SUPPLYDROP_DB)) {
       values[flag] = flag === 'vision' ? config[key] : String(config[key]);
     }
   }
@@ -453,7 +455,7 @@ async function main([command, ...args]) {
   if (command === 'selection') {
     const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
     const response = await fetch(`http://127.0.0.1:${port}/api/selection`, { redirect: 'error', signal: AbortSignal.timeout(5_000) })
-      .catch(() => { throw new Error(`Cannot reach Asset Browser on port ${port}. Start asset-browser serve or pass --server <port>.`); });
+      .catch(() => { throw new Error(`Cannot reach Supplydrop on port ${port}. Start supplydrop serve or pass --server <port>.`); });
     if (!response.ok) throw new Error(`Selection server returned ${response.status}`);
     console.log(JSON.stringify(await response.json(), null, 2));
     return;
@@ -525,8 +527,8 @@ async function main([command, ...args]) {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  const model = values.model || process.env.ASSET_BROWSER_MODEL;
-  if (command === 'analyze' && !model) throw new Error('Set --model or ASSET_BROWSER_MODEL to a served vision model');
+  const model = values.model || process.env.SUPPLYDROP_MODEL;
+  if (command === 'analyze' && !model) throw new Error('Set --model or SUPPLYDROP_MODEL to a served vision model');
   const file = resolve(values.db ?? defaultDb());
   const previews = `${file}.previews`;
   const db = openCatalog(file, { readOnly: command === 'audit-materials' || (command === 'backfill-materials' && !values.apply) });
@@ -539,7 +541,7 @@ async function main([command, ...args]) {
     initQueue(db);
     // What import from the page runs with: the settings file's, as import without flags would.
     const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib,
-      executablePath: process.env.ASSET_BROWSER_CHROME,
+      executablePath: process.env.SUPPLYDROP_CHROME,
       stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
     const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing, { ...config, file });
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
@@ -556,7 +558,7 @@ async function main([command, ...args]) {
     };
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
     // The desktop parent closes its pipe even if Windows cannot deliver a signal.
-    if (process.env.ASSET_BROWSER_DESKTOP === '1') process.stdin.on('end', stop).resume();
+    if (process.env.SUPPLYDROP_DESKTOP === '1') process.stdin.on('end', stop).resume();
     return;
   }
   try {
@@ -634,7 +636,7 @@ async function main([command, ...args]) {
             editors: integer(values.editors, 1, 'editors', 1, 6),
             ...(stages && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache }),
             minFreeGib: integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000),
-            noWait: values['no-wait'], retryVision: values['retry-vision'], executablePath: process.env.ASSET_BROWSER_CHROME });
+            noWait: values['no-wait'], retryVision: values['retry-vision'], executablePath: process.env.SUPPLYDROP_CHROME });
           result = { ...result, ...queueStatus(db, visions.map(vision => vision.analyzer), (await loadEmbedder()).id) };
           if (values.redo) result = { redone, ...result };
           if (result.summary.failed) process.exitCode = 1;
@@ -710,9 +712,9 @@ async function main([command, ...args]) {
       if (values['with-coverage']) result.coverage = coverage(db, values);
     }
     if (command === 'analyze') {
-      const openaiUrl = values['openai-url'] || process.env.ASSET_BROWSER_OPENAI_URL;
+      const openaiUrl = values['openai-url'] || process.env.SUPPLYDROP_OPENAI_URL;
       const protocol = openaiUrl ? 'openai' : 'ollama';
-      const endpoint = openaiUrl ? new URL(openaiUrl) : new URL('/api/chat', process.env.ASSET_BROWSER_OLLAMA_URL || 'http://127.0.0.1:11434');
+      const endpoint = openaiUrl ? new URL(openaiUrl) : new URL('/api/chat', process.env.SUPPLYDROP_OLLAMA_URL || 'http://127.0.0.1:11434');
       if (!['http:', 'https:'].includes(endpoint.protocol)) throw new Error('Vision endpoint must use HTTP or HTTPS');
       result = await analyze(db, previews, { pack: values.pack, model, endpoint, protocol, limit });
     }
@@ -725,6 +727,6 @@ async function main([command, ...args]) {
 try {
   await main(process.argv.slice(2));
 } catch (error) {
-  console.error(`asset-browser: ${error.message}${error.cause?.message ? ` (${error.cause.message})` : ''}`);
+  console.error(`supplydrop: ${error.message}${error.cause?.message ? ` (${error.cause.message})` : ''}`);
   process.exitCode = 1;
 }

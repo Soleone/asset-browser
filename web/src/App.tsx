@@ -708,7 +708,7 @@ export function App() {
             setQuery(NO_FILTERS);
           }}
         >
-          Asset Browser
+          Supplydrop
         </button>
         {SHOWCASE && (
           <p className="self-center text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
@@ -1379,7 +1379,7 @@ function NewListDialog({
             <DialogTitle>New list</DialogTitle>
             <DialogDescription>
               It becomes the active list, and stars on the cards add to it. Agents read it with
-              asset-browser picks.
+              supplydrop picks.
             </DialogDescription>
           </DialogHeader>
           <Input name="name" autoFocus placeholder="List name" autoComplete="off" />

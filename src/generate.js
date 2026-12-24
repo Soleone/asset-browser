@@ -54,8 +54,8 @@ function soundDirection(input, direction) {
 }
 
 export function generationJobs(db, previews, packs, configuredPython) {
-  const modelRoot = process.env.ASSET_BROWSER_AUDIO_MODELS;
-  const fake = process.env.ASSET_BROWSER_GENERATE_WORKER;
+  const modelRoot = process.env.SUPPLYDROP_AUDIO_MODELS;
+  const fake = process.env.SUPPLYDROP_GENERATE_WORKER;
   const windows = process.platform === 'win32';
   const installed = modelRoot && join(modelRoot, 'generate', ...(windows ? ['windows', '.venv', 'Scripts', 'python.exe'] : ['.venv', 'bin', 'python']));
   const python = configuredPython ?? installed;
@@ -146,6 +146,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
 
   // Scores each take against the description. The takes are fine without it, so a missing model only costs the scores.
   async function compare(job, draft) {
+    queue.reach(job, 'compare');
     job.progress = 'Comparing the takes with your description';
     publish(job);
     try {
@@ -157,7 +158,10 @@ export function generationJobs(db, previews, packs, configuredPython) {
         if (error) throw new Error(error);
         job.results.forEach((result, i) => { result.match = matches[i]; });
       } finally { await judge.close(); }
-    } catch (error) { console.error(`Takes were not compared: ${error.message}`); }
+    } catch (error) {
+      queue.endStep(job, false);
+      console.error(`Takes were not compared: ${error.message}`);
+    }
   }
 
   async function run(job, direction) {
@@ -167,12 +171,14 @@ export function generationJobs(db, previews, packs, configuredPython) {
       if (stopped()) return;
       job.state = 'running';
       job.startedAt = Date.now();
+      queue.reach(job, 'take 1');
       if (loading || !worker) {
         job.progress = 'Loading Stable Audio 3 Medium';
         publish(job);
       }
       await warm();
       for (let i = 0; i < job.takes && !stopped(); i++) {
+        queue.reach(job, `take ${i + 1}`);
         job.progress = `Generating take ${i + 1} of ${job.takes}`;
         publish(job);
         const { directory } = packs.target(job.pack);
@@ -209,6 +215,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       job.state = stopped() ? 'stopped' : job.error ? 'failed' : 'done';
       job.progress = job.state === 'done' ? (draft ? 'Ready to preview' : 'Saved to pack') : job.state === 'stopped' ? 'Stopped' : 'Generation failed';
       job.endedAt = Date.now();
+      queue.endStep(job, job.state === 'done');
       if (draft?.discarded) removeDraft(job.id);
       else publish(job);
     }
@@ -233,13 +240,15 @@ export function generationJobs(db, previews, packs, configuredPython) {
       const snapshot = direction && soundDirection(input, direction);
       const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', queuedAt: Date.now(), results: [] };
       if (draft) {
-        drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'asset-browser-takes-')), takes: new Map() });
+        drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'supplydrop-takes-')), takes: new Map() });
         discard(replace);
       }
       recent.set(job.id, job);
       if (recent.size > 24) removeDraft([...recent.values()].find(job => job.endedAt).id);
       publish(job);
-      queue.add(job.id, () => run(job, snapshot), { needs: soundModel });
+      queue.plan(job, [...Array.from({ length: job.takes }, (_, i) => ({ id: `take ${i + 1}`, name: `Generate take ${i + 1}`, time: 'sound', model: soundModel })),
+        ...(job.takes > 1 ? [{ id: 'compare', name: 'Compare the takes', time: 'compare' }] : [])]);
+      queue.add(job, () => run(job, snapshot), { needs: soundModel });
       return job;
     },
     wait: queue.done,

@@ -37,7 +37,7 @@ function verify(folder, receipt) {
 
 function paths(project, item) {
   const root = dirname(project);
-  const store = directory(root, 'Saved/AssetBrowser/Imports');
+  const store = directory(root, 'Saved/Supplydrop/Imports');
   const id = digest(item.to);
   return { store, receipt: join(store, id + '.json'), pending: join(store, id + '.pending'),
     folder: directory(root, 'Content/' + item.to.slice(6)) };
@@ -136,8 +136,8 @@ function copyRig(project, scratch, item) {
 }
 
 async function stage(project, item, old, scratch, windowsPath, signal) {
-  const editor = nativePath(process.env.ASSET_BROWSER_UNREAL_EXE || '');
-  if (!/UnrealEditor\.exe$/i.test(editor)) throw new Error('Set ASSET_BROWSER_UNREAL_EXE to UnrealEditor.exe');
+  const editor = nativePath(process.env.SUPPLYDROP_UNREAL_EXE || '');
+  if (!/UnrealEditor\.exe$/i.test(editor)) throw new Error('Set SUPPLYDROP_UNREAL_EXE to UnrealEditor.exe');
   const exe = join(dirname(editor), 'UnrealEditor-Cmd.exe');
   const file = join(scratch, 'Delivery.uproject');
   writeFileSync(file, JSON.stringify({ FileVersion: 3, EngineAssociation: '5.9', Plugins: ['PythonScriptPlugin', 'EditorScriptingUtilities'].map(Name => ({ Name, Enabled: true })) }));

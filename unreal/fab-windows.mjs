@@ -7,13 +7,13 @@ import sharp from 'sharp';
 import { readBmp } from '../src/media.js';
 import { connectPython, pythonToolset } from '../src/unreal-mcp.js';
 
-const engine = process.env.ASSET_BROWSER_UNREAL_EXE;
+const engine = process.env.SUPPLYDROP_UNREAL_EXE;
 // The first of ten MCP ports this worker may use.
-const port = Number(process.env.ASSET_BROWSER_UNREAL_PORT || 8016);
+const port = Number(process.env.SUPPLYDROP_UNREAL_PORT || 8016);
 const exporter = readFileSync(new URL('./export_catalog.py', import.meta.url), 'utf8');
 // The exit code that asks the queue to discard this workspace and stage the pack again from scratch.
 const startOver = 75;
-const fetchParent = process.env.ASSET_BROWSER_FETCH_PARENT === '1';
+const fetchParent = process.env.SUPPLYDROP_FETCH_PARENT === '1';
 let stopFetch;
 if (fetchParent) process.stdin.resume().once('end', () => {
   stopFetch?.();
@@ -393,7 +393,7 @@ registry.scan_paths_synchronous(['/Game'], force_rescan=True)
 scan_seconds = round(monotonic() - scan_started)
 path = ${JSON.stringify(windows(pending))}
 result = await export_catalog(${JSON.stringify(listingId)}, '/Game', path, report_progress=True,
-                              profile=${process.env.ASSET_BROWSER_PROFILE_IMPORT === '1' ? 'True' : 'False'},
+                              profile=${process.env.SUPPLYDROP_PROFILE_IMPORT === '1' ? 'True' : 'False'},
                               material_paths=${materialBackfill ? 'json.loads(Path(path).with_name("material-paths.json").read_text(encoding="utf-8"))' : 'None'})
 result['seconds']['registry scan'] = scan_seconds
 p = Path(path)
@@ -439,7 +439,7 @@ unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
 async function main(args) {
   if (args[0] === 'close-fetch-editors') return closeFetchEditors(resolve(args[1]));
   if (!engine || !isAbsolute(engine) || !existsSync(engine) || !Number.isInteger(port) || port < 1024 || port > 65526 || (port <= 8000 && port + 9 >= 8000)) {
-    throw new Error('Set ASSET_BROWSER_UNREAL_EXE to Windows UnrealEditor.exe (its /mnt path under WSL); use a dedicated scratch MCP port (default 8016)');
+    throw new Error('Set SUPPLYDROP_UNREAL_EXE to Windows UnrealEditor.exe (its /mnt path under WSL); use a dedicated scratch MCP port (default 8016)');
   }
   if (args[0] !== 'inventory' && JSON.parse(args[0]).move) return move(JSON.parse(args[0]));
   if (args[0] !== 'inventory') {

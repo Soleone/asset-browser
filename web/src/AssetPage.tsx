@@ -20,6 +20,7 @@ import {
   loadAsset,
   metahumanPreviewUrl,
   pickTake,
+  referenceUrl,
   previewMetahuman,
   runDraft,
   saveDraft,
@@ -36,10 +37,10 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
-import { useNow } from "@/hooks/use-now";
 import { GlowField } from "@/GlowField";
 import { FilterSelect } from "@/FilterSelect";
 import { startNote } from "@/loaded-model";
+import { JobProgress } from "@/JobProgress";
 import { draftState, draftTitle, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
@@ -260,7 +261,7 @@ export function AssetPage({
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <section aria-label={names[step]} className="flex min-w-0 flex-col gap-3">
-          {job && current && <Progress text={job.progress} since={job.startedAt} />}
+          {job && current && <JobProgress job={job} state={state} />}
           {step === "image" && choices.length > 1 ? (
             // Up to four fit the window together, so they can be compared.
             <ul
@@ -364,7 +365,7 @@ export function AssetPage({
                       )}
                     </div>
                   ) : job ? (
-                    <Progress text={job.progress} since={job.startedAt} />
+                    <JobProgress job={job} state={state} />
                   ) : (
                     <p className="text-sm text-muted-foreground">Nothing made yet</p>
                   )}
@@ -523,9 +524,21 @@ export function AssetPage({
                         onChange={(event) => change({ style: event.target.value })}
                       />
                     </label>
+                    {draft.reference && (
+                      <div className="flex items-center gap-3 text-sm">
+                        <img
+                          src={referenceUrl(draft.id)}
+                          alt=""
+                          className="size-16 rounded-lg bg-muted object-contain"
+                        />
+                        <p>Drawn with your reference</p>
+                      </div>
+                    )}
                     <ModelField
                       label="Draw with"
-                      models={state.models.image}
+                      models={state.models.image.filter(
+                        ({ id }) => !draft.reference || id === "openai",
+                      )}
                       value={form.imageModel}
                       onChange={(imageModel) =>
                         change({
@@ -986,21 +999,6 @@ function madeWith(take: DraftTake, { models }: MeshSnapshot) {
   const model = [...models.image, ...models.mesh].find(({ id }) => id === take.model)?.label;
   if (!model) return take.model ?? "Background removed";
   return take.quality === "draft" ? `${model}, rough` : model;
-}
-
-function Progress({ text, since }: { text: string; since?: number }) {
-  const now = useNow();
-  return (
-    <p role="status" className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
-      <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
-      {text}
-      {since && (
-        <span className="ml-auto pl-3 text-muted-foreground tabular-nums">
-          {elapsed(since, now)}
-        </span>
-      )}
-    </p>
-  );
 }
 
 function TakeButton({

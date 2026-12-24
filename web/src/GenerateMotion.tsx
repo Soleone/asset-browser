@@ -1,8 +1,9 @@
-import { Check, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 import { Suspense, lazy, useState } from "react";
 import {
   type Asset,
   type MeshJob,
+  type MeshSnapshot,
   type Motion,
   type MotionTake,
   createMotion,
@@ -27,12 +28,12 @@ import {
 } from "@/direction";
 import { startNote } from "@/loaded-model";
 import { motionStatus, type useMeshJobs } from "@/mesh-jobs";
-import { MotionProgress } from "@/MotionProgress";
+import { JobProgress } from "@/JobProgress";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
 
 const MotionView = lazy(() => import("@/viewers/MotionView"));
-const guide = "https://github.com/Soleone/asset-browser/blob/main/motion/README.md";
+const guide = "https://github.com/Soleone/supplydrop/blob/main/motion/README.md";
 
 /** Describe a motion on the left; every motion made so far on the right, one of them open with its takes playing. */
 export function GenerateMotion({
@@ -90,8 +91,7 @@ export function GenerateMotion({
               <OpenMotion
                 key={open.id}
                 motion={open}
-                motions={state.motions}
-                loadSeconds={state.loaded.loadSeconds.kimodo}
+                state={state}
                 job={state.jobs.find((job) => job.motion === open.id && !job.endedAt)}
                 refresh={refresh}
                 onOpen={onOpen}
@@ -254,18 +254,14 @@ function MotionForm({
 /** Every take of a motion playing side by side, each saved on its own. */
 function OpenMotion({
   motion,
-  motions,
-  loadSeconds,
+  state,
   job,
   refresh,
   onOpen,
   onChange,
 }: {
   motion: Motion;
-  /** Every motion, for how long they usually take. */
-  motions: Motion[];
-  /** How long the model took to load last time. */
-  loadSeconds?: number;
+  state: MeshSnapshot;
   job?: MeshJob;
   refresh: () => Promise<void>;
   onOpen: (asset: Asset) => void;
@@ -303,17 +299,6 @@ function OpenMotion({
         <div className="flex flex-wrap items-center gap-2">
           {job ? (
             <>
-              <p
-                role="status"
-                className={
-                  job.phases
-                    ? "sr-only"
-                    : "flex items-center gap-2 text-sm text-muted-foreground tabular-nums"
-                }
-              >
-                <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
-                {job.progress}
-              </p>
               <Button
                 variant="outline"
                 disabled={job.state === "stopping"}
@@ -344,9 +329,7 @@ function OpenMotion({
           )}
         </div>
       </header>
-      {job?.phases && (
-        <MotionProgress job={job} phases={job.phases} motions={motions} loadSeconds={loadSeconds} />
-      )}
+      {job && <JobProgress job={job} state={state} />}
       {problem && (
         <p role="alert" className="wrap-anywhere text-sm text-destructive">
           {problem}

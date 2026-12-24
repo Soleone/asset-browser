@@ -214,7 +214,7 @@ def record_import(saved, folder, item, mesh_name, slot, nanite):
         receipt.update(skeleton=item['skeleton'], postProcess=item.get('postProcess'))
     receipt.update(version=2, mesh=mesh_name, slot=slot, nanite=nanite,
                    packages={p.name: sha256(p.read_bytes()).hexdigest() for p in packages})
-    store = saved / 'AssetBrowser' / 'Imports'
+    store = saved / 'Supplydrop' / 'Imports'
     store.mkdir(parents=True, exist_ok=True)
     target = store / (sha256(item['to'].encode()).hexdigest() + '.json')
     with TemporaryDirectory(dir=store) as staging:
@@ -470,7 +470,7 @@ def import_one(item):
     paths = unreal.Paths
     folder = Path(paths.convert_relative_path_to_full(paths.project_content_dir())) / item['to'].removeprefix('/Game/')
     saved = Path(paths.convert_relative_path_to_full(paths.project_saved_dir()))
-    pending = saved / 'AssetBrowser' / 'Imports' / (sha256(item['to'].encode()).hexdigest() + '.pending')
+    pending = saved / 'Supplydrop' / 'Imports' / (sha256(item['to'].encode()).hexdigest() + '.pending')
     if pending.exists():
         raise RuntimeError('Recover the interrupted update before importing this mesh.')
     if folder.exists() or unreal.EditorAssetLibrary.list_assets(item['to'], recursive=True):

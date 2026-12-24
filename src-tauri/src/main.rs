@@ -34,8 +34,8 @@ fn main() {
                 Ok(()) => update::check(&app, false),
                 Err(error) => {
                     app.dialog()
-                        .message(format!("Asset Browser could not start.\n\n{error}"))
-                        .title("Asset Browser")
+                        .message(format!("Supplydrop could not start.\n\n{error}"))
+                        .title("Supplydrop")
                         .kind(MessageDialogKind::Error)
                         .blocking_show();
                     app.exit(1);
@@ -49,7 +49,7 @@ fn main() {
             }
         })
         .build(context)
-        .expect("could not initialize Asset Browser")
+        .expect("could not initialize Supplydrop")
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 app.state::<backend::Backend>().stop();
@@ -68,7 +68,7 @@ fn open(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let menu = Menu::with_items(app, &[&help])?;
     let opener = app.clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-        .title("Asset Browser")
+        .title("Supplydrop")
         .inner_size(1360.0, 900.0)
         .min_inner_size(720.0, 480.0)
         .menu(menu)
