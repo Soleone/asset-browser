@@ -99,7 +99,7 @@ alone does not prove that Unreal merged the bone tree.
 ## Creatures
 
 `make.py finish creature --build wolf` rigs and animates a mesh with the scripts in `creature/`, on the CPU, in about a
-minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-legs.png`, `pose-heavy.png` for bears, bulls, boars
+minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-legs.png`, `pose-hanging.png` for lions and horses, `pose-heavy.png` for bears, bulls, boars
 and badgers, or one of its own for everything that isn't an ordinary animal on four legs), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
 
 | Script | What it does |

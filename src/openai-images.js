@@ -7,6 +7,7 @@ const pose = 'Keep exactly the same pose with arms down and out, the same body p
 const creaturePose = {
   legs: 'all four legs apart with clear gaps between them, and its one tail raised exactly where the model has it. A single animal with four legs and one tail',
   heavy: 'its body just as thick and heavy and its legs just as short, all four legs apart with clear gaps between them, and its one tail raised exactly where the model has it. A single animal with four legs and one tail',
+  hanging: 'all four legs apart with clear gaps between them, and its one tail hanging down behind it exactly where the model has it. A single animal with four legs and one tail',
   lizard: 'its four legs reaching out to the sides with a clear gap between each leg and the body, and its one tail stretched out behind it. A single animal with four legs and one tail',
   snake: 'its head where the model has its eyes and mouth, and its body in exactly the same curves, never touching itself. A single animal without legs, with one head at the near end and the thin tip of its one tail at the far end',
   spider: 'its eight legs spread wide with clear gaps between them, every foot on the ground. A single spider with exactly eight legs, four on each side, and one round abdomen',

@@ -51,6 +51,8 @@ MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
 MESH_MODELS = ("trellis2", "pixal3d")
 # Creatures are drawn over a grey model, so every one stands the way its rig expects.
 POSES = {"character": POSE, "legs": HERE / "creature/pose-legs.png",
+         # Over a raised tail FLUX draws the hanging one these are known for as a second one.
+         **dict.fromkeys(("lion", "horse"), HERE / "creature/pose-hanging.png"),
          **dict.fromkeys(("bear", "bull", "boar", "badger"), HERE / "creature/pose-heavy.png"),
          "lizard": HERE / "creature/pose-lizard.png", "snake": HERE / "creature/pose-snake.png",
          "spider": HERE / "creature/pose-spider.png", "ant": HERE / "creature/pose-ant.png",
