@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,12 +19,33 @@ export function openCatalog(file, { readOnly = false } = {}) {
   db.exec('PRAGMA busy_timeout = 5000');
   // A short fingerprint of several values, for step inputs such as the text an embedding was made from.
   db.function('digest', { deterministic: true, varargs: true }, (...values) => createHash('sha1').update(values.join('\0')).digest('hex'));
+  const version = () => db.prepare('PRAGMA user_version').get().user_version;
+  if (version() > schemaVersion) {
+    db.close();
+    throw new Error(`A newer Asset Browser made changes to ${file} that this version can't read. Update Asset Browser to open it.`);
+  }
   if (readOnly) return db;
   db.exec('PRAGMA journal_mode = WAL');
   // Two processes opening an older catalog at once both added the same column, and one failed. The write lock makes the
   // second wait, then find the schema current.
-  if (db.prepare('PRAGMA user_version').get().user_version !== schemaVersion) transaction(db, () => migrate(db));
+  if (version() !== schemaVersion) transaction(db, () => {
+    if (version() === schemaVersion) return;
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'assets'").get()) backUp(file);
+    migrate(db);
+  });
   return db;
+}
+
+// Keeps the catalog as it was before the last upgrade, in <file>.backup. It reads through a connection of its own, since
+// the caller holds the write lock and SQLite doesn't copy from inside a transaction.
+function backUp(file) {
+  const copy = `${file}.backup`;
+  const partial = `${copy}.partial`;
+  rmSync(partial, { force: true });
+  const db = new DatabaseSync(file, { readOnly: true });
+  try { db.prepare('VACUUM INTO ?').run(partial); }
+  finally { db.close(); }
+  renameSync(partial, copy);
 }
 
 function migrate(db) {

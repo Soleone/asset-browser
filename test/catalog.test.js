@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { fitting, motionSets, openCatalog, packs, saveAssets, saveMotionSet, scene, search, workRevision } from '../src/catalog.js';
 import { projects } from '../src/fetch.js';
@@ -251,6 +252,24 @@ test('a catalog from 0.7.0, which had no project notes, gets them when it opens'
   const db = openCatalog(file);
   t.after(() => db.close());
   assert.deepEqual(projects(db), []);
+  const backup = new DatabaseSync(`${file}.backup`, { readOnly: true });
+  t.after(() => backup.close());
+  assert.equal(backup.prepare('PRAGMA user_version').get().user_version, 7, 'the catalog as it was is kept beside it');
+});
+
+test('a new catalog needs no backup, and one from a newer version is left alone', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, 'catalog.sqlite');
+  const newer = openCatalog(file);
+  assert.equal(existsSync(`${file}.backup`), false);
+  newer.exec('PRAGMA user_version = 99');
+  newer.close();
+  assert.throws(() => openCatalog(file), /Update Asset Browser/);
+  assert.throws(() => openCatalog(file, { readOnly: true }), /Update Asset Browser/);
+  const db = new DatabaseSync(file, { readOnly: true });
+  t.after(() => db.close());
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 99);
 });
 
 test('preview.sets: a set is replaced as a whole, outlives its clips and goes without any', t => {
