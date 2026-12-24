@@ -46,6 +46,8 @@ async function get(url, headers) {
 export function usageWindows() {
   const known = new Map();
   return async provider => {
+    // Pi's many providers have no such windows.
+    if (!readers[provider]) return null;
     if (!known.has(provider)) known.set(provider, { windows: null, refreshAt: 0, inFlight: null, rateLimits: 0 });
     const entry = known.get(provider);
     if (entry.inFlight) return entry.inFlight;

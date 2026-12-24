@@ -1,15 +1,24 @@
 """Turn a generated GLB to face -Y with soles at Z=0, at the length every later step is tuned for.
-blender -b -P prep.py -- in.glb folder. Writes prep.blend and prep.npz, or reject.txt when the mesh is not worth rigging."""
+blender -b -P prep.py -- in.glb folder [wings]. Writes prep.blend and prep.npz, or reject.txt when the mesh is not worth rigging."""
 import sys, numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
-from body import load, save
+import pluck
+from body import load, save, without_scraps
 from fit import surface_points, legs
-from gate import problem
+from gate import fused, problem
 # Meters. Distances in the later steps assume about this size; bake.py gives the creature its own back.
 LENGTH = 1.5
-src, out = sys.argv[sys.argv.index('--') + 1:][:2]
-body, v, f = load(src)
+src, out, *wings = sys.argv[sys.argv.index('--') + 1:]
+body, v, f = without_scraps(load(src)[0])
+if wings:
+    # they come back when the rest can walk
+    try:
+        v, f = pluck.off(body, v, f)
+    except pluck.Reject as reason:
+        (Path(out) / 'reject.txt').write_text(str(reason))
+        sys.exit()
+as_loaded = v.copy()
 p = surface_points(v, f, 20000)
 xy = p[:, :2] - p[:, :2].mean(0)
 w, e = np.linalg.eigh(xy.T @ xy)
@@ -69,10 +78,13 @@ v[:, :2] = v[:, :2] @ np.array([[c, s], [-s, c]])
 mid = (v.min(0) + v.max(0)) / 2
 v -= [np.median(v[:, 0]), mid[1], v[:, 2].min()]
 v *= LENGTH / np.ptp(v, 0).max()
-if reason := problem(v, f):
+# without its wings it has holes, so pluck.py looked for those before
+if reason := (fused if wings else problem)(v, f):
     (Path(out) / 'reject.txt').write_text(reason)
     sys.exit()
 print('turned deg', round(float(np.degrees(-np.pi / 2 - a)), 1), 'mirror match', round(max(score), 2), 'toe offset',
     round(float(toe), 3), 'size', np.ptp(v, 0).round(3), len(v), len(f))
 np.savez(out + '/prep.npz', v=v, f=f)
+if wings:
+    pluck.follow(as_loaded, v)
 save(body, v, out + '/prep.blend')

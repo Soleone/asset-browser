@@ -16,7 +16,7 @@ export function generationQueue(db) {
   let model;
   let timer;
 
-  // needs is the model a job loads first, leaves the one it ends with. Jobs without any fit in anywhere.
+  // needs is the model a job runs. Jobs without any fit in anywhere.
   function nextOf(jobs, loaded, grouped) {
     const found = grouped ? jobs.findIndex(({ needs }) => !needs || needs === loaded) : 0;
     return jobs.splice(Math.max(found, 0), 1)[0];
@@ -25,11 +25,11 @@ export function generationQueue(db) {
   function plan(grouped) {
     const jobs = [...waiting];
     const order = [];
-    let loaded = running?.leaves ?? model?.id;
+    let loaded = running?.needs ?? model?.id;
     while (jobs.length) {
-      const { id, needs, leaves } = nextOf(jobs, loaded, grouped);
+      const { id, needs } = nextOf(jobs, loaded, grouped);
       order.push({ id, model: needs, loads: Boolean(needs) && needs !== loaded });
-      loaded = leaves ?? loaded;
+      loaded = needs ?? loaded;
     }
     return order;
   }
@@ -59,23 +59,29 @@ export function generationQueue(db) {
       const { grouped } = settings();
       running = nextOf(waiting, model?.id, grouped);
       stopTimer();
-      await running.work();
-      if (model && running.id) model.used = true;
-      running.finish();
+      const { id, work, resolve, reject } = running;
+      const result = await Promise.resolve().then(work).then(value => () => resolve(value), error => () => reject(error));
+      if (model && id) model.used = true;
+      result();
       running = undefined;
     }
     rest();
   }
 
   return {
-    // work handles its own failures. Without an id it holds the line and isn't a job.
-    add(id, work, { needs, leaves = needs } = {}) {
-      const job = { id, work, needs, leaves };
-      job.done = new Promise(finish => { job.finish = finish; });
+    // Resolves with what work returns. Without an id it holds the line and isn't a job. A job that takes several turns
+    // is only in line for its next one. Who is stopped while waiting leaves at once.
+    add(id, work, { needs, signal } = {}) {
+      const job = { id, work, needs, ...Promise.withResolvers() };
       waiting.push(job);
+      signal?.addEventListener('abort', () => {
+        if (waiting.includes(job)) waiting.splice(waiting.indexOf(job), 1);
+        if (job !== running) job.reject(signal.reason);
+      }, { once: true });
       queueMicrotask(run);
+      return job.promise;
     },
-    done: () => Promise.all([running, ...waiting].map(job => job?.done)),
+    done: () => Promise.allSettled([running, ...waiting].map(job => job?.promise)),
     rest,
     loaded: () => model,
     // Whoever runs a model says how it is: loading, ready, unloading or off. Only its own, once another took over.
@@ -122,5 +128,16 @@ export function generationQueue(db) {
         return { used, total, model: held === undefined ? undefined : Math.min(held, used) };
       } catch { return undefined; }
     },
+  };
+}
+
+// A line of its own for work that needs no GPU, one at a time, first come first served.
+export function onlineQueue() {
+  let last = Promise.resolve();
+  return (work, signal) => {
+    const { promise, resolve, reject } = Promise.withResolvers();
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    last = last.then(() => signal.aborted ? undefined : work().then(resolve, reject));
+    return promise;
   };
 }

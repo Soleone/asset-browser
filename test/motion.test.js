@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { assetAt, openCatalog, scene } from '../src/catalog.js';
+import { motionCommand } from '../src/draft-cli.js';
 import { customPacks } from '../src/custom-packs.js';
 import { planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
@@ -131,6 +132,22 @@ test('generate.motion: takes stay to pick from, also after a restart, and saved 
   assert.equal(assetAt(db, pack, saved.saved.path, previews).kind, 'animation');
 });
 
+test('generate motion: the command waits for its takes and saves the best one to a pack', async t => {
+  process.env.SUPPLYDROP_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  const file = join(folder(t), 'catalog.sqlite');
+  const db = openCatalog(file);
+  t.after(() => db.close());
+  const packs = customPacks(db, file);
+  packs.create('Guard');
+  const meshes = meshJobs(db, `${file}.previews`, packs, {});
+  t.after(() => meshes.shutdown());
+  const api = async (port, route, body) => route === 'motions' ? { motion: await meshes.motion(body) }
+    : route === 'custom-packs' ? { packs: packs.list() } : { ...meshes.list(), ...meshes.drafts() };
+  await assert.rejects(motionCommand(['Walk slowly', '--pack', 'Elsewhere'], 4317, api), /No custom pack/);
+  const { takes } = await motionCommand(['Walk slowly', '--takes', '2', '--pack', 'guard'], 4317, api);
+  assert.deepEqual(takes.map(take => [take.warnings.length, Boolean(take.saved)]), [[0, true], [1, false]]);
+});
+
 test('generate.motion-progress: a take is there before the rest, survives a stop, and is not made twice after a restart', async t => {
   process.env.SUPPLYDROP_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
   const file = join(folder(t), 'catalog.sqlite');
@@ -194,7 +211,7 @@ test('generate.motion: a failed or stopped motion stays and can go on', async t 
   const { id } = await meshes.motion({ action: 'new', prompt: 'wait', duration: 2 });
   while (meshes.list().jobs[0].progress !== 'Waiting') await new Promise(done => setTimeout(done, 20));
   await assert.rejects(meshes.motion({ action: 'delete', id }), /Stop it first/);
-  meshes.enqueue({ kind: 'prop', prompt: 'A crate', imageOrigin: 'local' });
+  await meshes.draft({ action: 'new', kind: 'prop', prompt: 'A crate', size: 1, imageModel: 'flux2', check: false });
   await meshes.motion({ action: 'new', prompt: 'Queued behind both', duration: 2 });
   meshes.stop(meshes.list().jobs.find(job => job.motion === id).id);
   await meshes.wait();

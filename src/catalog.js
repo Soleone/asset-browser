@@ -4,16 +4,11 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as letOthersRun } from 'node:timers/promises';
-import { preferPath } from './paths.js';
 import { readRigs, rigOf } from './rigs.js';
 import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
-export const defaultDb = () => {
-  if (process.env.SUPPLYDROP_DB) return process.env.SUPPLYDROP_DB;
-  const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
-  return preferPath(join(dataHome, 'supplydrop', 'catalog.sqlite'), join(dataHome, 'asset-browser', 'catalog.sqlite'));
-};
+export const defaultDb = () => process.env.SUPPLYDROP_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'supplydrop', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
 const schemaVersion = 9;
@@ -101,12 +96,15 @@ function migrate(db) {
       name TEXT PRIMARY KEY,
       file TEXT NOT NULL UNIQUE
     );
-    -- What Generate adds to prompts for a project: a general note, and one per medium. Outlives its project like a label.
+    -- What Generate adds to prompts for a project: a general note, one per medium, the style its pictures are drawn in and
+    -- the ids of example pictures. Outlives its project like a label.
     CREATE TABLE IF NOT EXISTS project_briefs (
       project TEXT PRIMARY KEY,
       revision INTEGER NOT NULL,
       general TEXT NOT NULL,
-      cues TEXT NOT NULL
+      cues TEXT NOT NULL,
+      style TEXT NOT NULL DEFAULT '',
+      pictures TEXT NOT NULL DEFAULT '[]'
     );
     CREATE TABLE IF NOT EXISTS folders (
       path TEXT PRIMARY KEY
@@ -149,6 +147,9 @@ function migrate(db) {
   }
   if (!db.prepare('PRAGMA table_info(assets)').all().some(column => column.name === 'soundVector')) {
     db.exec('ALTER TABLE assets ADD COLUMN soundVector BLOB');
+  }
+  if (!db.prepare('PRAGMA table_info(project_briefs)').all().some(column => column.name === 'style')) {
+    db.exec("ALTER TABLE project_briefs ADD COLUMN style TEXT NOT NULL DEFAULT ''; ALTER TABLE project_briefs ADD COLUMN pictures TEXT NOT NULL DEFAULT '[]'");
   }
   db.exec(`CREATE INDEX IF NOT EXISTS asset_pack_summary ON assets(pack, path, json_extract(source, '$.fabTitle'), (media != '[]'))`);
   db.exec(`CREATE TABLE IF NOT EXISTS work_revision (n INTEGER NOT NULL);
@@ -458,12 +459,12 @@ const columns = `a.pack, a.path, a.name, a.kind, a.source, a.previews, ${media} 
     FROM asset_labels l WHERE l.pack = a.pack AND l.path = a.path) AS labels`;
 
 const embeddingText = asset => ({
-  title: words(asset.name), text: asset.caption ? `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}` : 'none',
+  title: words(asset.name), text: [asset.prompt, asset.caption && `${asset.caption} Tags: ${JSON.parse(asset.tags).join(', ')}`].filter(Boolean).join(' ') || 'none',
 });
 
-// Embeds assets whose name, caption or tags changed since their last embedding.
+// Embeds assets whose name, description, caption or tags changed since their last embedding.
 export async function embedAssets(db, embedder, { pack = null, limit = -1 } = {}) {
-  const rows = db.prepare(`SELECT id, name, caption, tags, ${inputOf('embed')} FROM assets a
+  const rows = db.prepare(`SELECT id, name, caption, tags, source ->> '$.generated.prompt' AS prompt, ${inputOf('embed')} FROM assets a
     WHERE ${pending('embed', embedder.id)} AND (? IS NULL OR pack = ?) ORDER BY id LIMIT ?`).all(pack, pack, limit);
   const save = db.prepare(`UPDATE assets SET embedding = ?, embedder = ? WHERE id = ? AND name = ? AND caption = ? AND tags = ?`);
   let embedded = 0;

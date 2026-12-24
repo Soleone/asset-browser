@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from fit import surface_points
 from plant import strain
-from straighten import flood
+from straighten import flood, limbs, trunk
 from walk import curve, tip
 from weights import along as bone_shares, step
 FPS = 24
@@ -61,17 +61,11 @@ class Spine:
 def find_legs(v, f, d):
     """Shoulder, elbow, wrist and toe tip of each leg, and how thick the leg is there. Left is +X."""
     p = surface_points(v, f, 60000)
-    wide = np.interp(p[:, 1], d['y'], d['half'])
-    out = p[abs(p[:, 0]) > 1.5 * wide]
-    out = out[abs(out[:, 0]) > 0.35 * abs(out[:, 0]).max()]
-    middle = (np.percentile(out[:, 1], 1) + np.percentile(out[:, 1], 99)) / 2
+    wide = trunk(p, d['y'], d['half'], d['belly'])
     legs = {}
-    for name in LEGS:
-        mine = lambda q: (np.sign(q[:, 0]) == (1 if name[1] == 'L' else -1)) & ((q[:, 1] < middle) == (name[0] == 'F'))
-        q = p[mine(p) & (abs(p[:, 0]) > 1.25 * wide)]
-        feet = q[q[:, 2] < 0.02 * 1.5]
-        if len(feet) < 20:
-            raise ValueError('This mesh does not stand on four separate legs')
+    for name, leg in zip(('FL', 'HL', 'FR', 'HR'), limbs(p, wide), strict=True):
+        q = p[leg]
+        feet = q[q[:, 2] < 0.03]
         toe = feet[np.argmin(feet[:, 1])]
         # from the toes up the leg, through its middle
         cells, inv = np.unique(np.floor(q / 0.014).astype(int), axis=0, return_inverse=True)
@@ -81,14 +75,14 @@ def find_legs(v, f, d):
         inside = np.interp(line[0, 1], d['y'], d['half'])
         u = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
         at = lambda k: np.array([np.interp(k * u[-1], u, c) for c in line.T])
-        # sprawled legs go up and out to the elbow, then down
-        ks = np.linspace(0.15, 0.65, 40)
-        k = ks[int(np.argmax([abs(at(k)[0]) + at(k)[2] for k in ks]))]
-        elbow = at(k)
-        low = next((x for x in np.linspace(k + 0.1, 0.9, 40) if at(x)[2] < 0.3 * elbow[2]), 0.8)
+        low = next((x for x in np.linspace(0.4, 0.9, 50) if at(x)[2] < 0.3 * line[0, 2]), 0.8)
         wrist = at(low)
+        # the elbow is where the leg is farthest from a straight line
+        way = unit(wrist - line[0])
+        ks = np.linspace(0.15, low - 0.12, 40)
+        elbow = at(ks[int(np.argmax([np.linalg.norm(np.cross(at(k) - line[0], way)) for k in ks]))])
         shoulder = np.array([np.sign(line[0, 0]) * 0.55 * inside, line[0, 1], line[0, 2]])
-        near = lambda c: np.percentile(np.linalg.norm(q[np.linalg.norm(q - c, axis=1) < 0.05 * 1.5] - c, axis=1), 25)
+        near = lambda c: np.median(np.sort(np.linalg.norm(q - c, axis=1))[:len(q) // 20])
         legs[name] = (np.array([shoulder, elbow, wrist, toe]), np.array([near(line[0]), near(elbow), near(wrist), near(wrist)]))
     return legs
 
@@ -213,22 +207,35 @@ class Rig:
         w[:, 1:self.count + 1] = (behind[:-1] - behind[1:]).T
         w[:, self.jaw] = w[:, 1] * jaw
         w[:, 1] *= 1 - jaw
-        wide = np.maximum(np.interp(v[:, 1], d['y'], d['half']), 0.004)
-        for name, (j, rad) in self.legs.items():
-            side = 1 if name[1] == 'L' else -1
+        half = np.interp(v[:, 1], d['y'], d['half'])
+        under = trunk(v, d['y'], d['half'], d['belly']) < half
+        wide = np.maximum(half, 0.004)
+        lines = {}
+        for name, (j, _) in self.legs.items():
             line = np.inf * np.ones(len(v))
             for a, b in zip(j, j[1:]):
                 h = np.clip((v - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
                 line = np.minimum(line, np.linalg.norm(v - a - h[:, None] * (b - a), axis=1))
+            lines[name] = line
+        nearest = np.min(list(lines.values()), 0)
+        for name, (j, rad) in self.legs.items():
+            side = 1 if name[1] == 'L' else -1
+            line = lines[name]
             out = side * v[:, 0] / wide
             # next to the trunk only the leg itself counts, further out everything on this side
             near = 1.3 * rad[0] + 0.1 * step((out - 1.3) / 0.4)
             g = step((out - 0.75) / 0.45) * step((near - line) / (0.4 * rad[0]))
+            # what stands on the ground beside the body is a foot
+            g = np.maximum(g, step((0.045 - v[:, 2]) / 0.02) * step((out - 1.05) / 0.15))
             other = [np.linalg.norm(v - o[1], axis=1) for m, (o, _) in self.legs.items() if m != name and m[1] == name[1]][0]
             g = g * (np.linalg.norm(v - j[1], axis=1) < other)
+            # below the belly there are only legs
+            g = np.where(under, line == nearest, g)
             b = self.bones[name]
             w *= 1 - g[:, None]
-            w[:, b:b + 3] += g[:, None] * bone_shares(v, j, rad, 0.5)
+            share = bone_shares(v, j, rad, 0.5)
+            sole = step((0.8 * j[2, 2] - v[:, 2]) / (0.4 * j[2, 2]))[:, None]
+            w[:, b:b + 3] += g[:, None] * ((1 - sole) * share + sole * [0, 0, 1])
         top = np.argsort(w, 1)[:, :-4]
         np.put_along_axis(w, top, 0, 1)
         self.w = w / w.sum(1, keepdims=True)
@@ -362,6 +369,9 @@ def lizard_pose(rig, c, feet=None):
     A = rig.finish(X, c['jaw'], c['head'])
     if roll:
         A[:rig.jaw + 1, 2, 3] += max(-rig.skin(A, rig.trunk)[:, 2].min(), 0)
+    if not c.get('loose', 0):
+        # a low belly doesn't sink into the ground
+        A[:rig.jaw + 1, 2, 3] += max(-rig.skin(A, rig.belly)[:, 2].min(), 0)
     # the body follows its planted feet when they would be out of reach
     for _ in range(0 if c.get('loose', 0) else 16):
         pull = np.zeros(3)
@@ -474,6 +484,7 @@ def main(folder, kind):
             clips[name] = (*zip(*(snake_pose(rig, k) for k in keyed(c, idle, c['end'] + 1))), 0, 0)
     else:
         rig.trunk = np.flatnonzero(rig.w[:, 1:rig.jaw + 1].sum(1) > 0.6)
+        rig.belly = np.flatnonzero(rig.w[:, 3:7].sum(1) > 0.9)
         idle = dict(move=(0.0, 0, 0), turn=(0.0, 0, 0), bend=0.0, neck=(0.0, 0), head=(0.0, 0), jaw=0.0, tail=(0.0, 0), loose=0.0)
         rest = [dict(idle, move=(0, 0, -0.004 * (1 - np.cos(b))), neck=(2 * np.cos(b) - 2, 7 * np.sin(b)), head=(0, 4 * np.sin(b)), tail=(0, -9 * np.sin(b))) for b in breath]
         still = lambda frames: (*(x := list(zip(*frames)))[:2], 0, max(x[2]))

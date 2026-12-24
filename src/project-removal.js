@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import { projectEditor } from './fetch.js';
-import { preferPath } from './paths.js';
 import { lastScan, listContent } from './project-assets.js';
 import { filesIn, lastTag, mapInBatches, mentioned, parse, previewsOnMesh, readPackage } from './project-groups.js';
 
@@ -34,7 +33,7 @@ async function findUsers(project, { packages, actors }, { matched, inPack }) {
   });
   const texts = await Promise.all([['Source', /\.(?:cpp|h|cs)$/i], ['Config', /\.ini$/i], ['data', /\.json$/i], ['scripts', /\.\w+$/]]
     .map(([folder, named]) => filesIn(join(root, folder), named)));
-  const settings = preferPath(join(root, 'supplydrop.json'), join(root, 'asset-browser.json'));
+  const settings = join(root, 'supplydrop.json');
   if (existsSync(settings)) texts.push([settings]);
   await mapInBatches(texts.flat(), async file => add({ label: relative(root, file).replaceAll('\\', '/') }, mentioned(await readFile(file))));
   // Plugins can have content of their own.

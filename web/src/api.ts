@@ -127,8 +127,13 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
   return json;
 }
 
-import type { ApprovedDirection, Brief, Layer, Snapshot } from "@/direction";
+import type { ApprovedDirection, Brief, Layer, Personas, Snapshot } from "@/direction";
 
+export const loadPersonas = () => api<Personas>("/api/personas");
+export const savePersonas = (personas: Personas) => api<Personas>("/api/personas", personas);
+export const addExample = (imageData: string) =>
+  api<{ id: string }>("/api/briefs/pictures", { imageData });
+export const exampleUrl = (id: string) => `/api/briefs/pictures/${id}`;
 export type DirectionSuggestion = { effective: string; use: Layer[] } | { hold: string };
 export const suggestDirection = (input: {
   agent: "pi" | "claude";
@@ -136,17 +141,25 @@ export const suggestDirection = (input: {
   confirmedPrompt: string;
 }) => api<DirectionSuggestion>("/api/direction/suggest", input);
 
-export type GeneratedSound = { prompt: string; duration: number; seed: number };
+export type GeneratedSound = { prompt: string; duration: number; seed: number; stereo?: boolean };
 export type GenerationInput = {
   pack: string;
   prompt: string;
   duration: number;
   takes: number;
   seed?: number;
+  stereo?: boolean;
   direction?: ApprovedDirection;
 };
 export type CustomPack = { pack: string; title: string; sounds: number };
-export type GenerationTake = { id?: string; path?: string; preview: string; seed: number };
+export type GenerationTake = {
+  id?: string;
+  path?: string;
+  preview: string;
+  seed: number;
+  /** How well it fits the description; only compares takes of one job. */
+  match?: number;
+};
 export type GenerationJob = GenerationInput & {
   id: string;
   state: "queued" | "running" | "stopping" | "stopped" | "done" | "failed";
@@ -212,35 +225,24 @@ export const changeLoaded = (change: LoadedChange) =>
   api<LoadedState>("/api/models/loaded", change);
 export const loadVideoMemory = () =>
   api<{ memory?: VideoMemory }>("/api/models/loaded").then(({ memory }) => memory);
-type MeshInput = {
+export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> & {
+  /** "draft", "motion", or what is done to a master. */
+  action: string;
+  /** How many takes of a motion it makes. */
+  takes?: number;
+  /** When each phase of a motion began. */
+  phases?: Partial<Record<MotionPhase, number>>;
   kind: MeshKind;
   prompt: string;
   pack?: string;
-  image?: string;
-  imageData?: string;
-  retain?: boolean;
-  imageOrigin?: "supplied" | "openai" | "local";
-  /** Meters of its longest side. Estimated without. */
-  size?: number;
-  /** Images to draw without a pack, else the most meshes to choose the best from. */
-  takes?: number;
-  quality?: MeshQuality;
   triangles?: number;
+  draft?: string;
+  motion?: string;
+  step?: DraftStep | "save";
+  startedAt?: number;
+  /** The mesh it saved. */
+  results: { pack: string; path: string; kind: string; warnings?: string[] }[];
 };
-/** An images-only job lists drawn images; a build lists the mesh it saved. */
-type MeshResult =
-  | { image: string }
-  | { pack: string; path: string; kind: string; warnings?: string[] };
-export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> &
-  MeshInput & {
-    action?: string;
-    draft?: string;
-    motion?: string;
-    step?: DraftStep | "save";
-    /** When each phase of a motion began. */
-    phases?: Partial<Record<MotionPhase, number>>;
-    results: MeshResult[];
-  };
 /** Parts in these colors give off light. Without colors, the brightest parts do. */
 export type Glow = { strength: number; colors?: string[] };
 export const draftSteps = ["image", "cutout", "mesh", "finish"] as const;
@@ -281,6 +283,9 @@ export type DraftTake = {
   sizeCm?: number[];
   glow?: Required<Glow> | null;
   underside?: string;
+  pivot?: Pivot;
+  /** It has the colors of its picture instead of the mesh model's. */
+  match?: boolean;
   assembly?: HumanAssembly;
   /** The animal a creature is built like. */
   build?: string;
@@ -294,12 +299,17 @@ export type DraftTake = {
   seed?: number;
   /** What a picture was drawn from, when its asset's description was put in other words. */
   prompt?: string;
-  /** What a collection's check said about it. */
-  review?: { ok: boolean; reason: string };
+  /** What was changed about the picture it was drawn over, oldest first. */
+  changes?: string[];
+  /** What a check said about it. colors says what is off about them, if anything. */
+  review?: { ok: boolean; reason: string; colors?: string };
   picture?: string;
+  /** The cutout of the back, when it was drawn too. */
+  back?: string;
   scene?: string;
   warnings?: string[];
 };
+export type Pivot = "stands" | "hangs" | "wall" | "door" | "lid";
 type DraftSettings = {
   imageModel: string;
   takes: number;
@@ -309,6 +319,14 @@ type DraftSettings = {
   glow?: Glow | null;
   /** What a prop looks like from below, to paint it; without it, it keeps the mesh model's guess. */
   underside?: string;
+  /** How a game places a prop, which decides where its origin is. */
+  pivot?: Pivot;
+  /** Correct its colors toward the picture. */
+  match?: boolean;
+  /** Draw the back of the picture too, for the mesh model. */
+  back?: boolean;
+  /** Have a vision model look at the pictures and the game mesh. */
+  check?: boolean;
   /** How a character's head, hands and body are assembled. */
   assembly?: HumanAssembly;
   /** The animal a creature is built like, for its legs, tail and teeth. */
@@ -325,7 +343,7 @@ export type Draft = {
   prompt: string;
   direction?: ApprovedDirection;
   style: string;
-  /** Meters of a prop's or creature's longest side, null until it is estimated. */
+  /** Meters of a prop's or creature's longest side or a character's height, null until it is estimated. */
   size?: number | null;
   createdAt: number;
   settings: DraftSettings;
@@ -340,6 +358,10 @@ export type GenerationModel = {
   note: string;
   takes?: number;
   most?: number;
+  /** A mesh model that can be shown the back too. */
+  back?: boolean;
+  /** A mesh model with a fast mode of less detail, for Draft. */
+  rough?: boolean;
   /** Offered in the choices. Only an installed one can be. */
   on: boolean;
   installed: boolean;
@@ -371,6 +393,8 @@ type NewDraft = DraftChanges & {
   imageData?: string;
   auto?: boolean;
   direction?: ApprovedDirection;
+  /** The project whose style and example pictures it is drawn with. */
+  project?: string;
 };
 const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);
 export const createDraft = (input: NewDraft) => draftAction({ action: "new", ...input });
@@ -383,13 +407,21 @@ export const runDraft = (id: string, step?: DraftStep, auto?: boolean) =>
   draftAction({ action: "run", id, step, auto });
 export const pickTake = (id: string, step: DraftStep, take: string) =>
   draftAction({ action: "pick", id, step, take });
+/** Draws the picked picture again with one thing changed, as another take. */
+export const changePicture = (id: string, change: string) =>
+  draftAction({ action: "change", id, change });
+/** Draws one part of the picked picture as an asset of its own, that fits the others. */
+export const createPart = (partOf: string, prompt: string) =>
+  draftAction({ action: "new", partOf, prompt });
+export const giveCutout = (id: string, imageData: string) =>
+  draftAction({ action: "cutout", id, imageData });
 export const saveDraft = (id: string, pack: string) => draftAction({ action: "save", id, pack });
 export const previewMetahuman = (
   id: string,
   input: { preset: string; hair?: string; hairColor?: string; motion?: boolean },
 ) => draftAction({ action: "metahuman-preview", id, ...input });
 export const deleteDraft = (id: string) => draftAction({ action: "delete", id });
-export const takeUrl = (draft: string, take: string, file: "picture" | "scene") =>
+export const takeUrl = (draft: string, take: string, file: "picture" | "scene" | "back") =>
   `/api/drafts/${draft}/${take}/${file}`;
 export const metahumanPreviewUrl = (
   draft: string,
@@ -438,10 +470,14 @@ export const motionTakeUrl = (motion: string, take: string) => `/api/motions/${m
 export type MeshSnapshot = {
   jobs: MeshJob[];
   drafts: Draft[];
+  /** Ids of drafts whose newest takes are being looked at. */
+  checking: string[];
   motions: Motion[];
   /** What a new asset's style starts as. */
   style: string;
   models: Record<"image" | "mesh" | "motion", GenerationModel[]>;
+  /** Who checks pictures and estimates sizes, the first choice first. */
+  checkedBy: string[];
   /** Moving the downloaded models to another folder. */
   move: { progress?: string; error?: string };
   setup: string | null;
@@ -452,11 +488,11 @@ export type MeshSnapshot = {
   creatureBuilds: Record<string, string>;
 };
 
-// Generated meshes and motions are folder files Unreal can import.
+// Generated meshes, motions and sounds are folder files Unreal can import.
 export const canAddToProject = (asset: Pick<Asset, "kind" | "metadata">) =>
   typeof asset.metadata.file !== "string" ||
   masterLimits(asset) !== null ||
-  (asset.kind === "animation" && Boolean(asset.metadata.generated));
+  (["animation", "sound"].includes(asset.kind) && Boolean(asset.metadata.generated));
 
 export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
   const meta = asset.metadata.generated as { kind?: string } | undefined;
@@ -686,7 +722,7 @@ type Project = {
   file: string;
   engine: string | null;
   /** The notes Generate adds to prompts, once any were saved. */
-  brief?: Pick<Brief, "revision" | "general" | "cues">;
+  brief?: Omit<Brief, "id" | "name">;
 };
 /** canApply: serve was started with what adding needs (stage worker, scratch and cache). */
 export type Projects = { projects: Project[]; canApply: boolean };
@@ -702,7 +738,7 @@ export const changeProjects = (
   change:
     | { add: string }
     | { remove: string }
-    | { brief: { project: string } & Pick<Brief, "general" | "cues"> },
+    | { brief: { project: string } & Omit<Brief, "id" | "name" | "revision"> },
 ) => api<Projects>("/api/projects", change);
 
 /** assets: how many catalog assets the project has; uncataloged: its other Unreal files. */

@@ -1,0 +1,42 @@
+name: Desktop cache
+
+# A release tag can only read caches from main or its own earlier runs, so the Rust dependencies are compiled here.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-cache
+
+jobs:
+  rust:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup default stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          workspaces: src-tauri -> target
+          shared-key: desktop
+      - uses: pnpm/action-setup@v6
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@v7
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+      - name: Compile with the release build's flags, without the web page and backend
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          mkdir -p src-tauri/backend
+          touch src-tauri/backend/placeholder
+          pnpm desktop:build --no-bundle --config '{"build":{"beforeBuildCommand":""}}'

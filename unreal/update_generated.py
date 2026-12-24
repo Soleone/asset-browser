@@ -2,13 +2,12 @@
 
 
 def stage_delivery(item, previous):
-    result = import_one(item, reuse_parent=True)
+    result = import_one(item)
     folder = item['to']
     lib = unreal.EditorAssetLibrary
     mesh = unreal.load_asset(folder + '/' + previous['mesh'])
-    # The generated parent material is copied in afterwards.
-    if not mesh or len(lib.list_assets(folder, recursive=True)) != len(previous['packages']) - 1:
-        raise RuntimeError('Expected the same mesh, material and maps as before')
+    if not mesh:
+        raise RuntimeError('Expected a mesh named as before')
     for path in lib.list_assets(folder, recursive=True):
         obj = unreal.load_asset(path)
         if isinstance(obj, unreal.MaterialInstanceConstant):
@@ -58,16 +57,21 @@ def check_delivery(item, previous):
     if (len(slots) != 1 or str(slots[0].get_editor_property('material_slot_name')) != previous['slot']
             or not material or material != unreal.load_asset(folder + previous['slot'])
             or not material.get_editor_property('parent')
-            or material.get_editor_property('parent') != unreal.load_asset(folder + 'M_GeneratedPBR')):
+            or material.get_editor_property('parent') != unreal.load_asset(item['material'])):
         raise RuntimeError('Material assignment changed')
-    for channel in CHANNELS + OPTIONAL_CHANNELS:
-        name = 'T_' + previous['slot'][2:] + '_' + channel
-        if channel in OPTIONAL_CHANNELS and name + '.uasset' not in previous['packages']:
+    channels = []
+    for path in unreal.EditorAssetLibrary.list_assets(folder, recursive=True):
+        texture = unreal.load_asset(path)
+        if not isinstance(texture, unreal.Texture2D):
             continue
-        texture = unreal.load_asset(folder + name)
-        if (not texture or texture.get_editor_property('srgb') != (channel in ('BaseColor', 'Emissive'))
-                or channel == 'Normal' and not texture.get_editor_property('flip_green_channel')):
+        channel = texture.get_name().rsplit('_', 1)[-1]
+        channels.append(channel)
+        if (texture.get_editor_property('srgb') != (channel in SRGB)
+                or channel == 'Normal' and not texture.get_editor_property('flip_green_channel')
+                or unreal.MaterialEditingLibrary.get_material_instance_texture_parameter_value(material, channel) != texture):
             raise RuntimeError('Invalid staged texture: ' + channel)
+    if not complete(channels):
+        raise RuntimeError('Missing staged textures')
     return []
 
 

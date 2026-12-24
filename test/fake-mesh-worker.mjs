@@ -1,6 +1,6 @@
 // Stands in for mesh/make.py serve: same commands, steps and JSON lines, tiny files instead of models.
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -64,13 +64,18 @@ async function execute([step, kind, out, ...rest]) {
     console.log('step: Building the mesh');
     const [stem] = rest;
     mkdirSync(dirname(stem), { recursive: true });
-    return writeFileSync(`${stem}.glb`, await scene());
+    writeFileSync(`${stem}.glb`, await scene());
+    // Set to the open edges of each mesh in turn, like "40,12,90".
+    const [edges = '0', ...later] = (process.env.FAKE_OPEN_EDGES ?? '').split(',').filter(Boolean);
+    process.env.FAKE_OPEN_EDGES = later.join();
+    return console.log(JSON.stringify({ open_edges: Number(edges) }));
   }
-  if (step === 'build') load('trellis2');
   mkdirSync(out, { recursive: true });
   if (step === 'images') {
     const [description] = rest;
+    if (rest.includes('--over')) { readFileSync(rest[rest.indexOf('--over') + 1]); console.log(`step: ${description}`); }
     if (/(^|into )wait\./.test(description)) { console.log('step: Waiting'); await new Promise(() => {}); }
+    if (description.includes('tell.')) throw new Error(description);
     if (/(^|into )fail\./.test(description)) throw new Error('Fake model failure');
     const takes = Number(rest[rest.indexOf('--takes') + 1]);
     console.log('step: Drawing images');
@@ -85,22 +90,20 @@ async function execute([step, kind, out, ...rest]) {
     console.log(JSON.stringify({ images }));
   } else {
     const [image] = rest;
-    console.log('step: Building meshes');
+    console.log('step: Building the game mesh');
     const low = join(out, 'fake_5000');
     writeFileSync(`${low}.glb`, process.env.FAKE_INVALID_GLB ? 'invalid' : await scene());
     writeFileSync(`${low}.fbx`, 'fbx');
     writeFileSync(`${low}-preview.png`, await png('#404040'));
-    const result = { kind, delivery: { triangles: 1, seed: 42, warnings: ['Test warning'] }, image: join(out, basename(image)), open_edges: { 'fake-s42': 3 }, pick: 'fake-s42',
+    const result = { kind, delivery: { triangles: 1, seed: 42, warnings: ['Test warning'] }, image: join(out, basename(image)), open_edges: 3,
       glb: `${low}.glb`, preview: `${low}-preview.png`, fbx: `${low}.fbx` };
     const option = name => rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined;
     result.delivery.requestedTriangles = Number(option('--triangles') ?? (kind === 'character' ? 30000 : 5000));
-    result.delivery.quality = option('--quality');
-    if (option('--takes')) result.delivery.takes = Number(option('--takes'));
     result.delivery.route = 'grid';
     result.palette = ['#202020', '#40e0d0'];
     result.delivery.underside = rest.find(value => String(value).startsWith('--underside='))?.slice(12);
     if (option('--glow')) result.delivery.glow = { strength: Number(option('--glow')), colors: rest.includes('--glow-colors') ? rest.slice(rest.indexOf('--glow-colors') + 1) : ['#40e0d0'] };
-    if (rest.includes('--retain') || step === 'finish') {
+    if (step === 'finish') {
       result.master = join(out, 'winner.master');
       writeFileSync(result.master, 'winning master');
     }
@@ -115,7 +118,7 @@ async function execute([step, kind, out, ...rest]) {
     }
     if (kind === 'character') {
       result.reference_detail = false;
-      result.candidates = { 'fake-s42': { open_edges: 3, reference_detail: false, forearm_cm: 0.8, max_stretch_mm: 31, stretched_edges: 16 } };
+      result.pose = { forearm_cm: 0.8, max_stretch_mm: 31, stretched_edges: 16 };
       result.rig = join(out, 'rig.json');
       writeFileSync(result.rig, JSON.stringify({ span_ratio: 1.01, limb_offset_cm: { lowerarm_l: 0.8 } }));
     }

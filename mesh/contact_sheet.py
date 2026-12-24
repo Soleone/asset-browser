@@ -47,10 +47,12 @@ def render_preview(low, path, sides):
     size = max(sides)
     cam.data.clip_start = size * 0.1  # the default hides things under 5 cm
     center = Vector((0, 0, sides[2] / 2))
+    # Close enough that the sphere around it fills the view, so nothing long or flat ends up tiny and nothing is cut off.
+    distance = 1.05 * Vector(sides).length / 2 / math.sin(cam.data.angle / 2)
     tiles = []
     for i, yaw in enumerate((30, 120, 210, 300)):
         direction = Vector((math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.45)).normalized()
-        cam.location = center + direction * size * 2.2
+        cam.location = center + direction * distance
         cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
         tile = str(path.with_name(f"_{low.name}_tile{i}.png"))
         scene.render.filepath = tile

@@ -5,7 +5,7 @@ import { inputOf, pending, record, redoneFirst, steps } from './steps.js';
 
 // The audio models run in Python, in the environment audio/README.md sets up in the folder SUPPLYDROP_AUDIO_MODELS
 // names. SUPPLYDROP_AUDIO_WORKER names a Node script that stands in for the worker (tests use a fake).
-function startWorker(task, signal) {
+export function startWorker(task, signal) {
   const fake = process.env.SUPPLYDROP_AUDIO_WORKER;
   const models = process.env.SUPPLYDROP_AUDIO_MODELS;
   const python = models && join(models, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');

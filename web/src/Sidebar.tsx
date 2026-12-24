@@ -119,8 +119,12 @@ export function Sidebar({
   const nav = useRef<HTMLElement>(null);
   const [height, setHeight] = useState(innerHeight);
   useEffect(() => {
-    const observer = new ResizeObserver(() => setHeight(nav.current!.clientHeight));
-    observer.observe(nav.current!);
+    const element = nav.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (nav.current) setHeight(nav.current.clientHeight);
+    });
+    observer.observe(element);
     return () => observer.disconnect();
   }, []);
 

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, ut
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
@@ -91,6 +91,9 @@ function fixture(t, env = {}) {
     },
   };
 }
+
+// Tests mostly wait on their own processes and share no state, so a few run at once.
+describe('CLI', { concurrency: 4 }, () => {
 
 test('desktop backend exits cleanly when its parent closes stdin', { timeout: 10_000 }, async t => {
   const { dir } = fixture(t);
@@ -1145,6 +1148,23 @@ setInterval(() => {}, 1000);
   }
 });
 
+test('asks a server that dropped the connection again, but never starts anything twice', async t => {
+  const received = [];
+  const server = createServer((req, res) => {
+    received.push(req.method);
+    if (received.length === 1 || req.method === 'POST') return req.socket.resetAndDestroy();
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ models: [] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const port = String(server.address().port);
+  await run(process.execPath, [cli, 'models', 'list', '--server', port]);
+  assert.deepEqual(received, ['GET', 'GET']);
+  await assert.rejects(run(process.execPath, [cli, 'models', 'on', 'flux2', '--server', port]), /ECONNRESET|socket/);
+  assert.deepEqual(received, ['GET', 'GET', 'POST']);
+});
+
 test('finds opaque mesh names from image captions, reuses unchanged previews, and invalidates changed inputs', async t => {
   const received = [];
   const server = createServer(async (req, res) => {
@@ -1446,4 +1466,6 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   assert.deepEqual(remotePick, { ...shared, list: 'remote', url: new URL('/?list=remote&only=1', url).href });
   await assert.rejects(f.cli('picks', ...remote, '--db', 'unused'), /Use --server or --db/);
   await assert.rejects(f.cli('fetch', ...remote, '--list', 'remote', '--project', 'Game', '--apply'), /Start serve with --stage-worker, --scratch and --cache/);
+});
+
 });

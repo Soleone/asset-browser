@@ -27,7 +27,7 @@ def load():
     return pipeline
 
 
-def reconstruct(pipeline, image, seed, type):
+def reconstruct(pipeline, image, _, seed, type):
     if type not in SUPPORTED_TYPES:
         raise ValueError(f"Pixal3D supports {', '.join(SUPPORTED_TYPES)}, not {type!r}")
     picture = pipeline.preprocess_image(Image.open(image))

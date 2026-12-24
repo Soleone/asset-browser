@@ -4,7 +4,6 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
-import { preferPath } from './paths.js';
 import { nativePath } from './windows.js';
 
 const exec = promisify(execFile);
@@ -24,8 +23,8 @@ function directory(root, path) {
 function packages(folder) {
   if (!lstatSync(folder).isDirectory()) throw new Error('Invalid generated folder');
   const files = readdirSync(folder, { withFileTypes: true });
-  // A mesh, two materials and four to six textures.
-  if (files.length < 7 || files.length > 9 || files.some(f => !f.isFile() || !/^[\w-]+\.uasset$/.test(f.name))) throw new Error('Unexpected generated package set');
+  // A mesh, its material and three to six textures. Until December 2026 each had a parent material of its own too.
+  if (files.length < 5 || files.length > 9 || files.some(f => !f.isFile() || !/^[\w-]+\.uasset$/.test(f.name))) throw new Error('Unexpected generated package set');
   return Object.fromEntries(files.map(f => [f.name, hash(join(folder, f.name))]));
 }
 
@@ -38,13 +37,9 @@ function verify(folder, receipt) {
 
 function paths(project, item) {
   const root = dirname(project);
-  const nextStore = directory(root, 'Saved/Supplydrop/Imports');
-  const legacyStore = directory(root, 'Saved/AssetBrowser/Imports');
+  const store = directory(root, 'Saved/Supplydrop/Imports');
   const id = digest(item.to);
-  const receipt = preferPath(join(nextStore, id + '.json'), join(legacyStore, id + '.json'));
-  const pending = preferPath(join(nextStore, id + '.pending'), join(legacyStore, id + '.pending'));
-  const store = dirname(existsSync(pending) ? pending : receipt);
-  return { store, receipt, pending,
+  return { store, receipt: join(store, id + '.json'), pending: join(store, id + '.pending'),
     folder: directory(root, 'Content/' + item.to.slice(6)) };
 }
 
@@ -58,7 +53,7 @@ export function reviewUpdate(project, item) {
   if (!existsSync(receipt)) throw new Error('No import baseline. Existing folders cannot be adopted.');
   const bytes = readFileSync(receipt);
   const old = JSON.parse(bytes);
-  if (old.version !== 1 || old.to !== item.to || old.kind !== item.kind || !item.masterId || old.masterId !== item.masterId
+  if (![1, 2].includes(old.version) || old.to !== item.to || old.kind !== item.kind || !item.masterId || old.masterId !== item.masterId
       || !/^[\w-]+$/.test(old.mesh) || !/^M_[\w-]+$/.test(old.slot) || typeof old.nanite !== 'boolean'
       || !/^[a-f0-9]{64}$/.test(item.sha256)) throw new Error('No matching generated import baseline');
   if (old.skeleton !== item.skeleton || (old.postProcess ?? undefined) !== item.postProcess) throw new Error('Character rig settings changed. Cannot update safely.');
@@ -148,17 +143,22 @@ async function stage(project, item, old, scratch, windowsPath, signal) {
   writeFileSync(file, JSON.stringify({ FileVersion: 3, EngineAssociation: '5.9', Plugins: ['PythonScriptPlugin', 'EditorScriptingUtilities'].map(Name => ({ Name, Enabled: true })) }));
   mkdirSync(join(scratch, 'Content'));
   if (item.kind === 'skeletal-mesh') copyRig(project, scratch, item);
+  // The project keeps its own shared material, or gets the one made here.
+  const shared = join('Content', `${item.material.slice(6)}.uasset`);
+  const installed = join(dirname(project), shared);
+  mkdirSync(dirname(join(scratch, shared)), { recursive: true });
+  if (existsSync(installed)) copyFileSync(installed, join(scratch, shared));
   const fbx = join(scratch, basename(nativePath(item.fbx)));
   copyFileSync(nativePath(item.fbx), fbx);
   if (hash(fbx) !== item.sha256) throw new Error('FBX changed since approval');
-  const request = { fbx: windowsPath(fbx), to: item.to, kind: item.kind, skeleton: item.skeleton, postProcess: item.postProcess, sha256: item.sha256 };
+  const request = { fbx: windowsPath(fbx), to: item.to, kind: item.kind, skeleton: item.skeleton, postProcess: item.postProcess, sha256: item.sha256, material: item.material, glow: item.glow, glass: item.glass };
   writeFileSync(join(scratch, 'request.json'), JSON.stringify([request, old]));
   const source = ['import_generated', 'update_generated'].map(name => readFileSync(new URL(`../unreal/${name}.py`, import.meta.url), 'utf8')).join('\n');
   async function run(action) {
     const script = join(scratch, action + '.py');
     writeFileSync(script, source);
     try {
-      await exec(exe, [windowsPath(file), '-run=pythonscript', '-script=' + windowsPath(script), '-nullrhi', '-nosound', '-unattended', '-nop4', '-nosplash', '-stdout'], { signal, timeout: 600000, maxBuffer: 32 << 20 });
+      await exec(exe, [windowsPath(file), '-run=pythonscript', '-script=' + windowsPath(script), '-AllowCommandletRendering', '-nosound', '-unattended', '-nop4', '-nosplash', '-stdout'], { signal, timeout: 600000, maxBuffer: 32 << 20 });
     } catch (error) {
       signal?.throwIfAborted();
       throw new Error(`Unreal ${action} failed: ${error.stdout?.split('\n').filter(line => line.includes('LogPython: Error')).at(-1) || error.code}`);
@@ -167,18 +167,11 @@ async function stage(project, item, old, scratch, windowsPath, signal) {
   }
   const warnings = await run('stage');
   const staged = directory(scratch, 'Content/' + item.to.slice(6));
-  for (const name of ['M_GeneratedPBR.uasset', old.slot + '.uasset']) {
-    const source = join(paths(project, item).folder, name);
-    if (hash(source) !== old.packages[name]) throw new Error('Material changed');
-    copyFileSync(source, join(staged, name));
-  }
   await run('check');
   const files = packages(staged);
-  if (Object.keys(files).length !== Object.keys(old.packages).length || Object.keys(files).some(name => !old.packages[name])) throw new Error('Staged package paths changed');
-  for (const name of ['M_GeneratedPBR.uasset', old.slot + '.uasset']) {
-    if (files[name] !== old.packages[name]) throw new Error('Staging changed a material');
-  }
-  return { staged, next: { ...old, sha256: item.sha256, packages: files }, warnings };
+  const gone = Object.keys(old.packages).filter(name => !files[name]).map(name => name.replace('.uasset', ''));
+  if (gone.length) warnings.push(`It now uses the shared material ${item.material}. These are gone, so check anything else that used them: ${gone.join(', ')}.`);
+  return { staged, next: { ...old, version: 2, sha256: item.sha256, packages: files }, warnings, shared: { from: join(scratch, shared), to: installed } };
 }
 
 export async function updateGenerated(plan, options, windowsPath) {
@@ -206,6 +199,7 @@ export async function updateGenerated(plan, options, windowsPath) {
     await requireClosed(plan.project);
     options.signal?.throwIfAborted();
     approved();
+    if (!existsSync(result.shared.to)) copyFileSync(result.shared.from, result.shared.to);
     publishUpdate(locations, result.staged, result.next);
     return { project: plan.project, copied: [], imported: [{ to: item.to, nanite: old.nanite, warnings: result.warnings }], warning: result.warnings.join('\n') };
   } finally {
