@@ -318,6 +318,23 @@ test('import captions sounds and gives them a vector once, and again when the au
   assert.deepEqual((await f.cli('import')).heard.listen, { heard: 1, failed: 0 });
 });
 
+test('serve starts with half of the Unreal settings, and says what else keeps it from starting', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'supplydrop-start-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'supplydrop', 'config.json');
+  mkdirSync(join(dir, 'supplydrop'));
+  const env = { ...process.env, XDG_CONFIG_HOME: dir, SUPPLYDROP_DB: join(dir, 'catalog.sqlite') };
+  writeFileSync(file, JSON.stringify({ scratch: dir }));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env });
+  t.after(() => server.kill());
+  const [[said], [started]] = await Promise.all([once(server.stderr, 'data'), once(server.stdout, 'data')]);
+  assert.match(String(said), /Unreal steps are off.*stage-worker, cache/);
+  const { port } = new URL(JSON.parse(started).url);
+  await assert.rejects(run(process.execPath, [cli, 'serve', '--port', port], { env }), new RegExp(`Port ${port} is taken`));
+  writeFileSync(file, '{"port": 1,}');
+  await assert.rejects(run(process.execPath, [cli, 'serve'], { env }), error => error.stderr.includes(file));
+});
+
 test('serve lists the sounds whose vectors lie closest, once a sound has one', async t => {
   const f = fixture(t, { SUPPLYDROP_AUDIO_WORKER: audioWorker });
   const sounds = [['Door', 1], ['Bell', 2], ['Gong', 9]];

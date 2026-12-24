@@ -162,7 +162,9 @@ const settingFlags = { db: 'db', port: 'port', stageWorker: 'stage-worker', scra
 
 function readConfig(file) {
   if (!existsSync(file)) return {};
-  const config = JSON.parse(readFileSync(file, 'utf8'));
+  let config;
+  try { config = JSON.parse(readFileSync(file, 'utf8')); }
+  catch (error) { throw new Error(`Could not read ${file}: ${error.message}`); }
   for (const [key, value] of Object.entries(config)) {
     if (!(key in settingFlags)) throw new Error(`Unknown setting ${key} in ${file}`);
     if (key === 'vision') {
@@ -530,8 +532,10 @@ async function main([command, ...args]) {
   const db = openCatalog(file, { readOnly: command === 'audit-materials' || (command === 'backfill-materials' && !values.apply) });
   const sounds = customPacks(db, file, config.generatedSounds);
   if (command === 'serve') {
-    const stage = values['stage-worker'] || values.scratch || values.cache;
-    if (stage && !(values['stage-worker'] && values.scratch && values.cache)) throw new Error('serve needs all of --stage-worker, --scratch and --cache');
+    const stageFlags = ['stage-worker', 'scratch', 'cache'];
+    const missing = stageFlags.filter(name => !values[name]);
+    const stage = !missing.length;
+    if (!stage && missing.length < stageFlags.length) console.error(`supplydrop: Unreal steps are off, because these are not set: ${missing.join(', ')}`);
     const minFreeGib = integer(values['min-free-gib'], 10, 'min-free-gib', 1, 100_000);
     const fetching = stage && { worker: resolve(values['stage-worker']), scratch: resolve(values.scratch), cache: resolve(values.cache), catalog: file, minFreeGib, meshModels: config.meshModels };
     initQueue(db);
@@ -540,7 +544,10 @@ async function main([command, ...args]) {
       executablePath: process.env.SUPPLYDROP_CHROME,
       stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
     const { serve } = await import('./server.js');
-    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing, { ...config, file });
+    const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing, { ...config, file }).catch(error => {
+      if (error.code !== 'EADDRINUSE') throw error;
+      throw new Error(`Port ${error.port} is taken. If Supplydrop is already running, open http://127.0.0.1:${error.port}/. If not, set another port in ${configFile()}`);
+    });
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
     let stopping = false;
     const stop = () => {
