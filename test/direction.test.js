@@ -51,7 +51,7 @@ test('draftStore preserves raw prompt, sends directed wording to draw, and ignor
     assert.equal(after.takes.image[0].prompt, direction.effective);
     assert.equal(after.prompt, 'A sentry');
 
-    const withRef = store.create({ kind: 'prop', prompt: 'A knife', style: 'Grounded', direction: sample('Prop', 'A knife') }, Buffer.from('png'));
+    const withRef = store.create({ kind: 'prop', prompt: 'A knife', style: 'Grounded', direction: sample('Prop', 'A knife') }, { supplied: Buffer.from('png') });
     assert.equal(withRef.direction, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });

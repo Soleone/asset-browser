@@ -13,6 +13,7 @@ import { approvedDirection } from './direction.js';
 export const steps = ['image', 'cutout', 'mesh', 'finish'];
 // These two need someone's eye. The others follow from them.
 const stops = ['image', 'mesh'];
+const referenceName = 'reference.png';
 const seeds = [42, 1, 2, 3, 4, 5];
 const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
@@ -49,6 +50,7 @@ function checked(draft) {
   if (size != null && !validSize(size)) throw new Error('Choose a size of up to 100 meters, or none to have it estimated');
   // A skin's picture must keep the outline, which only FLUX.2 klein is known to do.
   oneOf('an image model', settings.imageModel, draft.skinOf ? ['flux2'] : Object.keys(imageModels));
+  if (draft.reference && (kind !== 'prop' || settings.imageModel !== 'openai')) throw new Error('Only OpenAI can draw from a reference picture, and only props');
   const { most } = imageModels[settings.imageModel];
   if (!Number.isInteger(settings.takes) || settings.takes < 1 || settings.takes > most) throw new Error(`Choose 1 to ${most} pictures`);
   oneOf('a mesh model', settings.meshModel, Object.keys(meshModels));
@@ -161,7 +163,7 @@ export function draftStore(root) {
       const over = before?.picture ?? draft.whole;
       const effective = wording || (draft.direction?.effective ?? draft.prompt);
       const started = Date.now();
-      const drawn = await draw({ kind: draft.kind, style: draft.style, assembly: draft.settings.assembly, build: draft.settings.build, prompt: change || effective, over: over && join(dir, over), part: !before && Boolean(draft.whole), examples: draft.examples?.map(file => join(dir, file)), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
+      const drawn = await draw({ kind: draft.kind, style: draft.style, assembly: draft.settings.assembly, build: draft.settings.build, prompt: change || effective, over: over && join(dir, over), part: !before && Boolean(draft.whole), examples: draft.examples?.map(file => join(dir, file)), reference: draft.reference && join(dir, referenceName), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
       const seconds = (Date.now() - started) / 1000 / drawn.length;
       mkdirSync(join(dir, 'image'), { recursive: true });
       return drawn.map(({ bytes, seed }) => {
@@ -260,12 +262,13 @@ export function draftStore(root) {
       return through ? left : left.slice(0, left.findIndex(name => stops.includes(name)) + 1 || undefined);
     },
     // A caller that may lose the answer names the asset itself, so it can find it again. A skin brings the working files
-    // of its mesh, which stay even when that mesh is deleted.
-    create({ id = randomUUID(), skinOf, partOf, direction, examples = [], ...input }, reference, original) {
+    // of its mesh, which stay even when that mesh is deleted. A supplied picture is used as it is; a reference is only
+    // looked at while drawing one.
+    create({ id = randomUUID(), skinOf, partOf, direction, examples = [], ...input }, { supplied, reference, original } = {}) {
       const { kind } = input;
       if (!uuid.test(id) || existsSync(join(root, id))) throw new Error('Choose a new id');
-      const approved = reference || skinOf ? undefined : approvedDirection(medium[kind], input.prompt, direction);
-      const draft = withChanges({ id, kind, skinOf, ...(approved && { direction: approved }), createdAt: Date.now(), style: lastStyle(),
+      const approved = supplied || skinOf ? undefined : approvedDirection(medium[kind], input.prompt, direction);
+      const draft = withChanges({ id, kind, skinOf, ...(reference && { reference: true }), ...(approved && { direction: approved }), createdAt: Date.now(), style: lastStyle(),
         settings: { imageModel: 'openai', takes: imageModels.openai.takes, meshModel: 'trellis2', quality: 'standard', match: true, back: kind === 'character', triangles: triangleLimits[kind]?.[0] * (input.quality === 'draft' ? 1 : 2), ...(kind === 'creature' && { build: 'wolf' }) },
         takes: { image: [], cutout: [], mesh: [], finish: [] }, pick: { image: null, cutout: null, mesh: null, finish: null }, saved: [] }, input);
       const dir = join(root, draft.id);
@@ -275,16 +278,18 @@ export function draftStore(root) {
         Object.assign(draft, { partOf, whole: 'image/whole.png' });
       }
       if (original) linkSync(original, join(dir, 'original'));
-      // Its own copies, so a project can change its examples without changing older assets.
-      if (examples.length && !reference) {
+      // Its own copies, so a project can change its examples without changing older assets. A reference says how to look
+      // instead of them.
+      if (examples.length && !supplied && !reference) {
         draft.examples = examples.map((file, i) => {
           copyFileSync(file, join(dir, 'image', `example-${i}.png`));
           return `image/example-${i}.png`;
         });
       }
-      if (reference) {
+      if (reference) writeFileSync(join(dir, referenceName), reference);
+      if (supplied) {
         const id = randomUUID();
-        writeFileSync(join(dir, 'image', `${id}.png`), reference);
+        writeFileSync(join(dir, 'image', `${id}.png`), supplied);
         draft.takes.image.push({ id, model: 'supplied', picture: `image/${id}.png` });
         draft.pick.image = id;
       }
@@ -318,6 +323,7 @@ export function draftStore(root) {
       const found = Object.values(get(id).takes).flat().find(entry => entry.id === take)?.[oneOf('a file', type, ['picture', 'scene', 'back'])];
       return found && join(folder(id), found);
     },
+    referenceFile: id => get(id).reference && join(folder(id), referenceName),
     metahumanFile(id, take, view) {
       const found = get(id).takes.finish.find(entry => entry.id === take)?.metahuman?.views?.[view];
       return found && join(folder(id), found);

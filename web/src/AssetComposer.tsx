@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useState } from "react";
+import { type SyntheticEvent, useState } from "react";
 import {
   type Draft,
   type HumanAssembly,
@@ -8,6 +8,7 @@ import {
   createDraft,
 } from "@/api";
 import { BuildField } from "@/BuildField";
+import { type AttachedPicture, readPicture } from "@/attached-picture";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -26,11 +27,13 @@ import {
 import { startNote } from "@/loaded-model";
 import { chosenModel, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
-import { type OwnPicture, PictureInput } from "@/PictureInput";
+import { PictureInput } from "@/PictureInput";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
 import { Segments } from "@/Segments";
 import { SizeField, eitherOf } from "@/SizeField";
 import { IconButton } from "@/Tip";
+
+type PictureUse = "reference" | "as-is";
 
 const wording: Record<
   MeshKind,
@@ -75,7 +78,8 @@ export function AssetComposer({
   const [prompt, setPrompt] = useState("");
   const [excluded, setExcluded] = useState<Layer[]>([]);
   const [override, setOverride] = useState<string>();
-  const [picture, setPicture] = useState<OwnPicture | null>(null);
+  const [picture, setPicture] = useState<AttachedPicture | null>(null);
+  const [pictureUse, setPictureUse] = useState<PictureUse>("reference");
   const [imageModel, setImageModel] = useState(() => chosenModel(state.models, "image").id);
   const [meshModel, setMeshModel] = useState(() => chosenModel(state.models, "mesh").id);
   const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
@@ -91,14 +95,19 @@ export function AssetComposer({
   const [check, setCheck] = useState(localStorage.getItem("checkAssets") !== "off");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const painter = chosenModel(state.models, "image", imageModel);
+  // Only OpenAI draws from a reference, and only props so far.
+  const canReference =
+    kind === "prop" && state.models.image.some(({ id, on }) => on && id === "openai");
+  const reference = canReference && pictureUse === "reference" ? picture : null;
+  const supplied = reference ? null : picture;
+  const painter = chosenModel(state.models, "image", reference ? "openai" : imageModel);
   const builder = chosenModel(state.models, "mesh", meshModel);
   // The first model it needs before it stops. OpenAI draws elsewhere.
   const needs =
-    !picture && painter.id !== "openai" ? painter.id : picture || auto ? builder.id : undefined;
+    !supplied && painter.id !== "openai" ? painter.id : supplied || auto ? builder.id : undefined;
   const resolved = resolveDirection(library, medium, prompt, excluded);
-  const hasDirection = !picture && (resolved.layers.length > 0 || override !== undefined);
-  const project = picture || excluded.includes("Project") ? undefined : selected(library.Project);
+  const hasDirection = !supplied && (resolved.layers.length > 0 || override !== undefined);
+  const project = supplied || excluded.includes("Project") ? undefined : selected(library.Project);
   const directionInvalid =
     hasDirection && prompt.trim()
       ? Boolean(directionError({ medium, raw: prompt, effective: override ?? resolved.effective }))
@@ -119,13 +128,14 @@ export function AssetComposer({
         ...(kind === "character" && { assembly }),
         ...(kind === "creature" && { build }),
         ...(kind !== "character" || assembly === "freeform" ? { size } : {}),
-        ...(picture
-          ? { imageData: picture.data }
+        ...(supplied
+          ? { imageData: supplied.data }
           : {
               imageModel: painter.id,
               project: project?.id,
               ...(!project?.style && { style: style ?? state.style }),
               ...(direction && { direction }),
+              ...(reference && { referenceData: reference.data }),
             }),
       });
       setPrompt("");
@@ -139,6 +149,19 @@ export function AssetComposer({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const choosePicture = (chosen: AttachedPicture) => {
+    setPicture(chosen);
+    // A local painter was chosen on purpose, so OpenAI has to be too.
+    setPictureUse(painter.id === "openai" ? "reference" : "as-is");
+  };
+  const takePicture = (event: SyntheticEvent, data: DataTransfer) => {
+    // Text copied from an office app comes with a picture of itself.
+    if (!data.files.length || data.types.includes("text/plain")) return;
+    event.preventDefault();
+    setError("");
+    readPicture(data.files[0]).then(choosePicture, (problem: Error) => setError(problem.message));
   };
 
   return (
@@ -159,10 +182,53 @@ export function AssetComposer({
             value={prompt}
             placeholder={example}
             onChange={(event) => setPrompt(event.target.value)}
+            onPaste={(event) => takePicture(event, event.clipboardData)}
+            onDragOver={(event) => {
+              if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+            }}
+            onDrop={(event) => takePicture(event, event.dataTransfer)}
           />
         </label>
 
-        {!picture && (
+        {picture ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-3">
+              <img
+                src={picture.src}
+                alt=""
+                className="size-20 rounded-lg bg-muted object-contain"
+              />
+              <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+                {picture.name}
+              </p>
+              <IconButton label="Remove picture" onClick={() => setPicture(null)}>
+                <X />
+              </IconButton>
+            </div>
+            {canReference && (
+              <Segments
+                label="Your picture"
+                items={[
+                  { value: "reference", label: "Use as reference" },
+                  { value: "as-is", label: "Use as is" },
+                ]}
+                value={pictureUse}
+                onChange={setPictureUse}
+              />
+            )}
+            <p className="text-xs text-muted-foreground">
+              {reference
+                ? "OpenAI draws a new picture from it. Say above what to take from it, such as its style or material."
+                : `Nothing is drawn. It becomes the picture the mesh is made from.${canReference ? "" : " Drawing from a reference works for props with OpenAI."}`}
+            </p>
+          </div>
+        ) : (
+          <PictureInput onChoose={choosePicture} onError={setError}>
+            Paste, drop or choose a picture
+          </PictureInput>
+        )}
+
+        {!supplied && (
           <DirectionPreview
             library={library}
             medium={medium}
@@ -182,7 +248,7 @@ export function AssetComposer({
         {project?.style && (
           <p className="text-sm text-muted-foreground">Drawn in the style of {project.name}.</p>
         )}
-        {!picture && !project?.style && (
+        {!supplied && !project?.style && (
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">Style</span>
             <Input
@@ -194,32 +260,16 @@ export function AssetComposer({
           </label>
         )}
 
-        {picture ? (
-          <div className="flex items-center gap-3">
-            <img src={picture.src} alt="" className="size-20 rounded-lg bg-muted object-contain" />
-            <div className="min-w-0 flex-1 text-sm">
-              <p className="font-medium">Your picture</p>
-              <p className="truncate text-muted-foreground">{picture.name}</p>
-            </div>
-            <IconButton label="Remove picture" onClick={() => setPicture(null)}>
-              <X />
-            </IconButton>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            <ModelField
-              label="Draw it with"
-              models={state.models.image}
-              value={painter.id}
-              onChange={(next) => {
-                setImageModel(next);
-                localStorage.setItem("imageModel", next);
-              }}
-            />
-            <PictureInput onChoose={setPicture} onError={setError}>
-              Use my own picture instead
-            </PictureInput>
-          </div>
+        {!supplied && (
+          <ModelField
+            label="Draw it with"
+            models={state.models.image.filter(({ id }) => !reference || id === "openai")}
+            value={painter.id}
+            onChange={(next) => {
+              setImageModel(next);
+              localStorage.setItem("imageModel", next);
+            }}
+          />
         )}
 
         <ModelField

@@ -20,6 +20,7 @@ import {
   loadAsset,
   metahumanPreviewUrl,
   pickTake,
+  referenceUrl,
   previewMetahuman,
   runDraft,
   saveDraft,
@@ -521,9 +522,21 @@ export function AssetPage({
                         onChange={(event) => change({ style: event.target.value })}
                       />
                     </label>
+                    {draft.reference && (
+                      <div className="flex items-center gap-3 text-sm">
+                        <img
+                          src={referenceUrl(draft.id)}
+                          alt=""
+                          className="size-16 rounded-lg bg-muted object-contain"
+                        />
+                        <p>Drawn with your reference</p>
+                      </div>
+                    )}
                     <ModelField
                       label="Draw with"
-                      models={state.models.image}
+                      models={state.models.image.filter(
+                        ({ id }) => !draft.reference || id === "openai",
+                      )}
                       value={form.imageModel}
                       onChange={(imageModel) =>
                         change({

@@ -43,7 +43,7 @@ export async function motionCommand(args, defaultPort, api) {
 // supplydrop draft ...: the same steps as the Generate page, on the running server.
 export async function draftCommand(args, defaultPort, api) {
   const { values, positionals: [action = 'list', ...rest] } = parseArgs({ args, allowPositionals: true, options: {
-    ...Object.fromEntries(['server', 'kind', 'pack', 'size', 'style', 'image', 'images', 'takes', 'mesh-model', 'quality', 'triangles', 'step', 'prompt', 'glow', 'glow-colors', 'underside', 'build', 'skin-of', 'match-colors', 'back', 'pivot', 'project', 'persona']
+    ...Object.fromEntries(['server', 'kind', 'pack', 'size', 'style', 'image', 'reference', 'images', 'takes', 'mesh-model', 'quality', 'triangles', 'step', 'prompt', 'glow', 'glow-colors', 'underside', 'build', 'skin-of', 'match-colors', 'back', 'pivot', 'project', 'persona']
       .map(name => [name, { type: 'string' }])), auto: { type: 'boolean' }, unchecked: { type: 'boolean' } } });
   const port = number(values.server) ?? defaultPort;
   const settings = { kind: values.kind, size: values.size === 'auto' ? null : number(values.size), style: values.style, imageModel: values.images,
@@ -70,8 +70,9 @@ export async function draftCommand(args, defaultPort, api) {
       if (!path) throw new Error('--skin-of needs a saved mesh, like "Dungeon Props/iron-key_1.glb"');
       return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, takes: settings.takes, skinOf: { pack, path } }));
     }
-    const image = values.image && { imageData: readPicture(resolve(values.image)) };
-    return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, check: !values.unchecked, project: values.project, persona: values.persona, ...settings, ...image }));
+    const encoded = file => file && readPicture(resolve(file));
+    const pictures = { imageData: encoded(values.image), referenceData: encoded(values.reference) };
+    return follow(await post({ action, prompt: rest[0], auto: values.auto, pack: values.pack, check: !values.unchecked, project: values.project, persona: values.persona, ...settings, ...pictures }));
   }
   if (action === 'show' && rest.length === 1) {
     const found = (await api(port, 'drafts')).drafts.find(draft => draft.id === id);

@@ -137,6 +137,8 @@ supplydrop draft new "An old wooden treasure chest bound with rusted iron bands"
 supplydrop draft change <id> 'make the lid flatter'
 supplydrop draft part <id> 'the lid'          # a new asset, drawn from the same picture so it fits the rest
 supplydrop draft new "A gaunt grey wolf" --kind creature --build wolf --size 1.6
+supplydrop draft new "A lantern that fits this room" --kind prop --images openai --reference ./room.png   # props only
+supplydrop draft new "A lantern that fits this room" --kind prop --images openai --reference ./room.png   # props only
 supplydrop draft pick <id> image <take>      # ids are in the JSON each command prints
 supplydrop draft run <id>                    # cutout and mesh; again for the game mesh
 supplydrop draft set <id> --triangles 20000 && supplydrop draft run <id> --step finish

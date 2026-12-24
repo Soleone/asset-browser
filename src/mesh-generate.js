@@ -598,7 +598,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
       triangles: delivery.requestedTriangles, build: delivery.build, underside: delivery.underside ?? undefined,
       // Its colors are new, so the ones that glow have to be found again.
       glow: delivery.glow ? { strength: delivery.glow.strength } : undefined,
-      skinOf: { master: original.master, name: original.name, prompt: original.prompt, pack } }, undefined, inputs);
+      skinOf: { master: original.master, name: original.name, prompt: original.prompt, pack } }, { original: inputs });
   }
 
   // Everything the page and the CLI can do with an asset in progress.
@@ -619,10 +619,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
       return created;
     }
     if (action === 'new') {
-      const bytes = input.imageData === undefined ? undefined : await uploadedPicture(input.imageData);
+      const [supplied, reference] = await Promise.all([input.imageData, input.referenceData].map(data => data === undefined ? undefined : uploadedPicture(data)));
       const { style, examples } = project ? briefs.look(project) : {};
       const direction = input.direction ?? briefs.direct(medium[input.kind], input.prompt, { project, persona });
-      const created = drafts.create({ ...input, style: input.style ?? style, direction, examples, id, imageModel: input.imageModel ?? models.first('image'), meshModel: input.meshModel ?? models.first('mesh') }, bytes);
+      const created = drafts.create({ ...input, style: input.style ?? style, direction, examples, id, imageModel: input.imageModel ?? models.first('image'), meshModel: input.meshModel ?? models.first('mesh') }, { supplied, reference });
       startDraft(created.id, { auto, pack });
       return created;
     }
@@ -698,6 +698,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
     motion,
     motionFile: motions.file,
     draftFile: drafts.file,
+    draftReferenceFile: drafts.referenceFile,
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
     drafts: () => ({ drafts: drafts.list(), checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), checkedBy: askedNames(small), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds }),

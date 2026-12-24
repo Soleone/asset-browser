@@ -55,7 +55,7 @@ async function fakeCodex(t, directory) {
   writeFileSync(codex, `#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
-fs.writeFileSync(${JSON.stringify(join(directory, 'asked.json'))}, JSON.stringify({ args: process.argv }));
+fs.writeFileSync(${JSON.stringify(join(directory, 'asked.json'))}, JSON.stringify({ args: process.argv, images: fs.readdirSync('.').map(name => fs.readFileSync(name, 'base64')) }));
 fs.mkdirSync(${JSON.stringify(join(home, 'generated_images'))}, { recursive: true });
 try { fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}); }
 catch { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
@@ -836,7 +836,27 @@ test('generate.models: a picture OpenAI refuses does not take the others with it
   assert.equal(takes.image.length, 1);
 });
 
-test('generate.reference: a picture brought along is built from as it is, and a broken one starts nothing', async t => {
+test('generate.reference: OpenAI looks at the picture while drawing a prop, and nothing else draws from one', async t => {
+  const { meshes, directory } = fixture(t);
+  await fakeCodex(t, directory);
+  const picture = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#274' } }).png().toBuffer();
+  const input = { action: 'new', kind: 'prop', prompt: 'A lantern for this room', imageModel: 'openai', takes: 1, referenceData: picture.toString('base64') };
+  await assert.rejects(meshes.draft({ ...input, kind: 'character' }), /only props/);
+  await assert.rejects(meshes.draft({ ...input, imageModel: 'flux2' }), /Only OpenAI/);
+  await assert.rejects(meshes.draft({ ...input, referenceData: 'SGVsbG8=' }), /readable PNG/);
+  const { id } = await meshes.draft(input);
+  await meshes.wait();
+  const [made] = meshes.drafts().drafts;
+  assert.equal(made.error, undefined);
+  assert.equal(made.takes.image[0].model, 'openai');
+  assert.deepEqual(readFileSync(meshes.draftReferenceFile(id)), picture);
+  const asked = JSON.parse(readFileSync(join(directory, 'asked.json')));
+  assert.deepEqual(asked.images, [picture.toString('base64')]);
+  assert.match(asked.args.at(-1), /Image 1 is only a reference.*A lantern for this room/);
+  await assert.rejects(meshes.draft({ action: 'set', id, imageModel: 'flux2' }), /Only OpenAI/);
+});
+
+test('generate.picture: a picture brought along is built from as it is, and a broken one starts nothing', async t => {
   const { meshes, pack } = fixture(t);
   const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#246' } }).png().toBuffer();
   const input = { kind: 'prop', prompt: 'Old chest', pack: pack.title, imageData: bytes.toString('base64') };

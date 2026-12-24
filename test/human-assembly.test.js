@@ -34,7 +34,7 @@ test('character drafts accept freeform and metahuman-garment assemblies', () => 
 test('finish step passes --assembly and keeps separate takes per assembly mode', async () => {
   const { store, cleanup } = setup();
   try {
-    const draft = store.create({ kind: 'character', prompt: 'A courier', assembly: 'metahuman-garment' }, Buffer.from('png'));
+    const draft = store.create({ kind: 'character', prompt: 'A courier', assembly: 'metahuman-garment' }, { supplied: Buffer.from('png') });
     const calls = [];
     const tools = {
       onStep: () => {},
@@ -95,7 +95,7 @@ test('metahuman preview validates preset/hair/color/motion and stores rendered v
     assert.throws(() => validateMetahumanOptions({ preset: 'Celeste', hair: 'WI_Hair_Fake' }), /Unknown MetaHuman hairstyle/);
     assert.throws(() => validateMetahumanOptions({ preset: 'Celeste', hairColor: 'neon' }), /Choose a hair color/);
 
-    const draft = store.create({ kind: 'character', prompt: 'A courier', assembly: 'metahuman-garment' }, Buffer.from('png'));
+    const draft = store.create({ kind: 'character', prompt: 'A courier', assembly: 'metahuman-garment' }, { supplied: Buffer.from('png') });
     const tools = {
       onStep: () => {},
       draw: async () => [],

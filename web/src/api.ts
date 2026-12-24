@@ -362,6 +362,8 @@ export type Draft = {
   /** Meters of a prop's or creature's longest side or a character's height, null until it is estimated. */
   size?: number | null;
   createdAt: number;
+  /** Drawn while looking at a picture the user gave. */
+  reference?: true;
   settings: DraftSettings;
   takes: Record<DraftStep, DraftTake[]>;
   pick: Record<DraftStep, string | null>;
@@ -406,7 +408,10 @@ export const changeModel = (action: ModelAction, id: string) =>
 type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "style" | "size">>;
 type NewDraft = DraftChanges & {
   kind: MeshKind;
+  /** A PNG to use as the picture. */
   imageData?: string;
+  /** A PNG to look at while drawing the picture. */
+  referenceData?: string;
   auto?: boolean;
   direction?: ApprovedDirection;
   /** The project whose style and example pictures it is drawn with. */
@@ -439,6 +444,7 @@ export const previewMetahuman = (
 export const deleteDraft = (id: string) => draftAction({ action: "delete", id });
 export const takeUrl = (draft: string, take: string, file: "picture" | "scene" | "back") =>
   `/api/drafts/${draft}/${take}/${file}`;
+export const referenceUrl = (draft: string) => `/api/drafts/${draft}/reference`;
 export const metahumanPreviewUrl = (
   draft: string,
   take: string,
@@ -542,12 +548,6 @@ export const loadMaster = (id: string, signal: AbortSignal) =>
   api<{ jobs: MasterJob[] }>(`/api/meshes?id=${id}`, undefined, signal);
 export const loadMeshJobs = (signal?: AbortSignal) =>
   api<MeshSnapshot>("/api/drafts", undefined, signal);
-export function uploadedReference(dataUrl: string) {
-  if (!dataUrl.startsWith("data:image/png;base64,iVBORw0KGgo")) {
-    throw new Error("Choose a readable PNG.");
-  }
-  return dataUrl.slice("data:image/png;base64,".length);
-}
 export const stopMesh = (id: string) => api<{ stopping: true }>("/api/meshes/stop", { id });
 export const deleteCustomSound = ({ pack, path }: Pick<Asset, "pack" | "path">) =>
   api<{ deleted: true }>("/api/custom-packs/delete-sound", { pack, path });
