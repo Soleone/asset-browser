@@ -115,7 +115,7 @@ To make assets that belong together, choose the project at the top, then **Notes
 
 | Model | Draws or builds | Good to know |
 | --- | --- | --- |
-| OpenAI | Pictures | The default. Sends the description, and for characters and creatures the pose picture, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Supplydrop, and uses that plan's limits. |
+| OpenAI | Pictures | Used once you choose it, and from then on until you choose another. Sends the description, and for characters and creatures the pose picture, to OpenAI through Codex, signed in to ChatGPT on the machine that runs Supplydrop, and uses that plan's limits. |
 | FLUX 3 Klein, HiDream-O1, FLUX.2 klein | Pictures | Run on your GPU and send nothing. The first two need about 20 GB of free GPU memory. |
 | TRELLIS.2 | Meshes | The default. |
 | Pixal3D | Meshes | Follows the image more closely. |

@@ -119,6 +119,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
   const host = modelHost(meshModels);
   const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
+  // What drew the last picture, or else a model on this machine: nothing goes to OpenAI until someone chose it once.
+  function usualPainter() {
+    const on = models.list().image.filter(model => model.on).map(model => model.id);
+    return drafts.list().filter(draft => !draft.skinOf).flatMap(draft => draft.takes.image).find(take => on.includes(take.model))?.model
+      ?? on.find(id => id !== 'openai');
+  }
   const motions = motionStore(packs.motionRoot);
   const briefs = briefStore(db, packs.briefRoot);
   const unfinished = unfinishedJobs(db);
@@ -619,7 +625,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
       const [supplied, reference] = await Promise.all([input.imageData, input.referenceData].map(data => data === undefined ? undefined : uploadedPicture(data)));
       const { style, examples } = project ? briefs.look(project) : {};
       const direction = input.direction ?? briefs.direct(medium[input.kind], input.prompt, { project, persona });
-      const created = drafts.create({ ...input, style: input.style ?? style, direction, examples, id, imageModel: input.imageModel ?? models.first('image'), meshModel: input.meshModel ?? models.first('mesh') }, { supplied, reference });
+      const painter = input.imageModel ?? usualPainter();
+      if (!painter && !supplied) throw new Error('Choose an image model. None is installed on this machine, and OpenAI only draws when you ask for it');
+      const created = drafts.create({ ...(!painter && { back: false }), ...input, style: input.style ?? style, direction, examples, id, imageModel: painter, meshModel: input.meshModel ?? models.first('mesh') }, { supplied, reference });
       startDraft(created.id, { auto, pack });
       return created;
     }

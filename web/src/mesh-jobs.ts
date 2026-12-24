@@ -43,13 +43,14 @@ export function useMeshJobs(enabled: boolean, soundsRunning: boolean) {
   return { state, error, refresh };
 }
 
-/** The model last used, or the first one offered once that was turned off. */
+/** The model last used, or else one on this machine before OpenAI, which gets sent the description. */
 export const chosenModel = (
   models: MeshSnapshot["models"],
   type: "image" | "mesh",
   id = localStorage.getItem(`${type}Model`),
 ) =>
   models[type].find((model) => model.on && model.id === id) ??
+  models[type].find((model) => model.on && model.id !== "openai") ??
   models[type].find(({ on }) => on) ??
   models[type][0];
 

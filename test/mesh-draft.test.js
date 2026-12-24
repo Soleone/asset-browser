@@ -102,6 +102,20 @@ test('generate.creature: a creature is drawn over its own pose, rigged by its bu
   assert.deepEqual([plan.blockers, plan.generated[0].clips, plan.generated[0].skeleton], [[], ['Idle', 'Walk'], undefined]);
 });
 
+test('generate.pictures: nothing goes to OpenAI until someone chose it', async t => {
+  const { directory, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const stool = { action: 'new', kind: 'prop', prompt: 'a stool', size: 0.5 };
+  const model = async input => {
+    const { id } = await meshes.draft({ ...stool, ...input });
+    await meshes.wait();
+    return meshes.drafts().drafts.find(draft => draft.id === id).settings.imageModel;
+  };
+  await assert.rejects(model(), /Choose an image model/);
+  assert.equal(await model({ imageModel: 'openai', takes: 1 }), 'openai');
+  assert.equal(await model(), 'openai');
+});
+
 test('generate.creature: every animal has a body to be drawn over', () => {
   for (const body of new Set(Object.values(creatureBuilds))) {
     assert.ok(existsSync(new URL(`../mesh/creature/pose-${body}.png`, import.meta.url)), body);

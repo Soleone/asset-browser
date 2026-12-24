@@ -1,6 +1,12 @@
 import { expect, test } from "vite-plus/test";
-import { type Draft, type DraftTake, type MeshJob, metahumanPreviewUrl } from "@/api";
-import { draftState, nextStep, reachedStep, usualSeconds } from "@/mesh-jobs";
+import {
+  type Draft,
+  type DraftTake,
+  type MeshJob,
+  type MeshSnapshot,
+  metahumanPreviewUrl,
+} from "@/api";
+import { chosenModel, draftState, nextStep, reachedStep, usualSeconds } from "@/mesh-jobs";
 
 const draft = (change: Partial<Draft> = {}): Draft => ({
   id: "a",
@@ -104,4 +110,12 @@ test("generate.metahuman-preview: MH Garment finish takes expose Unreal preview 
   });
   expect(char.takes.finish[0].metahuman?.preset).toBe("Celeste");
   expect(char.takes.finish[0].metahuman?.hairColor).toBe("blonde");
+});
+
+test("generate.pictures: without an earlier choice a model on this machine draws, not OpenAI", () => {
+  const offered = (...ids: string[]) =>
+    ({ image: ids.map((id) => ({ id, on: true })), mesh: [] }) as unknown as MeshSnapshot["models"];
+  expect(chosenModel(offered("openai", "flux2"), "image", null).id).toBe("flux2");
+  expect(chosenModel(offered("openai", "flux2"), "image", "openai").id).toBe("openai");
+  expect(chosenModel(offered("openai"), "image", null).id).toBe("openai");
 });
