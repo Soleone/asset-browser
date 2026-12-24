@@ -21,23 +21,11 @@ def joined(p, start):
     d = flood(cells, int(np.linalg.norm((cells + 0.5) * CELL - start, axis=1).argmin()))
     return np.isfinite(d)[inv]
 
-def across(cut):
-    """A cut along the body through a wing or the body, seen in its own directions: (place along it, height off its middle), and the longer direction."""
+def depth(cut):
+    """How thick a cut along the body through a wing or the body is, in its own direction."""
     q = cut[:, 1:] - np.median(cut[:, 1:], 0)
     way = np.linalg.svd(q - q.mean(0), full_matrices=False)[2]
-    return q @ way.T, way[0]
-
-def depth(cut):
-    q, _ = across(cut)
-    return np.ptp(np.percentile(q[:, 1], [3, 97]))
-
-def leading(cut):
-    """Whether the thick edge of a wing is behind (above 0) or in front."""
-    q, way = across(cut)
-    x = np.floor((q[:, 0] - q[:, 0].min()) / np.ptp(q[:, 0]) * 7.99).astype(int)
-    thick = np.array([np.ptp(np.percentile(q[x == k, 1], [5, 95])) if (x == k).sum() > 5 else 0 for k in range(8)])
-    # the outermost parts only have a corner in them
-    return np.polyfit(np.arange(6), thick[1:7], 1)[0] * way[0]
+    return np.ptp(np.percentile(q @ way[1], [3, 97]))
 
 def find_wing(p, sign):
     """The points of one wing, and how far from the middle it starts: where a cut across it is no longer as thick as the body."""
@@ -154,31 +142,33 @@ def stand(v, f):
     shift = np.array([(p[:, 0].min() + p[:, 0].max()) / 2, 0, np.percentile(p[:, 2], 0.1)])
     v, p = (v - shift, p - shift)
     wings = {'Left': find_wing(p, 1), 'Right': find_wing(p, -1)}
-    # the arm runs along the front edge of a wing, and is thicker than what hangs from it
-    ahead = 0
-    for on, _ in wings.values():
-        q = p[on]
-        x = abs(q[:, 0]) / abs(q[:, 0]).max()
-        ahead += sum(leading(q[abs(x - lo) < 0.03]) for lo in np.arange(0.35, 0.75, 0.05))
-    # wings that point up hardly tell front from back, so the other way round is tried too. A mesh that leans back sits on its
-    # tail: it is tipped forward until it stands on its feet
-    for around, tip in ((a, t) for a in (ahead > 0, ahead <= 0) for t in range(0, 19, 3)):
-        c, s, side = np.cos(np.radians(tip)), np.sin(np.radians(tip)), -1 if around else 1
-        R = np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) @ np.diag([side, side, 1])
-        turned = p @ R.T
-        ground = np.array([0, 0, np.percentile(turned[:, 2], 0.1)])
-        q = turned[~(wings['Left'][0] | wings['Right'][0])] - ground
-        try:
-            legs = {side: leg_joints(*leg) for side, leg in zip(('Left', 'Right'), matched(find_leg(q, 1), find_leg(q, -1)))}
+    trunk = ~(wings['Left'][0] | wings['Right'][0])
+    stands = []
+    for side in (1, -1):
+        # A mesh that leans back sits on its tail: it is tipped forward until it stands on its feet
+        for tip in range(0, 19, 3):
+            c, s = np.cos(np.radians(tip)), np.sin(np.radians(tip))
+            R = np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) @ np.diag([side, side, 1])
+            ground = np.array([0, 0, np.percentile((p @ R.T)[:, 2], 0.1)])
+            q = p[trunk] @ R.T - ground
+            try:
+                legs = {name: leg_joints(*leg) for name, leg in zip(('Left', 'Right'), matched(find_leg(q, 1), find_leg(q, -1)))}
+            except Reject as reason:
+                refused = reason
+                continue
+            # raised wings hardly tell front from back, but toes point forward
+            stands.append((sum(heel[1] - toe[1] for (_, _, heel, _, toe), _ in legs.values()), side < 0, R, ground, q, legs))
             break
-        except Reject as reason:
-            refused = reason
-    else:
+    if not stands:
         raise refused
+    _, around, R, ground, q, legs = max(stands, key=lambda x: x[0])
     if around:
         wings = {'Left': wings['Right'], 'Right': wings['Left']}
-    trunk = ~(wings['Left'][0] | wings['Right'][0])
-    v, p = v @ R.T - ground, turned - ground
+    v, p = v @ R.T - ground, p @ R.T - ground
+    # The mesh model sometimes gives a bird more wings at its tail. A tail is longest in its middle, or curves to one side.
+    ends = [q[sign * q[:, 0] > 0.25, 1].max(initial=-1) for sign in (1, -1)]
+    if min(ends) > q[abs(q[:, 0]) < 0.03, 1].max() + 0.15:
+        raise Reject('This mesh has a second pair of wings')
     hip = np.mean([j[0] for j, _ in legs.values()], 0)
     knee = max(j[1][2] for j, _ in legs.values())
     shoulder = np.mean([p[on & (abs(p[:, 0]) < c + 0.04)].min(0) for on, c in wings.values()], 0)
