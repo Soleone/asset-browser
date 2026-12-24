@@ -1,6 +1,7 @@
-"""Installs one model in its folder of MESH_MODELS: python3 install.py trellis2|flux2|flux3|hidream|pixal3d <GB on disk>
-Windows needs nothing beforehand but uv; what TRELLIS.2 and Pixal3D would compile comes ready-made from
-SUPPLYDROP_WHEELS, a folder or web address. On Linux mesh/setup.sh installs TRELLIS.2, and Pixal3D compiles.
+"""Installs one model in its folder of MESH_MODELS: python3 install.py trellis2|flux2|flux3|hidream|pixal3d|kimodo <GB on disk>
+Windows needs nothing beforehand but uv; what TRELLIS.2, Pixal3D and Kimodo would compile comes ready-made from
+SUPPLYDROP_WHEELS, a folder or web address. On Linux mesh/setup.sh installs TRELLIS.2, motion/README.md says how to
+get Kimodo, and Pixal3D compiles.
 Prints "step: ..." lines, and ends with everything it started when stdin closes. Run it again to go on where it stopped:
 until it has finished, the folder holds .installing. The versions are the ones each model was tried with."""
 import hashlib, os, shutil, subprocess, sys, tempfile, urllib.request, zipfile
@@ -12,7 +13,7 @@ from processes import WINDOWS, python_of, stop_with_stdin
 TRELLIS = MODELS / "trellis2/env"
 name, gigabytes = sys.argv[1], int(sys.argv[2])
 HOME = home(name)
-ENV = HOME / (".venv" if name == "flux2" else "env")
+ENV = HOME / (".venv" if name in ("flux2", "kimodo") else "env")
 PY = python_of(ENV)
 # On Linux it is not on the PATH of a command that Windows starts in WSL.
 UV = MODELS / "uv.exe" if WINDOWS else shutil.which("uv") or str(Path.home() / ".local/bin/uv")
@@ -177,6 +178,19 @@ def pixal3d():
     run(PY, "-c", "import torch; torch.hub.load('valeoai/NAF', 'naf', pretrained=True, device='cpu', trust_repo=True)", TORCH_HOME=str(HOME / "torch"))
 
 
+def kimodo():
+    if not WINDOWS:
+        sys.exit("motion/README.md says how to install this one")
+    venv("3.11")
+    pip("torch==2.11.0", "--index-url", "https://download.pytorch.org/whl/cu128")
+    wheels("kimodo", "py-soma-x")
+    needs = "from importlib.metadata import requires; print(*(r for name in ('kimodo', 'py-soma-x') for r in requires(name) or [] if 'extra ==' not in r), sep='\\n')"
+    pip(*subprocess.check_output([PY, "-c", needs], text=True, stdin=subprocess.DEVNULL).splitlines())
+    for repo in ("nvidia/Kimodo-SOMA-RP-v1.2", "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp", "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised"):
+        download(repo, HF_HOME=str(HOME / "hf"))
+    download("meta-llama/Meta-Llama-3-8B-Instruct", "--exclude", "original/*", HF_HOME=str(HOME / "hf"))
+
+
 stop_with_stdin()
 marker = HOME / ".installing"
 if HOME.exists() and not marker.exists():
@@ -189,7 +203,7 @@ free = shutil.disk_usage(folder()).free / 1e9
 if free < missing + 5:
     sys.exit(f"Not enough space: it needs {missing:.0f} GB more in {folder()}, and {free:.0f} GB are free")
 try:
-    {"trellis2": trellis2, "flux2": flux2, "flux3": flux3, "hidream": hidream, "pixal3d": pixal3d}[name]()
+    {"trellis2": trellis2, "flux2": flux2, "flux3": flux3, "hidream": hidream, "pixal3d": pixal3d, "kimodo": kimodo}[name]()
 except subprocess.CalledProcessError as error:
     sys.exit(error.returncode)  # the command has already said why
 marker.unlink()

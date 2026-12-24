@@ -5,11 +5,11 @@ import { modelHost } from './model-host.js';
 import { nativePath } from './windows.js';
 
 // What can draw a reference image and build a mesh. folder is where mesh/make.py looks for it under meshModels; takes is
-// how many pictures one run draws unless asked otherwise. rough says a mesh model has a fast mode with less detail, back that it can be shown a second picture from behind. gigabytes is its size on disk with its Python environment.
-// mesh/install.py installs the ones that have it, mesh/setup.sh the others. On Windows what every mesh needs comes with TRELLIS.2.
+// how many pictures one run draws unless asked otherwise. rough says a mesh model has a fast mode with less detail, back that it can be shown a second picture from behind. gigabytes is its size on disk with its Python environment, gated the page where Hugging Face wants a license accepted first.
+// mesh/install.py installs the ones that have it, the others need mesh/README.md or motion/README.md. On Windows what every mesh needs comes with TRELLIS.2.
 export const imageModels = {
   openai: { label: 'OpenAI', takes: 2, most: 4, note: 'Follows the description best. Sent to OpenAI, on your ChatGPT plan.' },
-  flux3: { label: 'FLUX 3 Klein', folder: 'flux3', takes: 2, most: 4, gigabytes: 26, license: 'FLUX Kommunity License', url: 'https://huggingface.co/black-forest-labs/flux-3-image-klein', gated: true,
+  flux3: { label: 'FLUX 3 Klein', folder: 'flux3', takes: 2, most: 4, gigabytes: 26, license: 'FLUX Kommunity License', url: 'https://huggingface.co/black-forest-labs/flux-3-image-klein', gated: 'https://huggingface.co/black-forest-labs/flux-3-image-klein',
     note: 'Clean and detailed. On this machine, with about 20 GB of free video memory.' },
   hidream: { label: 'HiDream-O1', folder: 'hidream', takes: 1, most: 2, gigabytes: 41, license: 'MIT', url: 'https://huggingface.co/HiDream-ai/HiDream-O1-Image',
     note: 'Dramatic, but follows instructions loosely, and takes minutes. On this machine, with about 20 GB of free video memory.' },
@@ -22,7 +22,7 @@ export const meshModels = {
     note: 'Follows the image more closely. Better on flat and intricate shapes, worse on open frames.' },
 };
 const motionModels = {
-  kimodo: { label: 'Kimodo', folder: 'kimodo', license: 'NVIDIA Open Model License', url: 'https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2', note: 'Makes people move, from a description.' },
+  kimodo: { label: 'Kimodo', folder: 'kimodo', gigabytes: process.platform === 'win32' ? 22 : undefined, license: 'NVIDIA Open Model License', url: 'https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2', gated: 'https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct', note: 'Makes people move, from a description.' },
 };
 const groups = { image: imageModels, mesh: meshModels, motion: motionModels };
 
@@ -87,7 +87,7 @@ export function modelLibrary(db, root, python) {
     install(id) {
       const { model } = find(id);
       if (model.installed) throw new Error('It is already installed');
-      if (!model.gigabytes) throw new Error('mesh/setup.sh installs this one');
+      if (!model.gigabytes) throw new Error('mesh/README.md and motion/README.md say how to install this one');
       start(id, 'install.py', [id, String(model.gigabytes)]);
     },
     /** Moves every downloaded model to a folder, where later ones go too. */

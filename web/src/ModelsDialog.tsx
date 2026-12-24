@@ -189,7 +189,15 @@ function ModelRow({
         <p className="text-muted-foreground">{model.note}</p>
         {!model.installed && model.gated && (
           <p className="text-muted-foreground">
-            Accept its license first, and sign in with hf auth login.
+            <a
+              href={model.gated}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              Accept the license
+            </a>{" "}
+            first, and sign in with hf auth login.
           </p>
         )}
         {model.progress && <Working>{model.progress}</Working>}

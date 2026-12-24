@@ -139,8 +139,9 @@ def trellis_env():
             "ATTN_BACKEND": ATTENTION}
 
 
-def flux_env():
-    own = MODELS / "image/hf"
+def own_files(model):
+    """For a model installed with its files in its own folder instead of the shared HF_HOME."""
+    own = MODELS / model / "hf"
     return {**os.environ, "HF_HOME": str(own)} if own.exists() else None
 
 
@@ -202,9 +203,9 @@ class LoadedModel:
 def worker_of(name):
     """What a model makes, and the command and environment that run it."""
     if name in IMAGE_PY:
-        return "image", [IMAGE_PY[name], HERE / "image.py", name, MODELS / name / "model"], flux_env() if name == "flux2" else None
+        return "image", [IMAGE_PY[name], HERE / "image.py", name, MODELS / name / "model"], own_files("image") if name == "flux2" else None
     if name == "kimodo":
-        return "motion", [python_of(MODELS / "kimodo/.venv"), HERE.parent / "motion/generate.py"], None
+        return "motion", [python_of(MODELS / "kimodo/.venv"), HERE.parent / "motion/generate.py"], own_files("kimodo")
     if name == "pixal3d":
         return "mesh", [python_of(PIXAL / "env"), HERE / "mesh_trellis.py", "pixal3d"], pixal_env()
     return "mesh", [python_of(TRELLIS / "env"), HERE / "mesh_trellis.py"], trellis_env()

@@ -391,8 +391,8 @@ export type GenerationModel = {
   gigabytes?: number;
   license?: string;
   url?: string;
-  /** Its license has to be accepted on Hugging Face before it downloads. */
-  gated?: boolean;
+  /** The Hugging Face page where a license has to be accepted before it downloads. */
+  gated?: string;
   /** What an installation in progress is doing, and why the last one failed. */
   progress?: string;
   error?: string;

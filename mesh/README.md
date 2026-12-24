@@ -195,7 +195,7 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
 
 Set `meshModels` to a Windows folder with 60 GB free. **Models** on the Generate page then installs everything into it, with
 Python (`uv.exe`, `uv-python` and `python`) and Blender, and downloads nothing twice. No WSL, compiler or CUDA toolkit is needed:
-the parts of TRELLIS.2 and Pixal3D that would have to be compiled come ready-made from `SUPPLYDROP_WHEELS`, a folder or a web
+the parts of TRELLIS.2, Pixal3D and Kimodo that would have to be compiled come ready-made from `SUPPLYDROP_WHEELS`, a folder or a web
 address, built for RTX 40 and 50 cards. They have only run on an RTX 4090. Characters and motion still need step 3 below.
 
 ## Setup in WSL (NVIDIA GPU)
@@ -233,6 +233,7 @@ After **Change folder** in **Models**, everything here except `env` is a link in
 | --- | --- | --- |
 | `flux3` | | [FLUX 3 Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein), diffusers parts only (19 GB) |
 | `hidream` | `code`: its repository | HiDream-O1-Image (33 GB) |
+| `kimodo` | | On Windows: Kimodo and its text encoder in `hf` (22 GB with Python). In WSL see [motion/README.md](../motion/README.md) |
 | `pixal3d` | `code`: its repository, `hf` and `torch`: caches with MoGe-1 and DINOv3 | [Pixal3D](https://huggingface.co/TencentARC/Pixal3D) (23 GB) |
 
 ## Licenses

@@ -13,7 +13,7 @@ The model takes one to two minutes to load and stays loaded for the next motion.
 
 - The meshes setup in [mesh/README.md](../mesh/README.md): this uses its `MESH_MODELS` folder, Blender and `HF_HOME`.
 - A pack in the library with Unreal's full `SKM_Manny` (161 bones). Takes are fitted on his body.
-- Kimodo in `$MESH_MODELS/kimodo`. Tested with Kimodo `e1c219c` and SOMA-X `01ab5b5`:
+- Kimodo in `$MESH_MODELS/kimodo`. On Windows **Models** installs it. In WSL, tested with Kimodo `e1c219c` and SOMA-X `01ab5b5`:
 
 ```sh
 cd "$MESH_MODELS" && mkdir kimodo && cd kimodo
