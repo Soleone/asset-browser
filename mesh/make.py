@@ -1,4 +1,4 @@
-"""Text to game-ready FBX in WSL: reference images, then mesh, cleanup and (characters) a rig on the UE mannequin, or
+"""Text to game-ready FBX: reference images, then mesh, cleanup and (characters) a rig on the UE mannequin, or
 (creatures) a rig of their own with its animations.
 
 usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0] [--skin-of m]
@@ -25,23 +25,26 @@ comes as soon as it is on Manny, in any order. "phase: generate" and "phase: fit
 mesh keeps its shape, with new colors and materials.
 --back shows TRELLIS.2 the same thing from behind too.
 """
-import argparse, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
+import argparse, json, os, queue, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from master import retain, restore
+from processes import WINDOWS, python_of, stop_with_stdin
 
 HERE = Path(__file__).parent
 if "HF_HOME" not in os.environ or "MESH_MODELS" not in os.environ:
     sys.exit("Set MESH_MODELS and HF_HOME (see mesh/README.md); without HF_HOME every model downloads again")
 MODELS = Path(os.environ["MESH_MODELS"])
 # Models beside the first two are folders with env, model and code; see README.md.
-IMAGE_PY = {"flux2": MODELS / "image/.venv/bin/python", "flux3": MODELS / "flux3/env/bin/python",
-            "hidream": MODELS / "hidream/env/bin/python"}
+IMAGE_PY = {"flux2": python_of(MODELS / "image/.venv"), "flux3": python_of(MODELS / "flux3/env"),
+            "hidream": python_of(MODELS / "hidream/env")}
 TRELLIS = MODELS / "trellis2"
 PIXAL = MODELS / "pixal3d"
-BLENDER = MODELS / "blender"
+BLENDER = MODELS / ("blender/blender.exe" if WINDOWS else "blender")
+# FlashAttention has no build for Windows.
+ATTENTION = "xformers" if WINDOWS else "flash_attn"
 # setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
 POSE = MODELS / "mannequin/pose-open.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
@@ -132,12 +135,13 @@ class ModelStopped(Exception):
 def trellis_env():
     # WSL reads its own disk several times faster than a Windows drive, where HF_HOME usually is.
     weights = TRELLIS / "hf" if (TRELLIS / "hf").exists() else os.environ["HF_HOME"]
-    return {**os.environ, "PYTHONPATH": str(TRELLIS / "TRELLIS.2"), "HF_HOME": str(weights)}
+    return {**os.environ, "PYTHONPATH": str(TRELLIS / "TRELLIS.2"), "HF_HOME": str(weights),
+            "ATTN_BACKEND": ATTENTION}
 
 
 def pixal_env():
     return {**os.environ, "PYTHONPATH": str(PIXAL / "code"), "HF_HOME": str(PIXAL / "hf"),
-            "TORCH_HOME": str(PIXAL / "torch"), "ATTN_BACKEND": "flash_attn", "HF_HUB_OFFLINE": "1"}
+            "TORCH_HOME": str(PIXAL / "torch"), "ATTN_BACKEND": ATTENTION, "HF_HUB_OFFLINE": "1"}
 
 
 class LoadedModel:
@@ -195,10 +199,10 @@ def worker_of(name):
     if name in IMAGE_PY:
         return "image", [IMAGE_PY[name], HERE / "image.py", name, MODELS / name / "model"], None
     if name == "kimodo":
-        return "motion", [MODELS / "kimodo/.venv/bin/python", HERE.parent / "motion/generate.py"], None
+        return "motion", [python_of(MODELS / "kimodo/.venv"), HERE.parent / "motion/generate.py"], None
     if name == "pixal3d":
-        return "mesh", [PIXAL / "env/bin/python", HERE / "mesh_trellis.py", "pixal3d"], pixal_env()
-    return "mesh", [TRELLIS / "env/bin/python", HERE / "mesh_trellis.py"], trellis_env()
+        return "mesh", [python_of(PIXAL / "env"), HERE / "mesh_trellis.py", "pixal3d"], pixal_env()
+    return "mesh", [python_of(TRELLIS / "env"), HERE / "mesh_trellis.py"], trellis_env()
 
 
 loaded = LoadedModel()
@@ -263,7 +267,7 @@ def cut_out(image, out, skin_of):
     step("Cutting out the reference")
     out.parent.mkdir(parents=True, exist_ok=True)
     with original(skin_of, "winner.png") if skin_of else nullcontext([]) as outline:
-        subprocess.run([TRELLIS / "env/bin/python", HERE / "cutout.py", image, out, *outline], check=True,
+        subprocess.run([python_of(TRELLIS / "env"), HERE / "cutout.py", image, out, *outline], check=True,
                        stdin=subprocess.DEVNULL, stdout=sys.stderr, env=trellis_env())
 
 
@@ -302,7 +306,7 @@ def paint_underside(mesh, look):
     step("Painting the underside")
     folder = mesh.parent / "underside"
     folder.mkdir()
-    tool = [TRELLIS / "env/bin/python", HERE / "underside.py"]
+    tool = [python_of(TRELLIS / "env"), HERE / "underside.py"]
     run(*tool, "view", mesh, folder / "view.png")
     draw("flux2", out=folder, seeds=[0], pose=folder / "view.png", prompts={"painted": (
         f"Repaint this object as {look}, sharp and detailed. Keep its exact outline, position and size, seen from straight "
@@ -327,7 +331,7 @@ def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside
     else:
         step("Simplifying the mesh")
         settings["low_resolution"] = rebuild_grid(kind, settings["tris"])
-        run(TRELLIS / "env/bin/python", HERE / "simplify.py", stem.with_name(f"{stem.name}.ply"), settings["tris"],
+        run(python_of(TRELLIS / "env"), HERE / "simplify.py", stem.with_name(f"{stem.name}.ply"), settings["tris"],
             settings["low_resolution"], kind)
         notes.setdefault("grids", {})[str(settings["tris"])] = settings["low_resolution"]
         notes_file.write_text(json.dumps(notes, indent=2))
@@ -374,7 +378,7 @@ def replay(kind, out, archive, target, route):
     grid = recipe["grid"] if route == "grid" else 0
     if target != recipe["triangles"] or not grid:
         step("Simplifying the winning surface")
-        run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
+        run(python_of(TRELLIS / "env"), HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
                 "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow"),
                 "assembly": recipe.get("assembly", "freeform"), "match": recipe.get("match"),
@@ -623,17 +627,13 @@ def execute(argv):
 
 
 def serve():
-    # Its own group, so a closed stdin can end Blender and TRELLIS along with it, also behind wsl.exe.
-    if os.getpgrp() != os.getpid():
-        os.setpgrp()
     lines = queue.Queue()
 
     def read():
         for line in sys.stdin:
             lines.put(line)
-        os.killpg(os.getpgrp(), signal.SIGTERM)
 
-    threading.Thread(target=read, daemon=True).start()
+    stop_with_stdin(read)
     while True:
         error = None
         try:

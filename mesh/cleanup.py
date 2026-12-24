@@ -20,6 +20,7 @@ import collision
 import glow
 import tones
 from contact_sheet import render_preview, use_cycles
+from processes import python_of
 from surface_fit import refit
 
 # Where the origin of a prop that doesn't just stand on its base lies between its least and greatest x, y and z. Its front faces -y.
@@ -44,7 +45,7 @@ parser.add_argument("--glow-colors", nargs="+", help="colors of the parts that g
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 args.out.mkdir(parents=True, exist_ok=True)
 name = args.input.stem
-TRELLIS_PYTHON = Path(os.environ["MESH_MODELS"]) / "trellis2/env/bin/python"
+TRELLIS_PYTHON = python_of(Path(os.environ["MESH_MODELS"]) / "trellis2/env")
 stats = {"input": str(args.input)}
 
 

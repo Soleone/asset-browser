@@ -2,10 +2,12 @@
 Each is at MESH_MODELS/<model>/<name>, itself or as a link into the chosen folder, which MESH_MODELS/downloads links to.
 Python environments stay in MESH_MODELS, because they only work where they were made. show prints JSON. move prints
 "step: ..." lines and ends when stdin closes; every model works all along, and running it again goes on from there."""
-import json, os, re, shutil, signal, subprocess, sys, threading
+import json, os, re, shutil, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+
+from processes import stop_with_stdin
 
 MODELS = Path(os.environ["MESH_MODELS"]).resolve()
 FILES = {"trellis2": ["hf"], "flux3": ["model"], "hidream": ["model", "code"], "pixal3d": ["model", "hf", "torch", "code"]}
@@ -35,18 +37,6 @@ def progress(text):
         yield
     finally:
         done.set()
-
-
-def stop_with_stdin():
-    """Ends this and everything it started when stdin closes."""
-    def wait():
-        sys.stdin.read()
-        with swapping:
-            os.killpg(os.getpgrp(), signal.SIGTERM)
-
-    if os.getpgrp() != os.getpid():
-        os.setpgrp()
-    threading.Thread(target=wait, daemon=True).start()
 
 
 def folder():
@@ -191,7 +181,7 @@ if __name__ == "__main__":
             except (OSError, subprocess.CalledProcessError):
                 sys.exit("Could not open the folder picker. Enter a path instead.")
         else:
-            stop_with_stdin()
+            stop_with_stdin(unless_held=swapping)
             move(sys.argv[2])
     except OSError as error:
         sys.exit(str(error))

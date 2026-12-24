@@ -4,7 +4,8 @@ until it has finished, the folder holds .installing. The versions are the ones e
 import os, shutil, subprocess, sys
 from pathlib import Path
 
-from model_files import FILES, MODELS, folder, place, progress, size, step, stop_with_stdin
+from model_files import FILES, MODELS, folder, place, progress, size, step
+from processes import stop_with_stdin
 
 TRELLIS = MODELS / "trellis2/env"
 name, gigabytes = sys.argv[1], int(sys.argv[2])
