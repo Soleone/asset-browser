@@ -1,4 +1,13 @@
-import { Box, Download, Folder, ImageIcon, LoaderCircle, type LucideIcon } from "lucide-react";
+import {
+  AudioLines,
+  Bone,
+  Box,
+  Download,
+  Folder,
+  ImageIcon,
+  LoaderCircle,
+  type LucideIcon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
   type GenerationModel,
@@ -42,7 +51,9 @@ export function ModelsDialog({
   };
   const busy =
     Boolean(move.progress) ||
-    [...models.image, ...models.mesh].some(({ progress }) => Boolean(progress));
+    Object.values(models)
+      .flat()
+      .some(({ progress }) => Boolean(progress));
   useEffect(() => {
     if (open) loadModelFiles().then(setFiles, (problem: Error) => setError(problem.message));
   }, [open, busy]);
@@ -80,12 +91,21 @@ export function ModelsDialog({
           <Group icon={Box} title="Meshes" note="Build the image in 3D">
             <ul className="flex flex-col gap-1.5">{rows(models.mesh)}</ul>
           </Group>
+          <Group icon={Bone} title="Motion" note="Animate people">
+            <ul className="flex flex-col gap-1.5">{rows(models.motion)}</ul>
+          </Group>
+          {models.sound && (
+            <Group icon={AudioLines} title="Sound" note="Make sound effects">
+              <ul className="flex flex-col gap-1.5">{rows(models.sound)}</ul>
+            </Group>
+          )}
           <Group icon={Folder} title="Downloads" note="Where the model files are kept">
             {files ? (
               <ModelFolder
                 key={files.folder}
                 files={files}
-                elsewhere={[...models.image, ...models.mesh]
+                elsewhere={Object.values(models)
+                  .flat()
                   .filter(({ id }) => files.models[id]?.elsewhere)
                   .map(({ label }) => label)}
                 move={move}

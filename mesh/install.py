@@ -1,7 +1,7 @@
-"""Installs one model in its folder of MESH_MODELS: python3 install.py trellis2|flux2|flux3|hidream|pixal3d|kimodo <GB on disk>
+"""Installs one model in its folder of MESH_MODELS: python3 install.py trellis2|flux2|flux3|hidream|pixal3d|kimodo|stable-audio <GB on disk>
 Windows needs nothing beforehand but uv; what TRELLIS.2, Pixal3D and Kimodo would compile comes ready-made from
-SUPPLYDROP_WHEELS, a folder or web address. On Linux mesh/setup.sh installs TRELLIS.2, motion/README.md says how to
-get Kimodo, and Pixal3D compiles.
+SUPPLYDROP_WHEELS, a folder or web address. On Linux mesh/setup.sh installs TRELLIS.2, motion/README.md and
+audio/README.md say how to get Kimodo and Stable Audio, and Pixal3D compiles.
 Prints "step: ..." lines, and ends with everything it started when stdin closes. Run it again to go on where it stopped:
 until it has finished, the folder holds .installing. The versions are the ones each model was tried with."""
 import hashlib, os, shutil, subprocess, sys, tempfile, urllib.request, zipfile
@@ -191,6 +191,16 @@ def kimodo():
     download("meta-llama/Meta-Llama-3-8B-Instruct", "--exclude", "original/*", HF_HOME=str(HOME / "hf"))
 
 
+def stable_audio():
+    if not WINDOWS:
+        sys.exit("audio/README.md says how to install this one")
+    venv("3.12")
+    pip("torch==2.7.1", "torchaudio==2.7.1", "--index-url", "https://download.pytorch.org/whl/cu128")
+    pip("stable-audio-3 @ https://github.com/Stability-AI/stable-audio-3/archive/4007b6f2987bcb760626c2b4ae3e3541753984e9.zip")
+    pip("--no-deps", "https://github.com/kingbri1/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu128torch2.7.0cxx11abiFALSE-cp312-cp312-win_amd64.whl#sha256=916ae4d818d2b5a02b3b25e8431251b88a01ce98d08315495dd78242d81f7182")
+    download("stabilityai/stable-audio-3-medium", HF_HOME=str(HOME / "hf"))
+
+
 stop_with_stdin()
 marker = HOME / ".installing"
 if HOME.exists() and not marker.exists():
@@ -203,7 +213,7 @@ free = shutil.disk_usage(folder()).free / 1e9
 if free < missing + 5:
     sys.exit(f"Not enough space: it needs {missing:.0f} GB more in {folder()}, and {free:.0f} GB are free")
 try:
-    {"trellis2": trellis2, "flux2": flux2, "flux3": flux3, "hidream": hidream, "pixal3d": pixal3d, "kimodo": kimodo}[name]()
+    {"trellis2": trellis2, "flux2": flux2, "flux3": flux3, "hidream": hidream, "pixal3d": pixal3d, "kimodo": kimodo, "stable-audio": stable_audio}[name]()
 except subprocess.CalledProcessError as error:
     sys.exit(error.returncode)  # the command has already said why
 marker.unlink()

@@ -234,6 +234,7 @@ After **Change folder** in **Models**, everything here except `env` is a link in
 | `flux3` | | [FLUX 3 Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein), diffusers parts only (19 GB) |
 | `hidream` | `code`: its repository | HiDream-O1-Image (33 GB) |
 | `kimodo` | | On Windows: Kimodo and its text encoder in `hf` (22 GB with Python). In WSL see [motion/README.md](../motion/README.md) |
+| `stable-audio` | | Only on Windows: Stable Audio 3 Medium in `hf` (17 GB with Python). In WSL see [audio/README.md](../audio/README.md) |
 | `pixal3d` | `code`: its repository, `hf` and `torch`: caches with MoGe-1 and DINOv3 | [Pixal3D](https://huggingface.co/TencentARC/Pixal3D) (23 GB) |
 
 ## Licenses

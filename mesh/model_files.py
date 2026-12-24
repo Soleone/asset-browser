@@ -10,7 +10,7 @@ from pathlib import Path
 from processes import WINDOWS, stop_with_stdin
 
 MODELS = Path(os.environ["MESH_MODELS"]).resolve()
-FILES = {"trellis2": ["hf"], "flux2": ["hf"], "flux3": ["model"], "hidream": ["model", "code"], "pixal3d": ["model", "hf", "torch", "code"], "kimodo": ["hf"]}
+FILES = {"trellis2": ["hf"], "flux2": ["hf"], "flux3": ["model"], "hidream": ["model", "code"], "pixal3d": ["model", "hf", "torch", "code"], "kimodo": ["hf"], "stable-audio": ["hf"]}
 CHOSEN = MODELS / "downloads"
 # Held while a model's files change places, so that stopping waits until it is whole again.
 swapping = threading.Lock()

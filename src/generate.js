@@ -7,6 +7,7 @@ import { startAudioWorker } from './audio-worker.js';
 import { indexFolderSound } from './folders.js';
 import { approvedDirection } from './direction.js';
 import { generationQueue } from './generation-queue.js';
+import { modelHost } from './model-host.js';
 import { startWorker } from './sounds.js';
 
 const model = 'stabilityai/stable-audio-3-medium';
@@ -53,16 +54,22 @@ function soundDirection(input, direction) {
   return approved;
 }
 
-export function generationJobs(db, previews, packs, configuredPython) {
+export function generationJobs(db, previews, packs, { generatePython, meshModels } = {}) {
   const modelRoot = process.env.SUPPLYDROP_AUDIO_MODELS;
   const fake = process.env.SUPPLYDROP_GENERATE_WORKER;
   const windows = process.platform === 'win32';
   const installed = modelRoot && join(modelRoot, 'generate', ...(windows ? ['windows', '.venv', 'Scripts', 'python.exe'] : ['.venv', 'bin', 'python']));
-  const python = configuredPython ?? installed;
   const windowsCache = windows && modelRoot && join(modelRoot, 'generate', 'windows', 'hub');
   const env = { HF_HUB_OFFLINE: '1', ...(modelRoot && { HF_HOME: process.env.HF_HOME ?? join(modelRoot, 'hf') }),
     ...(windowsCache && existsSync(windowsCache) && !process.env.HF_HUB_CACHE && { HF_HUB_CACHE: windowsCache }) };
-  const setup = () => fake || (python && existsSync(python)) ? null : 'Set up Stable Audio 3 Medium in the generation Python environment (see audio/README.md).';
+  // Installed from Models, next to the others. It can appear while the app runs.
+  const own = modelHost(meshModels).native && join(meshModels, 'stable-audio');
+  const place = () => {
+    const python = generatePython ?? installed;
+    if (python && existsSync(python)) return { python, env };
+    if (own && existsSync(own) && !existsSync(join(own, '.installing'))) return { python: join(own, 'env', 'Scripts', 'python.exe'), env: { HF_HUB_OFFLINE: '1', HF_HOME: join(own, 'hf') } };
+  };
+  const setup = () => fake || place() ? null : 'Set up Stable Audio 3 Medium in the generation Python environment (see audio/README.md).';
   const recent = new Map();
   const drafts = new Map();
   const picks = new Set();
@@ -101,7 +108,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       await queue.makeRoom(soundModel);
       closing.signal.throwIfAborted();
       queue.tell(soundModel, 'loading', unload);
-      worker = startAudioWorker({ task: 'generation', module: 'generate', python, fake, env, signal: closing.signal });
+      worker = startAudioWorker({ task: 'generation', module: 'generate', fake, ...place(), signal: closing.signal });
       const answer = await worker.next();
       if (!answer.ready) throw new Error(answer.error || 'The generator did not report that it was ready');
       queue.tell(soundModel, 'ready', unload);

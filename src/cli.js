@@ -583,7 +583,7 @@ async function main([command, ...args]) {
     if (generationInput) {
       const { generationJobs } = await import('./generate.js');
       const { briefStore } = await import('./briefs.js');
-      const generation = generationJobs(db, previews, sounds, config.generatePython);
+      const generation = generationJobs(db, previews, sounds, config);
       let job;
       const interrupt = () => { if (job && !job.endedAt && job.state !== 'stopping') generation.stop(job.id); };
       process.once('SIGINT', interrupt).once('SIGTERM', interrupt);

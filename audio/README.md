@@ -61,6 +61,8 @@ All four test WAVs were verified as 44.1 kHz stereo at the requested lengths.
 
 ### Native Windows
 
+**Models** on the Generate page installs it when `meshModels` is a Windows folder. By hand:
+
 Tested with Python 3.12, PyTorch 2.7.1 + CUDA 12.8, and a [community Flash Attention 2.8.3 wheel](https://github.com/kingbri1/flash-attention/releases/tag/v2.8.3) labeled for PyTorch 2.7.0. Both a standalone CUDA kernel test and generation passed with 2.7.1 on the RTX 4090. In PowerShell, with [`uv`](https://docs.astral.sh/uv/) available:
 
 ```powershell

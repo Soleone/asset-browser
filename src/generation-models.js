@@ -6,7 +6,7 @@ import { nativePath } from './windows.js';
 
 // What can draw a reference image and build a mesh. folder is where mesh/make.py looks for it under meshModels; takes is
 // how many pictures one run draws unless asked otherwise. rough says a mesh model has a fast mode with less detail, back that it can be shown a second picture from behind. gigabytes is its size on disk with its Python environment, gated the page where Hugging Face wants a license accepted first.
-// mesh/install.py installs the ones that have it, the others need mesh/README.md or motion/README.md. On Windows what every mesh needs comes with TRELLIS.2.
+// mesh/install.py installs those, the ones marked native only on Windows itself: elsewhere see mesh/README.md and motion/README.md. On Windows what every mesh needs comes with TRELLIS.2.
 export const imageModels = {
   openai: { label: 'OpenAI', takes: 2, most: 4, note: 'Follows the description best. Sent to OpenAI, on your ChatGPT plan.' },
   flux3: { label: 'FLUX 3 Klein', folder: 'flux3', takes: 2, most: 4, gigabytes: 26, license: 'FLUX Kommunity License', url: 'https://huggingface.co/black-forest-labs/flux-3-image-klein', gated: 'https://huggingface.co/black-forest-labs/flux-3-image-klein',
@@ -17,20 +17,24 @@ export const imageModels = {
     note: 'Simple results in seconds. On this machine.' },
 };
 export const meshModels = {
-  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', gigabytes: process.platform === 'win32' ? 27 : undefined, rough: true, back: true, license: 'MIT', url: 'https://huggingface.co/microsoft/TRELLIS.2-4B', note: 'The best all-rounder.' },
+  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', gigabytes: 27, native: true, rough: true, back: true, license: 'MIT', url: 'https://huggingface.co/microsoft/TRELLIS.2-4B', note: 'The best all-rounder.' },
   pixal3d: { label: 'Pixal3D', folder: 'pixal3d', gigabytes: 27, license: 'MIT', url: 'https://huggingface.co/TencentARC/Pixal3D',
     note: 'Follows the image more closely. Better on flat and intricate shapes, worse on open frames.' },
 };
 const motionModels = {
-  kimodo: { label: 'Kimodo', folder: 'kimodo', gigabytes: process.platform === 'win32' ? 22 : undefined, license: 'NVIDIA Open Model License', url: 'https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2', gated: 'https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct', note: 'Makes people move, from a description.' },
+  kimodo: { label: 'Kimodo', folder: 'kimodo', gigabytes: 22, native: true, license: 'NVIDIA Open Model License', url: 'https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2', gated: 'https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct', note: 'Makes people move, from a description.' },
 };
-const groups = { image: imageModels, mesh: meshModels, motion: motionModels };
+// Elsewhere sounds have their own folder and Python, see audio/README.md.
+const soundModels = {
+  'stable-audio': { label: 'Stable Audio 3', folder: 'stable-audio', gigabytes: 17, native: true, license: 'Stability AI Community License', url: 'https://huggingface.co/stabilityai/stable-audio-3-medium', gated: 'https://huggingface.co/stabilityai/stable-audio-3-medium', note: 'Makes sound effects, from a description.' },
+};
 
 // Which models there are, which of them are offered, installing more, and where their files are. python(name, args) is
 // how to run a script of mesh/.
 export function modelLibrary(db, root, python) {
   db.exec('CREATE TABLE IF NOT EXISTS hidden_models (id TEXT PRIMARY KEY)');
   const host = modelHost(root);
+  const groups = { image: imageModels, mesh: meshModels, motion: motionModels, ...(host.native && { sound: soundModels }) };
   let folders;
   let current;
   const failures = {};
@@ -38,9 +42,9 @@ export function modelLibrary(db, root, python) {
   function list() {
     folders ??= root ? host.installed() : [];
     const hidden = db.prepare('SELECT id FROM hidden_models').all().map(({ id }) => id);
-    return Object.fromEntries(Object.entries(groups).map(([type, models]) => [type, Object.entries(models).map(([id, { folder, ...model }]) => {
+    return Object.fromEntries(Object.entries(groups).map(([type, models]) => [type, Object.entries(models).map(([id, { folder, native, gigabytes, ...model }]) => {
       const installed = !folder || folders.includes(folder);
-      return { id, ...model, installed, on: installed && !hidden.includes(id), progress: current?.id === id ? current.progress : undefined, error: failures[id] };
+      return { id, ...model, gigabytes: native && !host.native ? undefined : gigabytes, installed, on: installed && !hidden.includes(id), progress: current?.id === id ? current.progress : undefined, error: failures[id] };
     })]));
   }
   function find(id) {

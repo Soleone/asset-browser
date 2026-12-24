@@ -477,7 +477,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   const selection = { current: [] };
   const imports = importing && importJob(db, embedder, importing);
   const sounds = soundSettings && customPacks(db, soundSettings.file, soundSettings.generatedSounds);
-  const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings.generatePython);
+  const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings);
   const meshes = sounds && meshJobs(db, previewDir, sounds, soundSettings, generation);
   // Import embeds its packs itself. What was generated since is embedded when the assets are next listed, for the search after.
   let embedding;

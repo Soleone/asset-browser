@@ -26,6 +26,7 @@ import {
 import { JobProgress } from "@/JobProgress";
 import { SOUND_MODEL, startNote } from "@/loaded-model";
 import type { useMeshJobs } from "@/mesh-jobs";
+import { ModelsDialog } from "@/ModelsDialog";
 import { PackField, usePackTarget } from "@/PackTarget";
 import type { useSoundJobs } from "@/sound-jobs";
 import { SoundView } from "@/viewers/SoundView";
@@ -63,10 +64,13 @@ export function GenerateSound({
   const batch = useRef<Promise<string | undefined>>(undefined);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const models = meshes.state?.models;
+  // The sound state only says so when the page opens, the models also when one was installed since.
+  const needsSetup = Boolean(state?.setup) && !models?.sound?.[0]?.installed;
   // Loads the model while the prompt is written, unless that would end another one or a job.
   const warmOnOpen = useEffectEvent(() => {
     const loaded = meshes.state!.loaded;
-    if (state!.setup || loaded.model || loaded.working || loaded.order.length) return;
+    if (needsSetup || loaded.model || loaded.working || loaded.order.length) return;
     void changeLoaded({ load: SOUND_MODEL })
       .catch((problem: Error) => setError(problem.message))
       .then(meshes.refresh);
@@ -98,8 +102,7 @@ export function GenerateSound({
     (best, take) => (take.match !== undefined && take.match > (best?.match ?? -1) ? take : best),
     undefined,
   );
-  const locked =
-    submitting || running || !choice.packs || !state || Boolean(state.setup) || !connected;
+  const locked = submitting || running || !choice.packs || !state || needsSetup || !connected;
 
   const resolved = resolveDirection(library, "Sound", prompt, excluded);
   const hasDirection = resolved.layers.length > 0 || override !== undefined;
@@ -163,14 +166,19 @@ export function GenerateSound({
   };
   const problem = error || choice.error || job?.error;
 
-  if (state?.setup) {
+  if (needsSetup) {
     return (
-      <p className="text-sm">
-        Set up Stable Audio 3 Medium to generate sounds.{" "}
-        <a href={guide} target="_blank" rel="noreferrer" className="underline underline-offset-4">
-          Setup guide
-        </a>
-      </p>
+      <div className="flex flex-col items-start gap-3 text-sm">
+        <p>
+          Set up Stable Audio 3 Medium to generate sounds.{" "}
+          <a href={guide} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+            Setup guide
+          </a>
+        </p>
+        {models?.sound && (
+          <ModelsDialog models={models} move={meshes.state!.move} refresh={meshes.refresh} />
+        )}
+      </div>
     );
   }
   return (
