@@ -120,18 +120,17 @@ def fbx_maps(material):
     pixels = np.empty(len(packed.pixels), np.float32)
     packed.pixels.foreach_get(pixels)
     pixels = pixels.reshape(-1, 4)
-    # Occlusion has no slot of its own. The importer goes by the names, so any free one will do.
-    for channel, socket, column in (('AmbientOcclusion', 'Specular IOR Level', 0), ('Roughness', 'Roughness', 1),
-        ('Metallic', 'Metallic', None)):
-        values = np.ones_like(pixels)
-        values[:, :3] = 0 if column is None else pixels[:, column, None]
-        image = bpy.data.images.new(f'{stem}_{channel}', *packed.size)
-        image.colorspace_settings.name = 'Non-Color'
-        image.pixels.foreach_set(values.ravel())
-        node = nodes.new('ShaderNodeTexImage')
-        node.image = image
-        links.new(node.outputs['Color'], bsdf.inputs[socket])
-        images.add(image)
+    pixels[:, 2] = 0  # nothing on an animal is metal
+    image = bpy.data.images.new(f'{stem}_ORM', *packed.size)
+    image.colorspace_settings.name = 'Non-Color'
+    image.pixels.foreach_set(pixels.ravel())
+    node = nodes.new('ShaderNodeTexImage')
+    node.image = image
+    # FBX has no slot for a packed map, and only textures in a slot are embedded. The importer goes by the names.
+    links.new(node.outputs['Color'], bsdf.inputs['Roughness'])
+    for link in bsdf.inputs['Metallic'].links:
+        links.remove(link)
+    images.add(image)
     for image in images - {packed}:
         image.filepath_raw = str(folder / f'{image.name}.png')
         image.file_format = 'PNG'

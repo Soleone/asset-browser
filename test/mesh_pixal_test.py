@@ -85,7 +85,7 @@ class PixalOrientationTest(unittest.TestCase):
 
     def test_reconstruct_rejects_unsupported_pipeline_type(self):
         with self.assertRaisesRegex(ValueError, "1024_cascade"):
-            self.pixal.reconstruct(None, "unused.png", 83, "512")
+            self.pixal.reconstruct(None, "unused.png", None, 83, "512")
 
 
 if __name__ == "__main__":

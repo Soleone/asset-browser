@@ -5,17 +5,19 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { links, openCatalog, store } from '../src/catalog.js';
+import { briefStore } from '../src/briefs.js';
 import { customPacks } from '../src/custom-packs.js';
 import { creatureBuilds } from '../src/drafts.js';
-import { planFetch } from '../src/fetch.js';
+import { addProject, planFetch } from '../src/fetch.js';
 import { scanFolders } from '../src/folders.js';
 import { meshJobs } from '../src/mesh-generate.js';
 import { brief } from '../src/openai-images.js';
 import { collection } from '../src/collection.js';
 import sharp from 'sharp';
 
-// A test that forgets to choose the local painter must fail, not draw on someone's ChatGPT plan.
+// A test that forgets to choose the local painter must fail, not draw or ask on someone's plan.
 process.env.ASSET_BROWSER_CODEX = '/no-codex-in-tests';
+process.env.ASSET_BROWSER_CLAUDE = '/no-claude-in-tests';
 process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
 
 // The mesh service outlives its jobs, so each test ends the one it started.
@@ -35,8 +37,11 @@ function fixture(t) {
   return { db, directory, previews: `${file}.previews`, packs, pack, meshes: startJobs(t, db, `${file}.previews`, packs) };
 }
 
-const run = async (meshes, input) => {
-  const job = meshes.enqueue({ ...(!input.action && !input.image && !input.imageData && { imageOrigin: 'local' }), ...input });
+// Works on a master, or makes an asset in one go and saves it. Resolves to the job.
+const run = async (meshes, { action, ...input }) => {
+  const job = action ? meshes.master({ action, ...input })
+    : await meshes.draft({ action: 'new', imageModel: 'flux2', takes: 1, ...(input.kind === 'prop' && { size: 1 }), auto: true, ...input })
+      .then(({ id }) => meshes.list().jobs.find(job => job.draft === id));
   await meshes.wait();
   return job;
 };
@@ -50,8 +55,10 @@ async function fakeCodex(t, directory) {
   writeFileSync(codex, `#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
-if (fs.existsSync(${JSON.stringify(join(home, 'generated_images', 't1'))})) { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
-fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}, { recursive: true });
+fs.writeFileSync(${JSON.stringify(join(directory, 'asked.json'))}, JSON.stringify({ args: process.argv }));
+fs.mkdirSync(${JSON.stringify(join(home, 'generated_images'))}, { recursive: true });
+try { fs.mkdirSync(${JSON.stringify(join(home, 'generated_images', 't1'))}); }
+catch { console.error("You've hit your usage limit. Try again in 2 hours."); process.exit(1); }
 fs.copyFileSync(${JSON.stringify(png)}, ${JSON.stringify(join(home, 'generated_images', 't1', 'a.png'))});
 console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mode: 0o755 });
   const env = { ASSET_BROWSER_CODEX: process.env.ASSET_BROWSER_CODEX, CODEX_HOME: process.env.CODEX_HOME };
@@ -65,11 +72,13 @@ function collectionServer(meshes, packs) {
     : body ? { pack: packs.create(body.name) } : { packs: packs.list() };
   return [api, (_, draft, take) => readFileSync(meshes().draftFile(draft, take, 'picture'))];
 }
+// Several designs are made at once, so they are found by name.
+const named = (meshes, ...names) => names.map(name => meshes.drafts().drafts.find(({ prompt }) => prompt.startsWith(name)));
 // Passes everything unless told otherwise.
-const judge = ({ picture = () => true, mesh = () => true, prompts = ['Silver: a key', 'Gold: a key'] } = {}) => (_, schema, images) => {
+const judge = ({ picture = () => true, mesh = () => true, prompts = ['Silver: a key', 'Gold: a key'] } = {}) => (question, schema, images) => {
   if (!images) return { style: 'Worn metal', assets: prompts.map(prompt => ({ prompt, size: 0.1 })) };
   if (!schema.properties.pick) { const usable = mesh(); return { usable, reason: usable ? 'fine' : 'a hole' }; }
-  const usable = picture();
+  const usable = picture(question);
   return { pictures: images.map((_, i) => ({ image: i + 1, usable, reason: usable ? 'whole' : 'wrong part' })), pick: usable ? 1 : 0, redraw: usable ? '' : 'a flat slab' };
 };
 const offered = { collections: 'drafts', models: { image: [{ id: 'openai', on: true }, { id: 'flux2', on: true }], mesh: [] } };
@@ -95,7 +104,7 @@ test('collection: a rejected mesh stays out of the pack, another is tried, and a
   const second = await invoke();
   assert.ok(second.items.every(item => item.done));
   assert.deepEqual(savedMeshes(packs, 'Keys'), ['gold_1.glb', 'silver_1.glb']);
-  const [gold, silver] = meshes.drafts().drafts;
+  const [gold, silver] = named(meshes, 'Gold', 'Silver');
   assert.deepEqual([silver, gold].map(draft => draft.takes.mesh.length), [1, 2], 'the lost run went on, and the rejected mesh was redone');
   assert.deepEqual(gold.takes.finish.map(take => take.review), [{ ok: false, reason: 'a hole' }, { ok: true, reason: 'fine' }]);
   assert.equal(gold.style, 'Worn metal');
@@ -103,15 +112,32 @@ test('collection: a rejected mesh stays out of the pack, another is tried, and a
   assert.deepEqual(await invoke(), second);
 });
 
+test('collection: parts of one prop are drawn from the same picture of the whole', async t => {
+  const { directory, packs, meshes } = fixture(t);
+  const [api, picture] = collectionServer(() => meshes, packs);
+  const others = judge({ prompts: ['Lid: an oak lid', 'Body: an oak body'] });
+  const decide = (...question) => {
+    const answer = others(...question);
+    answer.assets?.forEach(asset => { asset.whole = 'Chest: a closed oak chest'; });
+    return answer;
+  };
+  await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
+  const [chest, lid, body] = named(meshes, 'Chest', 'Lid', 'Body');
+  assert.equal(chest.takes.cutout.length, 0, 'the whole is only drawn');
+  assert.deepEqual([lid, body].map(({ partOf, saved }) => [partOf, saved.length]), [[chest.id, 1], [chest.id, 1]]);
+  const wholes = [chest, lid, body].map(draft => readFileSync(join(directory, 'generated.drafts', draft.id, draft.whole ?? draft.takes.image[0].picture)));
+  assert.ok(wholes.every(bytes => bytes.equals(wholes[0])));
+});
+
 test('collection: pictures that miss the design are redrawn in other words, then the design is left for the user', async t => {
   const { directory, packs, meshes } = fixture(t);
   const [api, picture] = collectionServer(() => meshes, packs);
   let rounds = 0;
-  const decide = judge({ picture: () => ++rounds === 2 || rounds > 5, prompts: ['Chest Lid: only a lid', 'Stool: three legs'] });
+  const decide = judge({ picture: question => question.includes('Chest Lid') && ++rounds === 2, prompts: ['Chest Lid: only a lid', 'Stool: three legs'] });
   const state = await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
   assert.equal(state.items[0].done, true);
   assert.match(state.items[1].error, /No picture passed.*wrong part/);
-  const [stool, lid] = meshes.drafts().drafts;
+  const [stool, lid] = named(meshes, 'Stool', 'Chest Lid');
   assert.equal(lid.prompt, 'Chest Lid: only a lid');
   assert.deepEqual([...new Set(lid.takes.image.map(take => take.prompt))], ['Chest Lid: only a lid', 'a flat slab']);
   assert.equal(stool.takes.image.length, 12);
@@ -124,14 +150,14 @@ test('collection: what glows is chosen from the colors of each mesh, and the gam
   const [api, picture] = collectionServer(() => meshes, packs);
   const others = judge({ prompts: ['Torch: lit', 'Orb: dull'] });
   const decide = (prompt, schema, images) => {
-    if (schema.properties.glows) return { glows: 'the flame', colors: prompt.includes('Torch') ? [1] : [] };
+    if (schema.properties.glows?.type === 'string') return { glows: 'the flame', colors: prompt.includes('Torch') ? [1] : [] };
     const answer = others(prompt, schema, images);
     answer.assets?.forEach(asset => { asset.glows = true; });
     return answer;
   };
   const state = await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
   assert.ok(state.items.every(item => item.done));
-  const [orb, torch] = meshes.drafts().drafts;
+  const [orb, torch] = named(meshes, 'Orb', 'Torch');
   assert.deepEqual(torch.takes.finish.map(take => take.glow.colors), [['#40e0d0'], ['#202020']]);
   assert.deepEqual(orb.takes.finish.map(take => take.glow?.colors), [['#40e0d0'], undefined]);
   assert.deepEqual([torch, orb].map(draft => draft.saved[0].take), [torch, orb].map(draft => draft.takes.finish[1].id));
@@ -148,7 +174,7 @@ test('collection: the underside in the plan is painted, and the game mesh is onl
     return answer;
   };
   await collection(keys, directory, 4318, api, picture, { decide, poll: 5 });
-  const [stool, lid] = meshes.drafts().drafts;
+  const [stool, lid] = named(meshes, 'Stool', 'Lid');
   assert.deepEqual([lid, stool].map(draft => draft.takes.finish[0].built.delivery.underside), ['plain planks', undefined]);
   const finish = async underside => {
     await meshes.draft({ action: 'set', id: lid.id, underside });
@@ -158,6 +184,121 @@ test('collection: the underside in the plan is painted, and the game mesh is onl
   };
   assert.deepEqual(await finish('plain planks'), ['plain planks']);
   assert.deepEqual(await finish(''), ['plain planks', undefined]);
+});
+
+test('generate.colors: a new asset gets the colors of its picture until they are turned off', async t => {
+  const { meshes } = fixture(t);
+  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'Stool', size: 0.5, imageModel: 'flux2', auto: true });
+  await meshes.wait();
+  await meshes.draft({ action: 'set', id, match: false });
+  for (let i = 0; i < 2; i++) { await meshes.draft({ action: 'run', id, step: 'finish' }); await meshes.wait(); }
+  assert.deepEqual(meshes.drafts().drafts[0].takes.finish.map(take => take.match), [true, undefined]);
+  await assert.rejects(meshes.draft({ action: 'set', id, match: 'yes' }), /true or false/);
+});
+
+test('generate.holes: a build in one go tries again while the mesh has holes and goes on with the most closed one', async t => {
+  process.env.FAKE_OPEN_EDGES = '40,12,90,50';
+  t.after(() => { delete process.env.FAKE_OPEN_EDGES; });
+  const { meshes } = fixture(t);
+  const start = async auto => {
+    const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'Crate', size: 1, imageModel: 'flux2', auto });
+    await meshes.wait();
+    return meshes.drafts().drafts.find(draft => draft.id === id);
+  };
+  const crate = await start(true);
+  assert.deepEqual(crate.takes.mesh.map(take => take.openEdges), [12, 40, 90]);
+  assert.equal(crate.takes.finish[0].from, crate.takes.mesh[0].id);
+  assert.match(crate.takes.mesh[0].warnings[0], /^12 open edges/);
+  const { id } = await start(false);
+  await meshes.draft({ action: 'run', id });
+  await meshes.wait();
+  assert.equal(meshes.drafts().drafts[0].takes.mesh.length, 1, 'step by step, you decide');
+});
+
+// Codex answering questions: answers(n) is the JSON for the nth question, or an error message.
+function seeingCodex(t, directory, answers) {
+  const codex = join(directory, 'seeing-codex');
+  writeFileSync(join(directory, 'answers.json'), JSON.stringify(answers));
+  writeFileSync(codex, `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
+const file = ${JSON.stringify(join(directory, 'answers.json'))};
+const [answer, ...rest] = JSON.parse(fs.readFileSync(file));
+fs.writeFileSync(file, JSON.stringify(rest));
+if (!answer) { console.error('No answer left'); process.exit(1); }
+fs.writeFileSync('answer.json', JSON.stringify(answer));`, { mode: 0o755 });
+  const before = process.env.ASSET_BROWSER_CODEX;
+  t.after(() => { process.env.ASSET_BROWSER_CODEX = before; });
+  process.env.ASSET_BROWSER_CODEX = codex;
+}
+const seen = (usable, more) => ({ pictures: [{ image: 1, shows: '', usable, reason: usable ? 'whole' : 'cropped' }], pick: Number(usable), redraw: usable ? '' : 'a flat slab', glows: false, ...more });
+const mesh = (usable, colors = '') => ({ usable, reason: usable ? 'fine' : 'a hole', colors });
+const lid = { action: 'new', kind: 'prop', prompt: 'Chest Lid', size: 1, pivot: 'lid', imageModel: 'flux2', takes: 1, check: true };
+
+test('generate.check: in one go, a wrong picture is drawn again and a wrong mesh is built again', async t => {
+  const { directory, meshes, pack } = fixture(t);
+  seeingCodex(t, directory, [seen(false), seen(true, { glows: true }), { glows: 'the runes', colors: [1] }, mesh(false),
+    { glows: 'the runes', colors: [1] }, mesh(true, 'The handle is far paler')]);
+  await meshes.draft({ ...lid, auto: true, pack: pack.pack });
+  await meshes.wait();
+  const [draft] = meshes.drafts().drafts;
+  assert.equal(draft.error, undefined);
+  assert.deepEqual(draft.takes.image.map(take => [take.prompt, take.review.ok]), [['Chest Lid', false], ['a flat slab', true]]);
+  assert.equal(draft.prompt, 'Chest Lid');
+  assert.equal(draft.takes.mesh.length, 2);
+  assert.deepEqual(draft.takes.finish.at(-1).review, { ok: true, reason: 'fine', colors: 'The handle is far paler' });
+  assert.deepEqual(draft.settings.glow.colors, ['#202020']);
+  assert.equal(draft.saved.length, 1);
+});
+
+test('generate.check: a build in one go still finishes when nothing can check it, and says so', async t => {
+  const { directory, meshes } = fixture(t);
+  seeingCodex(t, directory, []);
+  await meshes.draft({ ...lid, auto: true });
+  await meshes.wait();
+  const [draft] = meshes.drafts().drafts;
+  assert.equal(draft.error, undefined);
+  assert.match(draft.takes.finish[0].warnings.at(-1), /^Nothing checked this: .*No answer left/);
+});
+
+test('generate.check: without an answer about its colors, nothing glows', async t => {
+  const { directory, meshes } = fixture(t);
+  seeingCodex(t, directory, [seen(true, { glows: true })]);
+  await meshes.draft({ ...lid, auto: true });
+  await meshes.wait();
+  const [draft] = meshes.drafts().drafts;
+  const finish = draft.takes.finish.find(({ id }) => id === draft.pick.finish);
+  assert.equal(finish.glow, null);
+  assert.match(finish.warnings.at(-1), /^Nothing checked this, and nothing glows/);
+});
+
+test('generate.check: a picture the user picked stays, and step by step the check is only a hint', async t => {
+  const { directory, meshes } = fixture(t);
+  seeingCodex(t, directory, [seen(false, { glows: true }), mesh(false), mesh(false)]);
+  const { id } = await meshes.draft(lid);
+  await meshes.wait();
+  while (meshes.drafts().checking.length) await new Promise(done => setTimeout(done, 10));
+  const [hinted] = meshes.drafts().drafts;
+  assert.deepEqual([hinted.takes.image[0].review, hinted.settings.glow, hinted.takes.cutout.length], [{ ok: false, reason: 'cropped' }, { strength: 3 }, 0]);
+  await meshes.draft({ action: 'set', id, glow: null });
+  await meshes.draft({ action: 'run', id, step: 'cutout', auto: true });
+  await meshes.wait();
+  const [draft] = meshes.drafts().drafts;
+  assert.match(draft.error.message, /No mesh of this picture passed the check. The last one: a hole/);
+  assert.deepEqual([draft.takes.image.length, draft.takes.mesh.length], [1, 2]);
+});
+
+test('generate.lanes: a picture is drawn online while the GPU builds another asset', async t => {
+  const { directory, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  await meshes.draft({ ...lid, check: false, prompt: 'wait. forever' });
+  const { id } = await meshes.draft({ ...lid, check: false, imageModel: 'openai' });
+  while (!meshes.drafts().drafts.find(draft => draft.id === id).takes.image.length) await new Promise(done => setTimeout(done, 10));
+  const [drawn, stuck] = meshes.list().jobs;
+  assert.equal(stuck.state, 'running');
+  meshes.stop(stuck.id);
+  await meshes.wait();
+  assert.deepEqual([drawn.state, stuck.state], ['done', 'stopped']);
 });
 
 test('collection: meshes that never pass are given up after four, from two pictures', async t => {
@@ -210,13 +351,12 @@ test('collection: draw with OpenAI, then locally once it is at its usage limit',
   const state = await collection([...keys, '--images', 'openai', '--images', 'local'].filter((arg, i) => i !== 7 && i !== 8),
     directory, 4318, api, picture, { decide: judge(), poll: 5 });
   assert.ok(state.items.every(item => item.done));
-  const [gold, silver] = meshes.drafts().drafts;
-  assert.deepEqual([silver, gold].map(draft => draft.takes.image[0].model), ['openai', 'flux2']);
+  assert.deepEqual(meshes.drafts().drafts.map(draft => draft.takes.image[0].model).sort(), ['flux2', 'openai']);
 });
 
 test('mesh.master: switch one delivery, restore after failure, reuse after restart and purge privately', async t => {
   const { db, meshes, pack, packs, previews } = fixture(t);
-  const input = { kind: 'prop', prompt: 'Chest', size: 0.7, pack: pack.title };
+  const input = { kind: 'prop', prompt: 'Chest', size: 0.7, triangles: 5000, pack: pack.title };
   const [original] = (await run(meshes, input)).results;
   const glb = readFileSync(original.file);
   const receipt = readFileSync(`${original.file}.json`);
@@ -243,9 +383,6 @@ test('mesh.master: switch one delivery, restore after failure, reuse after resta
   assert.equal((await run(fresh, { ...target, action: 'purge' })).results[0].available, false);
   assert.match((await run(fresh, request)).error, /still be fetched/);
   assert.equal(readFileSync(original.fbx, 'utf8'), 'fbx');
-  const portable = (await run(fresh, { ...input, retain: false })).results[0];
-  assert.equal(portable.master, undefined);
-  assert.equal((await run(fresh, { ...target, path: portable.path, action: 'inspect' })).results[0].bytes, 0);
   assert.deepEqual(readdirSync(packs.masterRoot), []);
 });
 
@@ -275,19 +412,9 @@ test('mesh.master: recover an interrupted swap and refuse to overwrite an extern
   assert.equal(readFileSync(asset.fbx, 'utf8'), 'hand-edited');
 });
 
-test('mesh.images: a prompt without a pack gives image takes to pick from', async t => {
-  const { meshes } = fixture(t);
-  const job = await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', takes: 3 });
-  assert.equal(job.state, 'done', job.error);
-  assert.equal(job.results.length, 3);
-  for (const { image } of job.results) assert.ok(existsSync(image));
-  assert.equal(meshes.image(job.id, 1), job.results[1].image);
-});
-
-test('mesh.build: a picked image becomes a mesh in the pack, with its picture, FBX and reference', async t => {
+test('mesh.build: a description becomes a mesh in the pack, with its picture, FBX and reference', async t => {
   const { db, previews, meshes, pack, packs } = fixture(t);
-  const [{ image }] = (await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', takes: 1 })).results;
-  const job = await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', pack: pack.title, image, size: 0.6 });
+  const job = await run(meshes, { kind: 'prop', prompt: 'An iron-bound chest', pack: pack.title, size: 0.6, triangles: 5000 });
   assert.equal(job.state, 'done', job.error);
   const [result] = job.results;
   assert.equal(result.kind, 'static-mesh');
@@ -296,7 +423,7 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   assert.deepEqual(readdirSync(directory).sort(), ['an-iron-bound-chest_1-preview.png', 'an-iron-bound-chest_1-reference.png',
     'an-iron-bound-chest_1.fbx', 'an-iron-bound-chest_1.glb', 'an-iron-bound-chest_1.glb.json']);
   const meta = JSON.parse(readFileSync(join(directory, 'an-iron-bound-chest_1.glb.json'), 'utf8'));
-  assert.deepEqual([meta.kind, meta.size, meta.pick], ['prop', 0.6, 'fake-s42']);
+  assert.deepEqual([meta.kind, meta.size, meta.openEdges], ['prop', 0.6, 3]);
   assert.equal(meta.imageOrigin, 'local');
   assert.equal(meta.imageSeed, 0);
   assert.equal(meta.delivery.triangles, 1);
@@ -304,7 +431,7 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
   // A rescan after Unreal import must not split the embedded FBX maps into more assets.
   const extracted = result.fbx.replace(/\.fbx$/, '.fbm');
   mkdirSync(extracted);
-  writeFileSync(join(extracted, 'T_reference-s42_5000_BaseColor.png'), readFileSync(image));
+  writeFileSync(join(extracted, 'T_reference-s42_5000_BaseColor.png'), readFileSync(result.file.replace('.glb', '-reference.png')));
   await scanFolders(db, previews, { log: () => {}, signal: new AbortController().signal });
   const rows = db.prepare('SELECT path, kind, source, previews, media FROM assets WHERE pack = ?').all(pack.pack);
   assert.deepEqual(rows.map(row => [row.path, row.kind]), [['an-iron-bound-chest_1.glb', 'static-mesh']]);
@@ -315,8 +442,7 @@ test('mesh.build: a picked image becomes a mesh in the pack, with its picture, F
 
 test('browse.mesh-picture: a mesh shows only its front, filling the picture, also when it was cataloged with four views', async t => {
   const { db, previews, meshes, pack, packs } = fixture(t);
-  const [{ image }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', takes: 1 })).results;
-  const [{ path }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', pack: pack.title, image, size: 1 })).results;
+  const [{ path }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', pack: pack.title, size: 1 })).results;
   const box = (left, top, background) => ({ left, top, input: { create: { width: 100, height: 100, channels: 3, background } } });
   const sheet = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: '#a0a0a0' } })
     .composite([box(200, 200, '#ff0000'), box(700, 200, '#ff0000'), box(200, 700, '#ff0000'), box(700, 700, '#0000ff')]).png().toBuffer();
@@ -338,64 +464,6 @@ test('browse.mesh-picture: a mesh shows only its front, filling the picture, als
   assert.deepEqual(row(), shown);
 });
 
-test('generate.models: OpenAI draws takes that keep their origin when picked, and its failure names the local painter', async t => {
-  const { meshes, pack, directory } = fixture(t);
-  await fakeCodex(t, directory);
-  const input = { kind: 'prop', prompt: 'Old chest', imageOrigin: 'openai' };
-  const [take] = (await run(meshes, input)).results;
-  assert.equal(take.imageOrigin, 'openai');
-  assert.equal(loaded(meshes), undefined);
-  const [{ file }] = (await run(meshes, { kind: 'prop', prompt: 'Old chest', pack: pack.title, size: 1, image: take.image })).results;
-  assert.equal(JSON.parse(readFileSync(file + '.json')).imageOrigin, 'openai');
-  assert.match((await run(meshes, input)).error, /usage limit.*FLUX\.2 klein/);
-  assert.throws(() => meshes.enqueue({ ...input, takes: 5 }), /up to 4/);
-});
-
-test('generate.reference: queued images keep their bytes, not a path or an inferred provider', async t => {
-  const { meshes, pack, directory } = fixture(t);
-  const input = { kind: 'prop', prompt: 'Old chest', pack: pack.title, size: 1 };
-  const [{ image }] = (await run(meshes, { kind: 'prop', prompt: 'Chest', takes: 1 })).results;
-  const bytes = readFileSync(image);
-  const path = join(directory, 'openai.png');
-  writeFileSync(path, bytes);
-  const first = meshes.enqueue({ ...input, image: path });
-  writeFileSync(path, 'replaced');
-  const imageData = bytes.toString('base64');
-  const second = meshes.enqueue({ ...input, imageData, imageOrigin: 'openai' });
-  assert.ok(!JSON.stringify(meshes.list()).includes(imageData));
-  await meshes.wait();
-  for (const job of [first, second]) {
-    assert.equal(job.state, 'done', job.error);
-    const [{ file }] = job.results;
-    assert.deepEqual(readFileSync(file.replace(/\.glb$/, '-reference.png')), bytes);
-    const meta = JSON.parse(readFileSync(file + '.json'));
-    assert.equal(meta.imageOrigin, job === first ? 'supplied' : 'openai');
-    assert.equal(meta.imageModel, null);
-    assert.equal(meta.imageSeed, undefined);
-  }
-});
-
-test('mesh.failure: invalid or stopped uploads leave the pack alone and the queue usable', async t => {
-  const { meshes, pack, packs } = fixture(t);
-  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
-  const drawn = { ...input, imageOrigin: 'local' };
-  assert.throws(() => meshes.enqueue({ ...input, imageData: 'a'.repeat(23_000_000) }), /16 MiB/);
-  assert.throws(() => meshes.enqueue({ ...input, imageOrigin: 'supplied' }), /Choose an image/);
-  const broken = meshes.enqueue({ ...input, imageData: 'iVBORw0KGgo=' });
-  const stopped = meshes.enqueue(drawn);
-  meshes.stop(stopped.id);
-  await meshes.wait();
-  assert.match(broken.error, /readable PNG/);
-  assert.equal(stopped.state, 'stopped');
-  const { directory } = packs.target(pack.pack);
-  assert.deepEqual(readdirSync(directory), []);
-  writeFileSync(join(directory, 'goblin_1.glb'), 'prior');
-  const next = await run(meshes, input);
-  assert.equal(next.results[0].path, 'goblin_2.glb');
-  assert.equal(readFileSync(join(directory, 'goblin_1.glb'), 'utf8'), 'prior');
-  assert.deepEqual(readdirSync(directory).filter(name => name.startsWith('goblin_1')), ['goblin_1.glb']);
-});
-
 test('mesh.publish: a broken GLB fails indexing without leaving a partial pack', async t => {
   const { meshes, pack, packs, db } = fixture(t);
   process.env.FAKE_INVALID_GLB = '1';
@@ -414,18 +482,8 @@ test('mesh.character: without an image it draws one, builds and rigs into a skel
   assert.equal(job.results[0].kind, 'skeletal-mesh');
   const meta = JSON.parse(readFileSync(job.results[0].file + '.json', 'utf8'));
   assert.equal(meta.referenceDetail, false);
-  assert.equal(meta.candidates[meta.pick].stretched_edges, 16);
+  assert.equal(meta.pose.stretched_edges, 16);
   assert.deepEqual(meta.rig, { spanRatio: 1.01, limbOffsetCm: { lowerarm_l: 0.8 } });
-});
-
-test('mesh.request: rejects impossible sizes, unknown kinds and missing images; reports pipeline failures', async t => {
-  const { meshes, pack } = fixture(t);
-  assert.throws(() => meshes.enqueue({ kind: 'prop', prompt: 'A stool', pack: pack.title, size: 0 }), /longest side/);
-  assert.throws(() => meshes.enqueue({ kind: 'vehicle', prompt: 'A cart' }), /kind/);
-  assert.throws(() => meshes.enqueue({ kind: 'prop', prompt: 'A stool', pack: pack.title, size: 1, image: '/nope.png' }), /No image/);
-  const job = await run(meshes, { kind: 'prop', prompt: 'fail' });
-  assert.equal(job.state, 'failed');
-  assert.match(job.error, /Fake model failure/);
 });
 
 test('mesh.fetch: generated meshes plan an import into a fresh folder; characters need the project skeleton', async t => {
@@ -459,7 +517,11 @@ const loaded = meshes => meshes.drafts().loaded.model?.id;
 
 test('mesh.model: the service stays loaded between jobs, unloads on request and survives a stopped job', async t => {
   const { meshes, pack } = fixture(t);
-  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title, imageOrigin: 'local' };
+  const input = { kind: 'character', prompt: 'Goblin', pack: pack.title };
+  const start = async prompt => {
+    const { id } = await meshes.draft({ action: 'new', imageModel: 'flux2', auto: true, ...input, prompt });
+    return meshes.list().jobs.find(job => job.draft === id);
+  };
   assert.equal(loaded(meshes), undefined);
   await meshes.changeLoaded({ load: 'trellis2' });
   assert.equal(loaded(meshes), 'trellis2');
@@ -467,26 +529,14 @@ test('mesh.model: the service stays loaded between jobs, unloads on request and 
   assert.equal(loaded(meshes), 'trellis2');
   await meshes.unload();
   assert.equal(loaded(meshes), undefined);
-  const stopped = meshes.enqueue({ ...input, prompt: 'wait' });
-  const next = meshes.enqueue(input);
+  const stopped = await start('wait');
+  const next = await start('Goblin');
   while (stopped.progress !== 'Waiting') await new Promise(done => setTimeout(done, 5));
   await assert.rejects(() => meshes.unload(), /Stop mesh generation/);
   meshes.stop(stopped.id);
   await meshes.wait();
   assert.equal(stopped.state, 'stopped');
   assert.equal(next.state, 'done', next.error);
-});
-
-test('mesh.quality: the chosen quality, takes and triangles reach the service and are checked first', async t => {
-  const { meshes, pack } = fixture(t);
-  const input = { kind: 'prop', prompt: 'An urn', pack: pack.title, size: 0.5 };
-  assert.throws(() => meshes.enqueue({ ...input, quality: 'ultra' }), /draft or standard/);
-  assert.throws(() => meshes.enqueue({ ...input, triangles: 100 }), /5000 to 75000/);
-  assert.throws(() => meshes.enqueue({ ...input, takes: 7 }), /1 to 6 mesh takes/);
-  const job = await run(meshes, { ...input, quality: 'draft', takes: 2, triangles: 20000 });
-  assert.equal(job.state, 'done', job.error);
-  const { delivery } = JSON.parse(readFileSync(job.results[0].file + '.json', 'utf8'));
-  assert.deepEqual([delivery.quality, delivery.requestedTriangles, delivery.takes], ['draft', 20000, 2]);
 });
 
 test('generate.steps: stop after the pictures and the mesh, keep every take, and redo only what follows a change', async t => {
@@ -580,7 +630,7 @@ test('generate.creature: every animal has a body to be drawn over', () => {
   }
 });
 
-test('generate.size: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {
+test('generate.size, generate.pivot: a prop without a size is estimated once, and one made with a height keeps the size it has', async t => {
   const { db, directory, meshes, packs, previews } = fixture(t);
   const env = process.env.ASSET_BROWSER_CODEX;
   t.after(() => { process.env.ASSET_BROWSER_CODEX = env; });
@@ -588,15 +638,15 @@ test('generate.size: a prop without a size is estimated once, and one made with 
   const { id } = await meshes.draft({ action: 'new', ...prop, auto: true });
   await meshes.wait();
   const asset = () => meshes.drafts().drafts.find(draft => draft.id === id);
-  assert.match(asset().error.message, /Enter its longest side/);
+  assert.match(asset().error.message, /Couldn't estimate the size/);
 
   process.env.ASSET_BROWSER_CODEX = join(directory, 'codex-size');
   writeFileSync(process.env.ASSET_BROWSER_CODEX, `#!/usr/bin/env node
 if (process.argv[2] === 'login') console.log('Logged in using ChatGPT');
-else require('node:fs').writeFileSync('answer.json', JSON.stringify({ object: 'door key', longest: 'shaft', meters: 0.1 }));`, { mode: 0o755 });
+else require('node:fs').writeFileSync('answer.json', JSON.stringify({ object: 'door key', longest: 'shaft', meters: 0.1, use: 'hangs' }));`, { mode: 0o755 });
   await meshes.draft({ action: 'run', id });
   await meshes.wait();
-  assert.deepEqual([asset().size, asset().takes.finish[0].size, asset().error], [0.1, 0.1, undefined]);
+  assert.deepEqual([asset().size, asset().takes.finish[0].size, asset().settings.pivot, asset().takes.finish[0].pivot, asset().error], [0.1, 0.1, 'hangs', 'hangs', undefined]);
   await meshes.draft({ action: 'set', id, size: 0.2 });
   assert.equal(asset().size, 0.2);
 
@@ -628,6 +678,109 @@ test('generate.skins: a new look goes through the same steps, also after its mes
   }
 });
 
+test('generate.change: one thing about the picked picture is changed, as another take', async t => {
+  const { directory, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const { id } = await meshes.draft({ ...lid, check: false });
+  await meshes.wait();
+  for (const [imageModel, change] of [['flux2', 'a flatter lid'], ['openai', 'gold bands ']]) {
+    await meshes.draft({ action: 'set', id, imageModel });
+    await meshes.draft({ action: 'change', id, change });
+    await meshes.wait();
+  }
+  const [{ error, takes, pick }] = meshes.drafts().drafts;
+  assert.equal(error, undefined);
+  assert.deepEqual(takes.image.map(({ prompt, changes }) => [prompt, changes]), [['Chest Lid', undefined], ['Chest Lid', ['a flatter lid']], ['Chest Lid', ['a flatter lid', 'gold bands']]]);
+  assert.equal(pick.image, takes.image[2].id);
+  await assert.rejects(meshes.draft({ action: 'change', id, change: ' ' }), /Say what to change/);
+});
+
+test('generate.part: a part of a picture becomes an asset of its own, in the size and style of the whole', async t => {
+  const { directory, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const { id } = await meshes.draft({ ...lid, check: false, size: 0.9, style: 'Hand-painted' });
+  await assert.rejects(meshes.draft({ action: 'new', partOf: id, prompt: 'the lid' }), /needs a prop with a picture/);
+  await meshes.wait();
+  const part = await meshes.draft({ action: 'new', partOf: id, prompt: 'the lid' });
+  await meshes.wait();
+  const { error, takes, ...made } = meshes.drafts().drafts.find(draft => draft.id === part.id);
+  assert.equal(error, undefined);
+  assert.deepEqual([made.partOf, made.size, made.style, takes.image[0].prompt], [id, 0.9, 'Hand-painted', 'the lid']);
+});
+
+test('generate.back: a character is drawn from behind too, and a back that fails is left to the mesh model', async t => {
+  const { directory, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const { id } = await meshes.draft({ action: 'new', kind: 'character', prompt: 'A guard', check: false, imageModel: 'flux2' });
+  await meshes.wait();
+  await meshes.draft({ action: 'run', id });
+  await meshes.wait();
+  const [{ takes }] = meshes.drafts().drafts;
+  assert.ok(existsSync(meshes.draftFile(id, takes.cutout[0].id, 'back')));
+  assert.equal(takes.mesh.length, 1);
+  writeFileSync(process.env.ASSET_BROWSER_CODEX, '#!/usr/bin/env node\nprocess.exit(1);');
+  await meshes.draft({ action: 'set', id, imageModel: 'openai' });
+  await meshes.draft({ action: 'run', id, step: 'cutout' });
+  await meshes.wait();
+  const [after] = meshes.drafts().drafts;
+  assert.equal(after.error, undefined);
+  assert.match(after.takes.cutout[1].warnings[0], /back will be made up/);
+  assert.equal(after.takes.mesh.length, 2);
+});
+
+test('generate.project: a project draws its assets in its style, with its notes and beside its examples', async t => {
+  const { db, directory, packs, meshes } = fixture(t);
+  await fakeCodex(t, directory);
+  const briefs = briefStore(db, packs.briefRoot);
+  writeFileSync(join(directory, 'Breakwater.uproject'), '{}');
+  addProject(db, directory);
+  const picture = briefs.addPicture(readFileSync(join(directory, 'drawn.png')));
+  const fort = { project: 'Breakwater', general: 'Coastal fortress', cues: {} };
+  briefs.saveProject({ ...fort, style: 'Hand-painted', pictures: [picture] });
+  await meshes.draft({ ...lid, check: false, project: 'Breakwater' });
+  await meshes.wait();
+  // An asset keeps the examples it was drawn with.
+  briefs.saveProject(fort);
+  const [{ id }] = meshes.drafts().drafts;
+  await meshes.draft({ action: 'set', id, imageModel: 'openai', takes: 1 });
+  await meshes.draft({ action: 'run', id, step: 'image' });
+  await meshes.wait();
+  const [draft] = meshes.drafts().drafts;
+  assert.equal(draft.error, undefined);
+  assert.deepEqual([draft.style, draft.examples.length, draft.takes.image.map(take => take.prompt)], ['Hand-painted', 1, Array(2).fill('Chest Lid\nGame: Coastal fortress')]);
+  const { args } = JSON.parse(readFileSync(join(directory, 'asked.json')));
+  assert.match(args.at(-1), /Image 1 shows another asset of the same game.*style: Hand-painted/s);
+  assert.equal(args[args.indexOf('-i') + 1], 'image-1.png');
+});
+
+test('generate.human-assembly: an outfit for a MetaHuman is drawn on a bare mannequin', async t => {
+  const { meshes } = fixture(t);
+  const knight = { action: 'new', kind: 'character', prompt: 'a knight', imageModel: 'flux2', takes: 1, check: false };
+  const drawn = [];
+  for (const assembly of ['freeform', 'metahuman-garment']) {
+    const { id } = await meshes.draft({ ...knight, prompt: 'tell. a knight', assembly });
+    await meshes.wait();
+    drawn.push(meshes.drafts().drafts.find(draft => draft.id === id).error.message);
+  }
+  assert.match(drawn[0], /Turn the grey mannequin into tell. a knight.*all five fingers/);
+  assert.match(drawn[1], /Dress the grey mannequin in the outfit of tell. a knight.*no face, hair/);
+});
+
+test('generate.cutout: a cutout made by hand replaces the automatic one', async t => {
+  const { meshes } = fixture(t);
+  const { id } = await meshes.draft({ ...lid, check: false });
+  await meshes.wait();
+  const png = background => sharp({ create: { width: 8, height: 8, channels: 4, background } }).png().toBuffer();
+  await assert.rejects(meshes.draft({ action: 'cutout', id, imageData: (await png('#fff')).toString('base64') }), /transparent background/);
+  const own = await png({ r: 0, g: 0, b: 0, alpha: 0.5 });
+  await meshes.draft({ action: 'cutout', id, imageData: own.toString('base64') });
+  await meshes.draft({ action: 'run', id });
+  await meshes.wait();
+  const [{ takes, pick }] = meshes.drafts().drafts;
+  assert.deepEqual(readFileSync(meshes.draftFile(id, pick.cutout, 'picture')), own);
+  assert.deepEqual([takes.cutout.length, takes.mesh[0].from], [1, pick.cutout]);
+});
+
 test('generate.steps: a failed step says where, and running again goes on from there', async t => {
   const { meshes } = fixture(t);
   const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'fail', size: 1, imageModel: 'openai' });
@@ -643,4 +796,73 @@ test('generate.steps: a failed step says where, and running again goes on from t
   assert.equal(asset.error, undefined);
   assert.equal(asset.takes.image.length, 4);
   await assert.rejects(meshes.draft({ action: 'delete', id: '../x' }), /no longer exists/);
+});
+
+test('generate.direction: a changed description keeps the notes of its brief and drops wording edited by hand', async t => {
+  const { meshes } = fixture(t);
+  const make = async effective => {
+    const direction = { medium: 'Prop', raw: 'an oak chest', effective, resolver: 'medium-note-1', overridden: false, layers: [{ layer: 'Project', id: 'p', revision: 1 }] };
+    const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'an oak chest', size: 1, imageModel: 'flux2', takes: 1, direction });
+    await meshes.wait();
+    await meshes.draft({ action: 'set', id, prompt: 'a red sofa' });
+    await meshes.draft({ action: 'run', id, step: 'image' });
+    await meshes.wait();
+    const draft = meshes.drafts().drafts.find(draft => draft.id === id);
+    return [draft.takes.image.map(take => take.prompt), draft.direction?.raw];
+  };
+  assert.deepEqual(await make('an oak chest\nrusty iron'), [['an oak chest\nrusty iron', 'a red sofa\nrusty iron'], 'a red sofa']);
+  assert.deepEqual(await make('a chest of oak, rusted'), [['a chest of oak, rusted', 'a red sofa'], undefined]);
+});
+
+test('generate.quality: a mesh model without a rough mode is refused before anything is drawn', async t => {
+  const { meshes } = fixture(t);
+  const prop = { action: 'new', kind: 'prop', prompt: 'a chest', size: 1, imageModel: 'flux2', meshModel: 'pixal3d' };
+  await assert.rejects(meshes.draft({ ...prop, quality: 'draft' }), /Pixal3D has no rough detail/);
+  assert.deepEqual(meshes.drafts().drafts, []);
+  const { id } = await meshes.draft(prop);
+  await meshes.wait();
+  await assert.rejects(meshes.draft({ action: 'set', id, quality: 'draft' }), /no rough detail/);
+});
+
+test('generate.models: a picture OpenAI refuses does not take the others with it', async t => {
+  const { meshes, directory } = fixture(t);
+  await fakeCodex(t, directory);
+  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'a chest', size: 1, imageModel: 'openai', takes: 3 });
+  await meshes.wait();
+  const { takes, error } = meshes.drafts().drafts.find(draft => draft.id === id);
+  assert.equal(error, undefined);
+  assert.equal(takes.image.length, 1);
+});
+
+test('generate.reference: a picture brought along is built from as it is, and a broken one starts nothing', async t => {
+  const { meshes, pack } = fixture(t);
+  const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#246' } }).png().toBuffer();
+  const input = { kind: 'prop', prompt: 'Old chest', pack: pack.title, imageData: bytes.toString('base64') };
+  const [{ file }] = (await run(meshes, input)).results;
+  assert.deepEqual(readFileSync(file.replace(/\.glb$/, '-reference.png')), bytes);
+  assert.equal(JSON.parse(readFileSync(file + '.json')).imageOrigin, 'supplied');
+  await assert.rejects(run(meshes, { ...input, imageData: 'iVBORw0KGgo=' }), /readable PNG/);
+  await assert.rejects(run(meshes, { ...input, imageData: 'a'.repeat(23_000_000) }), /16 MiB/);
+  assert.equal(meshes.drafts().drafts.length, 1);
+});
+
+test('mesh.publish: an existing file is never overwritten', async t => {
+  const { meshes, pack, packs } = fixture(t);
+  const { directory } = packs.target(pack.pack);
+  writeFileSync(join(directory, 'goblin_1.glb'), 'prior');
+  const job = await run(meshes, { kind: 'character', prompt: 'Goblin', pack: pack.title });
+  assert.equal(job.results[0].path, 'goblin_2.glb');
+  assert.equal(readFileSync(join(directory, 'goblin_1.glb'), 'utf8'), 'prior');
+  assert.deepEqual(readdirSync(directory).filter(name => name.startsWith('goblin_1')), ['goblin_1.glb']);
+});
+
+test('mesh.request: rejects impossible sizes and unknown kinds; reports pipeline failures', async t => {
+  const { meshes, pack } = fixture(t);
+  await assert.rejects(run(meshes, { kind: 'prop', prompt: 'A stool', pack: pack.title, size: 0 }), /up to 100 meters/);
+  await assert.rejects(run(meshes, { kind: 'vehicle', prompt: 'A cart' }), /kind/);
+  await assert.rejects(run(meshes, { kind: 'prop', prompt: 'An urn', quality: 'ultra' }), /draft or standard/);
+  await assert.rejects(run(meshes, { kind: 'prop', prompt: 'An urn', triangles: 100 }), /5000 to 75000/);
+  const job = await run(meshes, { kind: 'prop', prompt: 'fail' });
+  assert.equal(job.state, 'failed');
+  assert.match(job.error, /Fake model failure/);
 });

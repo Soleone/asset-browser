@@ -61,7 +61,7 @@ Each manifest is a **complete snapshot for one pack key**; re-importing that key
 
 Set `audioModels` to the models folder in `asset-browser config`. The app looks for `generate\windows\.venv\Scripts\python.exe` under that folder on Windows and `generate/.venv/bin/python` on Linux. Set `generatePython` to an absolute Python executable path if you keep the environment elsewhere. Restart Asset Browser after setup or after changing these settings. For the Windows setup in the audio guide, the model cache is `generate\windows\hub`; otherwise it uses the `hf` cache in `audioModels` unless `HF_HUB_CACHE` is set.
 
-Choose **Generate**, then **Sound**. Select or name a custom pack, and describe a sound. Choose 0.5 to 30 seconds and one to four takes. The optional seed makes a take repeatable with the same model and environment; with a seed set, later takes increment it by one. **Stop** finishes the current preview and skips the rest. Play the takes, then click **Pick** next to **Play** for each one you want to save as a WAV in the selected pack. Leaving Generate or starting a new batch discards anything you haven't picked. **Show in Browse** filters to the pack, or open a saved sound and choose **Generate more like this** to reuse its prompt, duration and pack.
+Choose **Generate**, then **Sound**. Select or name a custom pack, and describe a sound. Choose 0.5 to 30 seconds and one to four takes. Takes are mono, so Unreal can place them in the world; turn on **Stereo** (`--stereo`) for music and ambience. The silence around the sound is cut and its loudest moment brought to the same level in every take, so a take can come out shorter than you asked. The optional seed makes a take repeatable with the same model and environment; with a seed set, later takes increment it by one. **Stop** finishes the current preview and skips the rest. With the audio models set up (see `audioModels`), several takes are compared with your description and the best fit is marked; the CLI gives each a `match` score. Play the takes, then click **Pick** next to **Play** for each one you want to save as a WAV in the selected pack. Leaving Generate or starting a new batch discards anything you haven't picked. **Show in Browse** filters to the pack, or open a saved sound and choose **Generate more like this** to reuse its prompt, duration and pack.
 
 Takes are saved as lossless WAVs with JSON sidecars under `generated/<pack>` beside the catalog. Set `generatedSounds` to an absolute folder to use a different location. Only custom packs are valid targets. Keep the WAVs and sidecars together to retain prompts and seeds if you rebuild the catalog. In sound details, **Delete sound** is available for any sound in a custom pack. Confirm **Delete from disk** to remove the original file, its generation sidecar (if present), and the catalog entry. This leaves the pack, other assets, and ordinary imported folders untouched. The prompt is searchable immediately under **Pack and details**; the normal import can caption and index the sounds for similarity later. Opening **Sound** starts loading the model while you write your prompt, unless another model is loaded. The server releases GPU memory when the time set under the model button is over, when Import starts, or when Asset Browser exits. Do not run a separate captioning or generation process on the same GPU at the same time.
 
@@ -78,28 +78,40 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 [Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `asset-browser config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack, one step at a time.
 
-Choose **Generate**, then **Prop**, **Character** or **Creature**, describe the asset and press **Create**. It appears beside the form and starts drawing. You can add more meanwhile; they wait in line. Open an asset to see its steps:
+Choose **Generate**, then **Prop**, **Character** or **Creature**, describe the asset and press **Create**. It appears beside the form and starts drawing. You can add more meanwhile: one draws online while your GPU builds another, and the rest wait in line. Open an asset to see its steps:
 
 | Step | What you do there |
 | --- | --- |
-| Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. |
+| Picture | Pick one of the pictures, change the description or style and draw more, or switch to another model. **Change this picture** redraws it with one thing changed, like "make the lid flatter". |
 | Cutout | Check that nothing is missing. Only this part becomes a mesh. |
 | Mesh | Turn it around. Build another take, or try the other mesh model on a difficult shape. |
-| Game mesh | Cleaned up, unwrapped and textured, rigged for characters, and rigged and animated for creatures. Change the triangles, size, underside or glow without building the mesh again. Then choose a pack and **Save**. |
+| Game mesh | Cleaned up, unwrapped and textured, rigged for characters, and rigged and animated for creatures. Change the triangles, size, underside, colors or glow without building the mesh again. Then choose a pack and **Save**, or **Save and add to project** to import it into your Unreal project right after. |
 
-It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh with one mesh take, and waits there for you to save it. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
+It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh and waits there for you to save it. If the mesh has holes it builds up to three and goes on with the most closed one. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
-**Glow** on the Game mesh step gives parts of the mesh a light of their own, like flames, crystals or lit eyes. The mesh models don't know what glows, so it goes by color: the brightest parts glow first, then you pick which of the mesh's main colors do, and how strongly. A color that is also on another part makes that glow too. In Unreal the glow is the `GlowStrength` parameter of the mesh's material, where you can still change it.
+**Have it checked**, in the form, compares the pictures and the game mesh with your description. The small [language model](#language-models) does it, and the form says who that is. Step by step you see what it thinks beside each take, and decide yourself. In one go it picks the picture, has others drawn in other words when none is right (up to three rounds), and has another mesh built when the first one is wrong (up to four). A picture you picked yourself stays. What still fails is left for you to look at. It judges shape and colors apart: colors that are off show as a note. Turn it off to send nothing online, together with a local picture model and a size you enter yourself.
+
+**Glass** comes by itself: TRELLIS.2 says which parts of a prop are see-through, like the panes of a lantern, and the inside behind them is kept. In Unreal it is a pattern of dots that anti-aliasing blends together, so it works with Nanite, but it doesn't bend light. Props made before December 2026 need a new mesh for it.
+
+**Glow** on the Game mesh step gives parts of the mesh a light of their own, like flames, crystals or lit eyes. The mesh models don't know what glows, so it goes by color: the brightest parts glow first, then you pick which of the mesh's main colors do, and how strongly. The plus adds any other color, for parts too small to be among the main ones, like lit eyes. The check turns it on when something in the picture gives off light. A color that is also on another part makes that glow too. In Unreal the glow is the `GlowStrength` parameter of the mesh's material, where you can still change it.
+
+**Colors of the picture** on the Game mesh step corrects what the mesh models get wrong: they come out darker than the picture and drift to other hues. The mesh is lined up with its picture, and every color moves toward the one it lands on, also on the sides the picture doesn't show. If the two can't be lined up, as with a sword that ended up lying flat, only the overall brightness and strength are corrected. It is on for new assets; turn it off to keep the mesh model's own colors.
 
 **Underside** on the Game mesh step paints what a prop looks like from below. The mesh models only see the picture, usually from above, so a flat lid or sign gets a dull guess there. Describe the surface, like "plain weathered planks", and FLUX.2 klein paints it on your GPU, in the colors of the mesh. It adds under half a minute. Leave it empty for things that already look right from below, such as a stool: parts hidden behind legs keep their old color.
 
 **Creatures** are animals with their own skeleton and animations. **Built like a** picks the closest animal, which sets the body, the teeth and how it moves. Animals with paws (wolf, lion, bear, badger, rat) have 13 animations: idle, walk, trot, run, bite, swipe, pounce, howl, hit, death, eat, headbutt and rear. Those with hooves (horse, deer, bull, boar) gallop, and kick instead of swiping and pouncing. A lizard walks, runs, bites, whips its tail, threatens, eats, gets hit and dies; a snake slithers, dashes, strikes, rears up, eats, gets hit and dies. Spiders, ants and beetles walk, run, bite, threaten, eat, get hit and die on their back with their legs folded; a spider also stabs and leaps, an ant stings and a beetle tosses with its head. A scorpion walks, runs, grabs with its claws, stings over its head, threatens, eats, gets hit and dies. A wasp, which also suits bees and flies, idles, walks, eats and threatens on the ground, takes off, and hovers, flies, bites, stings, gets hit and falls dead in the air, or lands. Its root stays on the ground while it flies, so the game only has to move it. A dragonfly does the same but darts, and grabs its prey out of the air instead of stinging. The wings of wasps and dragonflies are see-through, with darker veins. Birds, bats and wyverns stand on two legs: they idle, walk, eat, bite and threaten on the ground, take off, hover, fly, glide, attack with their talons, get hit and die in the air, and land. A bat also hangs upside down, and a wyvern whips its tail and breathes fire (the flames are up to your game). Griffins, pegasi and dragons do everything the four-legged animals do with their wings folded, and also take off, hover, fly, glide, swoop down to attack and land. Pick the build by body and describe the rest: a manticore is built like a dragon, a harpy eagle like a bird. On the Game mesh step you can change it to another animal with the same body, but not from a wolf to a snake: the picture was drawn for that body. Choose what plays in the corner of the 3D view. Feet don't slide when the game moves the creature at the speed saved for each animation under `clips` in the `.glb.json`. If two legs are fused, a leg is missing, wings are not clear of the body or a leg is put together wrong, the Game mesh step says so: build another mesh take. **Add to project** brings its skeleton, every animation and its materials. For the animals with paws or hooves, also those with wings, the skeleton and some of the motion come from the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox) (CC BY 4.0), so credit it when you publish a game with them.
 
-**Longest side** is how long a prop or creature really is, however it lies: the length of a key or plank, not its thickness, and nose to tail for an animal. For a spider or insect it includes the spread legs, and for anything with wings it is usually the wingspan. Leave it empty and ChatGPT estimates it through Codex from the description and the picture, with everyday sizes to compare to, after the mesh is built. Both are sent to OpenAI for that, also when a local model drew the picture. The details of every mesh show its width, depth and height.
+**Longest side** is how long a prop or creature really is, however it lies: the length of a key or plank, not its thickness, and nose to tail for an animal. For a spider or insect it includes the spread legs, and for anything with wings it is usually the wingspan. Leave it empty and the small [language model](#language-models) estimates it from the description and the picture, with everyday sizes to compare to, after the mesh is built. Both are sent to it for that, also when a local model drew the picture. The details of every mesh show its width, depth and height.
+
+**Height** is how tall a character stands, estimated the same way and 1.8 m when that fails. The mesh and its bones are made that tall, so a goblin and an ogre play the same animations in their own size. Characters saved before December 2026 are all as tall as the mannequin; remake their game mesh to change that.
+
+**Used as** says how a game places a prop, which decides where its origin is: the middle of the base for what stands or is held, the top for what hangs, the back for what is on a wall, and the hinge side for doors and lids. It is guessed with the size.
 
 **Skins** are other looks for a mesh you saved: the same key in gold, the same goblin in blue. Open the mesh, press **New skin** and describe the look. FLUX.2 klein paints over its picture, then TRELLIS.2 paints the mesh to match, all on your GPU, in two to three minutes. The shape, size and triangles stay. Pick a picture, look at the result and save it like any asset; it becomes a mesh of its own, and the details of each show all the looks to switch between. Sides the picture doesn't show are made up, so paint another take if the back is wrong. If the original glows, check **Glow** on the Game mesh step, since the colors are new. It needs a mesh made by TRELLIS.2 that still has its local master.
 
-**Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail. A prop starts with 5,000, 10,000 or 20,000 triangles, a character with 30,000, 60,000 or 90,000, a creature with 10,000, 20,000 or 30,000. The detailed mesh everything is baked from always has up to a million triangles.
+**Quality** in the form sets the detail of the mesh model and fills in the triangle budget below it, which you can change; each has its own setting on its step later. **Draft** is quick and rough. **Standard** and **High** use full detail. A prop starts with 5,000, 10,000 or 20,000 triangles, a character with 30,000, 60,000 or 90,000, a creature with 10,000, 20,000 or 30,000. The detailed mesh everything is baked from always has up to a million triangles. From 20,000 triangles a prop's game mesh also follows it more closely, so carved grooves and straps stay clean up close.
+
+To make assets that belong together, choose the project at the top, then **Notes for…** in the same menu. Its notes are added to every description, its **Style** replaces the style in the form, and up to three **Example pictures** of finished assets show how new ones should look. A persona does the same for a character's habits. Both are kept with the catalog, so every browser has them, and so does the CLI: `--project Breakwater --persona "The Veteran"` works for assets, collections (project only) and sounds.
 
 | Model | Draws or builds | Good to know |
 | --- | --- | --- |
@@ -122,6 +134,8 @@ From the CLI, with the app running:
 
 ```sh
 asset-browser draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop
+asset-browser draft change <id> 'make the lid flatter'
+asset-browser draft part <id> 'the lid'          # a new asset, drawn from the same picture so it fits the rest
 asset-browser draft new "A gaunt grey wolf" --kind creature --build wolf --size 1.6
 asset-browser draft pick <id> image <take>      # ids are in the JSON each command prints
 asset-browser draft run <id>                    # cutout and mesh; again for the game mesh
@@ -129,28 +143,23 @@ asset-browser draft set <id> --triangles 20000 && asset-browser draft run <id> -
 asset-browser draft set <id> --glow 3 && asset-browser draft run <id> --step finish   # the brightest parts; 0 turns it off
 asset-browser draft set <id> --glow 3 --glow-colors '#41b4a8,#43cab9'                 # colors from the take's "palette"
 asset-browser draft set <id> --underside "plain weathered planks"                    # paints it; "" keeps the mesh model's guess
-asset-browser draft set <id> --size 0.8      # meters of the longest side; "auto" estimates it again
+asset-browser draft set <id> --match-colors off                                       # keeps the mesh model's own colors
+asset-browser draft set <id> --back on                                                # draws it from behind too; on by default for characters
+asset-browser draft set <id> --size 0.8      # meters of the longest side, or a character's height; "auto" estimates it again
+asset-browser draft set <id> --pivot hangs   # or stands, wall, door, lid: where a prop's origin is
 asset-browser draft save <id> --pack "Dungeon Props"
 asset-browser draft new "polished gold" --skin-of "Dungeon Props/iron-key_1.glb"     # another look for a saved mesh
+asset-browser draft new "a wooden stool" --kind prop --style "Bright cartoon" --auto --pack "Dungeon Props"   # --unchecked skips the check
 asset-browser draft models                      # what --images and --mesh-model accept
 ```
 
-`asset-browser generate --kind` is the older one-shot way: it builds up to three meshes with TRELLIS.2 and saves the best. Props keep the take with the fewest open edges, and stop at the first one without any. Characters are drawn in the UE5 mannequin's pose, rigged on its skeleton and checked for stretching in two poses before selection.
-
-For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
+For an artist-directed character, copy the pose guide from the [mesh setup](../mesh/README.md): `cp "$MESH_MODELS/mannequin/pose-open.png" ./pose-guide.png`. Only use a reference you may share with the chosen image tool. Outside Browse, ask for a pose edit with Codex image_gen or another tool you trust:
 
 > Match this front-facing A-pose and joint positions. One full-body [character], [distinctive silhouette and materials]. Show both feet and hands, with clear space between limbs and torso. Neutral diffuse light, plain contrasting backdrop, no floor shadow, no text or props. Leave a narrow margin all around.
 
-For props, omit the guide and ask for a single three-quarter view. Reject cropped feet, fused limbs, hidden handles, strong highlights and shapes that disappear at thumbnail size. Save the best take as PNG. In the CLI, use `--image ./take.png --image-origin openai` for a known OpenAI take, `--image-origin local --image-seed 0` for a known FLUX.2 klein 4B take with seed zero, or omit origin for unknown sources. Images drawn by Asset Browser with an intact matching JSON receipt carry their origin and seed automatically. A filename never identifies the provider.
-
-With `generate`, pick the reference yourself, or let the build draw one:
+For props, omit the guide and ask for a single three-quarter view. Reject cropped feet, fused limbs, hidden handles, strong highlights and shapes that disappear at thumbnail size. Save the best take as PNG. In the CLI, use `draft new ... --image ./take.png`.
 
 ```sh
-asset-browser packs create "Dungeon Props"
-asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --takes 4
-asset-browser generate "An old wooden treasure chest bound with rusted iron bands" --kind prop --pack "Dungeon Props" --image /tmp/asset-browser-mesh-x/images/an-old-wooden-treasure-chest-bound-with-2.png
-asset-browser generate "a wiry green-skinned goblin warrior with leather scraps" --kind character --pack "Dungeon Props"
-asset-browser generate "a heap of old bones" --kind prop --pack "Dungeon Props" --size 0.9 --quality draft --triangles 20000
 asset-browser models                # which model is loaded, and the jobs that wait for theirs
 asset-browser models load kimodo    # or: trellis2, pixal3d, flux2, flux3, hidream, audio
 asset-browser models unload
@@ -161,7 +170,7 @@ asset-browser models folder         # where the downloads are, and their sizes
 asset-browser models move /mnt/d/models
 ```
 
-The first `generate` prints the paths of its reference images. The second builds the one you picked: a prop's `--size` is the length of its longest side in meters, also when it lies flat, and is estimated when you leave it out, which is better than a guess. Characters are scaled to the mannequin. Without `--image`, the build draws one reference and uses it. `--images local` draws with FLUX.2 klein instead of OpenAI. The CLI shows each step as it goes. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
+`--auto` goes through every step without stopping, and with `--pack` it saves the result too. Mesh jobs wait for sound generation and import to finish, and the other way around, since all of them need the GPU.
 
 Check the saved `.glb.json` for `imageOrigin`, `imageSeed` (if known), selected reconstruction seed, requested and actual triangle counts and warnings in `delivery`. An unknown image model is null. Older packs may lack these fields. Check the mesh in motion and from behind before accepting it; the automatic checks cannot certify anatomy or catch all holes.
 
@@ -169,7 +178,7 @@ Each mesh is saved in the pack as a GLB for Browse, an FBX for Unreal, its Blend
 
 #### Change the delivery without regenerating
 
-New builds keep the winning inputs. Add `--no-master` to `generate` to skip that. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
+Every saved mesh keeps the inputs it was made from. In asset details choose **Check local master** to see the total disk use, change the target, or permanently remove the master and cached exports. The GLB and preview stay lightweight. Only the active FBX and its delivery receipt change, not any existing Unreal import.
 
 ```sh
 asset-browser master inspect "Dungeon Props" chest_1.glb
@@ -185,7 +194,7 @@ Back up the sibling `generated.masters` directory alongside `generated` (for a c
 
 #### Import into Unreal
 
-Normal fetch never replaces an existing generated folder. Do not delete one to change quality: placed actors and material overrides may depend on its paths. For new master-backed imports with the standard four maps, Unreal records the master ID, FBX checksum, material slot, rig paths, Nanite state and seven package checksums in `Saved/AssetBrowser/Imports` inside the project. This local receipt is not a backup. Clearing `Saved` loses the baseline, not the imported assets.
+Normal fetch never replaces an existing generated folder. Do not delete one to change quality: placed actors and material overrides may depend on its paths. All of them use one material, `Generated/M_Generated`, which the first import makes. Change it, and every generated asset in the project changes. For master-backed imports, Unreal records the master ID, FBX checksum, material slot, rig paths, Nanite state and package checksums in `Saved/AssetBrowser/Imports` inside the project. This local receipt is not a backup. Clearing `Saved` loses the baseline, not the imported assets.
 
 **Update in Unreal (Windows UE 5.9, including WSL):** Back up or commit the project. Set `ASSET_BROWSER_UNREAL_EXE` to `UnrealEditor.exe` (its `/mnt` path in WSL) before starting the configured server or CLI. Close the target project and keep it closed until the job finishes. Export the desired quality, then choose **Add to project** on one generated mesh. For an unchanged matching import, review the destination and triangle count, confirm the project is closed and choose **Update in Unreal**. An edited package, missing receipt, changed rig or different master blocks replacement. For characters, the configured skeleton and post-process assets must share a dedicated directory below `/Game/<pack>` containing their dependencies (up to 1 GiB). Older imports without matching receipts are not eligible.
 
@@ -195,9 +204,9 @@ asset-browser fetch --server 4317 --project Trial --pack "Dungeon Props" --path 
 asset-browser fetch --server 4317 --project Trial --pack "Dungeon Props" --path chest_1.glb --update TOKEN --apply
 ```
 
-Two headless editor runs build and reload the replacement in a private scratch project. The update keeps the existing material and instance, slot, package paths and Nanite setting. It replaces the mesh and its texture packages, not scene files. It does not check visual quality. Reopen the project and inspect the result. To undo a quality change, restore the cached earlier FBX and approve another update. A failed swap rolls back. After a process interruption, leave the project closed, keep `Saved` intact and use **Recover update** (or the recovery plan’s token) before trying again. Never run two tools against the same project simultaneously.
+Two headless editor runs build and reload the replacement in a private scratch project. The update keeps the path of the mesh and its material instance, the slot and the Nanite setting. It replaces the mesh, instance and textures, not scene files. An import from before the shared material moves to it, and the result lists the packages that are gone. It does not check visual quality. Reopen the project and inspect the result. To undo a quality change, restore the cached earlier FBX and approve another update. A failed swap rolls back. After a process interruption, leave the project closed, keep `Saved` intact and use **Recover update** (or the recovery plan’s token) before trying again. Never run two tools against the same project simultaneously.
 
-`fetch` imports generated meshes and motions through the project's own editor, so open the project in Unreal first. For generated props only, use `--nanite on` or `--nanite off`, or the corresponding Add dialog choice. The default `inherit` leaves Unreal's decision alone. This never toggles character Nanite or changes project settings. Each mesh gets a fresh folder under `Generated/<pack>`, under the project's `packsFolder` when it has one, and its materials are two-sided. Fetch activity and CLI results report the imported Nanite setting, not a project-wide preference. The importer compiles the parent material for Nanite only if the mesh already uses it. If Unreal reports invalid bind poses, check the time-zero fallback in the editor Output Log and inspect the running animation before accepting the character. Log detection is best effort; a custom or buffered editor log can hide warnings. For characters, set the skeleton and post-process Anim Blueprint in the project's `asset-browser.json`:
+`fetch` imports generated meshes and motions through the project's own editor, so open the project in Unreal first. For generated props only, use `--nanite on` or `--nanite off`, or the corresponding Add dialog choice. The default `inherit` leaves Unreal's decision alone. This never toggles character Nanite or changes project settings. Each mesh gets a fresh folder under `Generated/<pack>`, under the project's `packsFolder` when it has one, and its materials are two-sided. Fetch activity and CLI results report the imported Nanite setting, not a project-wide preference. If Unreal reports invalid bind poses, check the time-zero fallback in the editor Output Log and inspect the running animation before accepting the character. Log detection is best effort; a custom or buffered editor log can hide warnings. For characters, set the skeleton and post-process Anim Blueprint in the project's `asset-browser.json`:
 
 ```json
 { "characterSkeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin", "characterPostProcess": "/Game/Characters/Mannequins/Rigs/ABP_Manny_PostProcess" }
@@ -209,6 +218,12 @@ New character builds use the rigged FBX for their catalog preview and keep the p
 
 To animate a character, open the **Motion** tab on the Generate page. Describe one motion in one sentence, choose how long it is and how many takes you want. The takes play side by side on Manny; save the ones you like to a custom pack. Each says so when it clearly misses the description. Takes stay in the list until you delete them. This needs Kimodo, see [motion/README.md](../motion/README.md).
 
+From the CLI, with the server running. It saves the take without warnings, and the others stay on the Generate page:
+
+```sh
+asset-browser generate motion "A person draws a sword with the right hand" --duration 3 --pack "Guard"   # --loop, --project and --persona too
+```
+
 To save a motion made elsewhere, choose a custom pack and give its GLB, description and seed:
 
 ```sh
@@ -219,17 +234,17 @@ It becomes an animation in that pack, plays on Manny or any character with his b
 
 To add a saved motion to a game, set `characterSkeleton` in the project's `asset-browser.json` as above, open the project in Unreal and choose **Add to project** (or use `asset-browser fetch`). It becomes one animation in its own folder under `Generated/<pack>`. A motion that travels moves the character when the game uses root motion (a montage, or **Root Motion from Everything** in the Anim Blueprint) and stays in place when it doesn't. The skeleton has to be UE5 Manny's: Asset Browser compares every bone on every frame in the editor, and imports nothing when one is out of place. This needs the Blender in `meshModels`. Tested with Unreal 5.9.
 
-For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine. Claude Code plans the designs and checks the results, so the brief, the pictures and the renders go to Claude (`--vision` picks another lane). Pictures come from OpenAI, or from local FLUX.2 klein once Codex reaches its limit. Repeat `--images` to name your own order of models, like `--images flux3 --images flux2`, and pick the mesh model with `--mesh-model`; `asset-browser models list` has the ids. `--images local` is FLUX.2 klein and never draws with OpenAI. Do not run a second catalog writer.
+For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine. The smart [language model](#language-models) plans the designs and the small one checks the results, so the brief goes to the first, and the pictures and renders to the second. `--vision` picks another model for both. Pictures come from OpenAI, or from local FLUX.2 klein once Codex reaches its limit. Repeat `--images` to name your own order of models, like `--images flux3 --images flux2`, and pick the mesh model with `--mesh-model`; `asset-browser models list` has the ids. `--images local` is FLUX.2 klein and never draws with OpenAI. Do not run a second catalog writer.
 
 ```sh
 asset-browser generate collection 'Ten distinct medieval dungeon keys, one per faction, 15 cm tall' --kind prop --pack 'Dungeon Keys' --count 10 --server 4318 --auto
 ```
 
-Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50). The server creates the pack if needed. Every design is an asset on the Generate page, with all its steps, and only reaches the pack once it passes two checks: each picture must show exactly what was asked for (the right part, the right number of legs or hooks, open or closed), and the game mesh must match its picture, without holes or loose pieces. A design that gives off light also gets a glow: Claude picks which of the mesh's colors are on the glowing parts. A lid or another prop whose flat underside shows in the game gets it painted. If no picture passes, it is drawn again in other words, up to three rounds. If a mesh fails, another is built from the same picture, then from the next good one, up to four. A design that never passes is left on the Generate page with the reason at each take, where you can change it, go on from any step or save it anyway. No automatic Unreal import.
+Use one kind per collection. The brief can also be a specific list. `--count` enforces the number of designs (1–50). The server creates the pack if needed. Every design is an asset on the Generate page, with all its steps, and only reaches the pack once it passes two checks: each picture must show exactly what was asked for (the right part, the right number of legs or hooks, open or closed), and the game mesh must match its picture, without holes or loose pieces. Parts of one prop, like a chest and its lid, are drawn from the same picture of the whole, so they fit. A design that gives off light also gets a glow: Claude picks which of the mesh's colors are on the glowing parts. A lid or another prop whose flat underside shows in the game gets it painted. If no picture passes, it is drawn again in other words, up to three rounds. If a mesh fails, another is built from the same picture, then from the next good one, up to four. A design that never passes is left on the Generate page with the reason at each take, where you can change it, go on from any step or save it anyway. No automatic Unreal import.
 
 The collection report's `usage` array records completed vision turns by stage (`plan`, `picture`, `glow` or `mesh`) and item. Cached input tokens are part of input tokens, not extra tokens. These counts exclude drawing with OpenAI, Factory, unrelated sessions and local GPU work; they are not subscription percentages.
 
-The CLI must stay running. It writes its report under `collections` beside its config; each item names its `draft`, for `asset-browser draft show <id>`. Replace `--auto` with `--status` for the saved report. Rerun with the same arguments on the same machine to resume interruptions; do not run multiple coordinators. The model, `--quality` and `--triangles` options apply to designs not started yet and can change when you resume. A disconnected server job can finish in the meantime. `--run another-name` intentionally starts a new collection. Exit status is nonzero if any item is unresolved.
+The CLI must stay running. It works on three designs at a time, so one can be drawn or checked while the GPU builds another; the number in front of each progress line is the design's. It writes its report under `collections` beside its config; each item names its `draft`, for `asset-browser draft show <id>`. Replace `--auto` with `--status` for the saved report. Rerun with the same arguments on the same machine to resume interruptions; do not run multiple coordinators. The model, `--quality` and `--triangles` options apply to designs not started yet and can change when you resume. A disconnected server job can finish in the meantime. `--run another-name` intentionally starts a new collection. Exit status is nonzero if any item is unresolved.
 
 To generate a batch overnight with [factory](https://github.com/Soleone/factory) on the GPU machine, queue the
 `asset-batch` blueprint (a workwork blueprint of the user's, with Kind, Assets, Pack and Style as parameters). It needs
@@ -278,13 +293,30 @@ The command changes model previews by `(pack, path)` and preserves asset rows, t
   "unrealExe": "/mnt/d/path/to/UnrealEditor.exe",
   "audioModels": "/mnt/d/path/to/audio-models",
   "vision": ["codex:gpt-6-luna:medium", "claude:claude-haiku-5-5:medium"],
-  "limits": { "codex": { "windows": 2, "reserve": 10 }, "claude": { "windows": 2 } }
+  "limits": { "codex": { "windows": 2, "reserve": 10 }, "claude": { "windows": 2 } },
+  "llms": {
+    "smart": ["claude:claude-sonnet-5-5:medium", "codex:gpt-6.2-sol:medium"],
+    "small": ["claude:claude-haiku-5-5:medium", "codex:gpt-6-luna:medium"]
+  }
 }
 ```
 
 `vision` lists the labeling lanes. `limits` sets, per provider, how many 5-hour usage windows a lane may use in one run (`windows`; 1 stops at the first limit, unset waits for every reset) and the percent of each window left for other apps on the same account (`reserve`), read from the same usage numbers Codex and Claude Code show. The reserve covers the weekly window too, scaled by the time left in the week (10 with half the week left keeps 5%), so the quota of a week about to reset is used; a lane held by it stops for the run, since that reset is days away. `parallel` (default 1) is how many batches a lane sends at once: a lane mostly waits on the model's reply, so 3 labels about three times as fast until the quota runs out. Every command then uses them, so `asset-browser serve` alone opens the page ready to add assets to projects, and `import` stages with that worker. A flag still wins for one run, and `ASSET_BROWSER_DB` wins over `db`.
 
 Quota reads are shared within each `asset-browser` process and refreshed on demand per provider, after 60 seconds for Codex and 5 minutes for Claude, plus 0–10 seconds of random delay. On HTTP 429, the app waits for `Retry-After` (at least 60 seconds), or backs off from 10 minutes to an hour if the header is missing, invalid or `0`, then adds a random 5–15 seconds. During the cooldown, the last successful quota reading is used if available. The usage rings fade once a reading is over 7 minutes old and show `?` after 30 minutes; the tooltip keeps the old numbers.
+
+#### Language models
+
+Generating asks for a model by role, and `llms` says who fills it. These are the defaults:
+
+| Role | What it does | Without it |
+| --- | --- | --- |
+| `smart` | Plans a collection from its brief | No collections |
+| `small` | Checks pictures and game meshes, estimates sizes, finds the colors that glow | Pick and check yourself, enter sizes, choose the colors that glow |
+
+Each is a list of `provider:model:effort`, the first choice first. The next one is asked while the one before isn't installed, isn't signed in or is at its usage limit or out of credit; any other failure shows as it is. `codex` uses your ChatGPT plan and `claude` your Claude plan. `pi` reaches every provider Pi is signed in to, with the name from `pi --list-models`, like `pi:openrouter/particle-ai/particle-1:free:low`; it can cost money per use, and a `small` model has to see images. Restart Asset Browser after a change.
+
+Meshes, cutouts, motion and sound never use a language model, and neither do pictures drawn on this machine. Labels of imported packs use `vision`, whose lanes work side by side. The assistant panel, and suggestions from a project's notes, let you choose in the app.
 
 ### Browse and pick in a web page
 

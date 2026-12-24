@@ -6,7 +6,7 @@ export function Segments<Value extends string>({
   onChange,
 }: {
   label: string;
-  items: { value: Value; label: string }[];
+  items: { value: Value; label: string; disabled?: boolean }[];
   /** Empty while something in between is set. */
   value?: Value;
   onChange: (value: Value) => void;
@@ -25,6 +25,7 @@ export function Segments<Value extends string>({
               name={label}
               className="sr-only"
               checked={item.value === value}
+              disabled={item.disabled}
               onChange={() => onChange(item.value)}
             />
             {item.label}

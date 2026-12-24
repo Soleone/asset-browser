@@ -39,7 +39,8 @@ test('finish step passes --assembly and keeps separate takes per assembly mode',
     const tools = {
       onStep: () => {},
       draw: async () => [],
-      estimateSize: async () => 1,
+      estimateSize: async () => ({ size: 1.8 }),
+      drawBack: async () => ({ warning: 'No back in tests' }),
       run: async (argv) => {
         calls.push(argv);
         if (argv[0] === 'finish') {
@@ -98,7 +99,8 @@ test('metahuman preview validates preset/hair/color/motion and stores rendered v
     const tools = {
       onStep: () => {},
       draw: async () => [],
-      estimateSize: async () => 1,
+      estimateSize: async () => ({ size: 1.8 }),
+      drawBack: async () => ({ warning: 'No back in tests' }),
       run: async (argv) => {
         if (argv[0] === 'finish') {
           const outDir = argv[2];

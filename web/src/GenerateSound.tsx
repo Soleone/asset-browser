@@ -12,6 +12,7 @@ import {
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { DirectionPreview } from "@/DirectionBar";
 import {
@@ -56,6 +57,7 @@ export function GenerateSound({
   const [duration, setDuration] = useState(String(initial.duration ?? 3));
   const [takes, setTakes] = useState("1");
   const [seed, setSeed] = useState("");
+  const [stereo, setStereo] = useState(initial.stereo ?? false);
   const [selected, setSelected] = useState<string>();
   const batch = useRef<Promise<string | undefined>>(undefined);
   const [error, setError] = useState("");
@@ -91,6 +93,10 @@ export function GenerateSound({
   }, [changeJobs]);
   const job = state?.jobs.find(({ id }) => id === selected);
   const running = Boolean(job && !job.endedAt);
+  const closest = job?.results.reduce<GenerationTake | undefined>(
+    (best, take) => (take.match !== undefined && take.match > (best?.match ?? -1) ? take : best),
+    undefined,
+  );
   const locked =
     submitting || running || !choice.packs || !state || Boolean(state.setup) || !connected;
 
@@ -127,6 +133,7 @@ export function GenerateSound({
           duration: Number(duration),
           takes: Number(takes),
           ...(seed && { seed: Number(seed) }),
+          stereo,
           ...(direction && { direction }),
         },
         selected,
@@ -240,6 +247,15 @@ export function GenerateSound({
               />
             </label>
           </div>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span className="flex flex-col gap-0.5">
+              Stereo
+              <span className="text-muted-foreground">
+                For music and ambience. Sounds that come from a place in the world need mono.
+              </span>
+            </span>
+            <Switch checked={stereo} onCheckedChange={setStereo} />
+          </label>
           <PackField choice={choice} />
         </fieldset>
         <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -294,6 +310,7 @@ export function GenerateSound({
                         <span className="wrap-anywhere font-medium">
                           {take.path ?? `Take ${index + 1}`}
                         </span>
+                        {take === closest && <span>Closest to your description</span>}
                         <span className="text-muted-foreground tabular-nums">Seed {take.seed}</span>
                       </p>
                       <SoundView

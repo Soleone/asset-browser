@@ -4,7 +4,8 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-// Subscription CLIs that label batches of thumbnails: Codex (ChatGPT) and Claude Code (Claude).
+// The command-line agents that answer every question the app asks a language model: Codex (ChatGPT), Claude Code (Claude)
+// and Pi, which reaches many providers.
 const exec = promisify(execFile);
 const label = {
   type: 'object', additionalProperties: false, required: ['image', 'caption', 'tags'],
@@ -36,9 +37,12 @@ export function labelInput(asset) {
     poses.travel >= IN_PLACE_METERS ? `moving ${poses.travel} m` : 'in place'}, shown as six poses in time order, left to right then top to bottom; describe the motion and name the kind of character in a word, not its look` };
 }
 
-export class UsageLimit extends Error {
+// The agent can't answer anything now, whatever the question: it isn't installed, signed in or within its usage limit.
+export class Unavailable extends Error {}
+
+export class UsageLimit extends Unavailable {
   constructor(provider, resetAt) {
-    super(resetAt ? `${provider} usage limit; waiting for reset` : `${provider} usage limit without a reliable reset time`);
+    super(`${provider} is at its usage limit${resetAt ? ` until ${new Date(resetAt).toLocaleString()}` : ''}`);
     this.resetAt = resetAt;
   }
 }
@@ -57,7 +61,7 @@ function nextWallClock(hour, minute, meridiem, zone, now) {
 
 function usageLimit(provider, error) {
   const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`.replaceAll('\\"', '"');
-  if (!/usage limit|usage_limit_reached|rate_limit_exceeded|usage_not_included|hit your limit/i.test(output)) return null;
+  if (!/usage limit|usage_limit_reached|rate_limit_exceeded|usage_not_included|hit your limit|insufficient[ _](balance|quota)|code"?:\s*"?429/i.test(output)) return null;
   const now = Date.now();
   const epoch = /"resets_at"\s*:\s*"?(\d{10,13})\b/.exec(output)?.[1] ?? /limit reached\|(\d{10,13})\b/i.exec(output)?.[1];
   const seconds = /"resets_in_seconds"\s*:\s*(\d+)\b/.exec(output)?.[1];
@@ -114,10 +118,17 @@ const codexExec = ['exec', '--ignore-user-config', '--disable', 'shell_tool', '-
 // -i accepts comma-separated filenames, which is why only the batch's own names go there.
 const codexImages = filenames => filenames.length ? ['-i', filenames.join(',')] : [];
 
-async function codexSignedIn(executable, signal) {
-  const auth = await exec(executable, ['login', 'status'], { timeout: 15_000, signal });
-  if (!/logged in using ChatGPT/i.test(`${auth.stdout}\n${auth.stderr}`)) throw new Error('Codex must be signed in with ChatGPT, not an API key');
+// Runs an agent's own sign-in check. signedIn reads what it printed.
+async function checkSignIn(executable, args, signal, signedIn, message) {
+  const { stdout, stderr } = await exec(executable, args, { timeout: 15_000, signal }).catch(error => {
+    signal?.throwIfAborted();
+    throw new Unavailable(error.code === 'ENOENT' ? `${executable} isn't installed` : message);
+  });
+  if (!signedIn(stdout, stderr)) throw new Unavailable(message);
 }
+
+const codexSignedIn = (executable, signal) => checkSignIn(executable, ['login', 'status'], signal,
+  (stdout, stderr) => /logged in using ChatGPT/i.test(`${stdout}\n${stderr}`), 'Codex must be signed in with ChatGPT, not an API key');
 
 function codexAsker({ model, effort, signal }) {
   const executable = codexExecutable();
@@ -143,8 +154,8 @@ function claudeAsker({ model, effort, signal }) {
   let signedIn = false;
   return async (question, answerSchema, images = [], onUsage) => {
     if (!signedIn) {
-      const auth = JSON.parse((await exec(executable, ['auth', 'status'], { timeout: 15_000, signal })).stdout);
-      if (auth.authMethod !== 'claude.ai') throw new Error('Claude Code must be signed in with a Claude subscription, not an API key');
+      await checkSignIn(executable, ['auth', 'status'], signal, stdout => JSON.parse(stdout).authMethod === 'claude.ai',
+        'Claude Code must be signed in with a Claude subscription, not an API key');
       signedIn = true;
     }
     return inBatchDirectory(images, async (cwd, filenames) => {
@@ -157,6 +168,36 @@ function claudeAsker({ model, effort, signal }) {
       if (result.is_error) throw usageLimit('Claude', { stdout }) ?? new Error(`Claude failed: ${String(result.result).slice(0, 300)}`);
       if (result.usage) onUsage?.(result.usage);
       return result.structured_output;
+    });
+  };
+}
+
+// Whether an answer has the shape a schema asks for, of the few kinds of schema used here.
+function fits(schema, value) {
+  if (schema.enum) return schema.enum.includes(value);
+  if (schema.type === 'object') return value !== null && typeof value === 'object' && Object.entries(schema.properties).every(([key, inner]) => fits(inner, value[key]));
+  if (schema.type === 'array') return Array.isArray(value) && value.every(item => fits(schema.items, item));
+  return schema.type === 'integer' ? Number.isInteger(value) : typeof value === schema.type;
+}
+
+// Pi can't hold a model to a schema, so it is asked for in words and checked here.
+function piAsker({ model, effort, signal }) {
+  const executable = process.env.ASSET_BROWSER_PI || 'pi';
+  let signedIn = false;
+  return async (question, answerSchema, images = []) => {
+    if (!signedIn) {
+      await checkSignIn(executable, ['auth', 'check', '--model', model], signal, () => true, `Pi isn't signed in for ${model}`);
+      signedIn = true;
+    }
+    return inBatchDirectory(images, async (cwd, filenames) => {
+      const { stdout } = await run(executable, ['-p', '--mode', 'text', '--offline', '--no-session', '--no-tools', '--no-mcp', '--no-extensions', '--no-skills',
+        '--no-prompt-templates', '--no-context-files', '--no-themes', '--no-approve', '--model', model, '--thinking', effort,
+        '--system-prompt', 'Reply only with the requested JSON.', '--', ...filenames.map(name => `@${name}`),
+        `${question}\n\nReply only with JSON that fits this schema: ${JSON.stringify(answerSchema)}`], { cwd, signal, provider: 'Pi' });
+      let answer;
+      try { answer = JSON.parse(stdout.slice(stdout.indexOf('{'), stdout.lastIndexOf('}') + 1)); } catch { /* fails the check below */ }
+      if (!fits(answerSchema, answer)) throw new Error(`${model} didn't answer in the form asked for`);
+      return answer;
     });
   };
 }
@@ -179,22 +220,54 @@ export function codexPainter(signal) {
   };
 }
 
-const providers = { codex: codexAsker, claude: claudeAsker };
+const providers = { codex: codexAsker, claude: claudeAsker, pi: piAsker };
+const providerNames = { codex: 'ChatGPT', claude: 'Claude', pi: 'Pi' };
 
-// A vision spec is provider:model:effort, e.g. codex:gpt-6-luna:medium or claude:claude-haiku-5-5:medium.
+// What is asked by role instead of by model. smart plans and writes, small looks at pictures and answers in a few words.
+// Each is a list in order of preference, which "llms" in the config file replaces.
+export const defaultLlms = {
+  smart: ['claude:claude-sonnet-5-5:medium', 'codex:gpt-6.2-sol:medium'],
+  small: ['claude:claude-haiku-5-5:medium', 'codex:gpt-6-luna:medium'],
+};
+
+// A spec is provider:model:effort, e.g. codex:gpt-6-luna:medium, claude:claude-haiku-5-5:medium or
+// pi:openrouter/some/model:free:low. Only Pi's models can have a colon in them.
 export function parseVision(spec) {
-  const [provider, model, effort, ...rest] = spec.split(':');
-  if (!providers[provider] || !model || !effort || rest.length) {
-    throw new Error(`Invalid --vision ${spec}; expected provider:model:effort with provider ${Object.keys(providers).join(' or ')}`);
+  const [, provider, model, effort] = /^(\w+):(.+):(\w+)$/.exec(spec) ?? [];
+  if (!Object.hasOwn(providers, provider ?? '') || (provider !== 'pi' && model.includes(':'))) {
+    throw new Error(`Invalid model ${spec}; expected provider:model:effort with provider ${Object.keys(providers).join(', ')}`);
   }
   return { provider, model, effort, analyzer: `${spec}:thumbnail-v1` };
 }
 
-// Asks one subscription CLI a question about images and returns its answer in the given JSON schema.
+// Asks one agent a question about images and returns its answer in the given JSON schema.
 export const asker = ({ provider, model, effort }, signal) => providers[provider]({ model, effort, signal });
+
+// Tries each lane in order and goes on to the next while one is unavailable. One at its usage limit isn't tried again
+// before the reset. limited remembers that, by position, for later calls with the same lanes.
+export function firstAvailable(lanes, limited = new Map()) {
+  return async (...args) => {
+    let unavailable;
+    for (const [i, lane] of lanes.entries()) {
+      if (limited.get(i)?.until > Date.now()) continue;
+      try { return await lane(...args); } catch (error) {
+        if (!(error instanceof Unavailable)) throw error;
+        unavailable ??= error;
+        if (error instanceof UsageLimit) limited.set(i, { error, until: error.resetAt ?? Date.now() + 30 * 60_000 });
+      }
+    }
+    const [next] = [...limited.values()].filter(({ until }) => until > Date.now()).sort((a, b) => a.until - b.until);
+    throw next?.error ?? unavailable;
+  };
+}
+
+export const askFirst = (specs, signal, limited) => firstAvailable(specs.map(spec => asker(parseVision(spec), signal)), limited);
+
+/** The names of who a list of specs sends its questions to. */
+export const askedNames = specs => [...new Set(specs.map(spec => providerNames[parseVision(spec).provider]))];
 
 export function labeler(vision, signal) {
   const ask = asker(vision, signal);
-  const name = vision.provider === 'codex' ? 'Codex' : 'Claude';
+  const name = { codex: 'Codex', claude: 'Claude', pi: 'Pi' }[vision.provider];
   return async (images, subjects) => parseLabels(name, (await ask(prompt(subjects), schema, images))?.labels, images.length);
 }

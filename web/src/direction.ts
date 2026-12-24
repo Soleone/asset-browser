@@ -1,4 +1,4 @@
-import type { Projects } from "@/api";
+import { type Projects, loadPersonas, savePersonas } from "@/api";
 
 export type Medium = "Prop" | "Character" | "Creature" | "Sound" | "Motion";
 export type Layer = "Project" | "Persona";
@@ -8,8 +8,13 @@ export type Brief = {
   name: string;
   general: string;
   cues: Partial<Record<Medium, string>>;
+  /** A project's: what its pictures are drawn like, and the ids of up to three examples. */
+  style?: string;
+  pictures?: string[];
 };
 export type Library = Record<Layer, { active: string; records: Brief[] }>;
+/** revision counts their changes, so a page can't undo what another one saved. */
+export type Personas = Library["Persona"] & { revision: number };
 
 export type Snapshot = {
   medium: Medium;
@@ -57,26 +62,14 @@ export const projectBriefs = (
   })),
 });
 
-export function loadPersonas(): Library["Persona"] {
-  try {
-    const group = (JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Library>)
-      .Persona;
-    if (!group || !Array.isArray(group.records)) return emptyLibrary().Persona;
-    const records = group.records.filter(
-      (r): r is Brief =>
-        Boolean(r) &&
-        typeof r.id === "string" &&
-        typeof r.name === "string" &&
-        typeof r.revision === "number",
-    );
-    return { active: records.some((r) => r.id === group.active) ? group.active : "", records };
-  } catch {
-    return emptyLibrary().Persona;
-  }
-}
-
-export function savePersonas(personas: Library["Persona"]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ Persona: personas }));
+/** Personas lived in the browser before the server kept them. Its first page to open hands them over. */
+export async function openPersonas(): Promise<Personas> {
+  const personas = await loadPersonas();
+  const kept = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Library>;
+  if (!kept.Persona || personas.revision) return personas;
+  const saved = await savePersonas({ ...kept.Persona, revision: 0 });
+  localStorage.removeItem(STORAGE_KEY);
+  return saved;
 }
 
 export function selected(group: Library[Layer]) {

@@ -7,13 +7,14 @@ import { startAudioWorker } from './audio-worker.js';
 import { indexFolderSound } from './folders.js';
 import { approvedDirection } from './direction.js';
 import { generationQueue } from './generation-queue.js';
+import { startWorker } from './sounds.js';
 
 const model = 'stabilityai/stable-audio-3-medium';
 /** What the queue calls the sound model. */
 export const soundModel = 'audio';
 const maxSeed = 2 ** 32 - 1;
 
-export function soundRequest({ pack, prompt, duration = 3, takes = 1, seed }) {
+export function soundRequest({ pack, prompt, duration = 3, takes = 1, seed, stereo = false }) {
   if (typeof pack !== 'string' || !pack) throw new Error('Choose a custom pack');
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a prompt of 1 to 2000 characters');
   if (!Number.isFinite(duration) || duration < 0.5 || duration > 30) throw new Error('Duration must be from 0.5 to 30 seconds');
@@ -21,7 +22,8 @@ export function soundRequest({ pack, prompt, duration = 3, takes = 1, seed }) {
   if (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed + takes - 1 > maxSeed)) {
     throw new Error(`Seed and all subsequent takes must be integers from 0 to ${maxSeed}`);
   }
-  return { pack, prompt: prompt.trim(), duration, takes, seed };
+  if (typeof stereo !== 'boolean') throw new Error('Choose mono or stereo');
+  return { pack, prompt: prompt.trim(), duration, takes, seed, stereo };
 }
 
 // Publish the take last so a scanner never sees it without its metadata. A hard link reserves the final name
@@ -142,6 +144,22 @@ export function generationJobs(db, previews, packs, configuredPython) {
     return { pack, path, file, seed: metadata.seed, preview: `/previews/${basename(asset.media.find(entry => entry.role === 'audio').file)}` };
   }
 
+  // Scores each take against the description. The takes are fine without it, so a missing model only costs the scores.
+  async function compare(job, draft) {
+    job.progress = 'Comparing the takes with your description';
+    publish(job);
+    try {
+      const judge = startWorker('match', closing.signal);
+      try {
+        await judge.next();
+        const files = job.results.map(({ id, file }) => file ?? draft.takes.get(id).temporary);
+        const { matches, error } = await judge.ask(JSON.stringify({ text: job.prompt, files }));
+        if (error) throw new Error(error);
+        job.results.forEach((result, i) => { result.match = matches[i]; });
+      } finally { await judge.close(); }
+    } catch (error) { console.error(`Takes were not compared: ${error.message}`); }
+  }
+
   async function run(job, direction) {
     const draft = drafts.get(job.id);
     const stopped = () => job.state === 'stopping' || closing.signal.aborted || draft?.discarded;
@@ -162,13 +180,13 @@ export function generationJobs(db, previews, packs, configuredPython) {
         const temporary = join(draft?.directory ?? directory, `.${id}.part`);
         try {
           const seed = job.seed === undefined ? undefined : job.seed + i;
-          const answer = await worker.ask(JSON.stringify({ prompt: direction?.effective ?? job.prompt, duration: job.duration, seed, out: temporary }));
+          const answer = await worker.ask(JSON.stringify({ prompt: direction?.effective ?? job.prompt, duration: job.duration, seed, stereo: job.stereo, out: temporary }));
           if (answer.error) throw new Error(answer.error);
           queue.holds(answer.gb);
           if (answer.file !== temporary || !Number.isInteger(answer.seed) || answer.seed < 0 || answer.seed > maxSeed
             || (seed !== undefined && seed !== answer.seed)) throw new Error('Invalid response from the generation worker');
           if (closing.signal.aborted || draft?.discarded) break;
-          const metadata = { prompt: job.prompt, seed: answer.seed, duration: job.duration, model, createdAt: new Date().toISOString() };
+          const metadata = { prompt: job.prompt, seed: answer.seed, duration: job.duration, ...(job.stereo && { stereo: true }), model, createdAt: new Date().toISOString() };
           if (direction) metadata.direction = direction;
           if (draft) {
             const { convertMedia } = await import('./media.js');
@@ -183,6 +201,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
           publish(job);
         } finally { if (!draft?.takes.has(id)) rmSync(temporary, { force: true }); }
       }
+      if (job.results.length > 1 && !stopped()) await compare(job, draft);
     } catch (error) {
       job.error = String(error.stderr || error.message).trim();
       await unload();
@@ -243,7 +262,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       const saving = (async () => {
         try {
           copyFileSync(audio.temporary, staged, constants.COPYFILE_EXCL);
-          const saved = { ...await saveTake(job.pack, directory, staged, audio.metadata), id: take, preview: current.preview };
+          const saved = { ...current, ...await saveTake(job.pack, directory, staged, audio.metadata), preview: current.preview };
           rmSync(audio.temporary, { force: true });
           job.results = job.results.map(result => result.id === take ? saved : result);
           if (drafts.has(id) && !draft.discarded) publish(job);

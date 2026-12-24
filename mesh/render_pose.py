@@ -11,6 +11,9 @@ from mathutils import Vector
 source, out = (Path(a) for a in sys.argv[sys.argv.index("--") + 1:])
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=str(source))
+sys.path.insert(0, str(Path(__file__).parent))
+from open_hands import open_hands
+open_hands(next(o for o in bpy.context.scene.objects if o.type == "ARMATURE"))
 meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
 points = [o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box]
 low = Vector(min(p[i] for p in points) for i in range(3))

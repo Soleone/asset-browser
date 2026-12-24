@@ -4,33 +4,31 @@
 usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0] [--skin-of m]
        python3 make.py cutout <image> <out.png> [--skin-of m]
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
-                                     [--skin-of m]
+                                     [--back cutout] [--skin-of m]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
-                                     [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"] [--build wolf]
-       python3 make.py build <kind> <out> <image> [--size m] [--quality standard] [--takes n] [--triangles n]
+                                     [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"] [--match]
+                                     [--pivot stands|hangs|wall|door|lid] [--build wolf]
        python3 make.py motion <out> <manny.glb> --prompt <text> [--duration 4] [--takes 3] [--loop] --seed n
        python3 make.py serve
 kind is prop, character or creature. Props and creatures need --size, the real length of their longest side in meters.
 build only makes props and characters. Needs MESH_MODELS (the folder setup.sh fills) and HF_HOME. Each stage runs in its own
 Python env, so this file needs only the standard library. Progress goes to stdout as "step: ..." lines and each result
-as one JSON line. build writes <out>/{cutout,mesh,clean/<take>,rig} and <out>/<image>.json, which lists every take's
-open edges and the pick. Characters also report pose and reference checks for each take.
+as one JSON line, with the open edges of the mesh and, for characters, its pose and reference checks.
 serve keeps the last model loaded between jobs, one at a time: it takes the arguments of one command per stdin line, as a
 JSON array, and ends each with a JSON line holding "end" (null, or the error). ["load", <name>] only loads a model. "model:
 loading <name>", "model: ready <name>" and "model: off" lines follow its state, "memory: <GB>" what it holds on the GPU.
 Closing stdin stops everything, even mid-job.
 motion writes takes of an animation for UE5 Manny, whose mesh it needs, with the scripts in ../motion. Each take's result
 comes as soon as it is on Manny, in any order. "phase: generate" and "phase: fit" lines mark when those parts start.
-cutout, mesh and finish are build's steps one at a time, for a pipeline that stops between them.
 --skin-of takes the retained inputs of a finished asset: images paints over its picture, cutout keeps its outline and
 mesh keeps its shape, with new colors and materials.
+--back shows TRELLIS.2 the same thing from behind too.
 """
 import argparse, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from selection import pick_character
 from master import retain, restore
 
 HERE = Path(__file__).parent
@@ -44,7 +42,7 @@ TRELLIS = MODELS / "trellis2"
 PIXAL = MODELS / "pixal3d"
 BLENDER = MODELS / "blender"
 # setup.sh renders the mannequin's A-pose: characters are drawn over it and rigged on its skeleton.
-POSE = MODELS / "mannequin/pose.png"
+POSE = MODELS / "mannequin/pose-open.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
 MESH_MODELS = ("trellis2", "pixal3d")
 # Creatures are drawn over a grey model, so every one stands the way its rig expects.
@@ -94,18 +92,19 @@ def metahuman_base_paths():
     return head, body
 
 # Props keep thin walls solid on a coarse grid and need few triangles; characters need a fine grid, 30k triangles and
-# 4K textures for faces to survive up close. Character height is rescaled to the mannequin when rigging.
+# 4K textures for faces to survive up close. Characters are this tall unless --size says otherwise.
 KINDS = {
     "prop": {"tris": 5000, "max_tris": 75000, "low_resolution": 192, "texture": 2048},
     "character": {"tris": 30000, "max_tris": 120000, "low_resolution": 512, "texture": 4096, "height": 1.8},
     "creature": {"tris": 10000, "max_tris": 40000, "low_resolution": 192, "texture": 2048},
 }
+# A prop with enough triangles to show it is rebuilt finer, which keeps carved grooves and straps clean up close.
+FINE_PROP = {"tris": 20000, "low_resolution": 384}
 # What TRELLIS spends on the surface every later step copies. Most of the time goes here, not into triangles.
 QUALITIES = {
-    "draft": {"type": "512", "takes": 1},
-    "standard": {"type": "1024_cascade", "takes": 3},
+    "draft": "512",
+    "standard": "1024_cascade",
 }
-SEEDS = [42, 1, 2, 3, 4, 5]
 
 
 class ModelStopped(Exception):
@@ -232,53 +231,13 @@ def free_gpu():
         loaded.close()
 
 
-def images(kind, out, prompt, model, takes, seed, skin_of, animal):
+def images(kind, out, prompt, model, takes, seed, skin_of, over, examples, animal):
     name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
     seeds = range(seed, seed + takes)
     figure = (animal if animal in POSES else "legs") if kind == "creature" else kind
-    with original(skin_of, "reference.png") if skin_of else nullcontext([POSES.get(figure)]) as [pose]:
-        draw(model, on_line=relay, out=out, prompts={name: prompt}, seeds=list(seeds), pose=pose)
+    with original(skin_of, "reference.png") if skin_of else nullcontext([over or POSES.get(figure)]) as [pose]:
+        draw(model, on_line=relay, out=out, prompts={name: prompt}, seeds=list(seeds), pose=pose, examples=examples)
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in seeds]}), flush=True)
-
-
-def build(kind, out, image, size, quality, takes, triangles, keep):
-    settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True)
-    check_triangles(kind, settings["tris"])
-    measure = real_size(kind, size)
-    loaded.load("trellis2")
-    step("Cutting out the reference")
-    cutout = out / "cutout" / f"{image.stem}.png"
-    loaded.ask("trellis2", cutout=image, out=cutout)
-    seeds = SEEDS[:takes or QUALITIES[quality]["takes"]]
-    candidates, lost = {}, 0
-    for i, seed in enumerate(seeds):
-        take = f"{image.stem}-s{seed}"
-        of = f"take {i + 1} of {len(seeds)}"
-        step(f"Building {of}")
-        try:
-            loaded.ask("trellis2", image=cutout, out=out / "mesh" / take, seed=seed, type=QUALITIES[quality]["type"],
-                       lows=[settings["tris"]], low_resolution=settings["low_resolution"], kind=kind)
-        except ModelStopped as error:
-            print(f"Skipping {take}: {error}", file=sys.stderr)
-            lost += 1
-            continue
-        candidates[take] = clean(kind, out, take, cutout, measure, settings, of)
-        # Props keep the first take with the fewest open edges, so none can beat one without any.
-        if kind == "prop" and not candidates[take]["open_edges"]:
-            break
-    if not candidates:
-        raise ModelStopped("The mesh model stopped on every take, usually because the GPU ran out of memory")
-    result = deliver(kind, out, candidates, cutout, settings, "grid")
-    result["delivery"]["quality"] = quality
-    if lost:
-        result["delivery"]["warnings"].append(f"{lost} of {len(seeds)} takes failed; picked from the rest.")
-    if keep:
-        pick = result["pick"]
-        archive = out / f"{image.stem}.master"
-        retain(archive, out / "mesh" / f"{pick}.ply", image, cutout, kind, settings, candidates[pick]["height"],
-               json.loads((out / "mesh" / f"{pick}.json").read_text()))
-        result["master"] = str(archive)
-    finish(out, image.stem, result)
 
 
 def cut_out(image, out, skin_of):
@@ -297,18 +256,28 @@ def build_skin(cutout, stem, seed, master):
         loaded.ask("trellis2", skin_of=mesh / "winner.ply", image=cutout, out=stem, seed=seed)
         for low in mesh.glob("winner_*.ply"):
             shutil.copyfile(low, stem.with_name(low.name.replace("winner", stem.name)))
+        notes_file = stem.with_name(f"{stem.name}.json")
+        grids = json.loads((mesh / "winner.json").read_text()).get("grids", {})
+        notes_file.write_text(json.dumps({**json.loads(notes_file.read_text()), "grids": grids}, indent=2))
 
 
-def build_mesh(kind, cutout, stem, model, quality, seed, triangles):
+def rebuild_grid(kind, triangles):
+    fine = kind == "prop" and triangles >= FINE_PROP["tris"]
+    return (FINE_PROP if fine else KINDS[kind])["low_resolution"]
+
+
+def build_mesh(kind, cutout, stem, model, quality, seed, triangles, back):
     triangles = triangles or KINDS[kind]["tris"]
     check_triangles(kind, triangles)
-    pipeline_type = QUALITIES[quality]["type"]
+    pipeline_type = QUALITIES[quality]
     if model == "pixal3d" and pipeline_type not in ("1024_cascade", "1536_cascade"):
         raise ValueError(f"Pixal3D does not support {quality} quality ({pipeline_type}); use standard")
     loaded.load(model)
     step("Building the mesh")
-    loaded.ask(model, image=cutout, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
-               low_resolution=KINDS[kind]["low_resolution"], kind=kind)
+    loaded.ask(model, image=cutout, back=back, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
+               low_resolution=rebuild_grid(kind, triangles), kind=kind)
+    notes = json.loads(stem.with_name(f"{stem.name}.json").read_text())
+    print(json.dumps({"open_edges": notes["open_edges"][str(triangles)]}), flush=True)
 
 
 def paint_underside(mesh, look):
@@ -323,20 +292,27 @@ def paint_underside(mesh, look):
     run(*tool, "paint", mesh, folder / "painted-0.png")
 
 
-def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly="freeform", animal=None):
+def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly, match, pivot, animal):
     if assembly != "freeform" and kind != "character":
         raise ValueError("MetaHuman assembly only applies to characters")
     if (kind == "creature") != bool(animal):
         raise ValueError("Creatures need --build, and only they have one")
     settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow, assembly=assembly,
-                    build=animal, size=size)
+                    match=match, pivot=pivot, build=animal, size=size)
     check_triangles(kind, settings["tris"])
     measure = real_size(kind, size)
     free_gpu()
-    if not stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
+    notes_file = stem.with_name(f"{stem.name}.json")
+    notes = json.loads(notes_file.read_text())
+    if stem.with_name(f"{stem.name}_{settings['tris']}.ply").exists():
+        settings["low_resolution"] = notes.get("grids", {}).get(str(settings["tris"]), settings["low_resolution"])
+    else:
         step("Simplifying the mesh")
+        settings["low_resolution"] = rebuild_grid(kind, settings["tris"])
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", stem.with_name(f"{stem.name}.ply"), settings["tris"],
             settings["low_resolution"], kind)
+        notes.setdefault("grids", {})[str(settings["tris"])] = settings["low_resolution"]
+        notes_file.write_text(json.dumps(notes, indent=2))
     # clean and deliver expect the mesh inside their output folder.
     inputs = out / "mesh"
     inputs.mkdir(parents=True)
@@ -345,10 +321,8 @@ def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside
             shutil.copyfile(file, inputs / file.name)
     if underside:
         paint_underside(inputs / f"{stem.name}.ply", underside)
-    take = clean(kind, out, stem.name, cutout, measure, settings, "the mesh")
-    if take.get("rig_failed"):
-        raise ValueError("The rig didn't fit this mesh, often because an arm or leg is missing. Try another mesh take.")
-    result = deliver(kind, out, {stem.name: take}, cutout, settings, "grid")
+    take = clean(kind, out, stem.name, cutout, measure, settings)
+    result = deliver(kind, out, stem.name, take, cutout, settings, "grid")
     result["master"] = str(out / "winner.master")
     result["delivery"]["underside"] = underside
     settings["glow"] = result["delivery"]["glow"]
@@ -360,7 +334,7 @@ def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside
 
 def real_size(kind, size):
     if kind == "character":
-        return ("--height", KINDS[kind]["height"])
+        return ("--height", size or KINDS[kind]["height"])
     if not size:
         raise ValueError(f"A {kind} needs --size, the length of its longest side in meters")
     return ("--size", size)
@@ -385,10 +359,11 @@ def replay(kind, out, archive, target, route):
         run(TRELLIS / "env/bin/python", HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
                 "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow"),
-                "assembly": recipe.get("assembly", "freeform"), "build": recipe.get("build"), "size": recipe.get("size")}
+                "assembly": recipe.get("assembly", "freeform"), "match": recipe.get("match"),
+                "pivot": recipe.get("pivot", "stands"), "build": recipe.get("build"), "size": recipe.get("size")}
     cutout = out / "winner.png"
-    take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings, "the winning take")
-    result = deliver(kind, out, {"winner": take}, cutout, settings, route)
+    take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings)
+    result = deliver(kind, out, "winner", take, cutout, settings, route)
     mouth = 3000 if kind == "creature" else 0  # up to 32 teeth, a tongue and a lining come on top
     if not 0 < result["delivery"]["triangles"] <= target * 1.05 + mouth:
         raise ValueError("Invalid export triangle count")
@@ -397,14 +372,19 @@ def replay(kind, out, archive, target, route):
     finish(out, "winner", result)
 
 
-def clean(kind, out, take, cutout, measure, settings, of):
+def clean(kind, out, take, cutout, measure, settings):
     """Unwraps, bakes and (characters) rigs one take; returns the measurements takes are compared by."""
-    step(f"Baking {of}")
+    step("Baking the mesh")
     tris = settings["tris"]
     folder = out / "clean" / take
     options = ["--reference", cutout] if kind == "character" else []
+    if kind != "prop":
+        options.append("--rigged")
     if settings.get("occlusion"):
         options.append("--occlusion")
+    if settings.get("match"):
+        options += ["--match", cutout]
+    options += ["--pivot", settings["pivot"]]
     if glow := settings.get("glow"):
         options += ["--glow", glow["strength"]]
         if glow.get("colors"):
@@ -419,17 +399,15 @@ def clean(kind, out, take, cutout, measure, settings, of):
         animate(folder / f"{take}_{tris}.glb", folder, settings["build"], settings["size"])
         return {"open_edges": edges, "height": stats["height_m"]}
     assembly = settings.get("assembly", "freeform")
-    step(f"Assembling {of}" if assembly != "freeform" else f"Rigging and checking {of}")
+    step("Assembling the character" if assembly != "freeform" else "Rigging and checking the character")
     try:
         if assembly != "freeform":
             mh_head, mh_body = metahuman_base_paths()
             blender("human_assemble.py", assembly, mh_head, mh_body, folder / f"{take}_{tris}.fbx", out / "rig")
         else:
             blender("rig.py", MANNEQUIN, folder / f"{take}_{tris}.fbx", out / "rig")
-    except subprocess.CalledProcessError:
-        # A malformed candidate (e.g. a missing arm) must not discard the other rigs.
-        print(f"Skipping {take}: rigging failed", file=sys.stderr)
-        return {"open_edges": edges, "height": stats["height_m"], "rig_failed": True}
+    except subprocess.CalledProcessError as error:
+        raise ValueError("The rig didn't fit this mesh, often because an arm or leg is missing. Try another mesh take.") from error
     rig = json.loads((out / "rig" / f"{take}.json").read_text())
     return {"open_edges": edges, "height": stats["height_m"], "reference_detail": stats["reference_detail"],
             "forearm_cm": max(rig["limb_offset_cm"][f"lowerarm_{s}"] for s in ("l", "r")),
@@ -487,9 +465,7 @@ def animate(mesh, folder, build, size):
                 shutil.copyfile(file, folder / file.name)
 
 
-def deliver(kind, out, candidates, cutout, settings, route):
-    edges = {take: candidate["open_edges"] for take, candidate in candidates.items()}
-    pick = pick_character(candidates) if kind == "character" else min(edges, key=edges.get)
+def deliver(kind, out, pick, measured, cutout, settings, route):
     tris = settings["tris"]
     lod = f"lod{tris}"
     low = out / "clean" / pick / f"{pick}_{tris}"
@@ -503,7 +479,7 @@ def deliver(kind, out, candidates, cutout, settings, route):
         warnings.append("Surface refit skipped; kept original simplified geometry.")
     if not (out / "mesh" / f"{pick}.material.npy").exists():
         warnings.append("Missing scalar maps; used matte fallback.")
-    result = {"kind": kind, "image": str(cutout), "open_edges": edges, "pick": pick, "glb": f"{low}.glb",
+    result = {"kind": kind, "image": str(cutout), "open_edges": measured["open_edges"], "glb": f"{low}.glb",
               "preview": f"{low}-preview.png", "fbx": f"{low}.fbx", "stats": str(stats_file), "palette": stats.get("palette"),
               "delivery": {"seed": reconstruction["seed"], "pipeline": reconstruction["pipeline_type"],
                            "model": reconstruction["model"], "cutoutModel": "ZhengPeng7/BiRefNet",
@@ -512,7 +488,7 @@ def deliver(kind, out, candidates, cutout, settings, route):
                            "sizeCm": [round(side * 100, 1) for side in stats["size_m"]],
                            "textureSize": settings["texture"], "grid": settings["low_resolution"],
                            "route": route, "recipe": 1, "refit": stats.get(f"{lod}_refit", False),
-                           "glow": stats.get("glow"), "warnings": warnings}}
+                           "pivot": settings["pivot"], "glow": stats.get("glow"), "glass": stats.get("glass", False), "warnings": warnings}}
     if kind == "creature":
         rigged = low.with_name("rigged")
         made = json.loads(rigged.with_suffix(".json").read_text())
@@ -523,15 +499,14 @@ def deliver(kind, out, candidates, cutout, settings, route):
         result["delivery"].update(triangles=made["triangles"], build=settings["build"],
                                   sizeCm=[round(side * 100, 1) for side in made["size_m"]])
     if kind == "character":
-        picked = candidates[pick]
-        if not picked["reference_detail"]:
+        if not measured["reference_detail"]:
             warnings.append("Reference alignment failed; kept baked color.")
-        if picked["forearm_cm"] > 2:
+        if measured["forearm_cm"] > 2:
             warnings.append("Forearm offset exceeds 2 cm.")
-        if picked["max_stretch_mm"] > 100:
+        if measured["max_stretch_mm"] > 100:
             warnings.append("Pose test stretched an edge by more than 10 cm.")
-        result["candidates"] = candidates
-        result["reference_detail"] = picked["reference_detail"]
+        result["pose"] = {key: measured[key] for key in ("forearm_cm", "max_stretch_mm", "stretched_edges")}
+        result["reference_detail"] = measured["reference_detail"]
         result["fbx"] = str(out / "rig" / f"{pick}_rigged.fbx")
         result["rig"] = str(out / "rig" / f"{pick}.json")
         hands_fbx = out / "rig" / f"{pick}_hands.fbx"
@@ -585,24 +560,22 @@ def finish(out, name, result):
 def execute(argv):
     args = parser.parse_args(argv)
     if args.step == "images":
-        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of, args.build)
+        images(args.kind, args.out, args.prompt, args.model, args.takes, args.seed, args.skin_of, args.over, args.examples, args.build)
     elif args.step == "cutout":
         cut_out(args.image, args.out, args.skin_of)
     elif args.step == "mesh" and args.skin_of:
         build_skin(args.cutout, args.stem, args.seed, args.skin_of)
     elif args.step == "mesh":
-        build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles)
+        build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles, args.back)
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
                     {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
-                    args.assembly, args.build)
+                    args.assembly, args.match, args.pivot, args.build)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
     elif args.step == "export":
         replay(args.kind, args.out, args.archive, args.target, args.route)
-    elif args.step == "build":
-        build(args.kind, args.out, args.image, args.size, args.quality, args.takes, args.triangles, args.retain)
     elif args.step == "motion":
         motion(args.out, args.body, args.prompt, args.duration, args.takes, args.seed, args.loop)
     elif args.step == "load":
@@ -640,6 +613,8 @@ p.add_argument("--model", choices=IMAGE_PY, default="flux2")
 p.add_argument("--takes", type=int, default=4)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--skin-of", type=Path)
+p.add_argument("--examples", type=Path, nargs="+", default=[], help="pictures that show the look")
+p.add_argument("--over", type=Path, help="a picture to change as the prompt says")
 p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS))
 p = sub.add_parser("cutout")
 p.add_argument("image", type=Path)
@@ -653,6 +628,7 @@ p.add_argument("--model", choices=MESH_MODELS, default="trellis2")
 p.add_argument("--quality", choices=QUALITIES, default="standard")
 p.add_argument("--seed", type=int, required=True)
 p.add_argument("--triangles", type=int)
+p.add_argument("--back", type=Path)
 p.add_argument("--skin-of", type=Path)
 p = sub.add_parser("finish")
 p.add_argument("kind", choices=KINDS)
@@ -665,6 +641,8 @@ p.add_argument("--triangles", type=int)
 p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
+p.add_argument("--match", action="store_true", help="give the mesh the colors of the cutout")
+p.add_argument("--pivot", choices=["stands", "hangs", "wall", "door", "lid"], default="stands", help="how the prop is used, which decides its origin")
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
 p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS), help="the animal a creature is built like")
 p = sub.add_parser("motion")
@@ -678,15 +656,6 @@ p.add_argument("--loop", action="store_true", help="keep the part that repeats, 
 p = sub.add_parser("load")
 p.add_argument("model", choices=[*MESH_MODELS, *IMAGE_PY, "kimodo"])
 sub.add_parser("serve")
-p = sub.add_parser("build")
-p.add_argument("kind", choices=["prop", "character"])
-p.add_argument("out", type=Path)
-p.add_argument("image", type=Path)
-p.add_argument("--size", type=float)
-p.add_argument("--quality", choices=QUALITIES, default="standard")
-p.add_argument("--takes", type=int, choices=range(1, len(SEEDS) + 1), help="most takes to choose the best from")
-p.add_argument("--triangles", type=int)
-p.add_argument('--retain', action='store_true')
 p = sub.add_parser('preview')
 p.add_argument('fbx', type=Path)
 p = sub.add_parser('export')

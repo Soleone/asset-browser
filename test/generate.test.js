@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openCatalog, search } from '../src/catalog.js';
 import { customPacks } from '../src/custom-packs.js';
+import { planFetch } from '../src/fetch.js';
 import { generationJobs } from '../src/generate.js';
 import { meshJobs } from '../src/mesh-generate.js';
 import { addFolder, packId, scanFolders } from '../src/folders.js';
@@ -48,10 +49,10 @@ test('generate.target: custom packs include empty packs and reject unsafe names,
   assert.throws(() => packs.target(separate), /custom pack/);
 });
 
-async function serveGeneration(t, { db, file, previews }) {
+async function serveGeneration(t, { db, file, previews, embedder = null }) {
   const original = process.env.ASSET_BROWSER_GENERATE_WORKER;
   process.env.ASSET_BROWSER_GENERATE_WORKER = fake;
-  const server = await serve(db, previews, 0, null, null, null, { file });
+  const server = await serve(db, previews, 0, embedder, null, null, { file });
   if (original === undefined) delete process.env.ASSET_BROWSER_GENERATE_WORKER;
   else process.env.ASSET_BROWSER_GENERATE_WORKER = original;
   const port = server.address().port;
@@ -131,6 +132,17 @@ test('generate.delete: delete only sound files owned by a custom pack', { skip: 
   assert.equal((await read('custom-packs')).packs[0].sounds, 0);
 });
 
+test('browse.search: a generated asset is found by a word that means the same as its description', { skip: !tools, timeout: 10_000 }, async t => {
+  const { default: embedder } = await import('./fake-embedder.mjs');
+  const { read } = await serveGeneration(t, { ...fixture(t), embedder });
+  const { pack } = (await read('custom-packs', { name: 'Foley' })).pack;
+  await read('generate', { pack, prompt: 'Something heavy falls into an old iron cauldron' });
+  while ((await read('search')).results.length === 0) await sleep(20);
+  let found = [];
+  while (!found.length) found = (await read('search?q=vessel&in=meaning')).results;
+  assert.equal(found[0].match, 'related');
+});
+
 test('generate.discard: preview drafts, pick only the wanted take, and discard on replacement or close', { skip: !tools, timeout: 10_000 }, async t => {
   const { directory, db, file, previews } = fixture(t);
   const { port, read } = await serveGeneration(t, { db, file, previews });
@@ -160,6 +172,12 @@ test('generate.discard: preview drafts, pick only the wanted take, and discard o
   assert.equal(saved.preview, wanted.preview);
   assert.equal((await read('search?q=scraping&in=source')).results.length, 1);
   assert.equal(JSON.parse(readFileSync(`${saved.file}.json`, 'utf8')).seed, wanted.seed);
+  // browse.add-sound: it goes into a project like the other generated assets.
+  const project = join(directory, 'Game.uproject');
+  writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
+  const { blockers, packs, generated } = planFetch(db, [saved], project);
+  assert.deepEqual([blockers, packs], [[], []]);
+  assert.deepEqual(generated, [{ pack, path: saved.path, kind: 'sound', sound: saved.file, to: `/Game/Generated/Foley/scraping_latch_${wanted.seed}` }]);
   assert.deepEqual(readdirSync(packDir).sort(), [saved.path, `${saved.path}.json`]);
 
   // A rejected submission must not discard the takes the user was reviewing.
@@ -182,6 +200,26 @@ test('generate.discard: preview drafts, pick only the wanted take, and discard o
   assert.deepEqual(readdirSync(packDir).sort(), [saved.path, `${saved.path}.json`]);
 });
 
+test('generate.closest: takes are scored against the description, and a picked take keeps its score', { skip: !tools, timeout: 15_000 }, async t => {
+  const { db, file, previews } = fixture(t);
+  process.env.ASSET_BROWSER_AUDIO_WORKER = fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url));
+  t.after(() => { delete process.env.ASSET_BROWSER_AUDIO_WORKER; });
+  const { read } = await serveGeneration(t, { db, file, previews });
+  const { pack } = (await read('custom-packs', { name: 'Foley' })).pack;
+  const make = async takes => {
+    const { job: { id } } = await read('generate', { draft: true, pack, prompt: 'Scraping latch', takes });
+    for (;;) {
+      const { jobs: [job] } = await read(`generate?id=${id}`);
+      if (job.endedAt) return job;
+      await sleep(20);
+    }
+  };
+  const { id, results } = await make(2);
+  assert.deepEqual(results.map(take => take.match), [0, 0.1]);
+  assert.equal((await read('generate/pick', { id, take: results[1].id })).take.match, 0.1);
+  assert.equal((await make(1)).results[0].match, undefined);
+});
+
 test('generate.saved: CLI, API and scan agree on saved, searchable, playable takes', { skip: !tools, timeout: 15_000 }, async t => {
   const { db, file, directory, previews } = fixture(t);
   const { port, read } = await serveGeneration(t, { db, file, previews });
@@ -191,7 +229,7 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
   const { pack } = (await run('packs', 'create', 'Jail Foley', '--server', String(port))).pack;
   assert.deepEqual(await read('custom-packs'), await run('packs', 'custom', '--db', file));
   const prompt = 'Dry heavy key turns then unmistakeable reverberation';
-  const { results } = await run('generate', prompt, '--pack', 'Jail Foley', '--duration', '1.5', '--takes', '2', '--seed', '123', '--server', String(port));
+  const { results } = await run('generate', prompt, '--pack', 'Jail Foley', '--duration', '1.5', '--takes', '2', '--seed', '123', '--stereo', '--server', String(port));
   assert.equal(results.length, 2);
   assert.deepEqual((await read('generate')).jobs[0].results, results);
   for (const [i, { path, file: wav, preview, seed }] of results.entries()) {
@@ -199,7 +237,7 @@ test('generate.saved: CLI, API and scan agree on saved, searchable, playable tak
     assert.match(path, /dry-heavy-key-turns-then_12[34]\.wav$/);
     assert.equal(readFileSync(wav).toString('ascii', 0, 4), 'RIFF');
     const sidecar = JSON.parse(readFileSync(`${wav}.json`, 'utf8'));
-    assert.deepEqual([sidecar.prompt, sidecar.seed, sidecar.duration, sidecar.model], [prompt, seed, 1.5, 'stabilityai/stable-audio-3-medium']);
+    assert.deepEqual([sidecar.prompt, sidecar.seed, sidecar.duration, sidecar.stereo, sidecar.model], [prompt, seed, 1.5, true, 'stabilityai/stable-audio-3-medium']);
     const playable = await fetch(`http://127.0.0.1:${port}${preview}`);
     assert.equal(playable.headers.get('content-type'), 'audio/ogg');
     assert.equal(Buffer.from(await playable.arrayBuffer()).toString('ascii', 0, 4), 'OggS');

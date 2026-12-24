@@ -1,28 +1,29 @@
 # Mesh generation
 
-`asset-browser generate --kind prop|character` turns a description into a game-ready mesh in a custom pack:
+The Generate page and `asset-browser draft` turn a description into a game-ready mesh in a custom pack:
 
-1. [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0) draws reference images.
-   Characters are drawn over the UE5 mannequin's A-pose, so they fit its skeleton.
+1. An image model draws pictures. Characters are drawn over the UE5 mannequin's A-pose, so they fit its skeleton.
+   `open_hands.py` straightens and spreads the mannequin's fingers first: over its own curled hands, characters got mittens.
 2. [BiRefNet](https://huggingface.co/ZhengPeng7/BiRefNet) (MIT) cuts the object out.
-3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds up to three meshes from different seeds.
+3. [TRELLIS.2-4B](https://huggingface.co/microsoft/TRELLIS.2-4B) (MIT) builds the mesh.
 4. Blender unwraps the low-poly mesh with xatlas and bakes base color, normal, roughness and metallic maps.
-   It adds a convex collision hull and writes FBX for Unreal, GLB for Browse and a preview render.
-5. Props keep the take with the fewest open edges, and stop at the first one without any. For characters, `rig.py` transfers mannequin skin weights,
-   smooths them along connected edges, limits them to eight influences and tests both legs in bent poses.
-   `selection.py` compares all rigged takes. It avoids large increases in open edges, stretch spikes over 10 cm
-   and forearm offsets over 2 cm, then prefers successful reference alignment. It counts edges growing by over
-   2 cm in either pose and breaks near ties (within 10%) by open edges. These are heuristics, not a cloth or
-   animation simulation. Check `candidates` in the published `.glb.json` for per-take measurements.
+   It adds collision, in up to 16 convex parts ([CoACD](https://github.com/SarahWeiii/CoACD), MIT) where a single hull would close an
+   arch or a crate, and writes FBX for Unreal, GLB for Browse and a preview render.
+5. For characters, `rig.py` transfers mannequin skin weights, smooths them along connected edges, limits them to eight
+   influences and tests both legs in bent poses. A stretch spike over 10 cm, a forearm offset over 2 cm or a failed
+   reference alignment becomes a warning on the take. `stretched_edges` counts edges growing by over 2 cm in either pose.
+   These are heuristics, not a cloth or animation simulation. The published `.glb.json` keeps them under `pose`.
    Bulky coats stay on the body when an arm lifts, while wide sleeves and shoulder plates follow the arm.
    `clothing_vertices` in the rig JSON counts what was moved off the arms. A sleeve the mesh model fused to the coat still stretches.
+   Where a hand has four or five separate fingers, they are moved onto the mannequin's joints and bend with animations;
+   `fingers` counts them. Other hands, and those of characters made before open hands, move as one piece.
 
 A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over the retained picture, the retained cutout lends its outline, and TRELLIS.2's texture stage paints the retained surface. Its shape encoder reads that surface in, so the mesh itself never changes.
 
-The Generate page and `asset-browser draft` run these one at a time with `make.py images`, `cutout`, `mesh` and `finish`, so someone
-can look in between. `make.py build` chains them; each one runs in its own Python environment in WSL. The app keeps `make.py serve`
-running, which keeps the last model loaded, of any kind; TRELLIS waits in system memory between jobs. If TRELLIS crashes, usually out of GPU memory,
-that take is skipped and the model starts again for the next one. Settings per kind are in the `KINDS` table:
+Each step is a command of `make.py` (`images`, `cutout`, `mesh` and `finish`) and runs in its own Python environment in WSL.
+The app keeps `make.py serve` running, which keeps the last model loaded, of any kind; TRELLIS waits in system memory between
+jobs. If TRELLIS crashes, usually out of GPU memory, that step fails and the model starts again with the next one. Settings per
+kind are in the `KINDS` table:
 
 | Kind | Triangles | Rebuild grid | Texture |
 | --- | ---: | ---: | ---: |
@@ -45,11 +46,10 @@ and new intersections between triangles without shared vertices. If the checks d
 original mesh. This improves fit without adding triangles; it doesn't repair existing holes or restore missing
 anatomy. Check `lod<budget>_refit` in the cleanup JSON. For manual bakes pass the same `--low-resolution` as
 in `mesh_trellis.py`; omit it to keep the original positions. `make.py` passes it automatically.
-`QUALITIES` sets what TRELLIS itself spends: `standard` runs `1024_cascade` with up to three takes, `draft` runs `512`
-with one. The high-poly mesh always keeps up to 1M faces. In a benchmark of props from 100k to 1M faces, the size
+`QUALITIES` sets what TRELLIS itself spends: `standard` runs `1024_cascade`, `draft` runs `512`. The high-poly mesh always keeps up to 1M faces. In a benchmark of props from 100k to 1M faces, the size
 changed the GPU work by about a second and the bake by about 5 s per take, while 100k lost visible detail.
 
-For a replayable build pass `--retain` to `make.py build`. Only the winning take goes into `<image>.master`: colored high PLY, aligned scalar data if present, matching simplified PLY, source, cutout and a checksummed recipe. No model tensors. `python3 mesh/make.py export prop /tmp/new-job <image>.master 75000 direct` runs the CuMesh environment and Blender, without loading AI models. Use an empty output folder. `grid` at the original target reads the saved simplified PLY. The application also caches the original FBX for exact restoration. Run `python3 test/mesh_master_test.py` for archive integrity and a model-free replay check.
+`make.py finish` writes everything needed to do it again into `winner.master`: colored high PLY, aligned scalar data if present, matching simplified PLY, source, cutout and a checksummed recipe. No model tensors. `python3 mesh/make.py export prop /tmp/new-job winner.master 75000 direct` runs the CuMesh environment and Blender, without loading AI models. Use an empty output folder. `grid` at the original target reads the saved simplified PLY. The application also caches the original FBX for exact restoration. Run `python3 test/mesh_master_test.py` for archive integrity and a model-free replay check.
 
 Test the geometry guards with `$MESH_MODELS/blender -b --python-exit-code 1 --python test/mesh_surface_test.py`.
 
@@ -61,22 +61,37 @@ Test the visibility and alignment checks with `$MESH_MODELS/trellis2/env/bin/pyt
 
 `mesh_trellis.py` saves linear roughness and metallic in `<take>.material.npy`, in the high-poly PLY's vertex
 order. Keep the pair together if re-baking. Without this file, older meshes still use the matte fallback. FBX
-embeds separate grayscale images; GLB packs roughness in green and metallic in blue. Test both exports with
+and GLB both pack occlusion in red, roughness in green and metallic in blue; the FBX texture is named `T_<name>_ORM`. Test both exports with
 `$MESH_MODELS/trellis2/env/bin/python test/mesh_materials_test.py` from the repository root.
 
-`cleanup.py --occlusion` also bakes ambient occlusion, which `make.py` always asks for. GLB packs it in red beside
-roughness and metallic. FBX has no slot for it, so it travels in the specular slot and the importer finds it by its name.
+Textures don't come from the vertices: `<take>.grid.npz` keeps the mesh model's own color grid, which holds several
+times more detail. `cleanup.py` bakes where on the surface every texel lies, and `full_color.py` reads the grid there.
+Meshes made before it was kept still bake from their vertices.
+
+`cleanup.py --occlusion` also bakes ambient occlusion, which `make.py` always asks for. It goes in the red of the packed
+texture. FBX has no slot for that one, so it travels in the roughness slot and the importer finds it by its name.
+`--pivot hangs|wall|door|lid` moves the origin from the base to where a game holds the prop (`PIVOTS` in `cleanup.py`).
 `--glow 3` bakes an emissive texture from the base color of the parts in `--glow-colors`, or the brightest ones;
 `palette` in the cleanup JSON lists the mesh's main colors to choose from (`glow.py`). A master remembers both, so a
 new export has the same textures as the one before.
+
+Glass needs no option. The grid keeps TRELLIS.2's opacity, which is about .5 on glass and .98 or more on anything else.
+`drop_hidden` then leaves what shows through, and the opacity goes into the alpha of the base color. In the GLB glass faces have
+a blended material of their own. The FBX keeps one, and the importer makes its instance masked, with dithering. Characters
+stay solid, or their empty heads would show behind their glasses.
+
+`make.py finish --match` gives the mesh the colors of its cutout (`tones.py`): it looks for the view where both
+overlap best and learns from there how far each color is off. Below 70% overlap only brightness and strength follow.
+Test it with `$MESH_MODELS/trellis2/env/bin/python test/mesh_tones_test.py`.
 
 `make.py finish --underside "plain planks"` paints the side the mesh model never saw: `underside.py` renders the shape
 from straight below, FLUX.2 klein paints over it, and the result goes back onto the high-poly's vertex colors before
 baking. The master keeps the painted surface.
 
 Use Browse or `fetch` to import into Unreal. Dragging the FBX directly into Interchange treats roughness as
-shininess and leaves metallic disconnected. `unreal/import_generated.py` instead gives the imported instance a
-two-sided `M_GeneratedPBR` parent with explicit texture inputs, and a `GlowStrength` parameter when it glows. After changing the exporter or importer,
+shininess and leaves metallic disconnected. `unreal/import_generated.py` instead puts every import on
+one two-sided material per project, `Generated/M_Generated`, whose texture parameters, `GlowStrength` and switches the
+imported instance sets. It is made once and never overwritten, so edits to it show on all generated assets. After changing the exporter or importer,
 check the saved parent graph and linear scalar maps in a fresh project. On characters, check that the imported
 bone tree starts at `root`, not `pelvis`, and includes `ik_foot_root` and `ik_hand_root`. An assigned skeleton
 alone does not prove that Unreal merged the bone tree.
@@ -171,7 +186,8 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
 3. Export `SKM_Manny_Simple` from Unreal (Content Browser, right-click, Export, FBX) to
    `$MESH_MODELS/mannequin/SKM_Manny_Simple.fbx`.
 4. Run `mesh/setup.sh`. It builds the image and TRELLIS environments (the TRELLIS extensions compile for a few
-   minutes), installs xatlas into Blender and renders the mannequin pose.
+   minutes), installs xatlas and CoACD into Blender and renders the mannequin pose.
+   If you set this up before December 22, 2026, run the last two commands of `setup.sh` again: they add CoACD and `pose-open.png`.
 5. Accept the FLUX.2 klein terms on Hugging Face and log in with `hf auth login`.
 6. Optional: copy the TRELLIS weights to WSL's own disk, in `$MESH_MODELS/trellis2/hf`, laid out like `HF_HOME`
    (`hub/models--microsoft--TRELLIS.2-4B`, `--TRELLIS-image-large`, `--facebook--dinov3-vitl16-pretrain-lvd1689m` and

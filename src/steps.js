@@ -17,7 +17,8 @@ export const steps = {
   // Any lane's label counts, so switching lanes doesn't label everything again.
   label: { input: "nullif(a.previewKey, '')" },
   // The embedder's id is the version, given where vectors are made.
-  embed: { input: 'digest(a.name, a.caption, a.tags)' },
+  // What a generated asset was asked to be says as much as a caption.
+  embed: { input: "digest(a.name, a.caption, a.tags || coalesce(a.source ->> '$.generated.prompt', ''))" },
   // A CLAP2 vector of the audio, to find sounds that sound alike.
   similar: { version: 'clap2-large-audioxl-s1B', input: audio },
   // An Audio Flamingo Next caption of the audio, which becomes the sound's caption.
