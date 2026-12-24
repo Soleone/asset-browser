@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{Manager, Url};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::update;
 
@@ -15,6 +16,21 @@ type Error = Box<dyn std::error::Error>;
 
 #[derive(Default)]
 pub struct Backend(Mutex<Option<Child>>);
+
+/// Says what is done, unless the window is being used.
+fn notify(app: &tauri::AppHandle, title: &serde_json::Value, body: &serde_json::Value) {
+    let looking = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_focused().unwrap_or(false));
+    if !looking {
+        let _ = app
+            .notification()
+            .builder()
+            .title(title.as_str().unwrap_or("Supplydrop"))
+            .body(body.as_str().unwrap_or_default())
+            .show();
+    }
+}
 
 impl Backend {
     pub fn start(&self, app: &tauri::AppHandle) -> Result<Url, Error> {
@@ -35,15 +51,20 @@ impl Backend {
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         *self.0.lock().unwrap() = Some(child);
         let (send, receive) = mpsc::sync_channel(1);
-        let updates = app.clone();
+        let window = app.clone();
         thread::spawn(move || {
             let mut line = String::new();
             let result = stdout.read_line(&mut line).map(|_| line);
             let _ = send.send(result);
-            // Settings has a button for it, and the page itself can't reach the updater.
+            // The page itself can reach neither the updater nor Windows notifications.
             for line in stdout.lines().map_while(Result::ok) {
-                if line == r#"{"checkForUpdates":true}"# {
-                    update::check(&updates, true);
+                let Ok(asked) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                if asked["checkForUpdates"] == true {
+                    update::check(&window, true);
+                } else if let Some(note) = asked["notify"].as_object() {
+                    notify(&window, &note["title"], &note["body"]);
                 }
             }
         });
