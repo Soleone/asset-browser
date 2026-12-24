@@ -72,13 +72,14 @@ class ServiceTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         for path, text in [('trellis2/env/bin/python', TRELLIS), ('pixal3d/env/bin/python', TRELLIS), ('blender', BLENDER),
-                           ('kimodo/.venv/bin/python', KIMODO), ('image/.venv/bin/python', PAINTER)]:
+                           ('kimodo/.venv/bin/python', KIMODO), ('image/.venv/bin/python', PAINTER),
+                           ('bin/nvidia-smi', '#!/bin/sh\necho 15500\n')]:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text)
             (self.root / path).chmod(0o700)
         self.service = subprocess.Popen(
             [sys.executable, MESH / 'make.py', 'serve'], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, env={**os.environ, 'MESH_MODELS': str(self.root), 'HF_HOME': str(self.root),
+            stderr=subprocess.DEVNULL, env={**os.environ, 'PATH': f"{self.root / 'bin'}:{os.environ['PATH']}", 'MESH_MODELS': str(self.root), 'HF_HOME': str(self.root),
                                             'LOADS': str(self.root / 'loads')})
         self.addCleanup(self.close)
 
@@ -107,7 +108,7 @@ class ServiceTest(unittest.TestCase):
 
     def test_a_crash_fails_only_its_step_and_the_model_reloads(self):
         self.assertEqual(self.ask('load', 'trellis2'), [{'end': None}])
-        self.assertIn('GPU ran out of memory', self.mesh(seed=1)[-1]['end'])
+        self.assertRegex(self.mesh(seed=1)[-1]['end'], r'GPU ran out of memory\. 15 GB of video memory were free')
         self.assertEqual(self.loads(), 'x')
         self.assertEqual(self.mesh(), [{'open_edges': 3}, {'end': None}])
         self.assertEqual(self.loads(), 'xx')

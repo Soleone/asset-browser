@@ -151,6 +151,16 @@ def pixal_env():
             "TORCH_HOME": str(PIXAL / "torch"), "ATTN_BACKEND": ATTENTION, "HF_HUB_OFFLINE": "1"}
 
 
+def free_gigabytes():
+    """Of video memory, or None where nvidia-smi can't say."""
+    try:
+        answer = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True).stdout
+        return int(answer.split()[0]) // 1024
+    except (OSError, subprocess.CalledProcessError, ValueError, IndexError):
+        return None
+
+
 class LoadedModel:
     """A model in its own process, started on first use and kept for later jobs. After a crash the next request starts a
     new one. Asking for another model ends the first, so only one is in memory."""
@@ -158,6 +168,7 @@ class LoadedModel:
     def __init__(self, announce=print):
         self.worker = None
         self.name = None
+        self.free = None
         self.announce = announce
 
     def load(self, name):
@@ -168,6 +179,7 @@ class LoadedModel:
         step(f"Loading the {kind} model")
         self.announce(f"model: loading {name}", flush=True)
         self.name = name
+        self.free = free_gigabytes()
         self.worker = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.answer()
         self.announce(f"model: ready {name}", flush=True)
@@ -193,7 +205,8 @@ class LoadedModel:
         kind, _, _ = worker_of(self.name)
         self.worker.wait()
         self.ended()
-        raise ModelStopped(f"The {kind} model stopped, usually because the GPU ran out of memory")
+        free = f". {self.free} GB of video memory were free when it started" if self.free is not None else ""
+        raise ModelStopped(f"The {kind} model stopped, usually because the GPU ran out of memory{free}")
 
     def ask(self, name, on_line=sys.stderr.write, **request):
         self.load(name)
