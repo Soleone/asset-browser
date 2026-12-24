@@ -6,18 +6,18 @@ import { nativePath } from './windows.js';
 
 // What can draw a reference image and build a mesh. folder is where mesh/make.py looks for it under meshModels; takes is
 // how many pictures one run draws unless asked otherwise. rough says a mesh model has a fast mode with less detail, back that it can be shown a second picture from behind. gigabytes is its size on disk with its Python environment.
-// mesh/install.py installs the ones that have it, mesh/setup.sh the others.
+// mesh/install.py installs the ones that have it, mesh/setup.sh the others. On Windows what every mesh needs comes with TRELLIS.2.
 export const imageModels = {
   openai: { label: 'OpenAI', takes: 2, most: 4, note: 'Follows the description best. Sent to OpenAI, on your ChatGPT plan.' },
   flux3: { label: 'FLUX 3 Klein', folder: 'flux3', takes: 2, most: 4, gigabytes: 26, license: 'FLUX Kommunity License', url: 'https://huggingface.co/black-forest-labs/flux-3-image-klein', gated: true,
     note: 'Clean and detailed. On this machine, with about 20 GB of free video memory.' },
   hidream: { label: 'HiDream-O1', folder: 'hidream', takes: 1, most: 2, gigabytes: 41, license: 'MIT', url: 'https://huggingface.co/HiDream-ai/HiDream-O1-Image',
     note: 'Dramatic, but follows instructions loosely, and takes minutes. On this machine, with about 20 GB of free video memory.' },
-  flux2: { label: 'FLUX.2 klein', folder: 'image', takes: 4, most: 8, license: 'Apache 2.0', url: 'https://huggingface.co/black-forest-labs/FLUX.2-klein-4B',
+  flux2: { label: 'FLUX.2 klein', folder: 'image', takes: 4, most: 8, gigabytes: 20, license: 'Apache 2.0', url: 'https://huggingface.co/black-forest-labs/FLUX.2-klein-4B',
     note: 'Simple results in seconds. On this machine.' },
 };
 export const meshModels = {
-  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', rough: true, back: true, license: 'MIT', url: 'https://huggingface.co/microsoft/TRELLIS.2-4B', note: 'The best all-rounder.' },
+  trellis2: { label: 'TRELLIS.2', folder: 'trellis2', gigabytes: process.platform === 'win32' ? 27 : undefined, rough: true, back: true, license: 'MIT', url: 'https://huggingface.co/microsoft/TRELLIS.2-4B', note: 'The best all-rounder.' },
   pixal3d: { label: 'Pixal3D', folder: 'pixal3d', gigabytes: 27, license: 'MIT', url: 'https://huggingface.co/TencentARC/Pixal3D',
     note: 'Follows the image more closely. Better on flat and intricate shapes, worse on open frames.' },
 };
@@ -30,12 +30,13 @@ const groups = { image: imageModels, mesh: meshModels, motion: motionModels };
 // how to run a script of mesh/.
 export function modelLibrary(db, root, python) {
   db.exec('CREATE TABLE IF NOT EXISTS hidden_models (id TEXT PRIMARY KEY)');
+  const host = modelHost(root);
   let folders;
   let current;
   const failures = {};
 
   function list() {
-    folders ??= root ? modelHost(root).installed() : [];
+    folders ??= root ? host.installed() : [];
     const hidden = db.prepare('SELECT id FROM hidden_models').all().map(({ id }) => id);
     return Object.fromEntries(Object.entries(groups).map(([type, models]) => [type, Object.entries(models).map(([id, { folder, ...model }]) => {
       const installed = !folder || folders.includes(folder);
@@ -55,19 +56,23 @@ export function modelLibrary(db, root, python) {
     if (!root) throw new Error('Set meshModels in the Supplydrop config first');
     if (current) throw new Error(current.id === 'move' ? 'Wait until the models have moved' : 'Wait for the other model to finish installing');
     delete failures[id];
+    const started = current = { id, progress: 'Starting', stderr: '' };
+    started.closed = run(started, script, args).catch(error => { started.stderr = error.message; return 1; }).then(code => {
+      if (code !== 0 && !started.cancelled) failures[id] = started.stderr.split(/[\r\n]+/).filter(line => line.trim()).slice(-4).join('\n') || 'It stopped before it was done';
+      current = undefined;
+      folders = undefined;
+    });
+  }
+  async function run(started, script, args) {
+    await host.prepare();
+    if (started.cancelled) return;
     const [cmd, argv, env] = python(script, args);
-    const child = spawn(cmd, argv, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    const started = current = { id, child, progress: 'Starting', stderr: '' };
+    const child = started.child = spawn(cmd, argv, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     child.stdin.on('error', () => {});
     child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
     createInterface({ input: child.stdout }).on('line', line => { if (line.startsWith('step: ')) started.progress = line.slice(6); });
     child.on('error', error => { started.stderr = error.message; });
-    started.closed = new Promise(done => child.on('close', code => {
-      if (code !== 0 && !started.cancelled) failures[id] = started.stderr.split(/[\r\n]+/).filter(line => line.trim()).slice(-4).join('\n') || 'It stopped before it was done';
-      current = undefined;
-      folders = undefined;
-      done();
-    }));
+    return new Promise(done => child.on('close', done));
   }
 
   const actions = {
@@ -96,7 +101,7 @@ export function modelLibrary(db, root, python) {
       const { child, closed } = current;
       current.cancelled = true;
       current.progress = 'Stopping';
-      child.stdin.end();
+      child?.stdin.end();
       await closed;
     },
   };
@@ -107,6 +112,7 @@ export function modelLibrary(db, root, python) {
     /** Which folder downloads go to, what is free there, and the size of each model and whether it is somewhere else. */
     async files(command = 'show') {
       if (!root) throw new Error('Set meshModels in the Supplydrop config first');
+      await host.prepare();
       const [cmd, args, env] = python('model_files.py', [command]);
       const files = JSON.parse((await promisify(execFile)(cmd, args, { env, windowsHide: true })).stdout);
       return { ...files, folder: nativePath(files.folder) };

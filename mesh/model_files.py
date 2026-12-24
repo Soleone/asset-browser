@@ -7,13 +7,21 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-from processes import stop_with_stdin
+from processes import WINDOWS, stop_with_stdin
 
 MODELS = Path(os.environ["MESH_MODELS"]).resolve()
-FILES = {"trellis2": ["hf"], "flux3": ["model"], "hidream": ["model", "code"], "pixal3d": ["model", "hf", "torch", "code"]}
+FILES = {"trellis2": ["hf"], "flux2": ["hf"], "flux3": ["model"], "hidream": ["model", "code"], "pixal3d": ["model", "hf", "torch", "code"]}
 CHOSEN = MODELS / "downloads"
 # Held while a model's files change places, so that stopping waits until it is whole again.
 swapping = threading.Lock()
+
+
+def home(model, folder=MODELS):
+    return folder / ("image" if model == "flux2" else model)
+
+
+def is_link(path):
+    return path.is_symlink() or WINDOWS and path.is_junction()
 
 
 def step(text):
@@ -40,7 +48,7 @@ def progress(text):
 
 
 def folder():
-    return CHOSEN.resolve() if CHOSEN.is_symlink() else MODELS
+    return CHOSEN.resolve() if is_link(CHOSEN) else MODELS
 
 
 def size(path):
@@ -60,7 +68,14 @@ def size(path):
 
 
 def link(path, target):
-    """Replaces a link in one go."""
+    """Replaces a link, in one go on Linux."""
+    if WINDOWS:
+        # Links need an administrator there, junctions don't.
+        import _winapi
+        if is_link(path):
+            path.unlink()
+        _winapi.CreateJunction(str(target), str(path))
+        return
     fresh = path.with_name(f".{path.name}.link")
     fresh.unlink(missing_ok=True)
     fresh.symlink_to(target)
@@ -70,15 +85,15 @@ def link(path, target):
 def place(model):
     """Makes room in the chosen folder for a model about to be downloaded."""
     for name in FILES[model]:
-        path = MODELS / model / name
+        path = home(model) / name
         if folder() != MODELS and not path.exists():
-            target = folder() / model / name
+            target = home(model, folder()) / name
             target.mkdir(parents=True, exist_ok=True)
             link(path, target)
 
 
 def downloads():
-    return [(model, MODELS / model / name) for model, names in FILES.items() for name in names if (MODELS / model / name).exists()]
+    return [(model, home(model) / name) for model, names in FILES.items() for name in names if (home(model) / name).exists()]
 
 
 def show():
@@ -86,12 +101,12 @@ def show():
     for model, path in downloads():
         entry = models.setdefault(model, {"bytes": 0, "elsewhere": False})
         entry["bytes"] += size(path)
-        entry["elsewhere"] |= path.resolve() != folder() / model / path.name
+        entry["elsewhere"] |= path.resolve() != home(model, folder()) / path.name
     print(json.dumps({"folder": str(folder()), "free": shutil.disk_usage(folder()).free, "models": models}))
 
 
 def pick():
-    # The model service runs inside WSL even when the app runs on Windows.
+    # In WSL it is the Windows one too.
     if shutil.which("powershell.exe"):
         script = r"""
         $ErrorActionPreference = 'Stop'
@@ -102,6 +117,8 @@ def pick():
         if ($dialog.ShowDialog() -eq 'OK') { $dialog.SelectedPath }
         """
         selected = subprocess.check_output(["powershell.exe", "-NoProfile", "-STA", "-Command", script], text=True).rstrip("\r\n")
+        if selected and WINDOWS:
+            return selected
         if selected:
             return subprocess.check_output(["wslpath", "-u", selected], text=True).rstrip("\n")
     else:
@@ -126,17 +143,17 @@ def copy(source, target):
 
 
 def move(to):
-    windows = re.match(r"([A-Za-z]):[\\/](.*)", to)
+    windows = None if WINDOWS else re.match(r"([A-Za-z]):[\\/](.*)", to)
     to = Path(f"/mnt/{windows[1].lower()}/{windows[2]}".replace("\\", "/") if windows else to).expanduser()
     if not to.is_absolute():
         sys.exit("Enter the whole path, such as /home/me/models or D:\\models")
     to = to.resolve()
-    moves = [(path, path.resolve(), to / model / path.name) for model, path in downloads()]
+    moves = [(path, path.resolve(), home(model, to) / path.name) for model, path in downloads()]
     moves = [(path, source, target) for path, source, target in moves if source != target]
     if any(inside in (to, *to.parents) for inside in (*(source for _, source, _ in moves), *(MODELS / entry.name for entry in os.scandir(MODELS)))):
         sys.exit("Choose a folder that is not inside a model")
     for _, _, target in moves:
-        if target.exists() and not target.is_symlink():
+        if target.exists() and not is_link(target):
             sys.exit(f"{target} already exists")
     to.mkdir(parents=True, exist_ok=True)
     copied = [(source, target.with_name(f".{target.name}.moving")) for _, source, target in moves if source.stat().st_dev != to.stat().st_dev]

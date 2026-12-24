@@ -96,7 +96,7 @@ function unfinishedJobs(db) {
 export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, scratch }, sounds) {
   const fake = process.env.SUPPLYDROP_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
-  const setup = () => fake || (meshModels && hf) ? null : `In the Supplydrop config, set ${!meshModels ? 'meshModels to the folder with the models' : 'audioModels to the folder containing the hf cache'}. Restart Supplydrop after saving.`;
+  const setup = () => fake || meshModels ? null : 'In the Supplydrop config, set meshModels to the folder with the models. Restart Supplydrop after saving.';
   const recent = new Map();
   // What the jobs that haven't ended are doing: controls stops one, running is their promises, saving can't be stopped.
   const controls = new Map();

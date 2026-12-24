@@ -1,18 +1,27 @@
-"""Installs one optional model in MESH_MODELS/<model>: python3 install.py flux3|hidream|pixal3d <GB on disk>
+"""Installs one model in its folder of MESH_MODELS: python3 install.py trellis2|flux2|flux3|hidream|pixal3d <GB on disk>
+Windows needs nothing beforehand but uv; what TRELLIS.2 and Pixal3D would compile comes ready-made from
+SUPPLYDROP_WHEELS, a folder or web address. On Linux mesh/setup.sh installs TRELLIS.2, and Pixal3D compiles.
 Prints "step: ..." lines, and ends with everything it started when stdin closes. Run it again to go on where it stopped:
 until it has finished, the folder holds .installing. The versions are the ones each model was tried with."""
-import os, shutil, subprocess, sys
+import hashlib, os, shutil, subprocess, sys, tempfile, urllib.request, zipfile
 from pathlib import Path
 
-from model_files import FILES, MODELS, folder, place, progress, size, step
-from processes import stop_with_stdin
+from model_files import FILES, MODELS, folder, home, is_link, place, progress, size, step
+from processes import WINDOWS, python_of, stop_with_stdin
 
 TRELLIS = MODELS / "trellis2/env"
 name, gigabytes = sys.argv[1], int(sys.argv[2])
-HOME = MODELS / name
-PY = HOME / "env/bin/python"
-# Not on the PATH of a command that Windows starts in WSL.
-UV = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
+HOME = home(name)
+ENV = HOME / (".venv" if name == "flux2" else "env")
+PY = python_of(ENV)
+# On Linux it is not on the PATH of a command that Windows starts in WSL.
+UV = MODELS / "uv.exe" if WINDOWS else shutil.which("uv") or str(Path.home() / ".local/bin/uv")
+# On Windows PyPI only has PyTorch for the processor.
+TORCH = ["--index-url", "https://download.pytorch.org/whl/cu132"] if WINDOWS else []
+WHEELS = os.environ.get("SUPPLYDROP_WHEELS")
+DIFFUSERS = "https://github.com/huggingface/diffusers/archive/a83cd629b88fae29b533e7eb52909a3a669ae506.zip"
+BLENDER = ("https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip",
+           "7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005")
 
 
 def run(*cmd, **env):
@@ -22,23 +31,44 @@ def run(*cmd, **env):
 def venv(python):
     step("Setting up Python")
     if not PY.exists():
-        run(UV, "venv", "--python", python, HOME / "env")
+        run(UV, "venv", "--python", python, ENV)
 
 
-def pip(*packages, **env):
-    run(UV, "pip", "install", "--python", PY, *packages, UV_HTTP_TIMEOUT="600", **env)
+def pip(*packages, python=PY, **env):
+    run(UV, "pip", "install", "--python", python, *packages, UV_HTTP_TIMEOUT="600", **env)
 
 
-def code(url, commit):
-    target = HOME / "code"
-    run("git", "init", "-q", target)
-    run("git", "-C", target, "fetch", "--depth", 1, url, commit)
-    run("git", "-C", target, "checkout", "-q", "FETCH_HEAD")
+def wheels(*names, python=PY):
+    """Builds of our own, for this Python."""
+    if not WHEELS:
+        sys.exit("The parts of this model for Windows aren't published yet")
+    pip("--no-index", "--no-deps", "--find-links", WHEELS, *names, python=python)
+
+
+def unpack(url, target, sha256=None):
+    """The one folder in a zip becomes target, which can already be an empty one in the downloads folder."""
+    target = target.resolve()
+    if target.exists() and any(target.iterdir()):
+        return
+    with tempfile.TemporaryDirectory(dir=target.parent) as work:
+        archive = Path(work) / "archive.zip"
+        with urllib.request.urlopen(url, timeout=60) as response, open(archive, "wb") as file:
+            shutil.copyfileobj(response, file)
+        if sha256:
+            with open(archive, "rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != sha256:
+                    sys.exit(f"{url} is not the file it should be")
+        with zipfile.ZipFile(archive) as files:
+            files.extractall(work)
+        archive.unlink()
+        if target.exists():
+            target.rmdir()
+        next(Path(work).iterdir()).rename(target)
 
 
 def installed():
     """In GB, with the files that are in the downloads folder instead."""
-    return sum(size(path) for path in (HOME, *(HOME / part for part in FILES[name] if (HOME / part).is_symlink()))) / 1e9
+    return sum(size(path) for path in (HOME, *(HOME / part for part in FILES[name] if is_link(HOME / part)))) / 1e9
 
 
 def download(repo, *args, **env):
@@ -52,32 +82,95 @@ def download(repo, *args, **env):
             **({"HF_TOKEN_PATH": str(token)} if token else {}), **env)
 
 
-def flux3():
+def flux_env():
     venv("3.12")
-    pip("torch==2.15.0", "torchvision==0.29.2", "transformers==5.27.1", "accelerate==1.16.0", "sentencepiece==0.2.3", "pillow", "kernels==0.19.1",
-        "git+https://github.com/huggingface/diffusers@a83cd629b88fae29b533e7eb52909a3a669ae506")
-    # The diffusers parts only; the repository also holds everything once more in one file.
-    parts = [arg for part in ("transformer/*", "text_encoder/*", "vae/*", "*.json", "*.md") for arg in ("--include", part)]
-    download("black-forest-labs/flux-3-image-klein", *parts, "--local-dir", HOME / "model")
+    pip("torch==2.15.0", "torchvision==0.29.2", *TORCH)
+    pip("transformers==5.27.1", "accelerate==1.16.0", "sentencepiece==0.2.3", "pillow", "kernels==0.19.1", f"diffusers @ {DIFFUSERS}")
+
+
+# The parts diffusers reads; both repositories also hold everything once more in one file.
+FLUX_PARTS = [arg for part in ("scheduler/*", "tokenizer/*", "transformer/*", "text_encoder/*", "vae/*", "*.json", "*.md") for arg in ("--include", part)]
+
+
+def flux2():
+    flux_env()
+    download("black-forest-labs/FLUX.2-klein-4B", *FLUX_PARTS, HF_HOME=str(HOME / "hf"))
+
+
+def flux3():
+    flux_env()
+    download("black-forest-labs/flux-3-image-klein", *FLUX_PARTS, "--local-dir", HOME / "model")
+
+
+def blender():
+    """What every mesh needs after its model. Not in the folder of TRELLIS.2, because all of them use it."""
+    if (MODELS / "blender").exists():
+        return
+    step("Downloading Blender")
+    parts = HOME / "blender"
+    unpack(BLENDER[0], parts, BLENDER[1])
+    python = next(parts.glob("*/python/bin/python.exe"))
+    run(python, "-m", "pip", "install", "xatlas")
+    wheels("coacd", python=python)
+    parts.rename(MODELS / "blender")
+
+
+def trellis2():
+    if not WINDOWS:
+        sys.exit("mesh/setup.sh installs this one")
+    blender()
+    venv("3.11")
+    pip("torch==2.8.0", "torchvision==0.23.0", "xformers==0.0.32.post2", "--index-url", "https://download.pytorch.org/whl/cu128")
+    pip("imageio", "imageio-ffmpeg", "tqdm", "easydict", "opencv-python-headless", "trimesh", "transformers<5", "pandas", "zstandard",
+        "kornia", "timm", "pillow", "einops", "numpy<2.3", "plyfile", "triton-windows==3.4.0.post20",
+        "utils3d @ https://github.com/EasternJournalist/utils3d/archive/9a4eb15e4021b67b12c460c7057d642626897ec8.zip")
+    wheels("cumesh", "flex_gemm", "o_voxel")
+    # o_voxel imports nvdiffrast, whose license is non-commercial, for an exporter that is never called.
+    stand_in = next((ENV / "Lib").glob("site-packages")) / "nvdiffrast"
+    stand_in.mkdir(exist_ok=True)
+    for file in ("__init__.py", "torch.py"):
+        (stand_in / file).touch()
+    unpack("https://github.com/microsoft/TRELLIS.2/archive/75fbf0183001ed9876c8dbb35de6b68552ee08bd.zip", HOME / "TRELLIS.2")
+    hub = {"HF_HOME": str(HOME / "hf")}
+    download("microsoft/TRELLIS.2-4B", **hub)
+    download("microsoft/TRELLIS-image-large", "--include", "ckpts/ss_dec_conv3d_16l8_fp16*", **hub)
+    download("ZhengPeng7/BiRefNet", **hub)
+    # The same files as Meta's own page, which needs an account. TRELLIS.2 asks for them under Meta's name.
+    dino = HOME / "hf/hub/models--facebook--dinov3-vitl16-pretrain-lvd1689m"
+    revision = "3c276edd87d6f6e569ff0c4400e086807d0f3881"
+    download("camenduru/dinov3-vitl16-pretrain-lvd1689m", "--revision", revision, "--local-dir", dino / "snapshots" / revision)
+    (dino / "refs").mkdir(exist_ok=True)
+    (dino / "refs/main").write_text(revision)
 
 
 def hidream():
     venv("3.12")
-    pip("torch==2.15.0", "torchvision==0.29.2", "transformers==4.57.1", "diffusers==0.39.0", "accelerate==1.16.0", "einops", "numpy", "pillow", "tqdm", "scipy")
-    code("https://github.com/HiDream-ai/HiDream-O1-Image", "2c2d29ff729e48f33e41f49edfdbd81d5ac103b4")
+    pip("torch==2.15.0", "torchvision==0.29.2", *TORCH)
+    pip("transformers==4.57.1", "diffusers==0.39.0", "accelerate==1.16.0", "einops", "numpy", "pillow", "tqdm", "scipy")
+    unpack("https://github.com/HiDream-ai/HiDream-O1-Image/archive/2c2d29ff729e48f33e41f49edfdbd81d5ac103b4.zip", HOME / "code")
     download("HiDream-ai/HiDream-O1-Image", "--local-dir", HOME / "model")
+
+
+def compile_natten():
+    step("Compiling, which can take half an hour")
+    pip("--no-deps", "--no-build-isolation", "natten==0.21.0", CUDA_HOME=str(TRELLIS), TORCH_CUDA_ARCH_LIST="8.9", NATTEN_CUDA_ARCH="8.9", NATTEN_BUILD_PARALLEL="8",
+        PATH=f"{HOME}/env/bin:{TRELLIS}/bin:{os.environ['PATH']}")
 
 
 def pixal3d():
     # Borrows TRELLIS.2's environment and adds what is missing, without changing it.
-    venv(TRELLIS / "bin/python")
-    next((HOME / "env/lib").glob("python3*/site-packages")).joinpath("zz_trellis.pth").write_text(f"{TRELLIS}/lib/python3.10/site-packages\n")
+    if not TRELLIS.exists():
+        sys.exit("Install TRELLIS.2 first: this one uses its parts")
+    venv(python_of(TRELLIS))
+    packages, borrowed = (next(env.glob("[Ll]ib/**/site-packages")) for env in (ENV, TRELLIS))
+    (packages / "zz_trellis.pth").write_text(f"{borrowed}\n")
     pip("--no-deps", "https://github.com/LDYang694/Storages/releases/download/20260430/utils3d-0.0.2-py3-none-any.whl",
-        "git+https://github.com/microsoft/MoGe.git@7ff472ddecc2f05fa2efc5396337b3e0de5f7247", "setuptools", "wheel", "packaging", "ninja", "cmake")
-    step("Compiling, which can take half an hour")
-    pip("--no-deps", "--no-build-isolation", "natten==0.21.0", CUDA_HOME=str(TRELLIS), TORCH_CUDA_ARCH_LIST="8.9", NATTEN_CUDA_ARCH="8.9", NATTEN_BUILD_PARALLEL="8",
-        PATH=f"{HOME}/env/bin:{TRELLIS}/bin:{os.environ['PATH']}")
-    code("https://github.com/TencentARC/Pixal3D", "f7cf38429b0bd264f1995f0f8743a88b1c728b94")
+        "moge @ https://github.com/microsoft/MoGe/archive/7ff472ddecc2f05fa2efc5396337b3e0de5f7247.zip", "setuptools", "wheel", "packaging", "ninja", "cmake")
+    if WINDOWS:
+        wheels("natten")
+    else:
+        compile_natten()
+    unpack("https://github.com/TencentARC/Pixal3D/archive/f7cf38429b0bd264f1995f0f8743a88b1c728b94.zip", HOME / "code")
     download("TencentARC/Pixal3D", "--exclude", "*_mv.safetensors", "--local-dir", HOME / "model")
     for extra in ("Ruicheng/moge-vitl", "camenduru/dinov3-vitl16-pretrain-lvd1689m"):
         download(extra, HF_HOME=str(HOME / "hf"))
@@ -96,7 +189,7 @@ free = shutil.disk_usage(folder()).free / 1e9
 if free < missing + 5:
     sys.exit(f"Not enough space: it needs {missing:.0f} GB more in {folder()}, and {free:.0f} GB are free")
 try:
-    {"flux3": flux3, "hidream": hidream, "pixal3d": pixal3d}[name]()
+    {"trellis2": trellis2, "flux2": flux2, "flux3": flux3, "hidream": hidream, "pixal3d": pixal3d}[name]()
 except subprocess.CalledProcessError as error:
     sys.exit(error.returncode)  # the command has already said why
 marker.unlink()

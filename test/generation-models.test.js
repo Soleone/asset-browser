@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,15 +9,12 @@ import { modelLibrary } from '../src/generation-models.js';
 
 const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
 
-// uv and git are stand-ins, so install.py runs for real without downloading anything.
+// uv is a stand-in, so install.py runs for real without downloading anything.
 function library(t, { uv = 'exit 0' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'supplydrop-models-'));
   const root = join(directory, 'models');
   for (const folder of ['bin', 'models/trellis2', 'models/image']) mkdirSync(join(directory, folder), { recursive: true });
-  for (const [name, body] of [['uv', uv], ['git', 'exit 0']]) {
-    writeFileSync(join(directory, 'bin', name), `#!/bin/sh\n${body}\n`);
-    chmodSync(join(directory, 'bin', name), 0o755);
-  }
+  writeFileSync(join(directory, 'bin/uv'), `#!/bin/sh\n${uv}\n`, { mode: 0o755 });
   const db = openCatalog(join(directory, 'catalog.sqlite'));
   const open = () => modelLibrary(db, root, (name, args) => ['env', [`PATH=${join(directory, 'bin')}:${process.env.PATH}`, `MESH_MODELS=${root}`, 'python3', script(name),
     ...(name === 'install.py' ? [args[0], '0'] : args)]]);
@@ -33,6 +30,12 @@ function library(t, { uv = 'exit 0' } = {}) {
   return { directory, root, open, models, named, settled, moved };
 }
 
+// HiDream as an earlier try left it: with its code, which doesn't come through uv.
+function hidreamCode(root) {
+  mkdirSync(join(root, 'hidream/code'), { recursive: true });
+  for (const file of ['.installing', 'code/inference.py']) writeFileSync(join(root, 'hidream', file), '');
+}
+
 test('generate.model-choice: a model turned off stays off after a restart, and the last one stays on', async t => {
   const { open, models } = library(t);
   assert.equal(models.first('image'), 'openai');
@@ -46,6 +49,7 @@ test('generate.model-choice: a model turned off stays off after a restart, and t
 
 test('generate.model-install: an installed model is offered; a failed one says why and can go on', async t => {
   const { root, models, named, settled } = library(t, { uv: 'case "$*" in *"hf download"*) [ -e "$MESH_MODELS/accepted" ] || { echo "Access to this model is restricted" >&2; exit 1; };; esac' });
+  hidreamCode(root);
   await models.change('install', 'hidream');
   await assert.rejects(models.change('install', 'flux3'), /Wait for the other model/);
   const failed = await settled('hidream');
@@ -107,6 +111,7 @@ test('generate.model-folder: moving takes every download along, also from other 
   assert.deepEqual([join(directory, 'old'), join(directory, 'new/flux3/model'), join(otherDisk, 'flux3/model')].map(existsSync), [false, false, false]);
 
   await moved(otherDisk);
+  hidreamCode(root);
   await models.change('install', 'hidream');
   assert.equal((await settled('hidream')).installed, true);
   assert.equal(realpathSync(join(root, 'hidream/model')), join(otherDisk, 'hidream/model'));

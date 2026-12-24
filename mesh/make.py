@@ -139,6 +139,11 @@ def trellis_env():
             "ATTN_BACKEND": ATTENTION}
 
 
+def flux_env():
+    own = MODELS / "image/hf"
+    return {**os.environ, "HF_HOME": str(own)} if own.exists() else None
+
+
 def pixal_env():
     return {**os.environ, "PYTHONPATH": str(PIXAL / "code"), "HF_HOME": str(PIXAL / "hf"),
             "TORCH_HOME": str(PIXAL / "torch"), "ATTN_BACKEND": ATTENTION, "HF_HUB_OFFLINE": "1"}
@@ -197,7 +202,7 @@ class LoadedModel:
 def worker_of(name):
     """What a model makes, and the command and environment that run it."""
     if name in IMAGE_PY:
-        return "image", [IMAGE_PY[name], HERE / "image.py", name, MODELS / name / "model"], None
+        return "image", [IMAGE_PY[name], HERE / "image.py", name, MODELS / name / "model"], flux_env() if name == "flux2" else None
     if name == "kimodo":
         return "motion", [python_of(MODELS / "kimodo/.venv"), HERE.parent / "motion/generate.py"], None
     if name == "pixal3d":

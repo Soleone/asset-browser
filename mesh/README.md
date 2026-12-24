@@ -191,7 +191,14 @@ Measured on an RTX 4090 with the Unreal editor closed, with the weights on WSL's
 The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of memory on a dense prop. Dense props
 (a chest) can need 20 GB of GPU memory to rebuild; close the editor for those.
 
-## Setup (WSL, NVIDIA GPU)
+## Setup on Windows
+
+Set `meshModels` to a Windows folder with 60 GB free. **Models** on the Generate page then installs everything into it, with
+Python (`uv.exe`, `uv-python` and `python`) and Blender, and downloads nothing twice. No WSL, compiler or CUDA toolkit is needed:
+the parts of TRELLIS.2 and Pixal3D that would have to be compiled come ready-made from `SUPPLYDROP_WHEELS`, a folder or a web
+address, built for RTX 40 and 50 cards. They have only run on an RTX 4090. Characters and motion still need step 3 below.
+
+## Setup in WSL (NVIDIA GPU)
 
 1. Pick a models folder on WSL's own disk, for fast imports, and use the `hf` cache in `audioModels` for the
    weights:
@@ -217,7 +224,7 @@ The 1536 resolution is not offered: it took 2 to 4 times as long and ran out of 
 ### Other models
 
 Each is optional: a folder in `$MESH_MODELS` with its Python environment in `env` and its files in `model`, or links to them.
-**Models** on the Generate page or `supplydrop models install <model>` installs one with `install.py`, which needs `uv` and `git` in WSL.
+**Models** on the Generate page or `supplydrop models install <model>` installs one with `install.py`, which needs `uv` and `git` in WSL and nothing on Windows.
 While it is incomplete the folder holds `.installing`. To remove one, delete its folder and restart the app.
 After **Change folder** in **Models**, everything here except `env` is a link into the chosen folder, which `$MESH_MODELS/downloads` links to
 (`model_files.py`, also for `trellis2/hf`). Delete the model's folder there too.
