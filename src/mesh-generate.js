@@ -107,9 +107,9 @@ function unfinishedJobs(db) {
 // for characters and saved into a custom pack. mesh/make.py stays running between jobs with the last model loaded.
 // settings.meshModels is the folder mesh/setup.sh filled.
 export function meshJobs(db, previews, packs, { meshModels, audioModels }, sounds) {
-  const fake = process.env.ASSET_BROWSER_MESH_WORKER;
+  const fake = process.env.SUPPLYDROP_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
-  const setup = () => fake || (meshModels && hf) ? null : `In the Asset Browser config, set ${!meshModels ? 'meshModels to the WSL models directory (usually /home/<user>/.local/share/asset-gen)' : 'audioModels to the folder containing the hf cache'}. Restart Asset Browser after saving.`;
+  const setup = () => fake || (meshModels && hf) ? null : `In the Supplydrop config, set ${!meshModels ? 'meshModels to the WSL models directory (usually /home/<user>/.local/share/asset-gen)' : 'audioModels to the folder containing the hf cache'}. Restart Supplydrop after saving.`;
   const recent = new Map();
   const queue = sounds?.queue ?? generationQueue(db);
   let current;
@@ -395,7 +395,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
     if (job.state !== 'stopping') Object.assign(job, { state: 'running', progress: 'Starting' });
     let work;
     try {
-      work = mkdtempSync(join(tmpdir(), 'asset-browser-mesh-'));
+      work = mkdtempSync(join(tmpdir(), 'supplydrop-mesh-'));
       // One GPU job at a time: the sound model leaves the card before a mesh job starts.
       if (job.state === 'stopping') throw new Error('Stopped');
       if (job.action === 'draft') return await runDraft(job, work);

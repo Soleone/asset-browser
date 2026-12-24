@@ -57,7 +57,7 @@ function StorageTotals({ totals }: Pick<PackInventory, "totals">) {
       {[
         ["Original downloads", totals.downloadBytes, totals.downloadMeasured],
         ["Kept for fetch", totals.retainedBytes, totals.retainedMeasured],
-        ["Asset Browser data", totals.extractedBytes, totals.extractedMeasured],
+        ["Supplydrop data", totals.extractedBytes, totals.extractedMeasured],
       ].map(([label, bytes, measured]) => (
         <div key={label} className="flex items-baseline gap-2">
           <dt className="text-muted-foreground">{label}</dt>
@@ -521,7 +521,7 @@ export function PackManager({
                     </div>
                     <div className="space-y-2 py-2">
                       <div className="flex items-baseline justify-between gap-2">
-                        <dt>Asset Browser data</dt>
+                        <dt>Supplydrop data</dt>
                         <dd className="text-right text-muted-foreground">
                           {size(disk.extracted.bytes)}
                           {disk.extracted.missingFiles

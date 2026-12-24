@@ -4,11 +4,16 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as letOthersRun } from 'node:timers/promises';
+import { preferPath } from './paths.js';
 import { readRigs, rigOf } from './rigs.js';
 import { initSteps, inputOf, pending, record, redoneFirst, stateOf, steps } from './steps.js';
 
 export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'decal', 'animation', 'vfx', 'sound'];
-export const defaultDb = () => process.env.ASSET_BROWSER_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'asset-browser', 'catalog.sqlite');
+export const defaultDb = () => {
+  if (process.env.SUPPLYDROP_DB) return process.env.SUPPLYDROP_DB;
+  const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
+  return preferPath(join(dataHome, 'supplydrop', 'catalog.sqlite'), join(dataHome, 'asset-browser', 'catalog.sqlite'));
+};
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
 const schemaVersion = 9;

@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
+import { preferPath } from './paths.js';
 import { nativePath } from './windows.js';
 
 const exec = promisify(execFile);
@@ -37,9 +38,13 @@ function verify(folder, receipt) {
 
 function paths(project, item) {
   const root = dirname(project);
-  const store = directory(root, 'Saved/AssetBrowser/Imports');
+  const nextStore = directory(root, 'Saved/Supplydrop/Imports');
+  const legacyStore = directory(root, 'Saved/AssetBrowser/Imports');
   const id = digest(item.to);
-  return { store, receipt: join(store, id + '.json'), pending: join(store, id + '.pending'),
+  const receipt = preferPath(join(nextStore, id + '.json'), join(legacyStore, id + '.json'));
+  const pending = preferPath(join(nextStore, id + '.pending'), join(legacyStore, id + '.pending'));
+  const store = dirname(existsSync(pending) ? pending : receipt);
+  return { store, receipt, pending,
     folder: directory(root, 'Content/' + item.to.slice(6)) };
 }
 
@@ -136,8 +141,8 @@ function copyRig(project, scratch, item) {
 }
 
 async function stage(project, item, old, scratch, windowsPath, signal) {
-  const editor = nativePath(process.env.ASSET_BROWSER_UNREAL_EXE || '');
-  if (!/UnrealEditor\.exe$/i.test(editor)) throw new Error('Set ASSET_BROWSER_UNREAL_EXE to UnrealEditor.exe');
+  const editor = nativePath(process.env.SUPPLYDROP_UNREAL_EXE || '');
+  if (!/UnrealEditor\.exe$/i.test(editor)) throw new Error('Set SUPPLYDROP_UNREAL_EXE to UnrealEditor.exe');
   const exe = join(dirname(editor), 'UnrealEditor-Cmd.exe');
   const file = join(scratch, 'Delivery.uproject');
   writeFileSync(file, JSON.stringify({ FileVersion: 3, EngineAssociation: '5.9', Plugins: ['PythonScriptPlugin', 'EditorScriptingUtilities'].map(Name => ({ Name, Enabled: true })) }));

@@ -1,10 +1,13 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { preferPath } from './paths.js';
 
 export const fabId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const idleLimit = 24 * 60 * 60_000;
-const markerName = 'asset-browser-retained.json';
+const markerName = 'supplydrop-retained.json';
+const legacyMarkerName = 'asset-browser-retained.json';
+const markerPath = path => preferPath(join(path, markerName), join(path, legacyMarkerName));
 const keptPath = (scratch, pack) => scratch && fabId.test(pack) ? join(scratch, 'fetch-cache', pack) : null;
 
 function cachePacks(scratch) {
@@ -25,7 +28,7 @@ function ownedEntry(db, scratch, pack) {
   const path = keptPath(scratch, pack);
   if (!path || !lstatSync(dirname(path), { throwIfNoEntry: false })?.isDirectory() || !lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) return null;
   try {
-    const file = join(path, markerName);
+    const file = markerPath(path);
     const info = lstatSync(file, { throwIfNoEntry: false });
     if (!info?.isFile()) return null;
     const marker = JSON.parse(readFileSync(file, 'utf8'));
@@ -63,7 +66,7 @@ export function pruneRetainedPacks(db, scratch) {
 
 export function touchRetainedPack(path) {
   const now = new Date();
-  utimesSync(join(path, markerName), now, now);
+  utimesSync(markerPath(path), now, now);
 }
 
 export function discardRetainedPack(db, scratch, pack, { staleOnly = false } = {}) {

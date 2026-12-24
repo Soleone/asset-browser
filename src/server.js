@@ -93,7 +93,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   }
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(503, { 'Content-Type': 'text/plain' });
-    return res.end('The Asset Browser page is not built. Run pnpm build in the asset-browser checkout.');
+    return res.end('The Supplydrop page is not built. Run pnpm build in the supplydrop checkout.');
   }
   if (req.method === 'GET' && preview) {
     return sendFile(res, join(previewDir, preview[1] + preview[2]), mediaTypes[preview[2]], forever);
@@ -467,7 +467,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
-      if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
+      if (process.env.SUPPLYDROP_PROFILE_IMPORT === '1') profileServer(server);
       meshes?.resume();
       if (fetching) {
         const prune = () => {
@@ -476,7 +476,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
             if (!lock) return;
             try { pruneRetainedPacks(db, fetching.scratch); }
             finally { lock.close(); }
-          } catch (error) { console.error(`asset-browser: could not clean the fetch cache: ${error.message}`); }
+          } catch (error) { console.error(`supplydrop: could not clean the fetch cache: ${error.message}`); }
         };
         prune();
         const timer = setInterval(prune, 15 * 60_000).unref();

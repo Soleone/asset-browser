@@ -32,7 +32,7 @@ import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
 
 const MotionView = lazy(() => import("@/viewers/MotionView"));
-const guide = "https://github.com/Soleone/asset-browser/blob/main/motion/README.md";
+const guide = "https://github.com/Soleone/supplydrop/blob/main/motion/README.md";
 
 /** Describe a motion on the left; every motion made so far on the right, one of them open with its takes playing. */
 export function GenerateMotion({

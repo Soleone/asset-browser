@@ -7,7 +7,7 @@ import type { Brief, Layer, Library } from "@/direction";
 import type { useMeshJobs } from "@/mesh-jobs";
 import { ModelsDialog } from "@/ModelsDialog";
 
-const guide = "https://github.com/Soleone/asset-browser/blob/main/mesh/README.md";
+const guide = "https://github.com/Soleone/supplydrop/blob/main/mesh/README.md";
 
 /** Describe an asset on the left; every asset made so far on the right. An open one takes the whole page. */
 export function GenerateMesh({

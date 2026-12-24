@@ -53,7 +53,7 @@ export function ProjectsDialog({
           <DialogTitle>Projects</DialogTitle>
           <DialogDescription>
             Assets are only ever added to projects listed here. Agents can use the same names with
-            asset-browser fetch --project.
+            supplydrop fetch --project.
           </DialogDescription>
         </DialogHeader>
         <ul className="flex flex-col gap-2">

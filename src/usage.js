@@ -8,13 +8,13 @@ const readJson = (...path) => JSON.parse(readFileSync(join(process.env.HOME || h
 const readers = {
   codex: async () => {
     const { access_token, account_id } = readJson('.codex', 'auth.json').tokens;
-    const data = await get(process.env.ASSET_BROWSER_CODEX_USAGE_URL || 'https://chatgpt.com/backend-api/wham/usage',
+    const data = await get(process.env.SUPPLYDROP_CODEX_USAGE_URL || 'https://chatgpt.com/backend-api/wham/usage',
       { Authorization: `Bearer ${access_token}`, 'ChatGPT-Account-Id': account_id });
     return [['5-hour', data.rate_limit.primary_window], ['weekly', data.rate_limit.secondary_window]]
       .filter(([, window]) => window).map(([name, window]) => ({ name, used: window.used_percent, resetAt: window.reset_at * 1000 }));
   },
   claude: async () => {
-    const data = await get(process.env.ASSET_BROWSER_CLAUDE_USAGE_URL || 'https://api.anthropic.com/api/oauth/usage',
+    const data = await get(process.env.SUPPLYDROP_CLAUDE_USAGE_URL || 'https://api.anthropic.com/api/oauth/usage',
       { Authorization: `Bearer ${readJson('.claude', '.credentials.json').claudeAiOauth.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20' });
     return [['5-hour', data.five_hour], ['weekly', data.seven_day]]
       .filter(([, window]) => window?.resets_at).map(([name, window]) => ({ name, used: window.utilization, resetAt: Date.parse(window.resets_at) }));
@@ -64,11 +64,11 @@ export function usageWindows() {
         if (entry.rateLimits++ === 0) {
           const wait = Math.ceil((entry.refreshAt - now) / 1000);
           const fallback = entry.windows ? 'using last known usage' : 'no reserve is kept';
-          console.error(`asset-browser: ${provider} usage rate limited (429), retrying in at least ${wait}s; ${fallback}`);
+          console.error(`supplydrop: ${provider} usage rate limited (429), retrying in at least ${wait}s; ${fallback}`);
         }
       } else {
         entry.refreshAt = now + minute + jitter(0, 10_000);
-        if (!entry.windows) console.error(`asset-browser: can't read ${provider}'s usage, so no reserve is kept: ${error.message}`);
+        if (!entry.windows) console.error(`supplydrop: can't read ${provider}'s usage, so no reserve is kept: ${error.message}`);
       }
     }).then(() => entry.windows).finally(() => { entry.inFlight = null; });
     return entry.inFlight;

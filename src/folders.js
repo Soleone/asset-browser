@@ -145,7 +145,7 @@ export function addMissingSizes(db) {
     if (!existsSync(nativePath(file))) continue;
     // The file may have changed since, and one broken file must not keep the app from starting.
     try { save.run(JSON.stringify({ sizeCm: meshSizeCm(nativePath(file)), file, ...rest }), id); }
-    catch (error) { console.error(`asset-browser: no size for ${file}: ${error.message}`); }
+    catch (error) { console.error(`supplydrop: no size for ${file}: ${error.message}`); }
   }
 }
 

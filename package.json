@@ -1,10 +1,10 @@
 {
-  "name": "asset-browser",
+  "name": "supplydrop",
   "version": "0.9.1",
-  "description": "An agent-friendly local catalog for Unreal assets",
+  "description": "Call in the assets your game needs",
   "type": "module",
   "bin": {
-    "asset-browser": "src/cli.js"
+    "supplydrop": "src/cli.js"
   },
   "engines": {
     "node": ">=24"

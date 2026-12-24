@@ -60,7 +60,7 @@ export function modelLibrary(db, root, python) {
 
   // One at a time, as current. id is the model being installed, or 'move'.
   function start(id, script, args) {
-    if (!root) throw new Error('Set meshModels in the Asset Browser config first');
+    if (!root) throw new Error('Set meshModels in the Supplydrop config first');
     if (current) throw new Error(current.id === 'move' ? 'Wait until the models have moved' : 'Wait for the other model to finish installing');
     delete failures[id];
     const [cmd, argv] = python(script, args);
@@ -114,7 +114,7 @@ export function modelLibrary(db, root, python) {
     move: () => ({ progress: current?.id === 'move' ? current.progress : undefined, error: failures.move }),
     /** Which folder downloads go to, what is free there, and the size of each model and whether it is somewhere else. */
     async files(command = 'show') {
-      if (!root) throw new Error('Set meshModels in the Asset Browser config first');
+      if (!root) throw new Error('Set meshModels in the Supplydrop config first');
       const [cmd, args] = python('model_files.py', [command]);
       return JSON.parse((await promisify(execFile)(cmd, args, { windowsHide: true })).stdout);
     },

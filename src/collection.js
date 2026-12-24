@@ -132,7 +132,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
   try {
     lock.exec('BEGIN IMMEDIATE');
     const server = await api(port, 'drafts');
-    if (server.setup || server.collections !== 'drafts') throw new Error(server.setup || 'Update Asset Browser: this server is too old for collections');
+    if (server.setup || server.collections !== 'drafts') throw new Error(server.setup || 'Update Supplydrop: this server is too old for collections');
     const offered = server.models.image.filter(({ on }) => on).map(({ id }) => id);
     const painters = values.images?.map(name => painterIds[name] ?? name) ?? ['openai', 'flux2'].filter(id => offered.includes(id));
     const missing = painters.find(id => !offered.includes(id));

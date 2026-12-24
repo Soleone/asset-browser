@@ -5,7 +5,7 @@ import { reference } from './mesh-reference.js';
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const number = value => value === undefined ? undefined : Number(value);
 
-// asset-browser draft ...: the same steps as the Generate page, on the running server.
+// supplydrop draft ...: the same steps as the Generate page, on the running server.
 export async function draftCommand(args, defaultPort, api) {
   const { values, positionals: [action = 'list', ...rest] } = parseArgs({ args, allowPositionals: true, options: {
     ...Object.fromEntries(['server', 'kind', 'pack', 'size', 'style', 'image', 'images', 'takes', 'mesh-model', 'quality', 'triangles', 'step', 'prompt', 'glow', 'glow-colors', 'underside', 'build', 'skin-of']

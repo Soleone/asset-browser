@@ -29,7 +29,7 @@ import type { useSoundJobs } from "@/sound-jobs";
 import { SoundView } from "@/viewers/SoundView";
 
 const guide =
-  "https://github.com/Soleone/asset-browser/blob/main/audio/README.md#sound-generation-spike";
+  "https://github.com/Soleone/supplydrop/blob/main/audio/README.md#sound-generation-spike";
 
 /** Text to sound takes; the ones picked are saved to a custom pack. */
 export function GenerateSound({

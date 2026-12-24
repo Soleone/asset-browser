@@ -52,8 +52,8 @@ function soundDirection(input, direction) {
 }
 
 export function generationJobs(db, previews, packs, configuredPython) {
-  const modelRoot = process.env.ASSET_BROWSER_AUDIO_MODELS;
-  const fake = process.env.ASSET_BROWSER_GENERATE_WORKER;
+  const modelRoot = process.env.SUPPLYDROP_AUDIO_MODELS;
+  const fake = process.env.SUPPLYDROP_GENERATE_WORKER;
   const windows = process.platform === 'win32';
   const installed = modelRoot && join(modelRoot, 'generate', ...(windows ? ['windows', '.venv', 'Scripts', 'python.exe'] : ['.venv', 'bin', 'python']));
   const python = configuredPython ?? installed;
@@ -214,7 +214,7 @@ export function generationJobs(db, previews, packs, configuredPython) {
       const snapshot = direction && soundDirection(input, direction);
       const job = { ...spec, pack: packs.target(spec.pack).pack, id: randomUUID(), state: 'queued', progress: 'Queued', queuedAt: Date.now(), results: [] };
       if (draft) {
-        drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'asset-browser-takes-')), takes: new Map() });
+        drafts.set(job.id, { directory: mkdtempSync(join(tmpdir(), 'supplydrop-takes-')), takes: new Map() });
         discard(replace);
       }
       recent.set(job.id, job);
