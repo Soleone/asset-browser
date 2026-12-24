@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { agentCommand } from './windows.js';
 
 export const media = new Set(['Prop', 'Character', 'Creature', 'Sound', 'Motion']);
 const layersAllowed = new Set(['Project', 'Persona']);
@@ -75,9 +76,10 @@ async function runCli(agent, args, prompt) {
   const cwd = await mkdtemp(join(tmpdir(), 'supplydrop-direct-'));
   try {
     return await new Promise((resolve, reject) => {
+      const [command, ...first] = agentCommand(agent);
       const child = execFile(
-        agent,
-        args,
+        command,
+        [...first, ...args],
         { cwd, timeout: 90000, maxBuffer: 65536 },
         (error, out) => (error ? reject(error) : resolve(out)),
       );
