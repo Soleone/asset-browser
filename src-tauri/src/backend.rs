@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader},
+    io::{BufRead, BufReader},
     os::windows::process::CommandExt,
     process::{Child, Command, Stdio},
     sync::{mpsc, Mutex},
@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{Manager, Url};
+
+use crate::update;
 
 type Error = Box<dyn std::error::Error>;
 
@@ -33,11 +35,17 @@ impl Backend {
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         *self.0.lock().unwrap() = Some(child);
         let (send, receive) = mpsc::sync_channel(1);
+        let updates = app.clone();
         thread::spawn(move || {
             let mut line = String::new();
             let result = stdout.read_line(&mut line).map(|_| line);
             let _ = send.send(result);
-            let _ = io::copy(&mut stdout, &mut io::sink());
+            // Settings has a button for it, and the page itself can't reach the updater.
+            for line in stdout.lines().map_while(Result::ok) {
+                if line == r#"{"checkForUpdates":true}"# {
+                    update::check(&updates, true);
+                }
+            }
         });
         let ready = || -> Result<Url, Error> {
             let line = receive.recv_timeout(Duration::from_secs(30))??;
