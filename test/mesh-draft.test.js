@@ -102,7 +102,7 @@ test('generate.creature: a creature is drawn over its own pose, rigged by its bu
   assert.deepEqual([plan.blockers, plan.generated[0].clips, plan.generated[0].skeleton], [[], ['Idle', 'Walk'], undefined]);
 });
 
-test('generate.pictures: nothing goes to OpenAI until someone chose it', async t => {
+test('generate.models: nothing goes to OpenAI until someone chose it', async t => {
   const { directory, meshes } = fixture(t);
   await fakeCodex(t, directory);
   const stool = { action: 'new', kind: 'prop', prompt: 'a stool', size: 0.5 };

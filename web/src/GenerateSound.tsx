@@ -27,6 +27,7 @@ import { JobProgress } from "@/JobProgress";
 import { SOUND_MODEL, startNote } from "@/loaded-model";
 import type { useMeshJobs } from "@/mesh-jobs";
 import { ModelsDialog } from "@/ModelsDialog";
+import { SetUpModels } from "@/ModelSetup";
 import { PackField, usePackTarget } from "@/PackTarget";
 import type { useSoundJobs } from "@/sound-jobs";
 import { SoundView } from "@/viewers/SoundView";
@@ -166,6 +167,8 @@ export function GenerateSound({
   };
   const problem = error || choice.error || job?.error;
 
+  if (needsSetup && meshes.state?.setup && models?.sound)
+    return <SetUpModels state={meshes.state} refresh={meshes.refresh} />;
   if (needsSetup) {
     return (
       <div className="flex flex-col items-start gap-3 text-sm">

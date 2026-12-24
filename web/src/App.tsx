@@ -8,6 +8,7 @@ import {
   NotebookPen,
   Package,
   PanelLeft,
+  Settings as SettingsIcon,
   Star,
   Tag,
   X,
@@ -78,6 +79,8 @@ import { useSoundJobs } from "@/sound-jobs";
 import { DEFAULT_IN, SEARCH_ALL, SearchIn } from "@/SearchIn";
 import { Sidebar } from "@/Sidebar";
 import { ImportDialog } from "@/Import";
+import { Settings } from "@/Settings";
+import { Welcome } from "@/Welcome";
 import { ViewMenu } from "@/ViewMenu";
 import { TagFilter, TagsDialog } from "@/Tags";
 import { IconButton, Tip } from "@/Tip";
@@ -197,6 +200,7 @@ export function App() {
   const [fetchOpen, setFetchOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [generate, setGenerate] = useState(!SHOWCASE && params.get("view") === "generate");
+  const [settings, setSettings] = useState(!SHOWCASE && params.get("view") === "settings");
   // Generate stays mounted from its first visit on, so its forms and unpicked sounds survive browsing.
   const [generatePlace, setGeneratePlace] = useState<GeneratePlace | null>(() =>
     generate ? { tab: lastGenerateTab() } : null,
@@ -209,19 +213,29 @@ export function App() {
   // Deferring past commit avoids forcing synchronous scroll/layout while WebView2 toggles hidden views.
   const browsedTo = useRef(0);
   useEffect(() => {
-    const top = generate ? 0 : browsedTo.current;
+    const top = generate || settings ? 0 : browsedTo.current;
     const frame = requestAnimationFrame(() => scrollTo(0, top));
     return () => cancelAnimationFrame(frame);
-  }, [generate]);
+  }, [generate, settings]);
   const browseAnew = () => {
     browsedTo.current = 0;
     setGenerate(false);
+    setSettings(false);
   };
   const openGenerate = (change: Partial<GeneratePlace> = {}) => {
-    if (!generate) browsedTo.current = scrollY;
+    if (!generate && !settings) browsedTo.current = scrollY;
     goInGenerate(change);
     setGenerate(true);
+    setSettings(false);
   };
+  const toggleSettings = () => {
+    if (!generate && !settings) browsedTo.current = scrollY;
+    setSettings(!settings);
+  };
+  // Before the catalog has anything, Browse says how to get something into it.
+  const [empty, setEmpty] = useState(false);
+  const welcome = empty && !SHOWCASE;
+  const browsing = !generate && !settings && !welcome;
   const [soundOpened, setSoundOpened] = useState(false);
   if (generatePlace?.tab === "sound" && !soundOpened) setSoundOpened(true);
   const sounds = useSoundJobs(soundOpened);
@@ -229,6 +243,7 @@ export function App() {
     !SHOWCASE,
     sounds.state?.jobs.some(({ endedAt }) => !endedAt) ?? false,
   );
+  const refreshMeshes = meshes.refresh;
   const [tagging, setTagging] = useState(false);
   const [labeling, setLabeling] = useState(false);
   // The filters wrap onto a second line when they get long, and what sticks below them moves along.
@@ -352,7 +367,7 @@ export function App() {
   }, [page, load]);
   useEffect(() => {
     // Hidden results leave the end in view, which would load the whole catalog behind Generate.
-    if (generate || !more.current) return;
+    if (!browsing || !more.current) return;
     // A busy page can report leaving and coming back at once; only the last says where the end is now.
     const observer = new IntersectionObserver(
       (entries) => entries.at(-1)!.isIntersecting && loadMore(),
@@ -360,7 +375,7 @@ export function App() {
     );
     observer.observe(more.current);
     return () => observer.disconnect();
-  }, [loadMore, generate]);
+  }, [loadMore, browsing]);
   const index = open ? page.results.findIndex((a) => assetKey(a) === assetKey(open)) : -1;
   useEffect(() => {
     if (index >= 0 && index >= page.results.length - 2) loadMore();
@@ -376,6 +391,7 @@ export function App() {
         : null;
 
   const applyCatalog = useCallback((next: Catalog) => {
+    setEmpty(!next.packs.some(({ assets }) => assets));
     setCatalog((prev) => ({ ...next, lists: prev.lists.length ? prev.lists : next.lists }));
   }, []);
   useEffect(() => {
@@ -404,6 +420,11 @@ export function App() {
     void load();
     return () => pendingPage.current?.abort();
   }, [load, showProject, inProject]);
+  const refreshSettings = useCallback(() => {
+    void loadProjects().then(setProjects, () => {});
+    void loadCatalog().then(applyCatalog, () => {});
+    void refreshMeshes();
+  }, [applyCatalog, refreshMeshes]);
   // The open asset is in the URL as its pack and path, so a copied URL opens it again.
   useEffect(() => {
     const folderAsset = open && typeof open.metadata.file === "string";
@@ -419,11 +440,11 @@ export function App() {
         }),
         asset,
         assetPack: folderAsset ? open.pack : "",
-        view: generate ? "generate" : "",
+        view: settings ? "settings" : generate ? "generate" : "",
       }).filter(([, v]) => v),
     );
     history.replaceState(null, "", p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname);
-  }, [query, list, showPicks, project, showProject, group, open, generate]);
+  }, [query, list, showPicks, project, showProject, group, open, generate, settings]);
   useEffect(() => {
     const linked = params.get("asset");
     if (!linked) return;
@@ -717,11 +738,12 @@ export function App() {
         )}
         {!SHOWCASE && (
           <Tabs
-            value={generate ? "generate" : "browse"}
+            value={settings ? "settings" : generate ? "generate" : "browse"}
             onValueChange={(next) => {
               if (next === "generate") return openGenerate();
               refreshGenerated();
               setGenerate(false);
+              setSettings(false);
             }}
           >
             <TabsList aria-label="Workspace">
@@ -733,7 +755,7 @@ export function App() {
         <div
           role="group"
           aria-label="Asset filters"
-          className={`min-w-0 flex-1 flex-wrap items-center gap-2 max-md:order-last max-md:w-full max-md:flex-none ${generate ? "hidden" : "flex"}`}
+          className={`min-w-0 flex-1 flex-wrap items-center gap-2 max-md:order-last max-md:w-full max-md:flex-none ${browsing ? "flex" : "hidden"}`}
         >
           {!SHOWCASE && (
             <div className="sm:hidden">
@@ -834,7 +856,7 @@ export function App() {
           )}
         </div>
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="Workspace tools">
-          {!generate && (
+          {browsing && (
             <>
               <p
                 role="status"
@@ -879,13 +901,32 @@ export function App() {
               />
             </>
           )}
+          {!SHOWCASE && (
+            <Tip label="Settings">
+              <Button
+                variant={settings ? "secondary" : "ghost"}
+                size="icon"
+                aria-label="Settings"
+                aria-pressed={settings}
+                onClick={toggleSettings}
+              >
+                <SettingsIcon />
+              </Button>
+            </Tip>
+          )}
           <ThemePicker />
         </div>
       </header>
       {!SHOWCASE && (
         <>
           <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
-          <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
+          <ImportDialog
+            open={importOpen}
+            onOpenChange={(next) => {
+              setImportOpen(next);
+              if (!next) refreshGenerated();
+            }}
+          />
           <TagsDialog
             assets={selectedAssets}
             known={catalog.tags}
@@ -924,7 +965,7 @@ export function App() {
       )}
       {!SHOWCASE && <FetchActivity jobs={jobs} open={fetchOpen} onOpenChange={setFetchOpen} />}
       <div className="flex flex-1">
-        {!SHOWCASE && !generate && (
+        {!SHOWCASE && browsing && (
           // In a narrow window the results keep the room of the closed sidebar, and on phones all of it.
           <div className={`w-12 shrink-0 max-sm:w-0 ${sidebar ? "lg:w-60" : ""}`}>
             {sidebar && (
@@ -954,7 +995,7 @@ export function App() {
           </div>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
-          {parted && !generate && (
+          {parted && browsing && (
             <div className="z-10 border-b bg-background px-4 py-2 sm:sticky sm:top-(--header-height)">
               <GroupParts
                 groups={inProject?.groups ?? NO_GROUPS}
@@ -963,53 +1004,62 @@ export function App() {
               />
             </div>
           )}
-          {!generate &&
-            (page.error || query.skeleton || rigged || query.ids || uncataloged > 0) && (
-              <div className="flex flex-wrap items-center gap-3 px-4 pt-3 text-sm text-muted-foreground">
-                {page.error && <p role="alert">{page.error}</p>}
-                {!query.skeleton && rigged && (
-                  <div role="group" aria-label="Skeleton" className="flex items-center gap-1">
-                    <Bone className="size-4" />
-                    {Object.entries(RIGS).map(([skeleton, name]) => (
-                      <Button
-                        key={skeleton}
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => filter({ skeleton })}
-                      >
-                        {name}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-                {query.skeleton && (
-                  <Badge
-                    variant="secondary"
-                    render={<button type="button" onClick={() => filter({ skeleton: "" })} />}
-                  >
-                    <Bone />
-                    On {skeletonName(query.skeleton)}
-                    <X />
-                  </Badge>
-                )}
-                {query.ids && (
-                  <Badge
-                    variant="secondary"
-                    render={<button type="button" onClick={() => filter({ ids: "" })} />}
-                  >
-                    <Bot />
-                    Chosen by the agent
-                    <X />
-                  </Badge>
-                )}
-                {uncataloged > 0 && (
-                  <p>{uncataloged.toLocaleString()} other project files aren’t in the catalog</p>
-                )}
-              </div>
-            )}
+          {browsing && (page.error || query.skeleton || rigged || query.ids || uncataloged > 0) && (
+            <div className="flex flex-wrap items-center gap-3 px-4 pt-3 text-sm text-muted-foreground">
+              {page.error && <p role="alert">{page.error}</p>}
+              {!query.skeleton && rigged && (
+                <div role="group" aria-label="Skeleton" className="flex items-center gap-1">
+                  <Bone className="size-4" />
+                  {Object.entries(RIGS).map(([skeleton, name]) => (
+                    <Button
+                      key={skeleton}
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => filter({ skeleton })}
+                    >
+                      {name}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              {query.skeleton && (
+                <Badge
+                  variant="secondary"
+                  render={<button type="button" onClick={() => filter({ skeleton: "" })} />}
+                >
+                  <Bone />
+                  On {skeletonName(query.skeleton)}
+                  <X />
+                </Badge>
+              )}
+              {query.ids && (
+                <Badge
+                  variant="secondary"
+                  render={<button type="button" onClick={() => filter({ ids: "" })} />}
+                >
+                  <Bot />
+                  Chosen by the agent
+                  <X />
+                </Badge>
+              )}
+              {uncataloged > 0 && (
+                <p>{uncataloged.toLocaleString()} other project files aren’t in the catalog</p>
+              )}
+            </div>
+          )}
+          {settings && <Settings meshes={meshes} onChange={refreshSettings} />}
+          {welcome && !generate && !settings && (
+            <main className="flex-1 p-4">
+              <Welcome
+                meshes={meshes.state}
+                onGenerate={() => openGenerate({ tab: "prop" })}
+                onImporting={() => setImportOpen(true)}
+              />
+            </main>
+          )}
           {generatePlace && (
             <Generate
-              visible={generate}
+              visible={generate && !settings}
               place={generatePlace}
               onPlace={goInGenerate}
               library={library}
@@ -1030,7 +1080,7 @@ export function App() {
             tabIndex={-1}
             {...pointerHandlers}
             className={`relative flex-1 p-4 outline-none ${
-              generate
+              !browsing
                 ? "hidden"
                 : view === "grid"
                   ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] content-start gap-3"
@@ -1083,7 +1133,7 @@ export function App() {
             })}
           </main>
           <div ref={more} />
-          {!generate && (selection.count > 0 || undoable || listed) && (
+          {browsing && (selection.count > 0 || undoable || listed) && (
             <FloatingBar>
               {undoable && (
                 <>

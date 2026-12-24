@@ -24,13 +24,13 @@ import { downloadedPackIds, openPackFolder, packInventory, packPreferences, remo
 import { editorLock } from './queue.js';
 import { pruneRetainedPacks } from './retained-packs.js';
 import { changeConfig, configFile, readConfig } from './settings.js';
-import { appVersion, computer, editedSettings, pickFolder, showFolder, shownSettings } from './setup.js';
+import { appVersion, computer, editedSettings, pickFolder, showFolder, shownSettings, signInToHuggingFace } from './setup.js';
 
 // The page is the web/ app, built by `pnpm build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
 const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg' };
-const siteTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+const siteTypes = { '.webp': 'image/webp', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2' };
 
 // The page gets preview URLs, not paths on this machine.
@@ -457,6 +457,10 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   }
   if (setup && req.method === 'GET' && url.pathname === '/api/setup/computer') return sendJson(res, 200, await computer());
   if (setup && req.method === 'POST' && url.pathname === '/api/setup/pick-folder') return sendJson(res, 200, { folder: await pickFolder() });
+  if (setup && req.method === 'POST' && url.pathname === '/api/setup/hugging-face') {
+    await signInToHuggingFace((await readJson(req)).token);
+    return sendJson(res, 200, { signedIn: true });
+  }
   if (setup && req.method === 'POST' && url.pathname === '/api/setup/show') {
     const { place } = await readJson(req);
     if (!Object.hasOwn(setup.places, place)) throw new Error('Unknown place');

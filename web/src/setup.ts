@@ -1,0 +1,98 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  type Computer,
+  type Setup,
+  type SettingChanges,
+  changeSettings,
+  loadComputer,
+  loadSetup,
+} from "@/api";
+
+export const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB`;
+
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** Changed settings open the server anew. Returns once it is back, or at once when it waits for something running. */
+export async function applySettings(changes: SettingChanges, every = 200): Promise<Setup> {
+  const { startedAt } = await changeSettings(changes);
+  for (let silent = 0; silent < 100;) {
+    await pause(every);
+    try {
+      const setup = await loadSetup();
+      if (setup.startedAt !== startedAt || setup.waiting) return setup;
+      silent = 0;
+    } catch {
+      silent++;
+    }
+  }
+  throw new Error("Supplydrop didn't come back with the new settings. Start it again.");
+}
+
+export type Spec = { agent: string; model: string; effort: string };
+export function readSpec(spec: string | undefined): Spec | undefined {
+  const [, agent, model, effort] = /^(\w+):(.+):(\w+)$/.exec(spec ?? "") ?? [];
+  return agent ? { agent, model, effort } : undefined;
+}
+
+/** What one agent does everything with, keeping how hard it was told to think. */
+export function agentSettings(
+  agent: string,
+  small: string,
+  smart: string,
+  before: Setup["settings"],
+) {
+  const spec = (model: string, old: string | undefined) => {
+    const last = readSpec(old);
+    return `${agent}:${model}:${last?.agent === agent ? last.effort : "medium"}`;
+  };
+  const fast = spec(small, before.llms?.small?.[0] ?? before.vision?.[0]);
+  return { vision: [fast], llms: { small: [fast], smart: [spec(smart, before.llms?.smart?.[0])] } };
+}
+
+// Looking the computer over takes seconds, so every view shares one look.
+let looked: Promise<Computer> | undefined;
+
+/** The settings, and what of this computer can be used. */
+export function useSetup() {
+  const [setup, setSetup] = useState<Setup>();
+  const [computer, setComputer] = useState<Computer>();
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const look = useCallback(async (again = false) => {
+    if (again) {
+      looked = undefined;
+      setComputer(undefined);
+    }
+    looked ??= loadComputer();
+    try {
+      setComputer(await looked);
+    } catch (problem) {
+      looked = undefined;
+      setError((problem as Error).message);
+    }
+  }, []);
+  useEffect(() => {
+    loadSetup().then(setSetup, (problem: Error) => setError(problem.message));
+    void look();
+  }, [look]);
+  /** Runs something that can fail, and says whether it worked. */
+  const attempt = useCallback(async (action: () => Promise<unknown>) => {
+    setError("");
+    setSaving(true);
+    try {
+      await action();
+      return true;
+    } catch (problem) {
+      setError((problem as Error).message);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+  const save = useCallback(
+    (changes: SettingChanges) => attempt(async () => setSetup(await applySettings(changes))),
+    [attempt],
+  );
+  return { setup, computer, error, saving, look, attempt, save };
+}
+export type UseSetup = ReturnType<typeof useSetup>;

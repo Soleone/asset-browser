@@ -40,7 +40,8 @@ export function modelHost(folder) {
   };
   let preparing;
   return {
-    native: Boolean(native),
+    // Also before a folder is chosen, since that decides which models can be offered.
+    native: windows && !inWsl,
     path,
     /** Has to be done before the first script runs in a new folder. */
     prepare: () => native && (preparing ??= preparePython(folder, native.python, native.env).catch(error => { preparing = undefined; throw error; })),

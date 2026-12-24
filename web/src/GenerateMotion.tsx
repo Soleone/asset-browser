@@ -30,6 +30,7 @@ import { startNote } from "@/loaded-model";
 import { motionStatus, type useMeshJobs } from "@/mesh-jobs";
 import { JobProgress } from "@/JobProgress";
 import { ModelsDialog } from "@/ModelsDialog";
+import { SetUpModels } from "@/ModelSetup";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { Segments } from "@/Segments";
 
@@ -58,16 +59,17 @@ export function GenerateMotion({
   onChange: () => void;
 }) {
   if (!state) return offline && <p role="alert">{offline}</p>;
-  if (state.setup || !state.models.motion[0]?.installed) {
+  if (state.setup) return <SetUpModels state={state} refresh={refresh} />;
+  if (!state.models.motion[0]?.installed) {
     return (
       <div className="flex max-w-prose flex-col items-start gap-3 text-sm">
         <p>
-          {state.setup ?? "Set up Kimodo to make motion for UE5 Manny."}{" "}
+          Set up Kimodo to make motion for UE5 Manny.{" "}
           <a href={guide} target="_blank" rel="noreferrer" className="underline underline-offset-4">
             Setup guide
           </a>
         </p>
-        {!state.setup && state.models.motion[0]?.gigabytes && (
+        {state.models.motion[0]?.gigabytes && (
           <ModelsDialog models={state.models} move={state.move} refresh={refresh} />
         )}
       </div>

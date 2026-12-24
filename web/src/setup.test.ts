@@ -1,0 +1,37 @@
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { agentSettings, applySettings } from "@/setup";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const answers = (...list: (object | Error)[]) =>
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      const next = list.shift();
+      if (!next || next instanceof Error) throw next ?? new Error("asked too often");
+      return { ok: true, json: async () => next };
+    }),
+  );
+
+test("settings.save: the page waits through the moment nothing answers", async () => {
+  const after = { startedAt: 2, waiting: false };
+  answers({ startedAt: 1 }, { startedAt: 1, waiting: false }, new TypeError("closed"), after);
+  expect(await applySettings({ cache: "/packs" }, 0)).toEqual(after);
+});
+
+test("settings.save: it doesn't wait for a job that is running", async () => {
+  const waiting = { startedAt: 1, waiting: true };
+  answers({ startedAt: 1 }, waiting);
+  expect(await applySettings({ cache: "/packs" }, 0)).toEqual(waiting);
+});
+
+test("settings.agent: new models keep how hard the same agent thinks", () => {
+  const before = agentSettings("codex", "small", "smart", {
+    vision: ["codex:old:low"],
+    llms: { smart: ["claude:other:high"] },
+  });
+  expect(before).toEqual({
+    vision: ["codex:small:low"],
+    llms: { small: ["codex:small:low"], smart: ["codex:smart:medium"] },
+  });
+});

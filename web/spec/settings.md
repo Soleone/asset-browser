@@ -1,0 +1,11 @@
+# Settings
+
+| Rule              | When                                             | Then                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `welcome.start`   | Browse opens while the catalog has no assets     | It offers bringing in assets and making new ones side by side, each with what this computer has for it. It goes away with the first asset.                                 |
+| `welcome.import`  | The person brings in assets                      | Fab asks for Unreal and two folders, a folder only for itself. Then they choose who describes the assets, and the import starts.                                           |
+| `settings.open`   | The cog beside the theme picker                  | Settings opens in place of the view, and closes the same way. The footer has the version, updates and feedback.                                                            |
+| `settings.save`   | A setting changes                                | It is kept in the settings file and takes effect at the same address, without a restart. While something runs, it waits for that. One set in the environment by hand wins. |
+| `settings.agent`  | The person chooses an agent                      | It does everything, with one fast and one smart model they can change. Nothing is asked of an agent nobody chose.                                                          |
+| `settings.unreal` | The person chooses Unreal or a MetaHuman project | The folder of either is enough. What was found on the computer is used once they say so.                                                                                   |
+| `generate.set-up` | Generate opens without any mesh model            | It asks what to make, not which models. What the graphics card can't do is off, with why. One button downloads all of it, one model after the other.                       |

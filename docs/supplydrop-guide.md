@@ -57,7 +57,7 @@ Each manifest is a **complete snapshot for one pack key**; re-importing that key
 
 ### Generate sounds
 
-[Set up Stable Audio 3 Medium](../audio/README.md#sound-generation-spike) on an NVIDIA GPU. The desktop installer includes the worker, not Python, Flash Attention or model weights. Accept the model terms and download the checkpoint in advance. Generation runs locally and offline. Keep `ffmpeg` and `ffprobe` on the desktop app's `PATH` so it can build and inspect previews.
+On Windows, download **Sounds** from **Generate** or **Models**: accept the model's terms on Hugging Face and paste a token when asked. Elsewhere, [set up Stable Audio 3 Medium](../audio/README.md#sound-generation-spike) by hand on an NVIDIA GPU. Generation runs locally and offline. Keep `ffmpeg` and `ffprobe` on the desktop app's `PATH` so it can build and inspect previews.
 
 Set `audioModels` to the models folder in `supplydrop config`. The app looks for `generate\windows\.venv\Scripts\python.exe` under that folder on Windows and `generate/.venv/bin/python` on Linux. Set `generatePython` to an absolute Python executable path if you keep the environment elsewhere. Restart Supplydrop after setup or after changing these settings. For the Windows setup in the audio guide, the model cache is `generate\windows\hub`; otherwise it uses the `hf` cache in `audioModels` unless `HF_HUB_CACHE` is set.
 
@@ -76,7 +76,7 @@ The CLI uses the running app by default. Pass `--server <port>` to select one or
 
 ### Generate props and characters
 
-[Set up mesh generation](../mesh/README.md) in WSL on an NVIDIA GPU, and set `meshModels` to its models folder (a WSL path) in `supplydrop config`; the Windows app runs it through `wsl.exe`. A description becomes a game-ready mesh in a custom pack, one step at a time.
+On Windows with an NVIDIA GPU with 24 GB of memory, choose **Generate**, pick what you want to make and download it; nothing else has to be installed first. On Linux, or to keep the models in WSL, [set it up by hand](../mesh/README.md) and set `meshModels` to the models folder (a WSL path for the Windows app, which then runs it through `wsl.exe`). A description becomes a game-ready mesh in a custom pack, one step at a time.
 
 Choose **Generate**, then **Prop**, **Character** or **Creature**, describe the asset and press **Create**. It appears beside the form and starts drawing. You can add more meanwhile: one draws online while your GPU builds another, and the rest wait in line. Open an asset to see its steps:
 
@@ -283,6 +283,10 @@ The command changes model previews by `(pack, path)` and preserves asset rows, t
 
 ### Settings
 
+The cog beside the theme picker opens **Settings**: who describes your assets, Unreal and the folders for Fab, what to generate, and where everything is kept. Changes take effect right away, or once what is running is done. With an empty catalog, the page starts with these questions instead.
+
+They are kept in the settings file, which also holds a few the page doesn't show and which you can edit by hand. Restart Supplydrop after that.
+
 `supplydrop config` prints where the settings file is (`~/.config/supplydrop/config.json`, or under `$XDG_CONFIG_HOME`) and what it holds. Put the values you would otherwise type on every run there, as absolute paths:
 
 ```json
@@ -311,7 +315,7 @@ Quota reads are shared within each `supplydrop` process and refreshed on demand 
 
 #### Language models
 
-Generating asks for a model by role, and `llms` says who fills it. These are the defaults:
+Generating asks for a model by role, and `llms` says who fills it. The agent chosen in **Settings** fills both, and nobody does until one is chosen or listed under `vision`. These are the defaults of the agents in `vision`:
 
 | Role | What it does | Without it |
 | --- | --- | --- |

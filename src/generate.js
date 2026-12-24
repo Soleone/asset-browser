@@ -63,7 +63,7 @@ export function generationJobs(db, previews, packs, { generatePython, meshModels
   const env = { HF_HUB_OFFLINE: '1', ...(modelRoot && { HF_HOME: process.env.HF_HOME ?? join(modelRoot, 'hf') }),
     ...(windowsCache && existsSync(windowsCache) && !process.env.HF_HUB_CACHE && { HF_HUB_CACHE: windowsCache }) };
   // Installed from Models, next to the others. It can appear while the app runs.
-  const own = modelHost(meshModels).native && join(meshModels, 'stable-audio');
+  const own = meshModels && modelHost(meshModels).native && join(meshModels, 'stable-audio');
   const place = () => {
     const python = generatePython ?? installed;
     if (python && existsSync(python)) return { python, env };

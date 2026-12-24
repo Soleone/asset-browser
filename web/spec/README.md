@@ -28,6 +28,7 @@ Rules live in one file per area, listed here. This README only explains the form
 | [Import](import.md)     | Live progress and catalog details             |
 | [Generate](generate.md) | Local sound generation and custom packs       |
 | [Agent](agent.md)       | The chat that looks through the catalog       |
+| [Settings](settings.md) | First launch, and what differs per computer   |
 | [Theme](theme.md)       | Picking a theme                               |
 | [Showcase](showcase.md) | Public sample catalog without a local service |
 

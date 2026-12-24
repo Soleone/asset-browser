@@ -16,7 +16,7 @@ import {
   type ModelFiles,
   changeModel,
   loadModelFiles,
-  pickModelFolder,
+  pickFolder,
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,18 +29,39 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
+import { gigabytes } from "@/setup";
 
 type Act = (action: ModelAction, id: string) => void;
 
-const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0)} GB`;
+type ModelsProps = Pick<MeshSnapshot, "models" | "move"> & { refresh: () => Promise<void> };
+
+const working = ({ models, move }: Pick<MeshSnapshot, "models" | "move">) =>
+  Boolean(move.progress) ||
+  Object.values(models)
+    .flat()
+    .some(({ progress }) => Boolean(progress));
+
+export function ModelsDialog(props: ModelsProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger render={<Button variant="outline" size="sm" />}>
+        {working(props) && <LoaderCircle className="motion-safe:animate-spin" aria-hidden />}
+        Models
+      </DialogTrigger>
+      <AnchoredDialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Models</DialogTitle>
+          <DialogDescription>The ones that are on can be chosen for an asset.</DialogDescription>
+        </DialogHeader>
+        <ModelsPanel {...props} />
+      </AnchoredDialogContent>
+    </Dialog>
+  );
+}
 
 /** Which models the forms offer, downloading more of them, and the folder they are kept in. */
-export function ModelsDialog({
-  models,
-  move,
-  refresh,
-}: Pick<MeshSnapshot, "models" | "move"> & { refresh: () => Promise<void> }) {
-  const [open, setOpen] = useState(false);
+export function ModelsPanel({ models, move, refresh }: ModelsProps) {
   const [error, setError] = useState("");
   const [files, setFiles] = useState<ModelFiles | null>(null);
   const act: Act = (action, id) => {
@@ -49,14 +70,10 @@ export function ModelsDialog({
       .catch((problem: Error) => setError(problem.message))
       .then(refresh);
   };
-  const busy =
-    Boolean(move.progress) ||
-    Object.values(models)
-      .flat()
-      .some(({ progress }) => Boolean(progress));
+  const busy = working({ models, move });
   useEffect(() => {
-    if (open) loadModelFiles().then(setFiles, (problem: Error) => setError(problem.message));
-  }, [open, busy]);
+    loadModelFiles().then(setFiles, (problem: Error) => setError(problem.message));
+  }, [busy]);
   const rows = (group: GenerationModel[]) =>
     group.map((model) => (
       <ModelRow
@@ -64,67 +81,53 @@ export function ModelsDialog({
         model={model}
         bytes={files?.models[model.id]?.bytes}
         last={model.on && group.filter(({ on }) => on).length === 1}
-        waiting={busy}
+        waiting={Boolean(move.progress)}
         act={act}
       />
     ));
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" size="sm" />}>
-        {busy && <LoaderCircle className="motion-safe:animate-spin" aria-hidden />}
-        Models
-      </DialogTrigger>
-      <AnchoredDialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Models</DialogTitle>
-          <DialogDescription>The ones that are on can be chosen for an asset.</DialogDescription>
-        </DialogHeader>
-        {error && (
-          <p role="alert" className="wrap-anywhere text-sm text-destructive">
-            {error}
-          </p>
+    <>
+      {error && (
+        <p role="alert" className="wrap-anywhere text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-col gap-6 pt-2">
+        <Group icon={ImageIcon} title="Images" note="Draw what the asset looks like">
+          <ul className="flex flex-col gap-1.5">{rows(models.image)}</ul>
+        </Group>
+        <Group icon={Box} title="Meshes" note="Build the image in 3D">
+          <ul className="flex flex-col gap-1.5">{rows(models.mesh)}</ul>
+        </Group>
+        <Group icon={Bone} title="Motion" note="Animate people">
+          <ul className="flex flex-col gap-1.5">{rows(models.motion)}</ul>
+        </Group>
+        {models.sound && (
+          <Group icon={AudioLines} title="Sound" note="Make sound effects">
+            <ul className="flex flex-col gap-1.5">{rows(models.sound)}</ul>
+          </Group>
         )}
-        <div className="flex flex-col gap-6 pt-2">
-          <Group icon={ImageIcon} title="Images" note="Draw what the asset looks like">
-            <ul className="flex flex-col gap-1.5">{rows(models.image)}</ul>
-          </Group>
-          <Group icon={Box} title="Meshes" note="Build the image in 3D">
-            <ul className="flex flex-col gap-1.5">{rows(models.mesh)}</ul>
-          </Group>
-          <Group icon={Bone} title="Motion" note="Animate people">
-            <ul className="flex flex-col gap-1.5">{rows(models.motion)}</ul>
-          </Group>
-          {models.sound && (
-            <Group icon={AudioLines} title="Sound" note="Make sound effects">
-              <ul className="flex flex-col gap-1.5">{rows(models.sound)}</ul>
-            </Group>
+        <Group icon={Folder} title="Downloads" note="Where the model files are kept">
+          {files ? (
+            <ModelFolder
+              key={files.folder}
+              files={files}
+              elsewhere={Object.values(models)
+                .flat()
+                .filter(({ id }) => files.models[id]?.elsewhere)
+                .map(({ label }) => label)}
+              move={move}
+              waiting={busy}
+              act={act}
+            />
+          ) : (
+            <div className={tile}>
+              {error ? "The folder can't be read." : <Working>Looking through the folder</Working>}
+            </div>
           )}
-          <Group icon={Folder} title="Downloads" note="Where the model files are kept">
-            {files ? (
-              <ModelFolder
-                key={files.folder}
-                files={files}
-                elsewhere={Object.values(models)
-                  .flat()
-                  .filter(({ id }) => files.models[id]?.elsewhere)
-                  .map(({ label }) => label)}
-                move={move}
-                waiting={busy}
-                act={act}
-              />
-            ) : (
-              <div className={tile}>
-                {error ? (
-                  "The folder can't be read."
-                ) : (
-                  <Working>Looking through the folder</Working>
-                )}
-              </div>
-            )}
-          </Group>
-        </div>
-      </AnchoredDialogContent>
-    </Dialog>
+        </Group>
+      </div>
+    </>
   );
 }
 
@@ -181,7 +184,7 @@ function ModelRow({
   bytes?: number;
   /** The only one left on, which has to stay. */
   last: boolean;
-  /** Another one is being installed, or all of them moved. */
+  /** All of them are being moved. */
   waiting: boolean;
   act: Act;
 }) {
@@ -217,7 +220,7 @@ function ModelRow({
             >
               Accept the license
             </a>{" "}
-            first, and sign in with hf auth login.
+            first, and sign in to Hugging Face under Settings, Generation.
           </p>
         )}
         {model.progress && <Working>{model.progress}</Working>}
@@ -274,7 +277,7 @@ function ModelFolder({
     setPicking(true);
     setPickerFailed(false);
     try {
-      const selected = await pickModelFolder();
+      const selected = await pickFolder();
       if (selected.folder) setFolder(selected.folder);
     } catch {
       setPickerFailed(true);

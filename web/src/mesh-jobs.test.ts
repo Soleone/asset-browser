@@ -112,7 +112,7 @@ test("generate.metahuman-preview: MH Garment finish takes expose Unreal preview 
   expect(char.takes.finish[0].metahuman?.hairColor).toBe("blonde");
 });
 
-test("generate.pictures: without an earlier choice a model on this machine draws, not OpenAI", () => {
+test("generate.models: without an earlier choice a model on this machine draws, not OpenAI", () => {
   const offered = (...ids: string[]) =>
     ({ image: ids.map((id) => ({ id, on: true })), mesh: [] }) as unknown as MeshSnapshot["models"];
   expect(chosenModel(offered("openai", "flux2"), "image", null).id).toBe("flux2");

@@ -6,8 +6,7 @@ import { AssetPage } from "@/AssetPage";
 import type { Brief, Layer, Library } from "@/direction";
 import type { useMeshJobs } from "@/mesh-jobs";
 import { ModelsDialog } from "@/ModelsDialog";
-
-const guide = "https://github.com/Soleone/supplydrop/blob/main/mesh/README.md";
+import { SetUpModels } from "@/ModelSetup";
 
 /** Describe an asset on the left; every asset made so far on the right. An open one takes the whole page. */
 export function GenerateMesh({
@@ -33,16 +32,8 @@ export function GenerateMesh({
 }) {
   const [error, setError] = useState("");
   if (!state) return offline && <p role="alert">{offline}</p>;
-  if (state.setup) {
-    return (
-      <p className="max-w-prose text-sm">
-        {state.setup}{" "}
-        <a href={guide} target="_blank" rel="noreferrer" className="underline underline-offset-4">
-          Setup guide
-        </a>
-      </p>
-    );
-  }
+  if (state.setup || !state.models.mesh.some(({ installed }) => installed))
+    return <SetUpModels state={state} refresh={refresh} />;
   const draft = state.drafts.find(({ id }) => id === asset);
   if (draft)
     return (

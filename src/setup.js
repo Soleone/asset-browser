@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { agentReady } from './labelers.js';
 import { nativePath } from './windows.js';
@@ -35,6 +35,8 @@ async function drives() {
     : wsl ? readdirSync('/mnt').filter(name => /^[a-z]$/.test(name)).map(name => `/mnt/${name}`) : [homedir()];
   const found = await Promise.all(roots.map(async path => {
     try {
+      // A network drive is a poor place for models and Unreal projects.
+      if (windows && realpathSync.native(path).startsWith('\\\\')) return null;
       const { bavail, bsize } = await statfs(path);
       return { path, free: bavail * bsize };
     } catch { return null; }
@@ -69,7 +71,23 @@ const starts = (command, args) => exec(command, args, { timeout: 10_000, windows
 /** What of this computer the app can use. */
 export async function computer() {
   const [card, disks, media, ...ready] = await Promise.all([graphicsCard(), drives(), starts('ffmpeg', ['-version']), ...agents.map(({ id }) => agentReady(id))]);
-  return { card, drives: disks, ffmpeg: media, unreal: unrealEditors(disks.map(({ path }) => path)), agents: agents.map((agent, i) => ({ ...agent, ...ready[i] })) };
+  const roomy = join(disks[0]?.path ?? homedir(), 'Supplydrop');
+  return { card, drives: disks, ffmpeg: media, huggingFace: Boolean(process.env.HF_TOKEN) || existsSync(huggingFaceToken()),
+    // Where things go unless the person says otherwise: the emptiest drive. WSL reads models from a Windows drive several times slower.
+    suggested: { meshModels: join(wsl ? join(homedir(), 'Supplydrop') : roomy, 'Models'), cache: join(roomy, 'Fab packs'), scratch: join(roomy, 'Unreal work') },
+    unreal: unrealEditors(disks.map(({ path }) => path)), agents: agents.map((agent, i) => ({ ...agent, ...ready[i] })) };
+}
+
+// Where Hugging Face's own tools keep the sign-in, which mesh/install.py reads too.
+const huggingFaceToken = () => join(process.env.HF_HOME || join(homedir(), '.cache', 'huggingface'), 'token');
+
+export async function signInToHuggingFace(token) {
+  if (typeof token !== 'string' || !/^hf_\w+$/.test(token.trim())) throw new Error('A token starts with hf_');
+  const answer = await fetch('https://huggingface.co/api/whoami-v2', { headers: { Authorization: `Bearer ${token.trim()}` } })
+    .catch(() => { throw new Error('Could not reach Hugging Face'); });
+  if (!answer.ok) throw new Error(answer.status === 401 ? 'Hugging Face does not know this token' : `Hugging Face answered ${answer.status}`);
+  mkdirSync(dirname(huggingFaceToken()), { recursive: true });
+  writeFileSync(huggingFaceToken(), token.trim(), { mode: 0o600 });
 }
 
 /** Asks for a folder in the system's own window. */

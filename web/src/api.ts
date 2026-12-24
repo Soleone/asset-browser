@@ -404,7 +404,6 @@ export type ModelFiles = {
   models: Record<string, { bytes: number; elsewhere: boolean }>;
 };
 export const loadModelFiles = () => api<ModelFiles>("/api/models");
-export const pickModelFolder = () => api<{ folder: string | null }>("/api/models/pick-folder", {});
 /** "move" takes a folder, and cancel also ends a "move". */
 export type ModelAction = "on" | "off" | "install" | "cancel" | "move";
 export const changeModel = (action: ModelAction, id: string) =>
@@ -748,6 +747,61 @@ type Project = {
 };
 /** canApply: serve was started with what adding needs (stage worker, scratch and cache). */
 export type Projects = { projects: Project[]; canApply: boolean };
+
+/** The settings the page can change; the file can hold more. null takes one out. */
+export type Settings = {
+  unrealExe?: string;
+  metahumanProject?: string;
+  /** Where Unreal projects are made for importing, and where Fab packs are downloaded to. */
+  scratch?: string;
+  cache?: string;
+  meshModels?: string;
+  /** Who describes assets, as "provider:model:effort". */
+  vision?: string[];
+  llms?: { small?: string[]; smart?: string[] };
+};
+export type SetupPlace = "settings" | "catalog" | "made" | "log";
+export type Setup = {
+  version: string;
+  /** In the Windows app, which can update itself and open folders. */
+  desktop: boolean;
+  /** When these settings took effect. */
+  startedAt: number;
+  /** Something is running, and changed settings take effect after it. */
+  waiting: boolean;
+  settings: Settings;
+  places: Record<SetupPlace, string>;
+};
+type SetupAgent = {
+  id: string;
+  label: string;
+  /** The model it is asked for small jobs and for the rest, unless the person says otherwise. */
+  small: string;
+  smart: string;
+  url: string;
+  ready: boolean;
+  /** Why it isn't ready. */
+  problem?: string;
+};
+export type Computer = {
+  card: { name: string; gigabytes: number } | null;
+  drives: { path: string; free: number }[];
+  ffmpeg: boolean;
+  huggingFace: boolean;
+  unreal: { path: string; version: string | null }[];
+  agents: SetupAgent[];
+  suggested: Required<Pick<Settings, "meshModels" | "cache" | "scratch">>;
+};
+
+export const loadSetup = () => api<Setup>("/api/setup");
+export const loadComputer = () => api<Computer>("/api/setup/computer");
+export type SettingChanges = { [Key in keyof Settings]: Settings[Key] | null };
+export const changeSettings = (changes: SettingChanges) => api<Setup>("/api/setup", changes);
+export const pickFolder = () => api<{ folder: string | null }>("/api/setup/pick-folder", {});
+export const showPlace = (place: SetupPlace) => api("/api/setup/show", { place });
+export const checkForUpdates = () => api("/api/setup/update", {});
+export const signInToHuggingFace = (token: string) => api("/api/setup/hugging-face", { token });
+export const listFolders = () => api<{ folders: Folder[] }>("/api/folders");
 
 /** found is false when the folder can't be reached, such as a network drive that is offline. */
 export type Folder = { path: string; found: boolean };
