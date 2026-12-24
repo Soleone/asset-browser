@@ -11,7 +11,7 @@ const claudeQuota = () => Response.json({ five_hour: { utilization: 40, resets_a
 const limited = retryAfter => new Response(null, { status: 429, headers: retryAfter ? { 'Retry-After': retryAfter } : {} });
 
 function setup(t, fetch) {
-  const home = mkdtempSync(join(tmpdir(), 'asset-browser-usage-'));
+  const home = mkdtempSync(join(tmpdir(), 'supplydrop-usage-'));
   const oldHome = process.env.HOME;
   process.env.HOME = home;
   t.after(() => {

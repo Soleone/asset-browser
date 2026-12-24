@@ -22,7 +22,7 @@ import { packRevision, retainPack } from '../src/retained-packs.js';
 
 const run = promisify(execFile);
 // Tests never read the settings file of whoever runs them.
-process.env.XDG_CONFIG_HOME = join(tmpdir(), 'asset-browser-tests-no-config');
+process.env.XDG_CONFIG_HOME = join(tmpdir(), 'supplydrop-tests-no-config');
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
 const audioWorker = fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url));
@@ -71,7 +71,7 @@ async function writeRig(file, bones, animated = false) {
 }
 
 function fixture(t, env = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  const dir = mkdtempSync(join(tmpdir(), 'supplydrop-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const manifest = join(dir, 'manifest.json');
   return {
@@ -79,7 +79,7 @@ function fixture(t, env = {}) {
     run(...args) {
       if (['fetch', 'sets'].includes(args[0]) && !args.some(arg => /^--(server|db)(=|$)/.test(arg))) args.push('--db', join(dir, 'catalog.sqlite'));
       return run(process.execPath, [cli, ...args], {
-        env: { ...process.env, ...env, ASSET_BROWSER_DB: join(dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+        env: { ...process.env, ...env, SUPPLYDROP_DB: join(dir, 'catalog.sqlite'), SUPPLYDROP_EMBEDDER: embedder },
       });
     },
     async cli(...args) {
@@ -95,7 +95,7 @@ function fixture(t, env = {}) {
 test('desktop backend exits cleanly when its parent closes stdin', { timeout: 10_000 }, async t => {
   const { dir } = fixture(t);
   const child = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', join(dir, 'catalog.sqlite')], {
-    env: { ...process.env, ASSET_BROWSER_DESKTOP: '1' },
+    env: { ...process.env, SUPPLYDROP_DESKTOP: '1' },
   });
   t.after(() => child.kill());
   const closed = once(child, 'close');
@@ -128,7 +128,7 @@ test('browse.pack-management: CLI and browser share pack settings, scopes and de
   assert.equal(initial.packs.find(row => row.pack === b).download.bytes, 0);
   assert.equal(initial.packs.find(row => row.pack === c).download.bytes, null);
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--cache', cache, '--scratch', join(f.dir, 'scratch'), '--stage-worker', cli], {
-    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+    env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite'), SUPPLYDROP_EMBEDDER: embedder },
   });
   t.after(() => server.kill());
   const [out] = await once(server.stdout, 'data');
@@ -289,7 +289,7 @@ test('matches word prefixes and quoted phrases, and ranks assets with images, th
 });
 
 test('import captions sounds and gives them a vector once, and again when the audio changes', async t => {
-  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  const f = fixture(t, { SUPPLYDROP_AUDIO_WORKER: audioWorker });
   const ingest = async seconds => {
     await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=duration=${seconds}`, join(f.dir, 'Door.wav')]);
     await f.cli('ingest', f.writeManifest('Forest', [
@@ -316,13 +316,13 @@ test('import captions sounds and gives them a vector once, and again when the au
 });
 
 test('serve lists the sounds whose vectors lie closest, once a sound has one', async t => {
-  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  const f = fixture(t, { SUPPLYDROP_AUDIO_WORKER: audioWorker });
   const sounds = [['Door', 1], ['Bell', 2], ['Gong', 9]];
   for (const [name, seconds] of sounds) await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=duration=${seconds}`, join(f.dir, `${name}.wav`)]);
   await f.cli('ingest', f.writeManifest('Forest', [...sounds.map(([name]) => ({ path: `/Game/${name}.${name}`, name, kind: 'sound', media: [{ role: 'audio', file: `${name}.wav` }] })),
     { path: '/Game/Door_Cue.Door_Cue', name: 'Door_Cue', kind: 'sound' }]));
   await f.cli('import');
-  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const similar = async path => (await (await fetch(new URL(`/api/similar?${new URLSearchParams({ pack: 'Forest', path })}`, url))).json()).sounds;
@@ -332,11 +332,11 @@ test('serve lists the sounds whose vectors lie closest, once a sound has one', a
 });
 
 test('import.live-progress: streams the run and log separately from catalog details', async t => {
-  const f = fixture(t, { ASSET_BROWSER_AUDIO_WORKER: audioWorker });
+  const f = fixture(t, { SUPPLYDROP_AUDIO_WORKER: audioWorker });
   await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', join(f.dir, 'Door.wav')]);
   await f.cli('ingest', f.writeManifest('Forest', [{ path: '/Game/Door.Door', name: 'Door', kind: 'sound', media: [{ role: 'audio', file: 'Door.wav' }] }]));
-  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'),
-    ASSET_BROWSER_EMBEDDER: embedder, ASSET_BROWSER_AUDIO_WORKER: audioWorker, ASSET_BROWSER_CODEX_USAGE_URL: 'http://127.0.0.1:9/' } });
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite'),
+    SUPPLYDROP_EMBEDDER: embedder, SUPPLYDROP_AUDIO_WORKER: audioWorker, SUPPLYDROP_CODEX_USAGE_URL: 'http://127.0.0.1:9/' } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const get = async path => (await fetch(new URL(path, url))).json();
@@ -353,7 +353,7 @@ test('import.live-progress: streams the run and log separately from catalog deta
   while (!/"state":"done"/.test(stream)) stream += (await events.read()).value;
   events.cancel();
   assert.match(stream, /event: snapshot\ndata: {"job":null,"canStage":false,"log":\[\]}/);
-  assert.match(stream, /event: log\ndata: "\d{4}-\d\d-\d\d asset-browser: \d\d:\d\d listen runs on 1 sounds/);
+  assert.match(stream, /event: log\ndata: "\d{4}-\d\d-\d\d supplydrop: \d\d:\d\d listen runs on 1 sounds/);
   const completed = stream.split('\n').filter(line => line.startsWith('data: {"state":"done"')).map(line => JSON.parse(line.slice(6))).at(-1);
   assert.ok(completed.updatedAt >= completed.startedAt);
   assert.ok(completed.status.some(line => line.includes('1 captioned this run')));
@@ -464,7 +464,7 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
     { path: '/Game/Demo/SK_Mannequin.SK_Mannequin', name: 'SK_Mannequin', kind: 'skeletal-mesh',
       metadata: { Skeleton: skeleton, materialSlots: ['/Game/MI_Skin.MI_Skin'] }, media: [{ role: 'model', file: 'SK_Chief.glb' }] },
   ], { '/Game/BS_Walk': { uses: ['/Game/A_Walk'], bytes: 1 }, '/Game/A_Walk': { uses: [], bytes: 1 } }));
-  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const scene = async (path, mesh = '') => (await fetch(new URL(`/api/scene?${new URLSearchParams({ pack: 'Ogres', path, mesh })}`, url))).json();
@@ -500,7 +500,7 @@ test('tells the viewer which mesh an animation plays on and which textures fill 
 });
 
 test('renders models, animations and textured materials into pictures once',
-  { skip: !process.env.ASSET_BROWSER_CHROME && process.platform !== 'win32' && 'set ASSET_BROWSER_CHROME to a Chromium' }, async t => {
+  { skip: !process.env.SUPPLYDROP_CHROME && process.platform !== 'win32' && 'set SUPPLYDROP_CHROME to a Chromium' }, async t => {
   const f = fixture(t);
   await writeGlb(join(f.dir, 'SK_Ogre.glb'), 'M_Skin');
   await writeRig(join(f.dir, 'A_Walk.glb'), ['pelvis', 'spine'], true);
@@ -551,7 +551,7 @@ test('finds a mesh by the names of what it uses and lists uses and used-by links
   }));
   assert.deepEqual((await f.cli('search', 'moss')).results.map(a => a.name), ['MI_Moss', 'SM_Pillar']);
 
-  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const links = await (await fetch(new URL(`/api/links?${new URLSearchParams({ pack: 'Ruins', path: material.path })}`, url))).json();
@@ -631,12 +631,12 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   writeFileSync(other, JSON.stringify({ EngineAssociation: '5.9' }));
   // The settings file supplies what adding needs, so serve takes no flags for it.
   const settings = { XDG_CONFIG_HOME: join(f.dir, 'config') };
-  mkdirSync(join(f.dir, 'config', 'asset-browser'), { recursive: true });
-  writeFileSync(join(f.dir, 'config', 'asset-browser', 'config.json'), JSON.stringify({ stageWorker: worker, scratch, cache: join(f.dir, 'cache') }));
+  mkdirSync(join(f.dir, 'config', 'supplydrop'), { recursive: true });
+  writeFileSync(join(f.dir, 'config', 'supplydrop', 'config.json'), JSON.stringify({ stageWorker: worker, scratch, cache: join(f.dir, 'cache') }));
   const config = await run(process.execPath, [cli, 'config'], { env: { ...process.env, ...settings } });
   assert.equal(JSON.parse(config.stdout).settings.scratch, scratch);
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'],
-    { env: { ...process.env, ...settings, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+    { env: { ...process.env, ...settings, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const post = async (path, body) => (await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -693,9 +693,9 @@ writeFileSync(manifest, JSON.stringify({ packages: {
   assert.match(stderr, /Ruins: copying 5 files/);
   await assert.rejects(f.cli(...remote, '--apply'), /Fetch blocked: .*already exist/);
   rmSync(join(f.dir, 'Other', 'Content', 'Props'), { recursive: true });
-  writeFileSync(join(settings.XDG_CONFIG_HOME, 'asset-browser', 'config.json'), JSON.stringify({ port: Number(new URL(url).port) }));
+  writeFileSync(join(settings.XDG_CONFIG_HOME, 'supplydrop', 'config.json'), JSON.stringify({ port: Number(new URL(url).port) }));
   const defaultFetch = (...args) => run(process.execPath, [cli, 'fetch', '--project', 'Other', '--pack', 'Ruins', '--path', target.path, ...args],
-    { env: { ...process.env, ...settings, ASSET_BROWSER_DB: join(f.dir, 'nonexistent', 'catalog.sqlite') } });
+    { env: { ...process.env, ...settings, SUPPLYDROP_DB: join(f.dir, 'nonexistent', 'catalog.sqlite') } });
   assert.equal(JSON.parse((await defaultFetch()).stdout).project, other);
   const implicit = await defaultFetch('--apply');
   assert.deepEqual(JSON.parse(implicit.stdout), { ...applied, project: other });
@@ -749,7 +749,7 @@ writeFileSync(manifest, JSON.stringify({ packages }));
   await assert.rejects(f.cli('fetch', '--project', 'Game', '--set', 'Wolf'), /Unknown set Wolf/);
   // Civil's idle came on its own copy of the skeleton, which nothing links while the project is closed.
   assert.equal(applied.warning, undefined, 'the project names no characterSkeleton');
-  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ characterSkeleton: '/Game/Props/SK_Hero' }));
+  writeFileSync(join(f.dir, 'Game', 'supplydrop.json'), JSON.stringify({ characterSkeleton: '/Game/Props/SK_Hero' }));
   writeFileSync(join(content, 'SK_Hero.uasset'), '/Game/Props/SK_Man_Arms\0');
   const skeletons = { character: '/Game/Props/SK_Hero', others: ['/Game/Props/SK_Man'] };
   assert.deepEqual((await fetchSet()).skeletons, skeletons);
@@ -815,7 +815,7 @@ if (move) {
     mkdirSync(dir);
     const project = join(dir, `${name}.uproject`);
     writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
-    if (relocate) writeFileSync(join(dir, 'asset-browser.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
+    if (relocate) writeFileSync(join(dir, 'supplydrop.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
     const result = await f.cli('fetch', '--project', project, '--pack', pack, '--path', `/Game/Props/${pick}.${pick}`,
       '--apply', '--stage-worker', worker, '--scratch', scratch, '--cache', cache);
     assert.equal(readFileSync(join(dir, 'Content', ...(relocate ? ['Packs'] : []), 'Props', `${pick}.uasset`), 'utf8'), 'x');
@@ -824,7 +824,7 @@ if (move) {
   const stageCount = () => readFileSync(calls, 'utf8').trim().split('\n').length;
   const downloaded = () => f.cli('packs', '--scope', 'downloaded', '--scratch', scratch);
   const pin = value => f.cli('packs', 'set', pack, 'keep', String(value), '--scratch', scratch);
-  const marker = join(retained, 'asset-browser-retained.json');
+  const marker = join(retained, 'supplydrop-retained.json');
   const age = hours => {
     const past = new Date(Date.now() - hours * 3600_000);
     utimesSync(marker, past, past);
@@ -877,7 +877,7 @@ test('browse.remove-kept: removes only owned copies under the scratch lock, with
   const cache = join(f.dir, 'cache');
   const workspace = join(f.dir, 'stage');
   const kept = join(scratch, 'fetch-cache', pack);
-  const marker = join(kept, 'asset-browser-retained.json');
+  const marker = join(kept, 'supplydrop-retained.json');
   await f.cli('ingest', f.writeManifest(pack, [mesh('Crate')]));
   await f.cli('packs', 'set', pack, 'keep', 'true');
   mkdirSync(join(cache, pack), { recursive: true });
@@ -907,7 +907,7 @@ test('browse.remove-kept: removes only owned copies under the scratch lock, with
   makeCopy();
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', file,
     '--stage-worker', embedder, '--scratch', scratch, '--cache', cache], {
-    env: { ...process.env, ASSET_BROWSER_EMBEDDER: embedder },
+    env: { ...process.env, SUPPLYDROP_EMBEDDER: embedder },
   });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data', { signal: AbortSignal.timeout(10_000) }))[0]);
@@ -964,11 +964,11 @@ writeFileSync(request.manifest, JSON.stringify({ packages: { '/Game/Props/Crate'
   await assert.rejects(direct('--min-free-gib', '100000'), /Not enough free space/);
   assert.deepEqual(await direct('--no-pin'), { pack, path, pinned: false, reused: false });
   const db = openCatalog(file);
-  try { assert.equal(JSON.parse(readFileSync(join(path, 'asset-browser-retained.json'))).revision, packRevision(db, pack)); }
+  try { assert.equal(JSON.parse(readFileSync(join(path, 'supplydrop-retained.json'))).revision, packRevision(db, pack)); }
   finally { db.close(); }
 
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0', '--db', file, ...stage], {
-    env: { ...process.env, ASSET_BROWSER_EMBEDDER: embedder },
+    env: { ...process.env, SUPPLYDROP_EMBEDDER: embedder },
   });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data', { signal: AbortSignal.timeout(10_000) }))[0]);
@@ -1015,7 +1015,7 @@ test('fetch puts packs under the folder a project keeps them in, moved by the wo
   const content = join(f.dir, 'Game', 'Content');
   mkdirSync(join(content, 'Packs', 'Props'), { recursive: true });
   writeFileSync(join(f.dir, 'Game', 'Game.uproject'), JSON.stringify({ EngineAssociation: '5.9' }));
-  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
+  writeFileSync(join(f.dir, 'Game', 'supplydrop.json'), JSON.stringify({ packsFolder: '/Game/Packs' }));
   await f.cli('projects', 'add', join(f.dir, 'Game'));
   const plan = (...args) => f.cli('fetch', '--project', 'Game', '--pack', 'Ruins', '--path', '/Game/Props/SM_Pillar.SM_Pillar', ...args);
 
@@ -1050,7 +1050,7 @@ if (request.move) {
   assert.deepEqual(readdirSync(join(content, 'Packs', 'Props')).sort(), ['MI_Moss.uasset', 'SM_Pillar.uasset']);
   assert.equal(existsSync(join(content, 'Props')), false);
 
-  writeFileSync(join(f.dir, 'Game', 'asset-browser.json'), JSON.stringify({ packsFolder: 'Packs' }));
+  writeFileSync(join(f.dir, 'Game', 'supplydrop.json'), JSON.stringify({ packsFolder: 'Packs' }));
   await assert.rejects(plan(), /packsFolder must be a folder under \/Game/);
 });
 
@@ -1066,7 +1066,7 @@ test('fetch accepts repeated paths and names ambiguous packs locally and through
   const project = join(f.dir, 'Game.uproject');
   writeFileSync(project, '{"EngineAssociation":"5.9"}');
   await f.cli('projects', 'add', project);
-  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   for (const flags of [[], ['--server', new URL(url).port]]) {
@@ -1105,7 +1105,7 @@ setInterval(() => {}, 1000);
   const target = ['--project', 'Game', '--path', asset.path, '--pack', 'Ruins', '--apply'];
   const stage = ['--stage-worker', worker, '--scratch', join(f.dir, 'scratch'), '--cache', join(f.dir, 'cache')];
   const file = join(f.dir, 'catalog.sqlite');
-  const env = { ...process.env, ASSET_BROWSER_DB: file, ASSET_BROWSER_EMBEDDER: embedder };
+  const env = { ...process.env, SUPPLYDROP_DB: file, SUPPLYDROP_EMBEDDER: embedder };
   for (const mode of ['direct', 'server', 'page']) {
     const child = spawn(process.execPath, [cli, ...(mode === 'direct' ? ['fetch', '--db', file, ...target] : ['serve', '--port', '0']), ...stage], { env });
     t.after(() => child.kill());
@@ -1156,7 +1156,7 @@ test('finds opaque mesh names from image captions, reuses unchanged previews, an
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
-  const f = fixture(t, { ASSET_BROWSER_OLLAMA_URL: `http://127.0.0.1:${server.address().port}` });
+  const f = fixture(t, { SUPPLYDROP_OLLAMA_URL: `http://127.0.0.1:${server.address().port}` });
   const preview = join(f.dir, 'mesh.png');
   writeFileSync(preview, tinyPng);
   const record = mesh('SM_Prop_047', ['mesh.png']);
@@ -1222,7 +1222,7 @@ test('serves searches limited to the chosen fields, with related matches only wh
   await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_CookingPot'), mesh('SM_Iron_Cauldron'), mesh('SM_Brick')]));
   await f.cli('import');
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
-    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+    env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite'), SUPPLYDROP_EMBEDDER: embedder },
   });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
@@ -1253,7 +1253,7 @@ test('browse.kind-counts: Browse and CLI count all kinds in scope before text se
   await f.cli('packs', 'set', 'Private', 'hidden', 'true');
   await f.cli('tag', crate.path, '--add', 'prop');
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
-    env: { ...process.env, ASSET_BROWSER_DB: db, ASSET_BROWSER_EMBEDDER: embedder },
+    env: { ...process.env, SUPPLYDROP_DB: db, SUPPLYDROP_EMBEDDER: embedder },
   });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
@@ -1284,7 +1284,7 @@ test('browse.picks: list search filters results and counts kinds within the list
   await f.cli('ingest', f.writeManifest('Dungeon', [crate]));
   await f.cli('picks', 'favorites', '--add', crate.path, '--add', walk.path, '--pack', 'Market');
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
-    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') },
+    env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite') },
   });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
@@ -1306,7 +1306,7 @@ test('browse.selection-cli: reads and clears the browser selection without chang
   for (const pack of ['Market', 'Dungeon']) await f.cli('ingest', f.writeManifest(pack, [mesh(name)]));
   await f.cli('picks', 'tavern', '--add', path, '--pack', 'Market');
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
-    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+    env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite'), SUPPLYDROP_EMBEDDER: embedder },
   });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
@@ -1331,7 +1331,7 @@ test('searches for stock mannequin clips and opts into demo meshes locally and o
     { path: '/Game/Hit.Hit', name: 'Hit', kind: 'animation', metadata },
   ]));
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
-    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+    env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite'), SUPPLYDROP_EMBEDDER: embedder },
   });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
@@ -1353,7 +1353,7 @@ test('your tags filter searches with AND, stay apart from AI tags and outlast re
   db.prepare(`UPDATE assets SET caption = 'A glass dome.', tags = '["glass","dome"]' WHERE name = 'SM_Pod_Lid'`).run();
   db.close();
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], {
-    env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'), ASSET_BROWSER_EMBEDDER: embedder },
+    env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite'), SUPPLYDROP_EMBEDDER: embedder },
   });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
@@ -1391,7 +1391,7 @@ test('browse.label-cli: labels set on the page reach an agent, locally and over 
   mkdirSync(join(f.dir, 'Game'));
   writeFileSync(join(f.dir, 'Game', 'Game.uproject'), '{}');
   await f.cli('projects', 'add', join(f.dir, 'Game', 'Game.uproject'));
-  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const post = (project, assets) => fetch(new URL('/api/labels', url), { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1416,11 +1416,11 @@ test('serves the catalog to a browser and shares picked assets with agents', asy
   const f = fixture(t);
   writeFileSync(join(f.dir, 'mesh.png'), tinyPng);
   await f.cli('ingest', f.writeManifest('Dungeon', [mesh('SM_Prop_001', ['mesh.png']), mesh('SM_Prop_002')]));
-  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite') } });
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, SUPPLYDROP_DB: join(f.dir, 'catalog.sqlite') } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
 
-  assert.match(await (await fetch(url)).text(), /Asset Browser/);
+  assert.match(await (await fetch(url)).text(), /Supplydrop/);
   const response = await fetch(new URL('/api/search?q=', url));
   assert.match(response.headers.get('server-timing'), /^catalog;dur=\d+\.\d, response;dur=\d+\.\d$/);
   const browse = await response.json();

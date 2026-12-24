@@ -18,7 +18,7 @@ import { saveMotion } from '../src/motion.js';
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
 function folder(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-motion-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-motion-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
@@ -87,7 +87,7 @@ test('browse.add-motion: a saved motion is planned onto the project skeleton, on
   writeFileSync(project, JSON.stringify({ EngineAssociation: '5.9' }));
   const plan = () => planFetch(db, [{ pack: id, path }], project);
   assert.match(plan().blockers.join(), /Set characterSkeleton/);
-  writeFileSync(join(directory, 'Game', 'asset-browser.json'), JSON.stringify({ characterSkeleton: '/Game/Mannequin/SK_Mannequin' }));
+  writeFileSync(join(directory, 'Game', 'supplydrop.json'), JSON.stringify({ characterSkeleton: '/Game/Mannequin/SK_Mannequin' }));
   const { blockers, generated: [item] } = plan();
   assert.deepEqual(blockers, []);
   assert.equal(item.kind, 'animation');
@@ -99,7 +99,7 @@ test('browse.add-motion: a saved motion is planned onto the project skeleton, on
 });
 
 test('generate.motion: takes stay to pick from, also after a restart, and saved ones outlive the motion', async t => {
-  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  process.env.SUPPLYDROP_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
   const directory = folder(t);
   const file = join(directory, 'catalog.sqlite');
   const db = openCatalog(file);
@@ -132,7 +132,7 @@ test('generate.motion: takes stay to pick from, also after a restart, and saved 
 });
 
 test('generate.motion-progress: a take is there before the rest, survives a stop, and is not made twice after a restart', async t => {
-  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  process.env.SUPPLYDROP_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
   const file = join(folder(t), 'catalog.sqlite');
   const db = openCatalog(file);
   t.after(() => db.close());
@@ -163,7 +163,7 @@ test('generate.motion-progress: a take is there before the rest, survives a stop
 });
 
 test('generate.motion-loop: a loop is made as one, and saved as one', async t => {
-  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  process.env.SUPPLYDROP_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
   const directory = folder(t);
   const file = join(directory, 'catalog.sqlite');
   const db = openCatalog(file);
@@ -181,7 +181,7 @@ test('generate.motion-loop: a loop is made as one, and saved as one', async t =>
 });
 
 test('generate.motion: a failed or stopped motion stays and can go on', async t => {
-  process.env.ASSET_BROWSER_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
+  process.env.SUPPLYDROP_MESH_WORKER = fileURLToPath(new URL('./fake-mesh-worker.mjs', import.meta.url));
   const directory = folder(t);
   const file = join(directory, 'catalog.sqlite');
   const db = openCatalog(file);

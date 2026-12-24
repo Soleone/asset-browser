@@ -242,7 +242,7 @@ test('the work revision moves when assets arrive, their media change or a step i
 });
 
 test('a catalog from 0.7.0, which had no project notes, gets them when it opens', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, 'catalog.sqlite');
   const old = openCatalog(file);

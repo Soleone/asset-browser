@@ -11,7 +11,7 @@ import { serve } from '../src/server.js';
 import embedder from './fake-embedder.mjs';
 
 function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-agent-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-agent-'));
   const file = join(directory, 'catalog.sqlite');
   const db = openCatalog(file);
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });

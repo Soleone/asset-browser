@@ -18,7 +18,7 @@ function fixture(t) {
   const item = { to: '/Game/Generated/Props/chest', masterId: 'chest', sha256: digest('new'), kind: 'static-mesh' };
   const folder = join(root, 'Content/Generated/Props/chest');
   const staged = join(root, 'scratch/chest');
-  const store = join(root, 'Saved/AssetBrowser/Imports');
+  const store = join(root, 'Saved/Supplydrop/Imports');
   mkdirSync(store, { recursive: true });
   const receipt = join(store, digest(item.to) + '.json');
   const pending = join(store, digest(item.to) + '.pending');
