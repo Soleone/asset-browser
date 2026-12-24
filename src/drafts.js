@@ -24,7 +24,9 @@ const mostBuilds = 3;
 const humanAssemblies = ['freeform', 'metahuman-garment'];
 // What a creature can be built like, and the body that goes with it: how it is drawn, rigged and animated.
 // mesh/make.py knows the proportions.
-export const creatureBuilds = { wolf: 'legs', lion: 'legs', bear: 'legs', horse: 'legs', deer: 'legs', bull: 'legs', boar: 'legs', badger: 'legs', rat: 'legs', lizard: 'lizard', snake: 'snake', spider: 'spider', scorpion: 'scorpion', ant: 'ant', beetle: 'beetle' };
+export const creatureBuilds = { wolf: 'legs', lion: 'legs', bear: 'legs', horse: 'legs', deer: 'legs', bull: 'legs', boar: 'legs', badger: 'legs', rat: 'legs', lizard: 'lizard', snake: 'snake', spider: 'spider', scorpion: 'scorpion', ant: 'ant', beetle: 'beetle', wasp: 'wasp', dragonfly: 'dragonfly', bird: 'bird', bat: 'bat', wyvern: 'wyvern', griffin: 'griffin', pegasus: 'pegasus', dragon: 'dragon' };
+// The bodies whose skeleton and first animations come from the Khronos Fox, so they carry its credit.
+export const foxBodies = ['legs', 'griffin', 'pegasus', 'dragon'];
 export const medium = { prop: 'Prop', character: 'Character', creature: 'Creature' };
 
 // What an asset has to show: its description, and what was changed about the picture it is built from.

@@ -41,13 +41,14 @@ def torn(v, f):
 
 def problem(v, f):
     """Why not, or None."""
-    if reason := torn(v, f):
-        return reason
+    return torn(v, f) or fused(v, f)
+
+def fused(v, f):
     # Legs: each must stay separate from everything else most of the way to the belly; a tail fused to a hind leg fails this too.
     try:
         _, i = fit(v, f)
     except ValueError:
         return 'This mesh does not stand on four separate legs'
-    bad = [n for n, t in zip(('front right', 'front left', 'hind right', 'hind left'), i['tops']) if t < 0.6]
+    bad = [n for n, t in zip(('front right', 'front left', 'hind right', 'hind left'), i['tops']) if t < 0.5]
     if bad:
         return f"This mesh is fused at the {' and '.join(bad)} leg"

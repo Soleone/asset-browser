@@ -28,7 +28,7 @@ const faults = {
   prop: { picture: 'its shape is broken or impossible', mesh: 'a container asked for as open and empty is closed or filled in, or one asked for as closed is open' },
   character: { picture: 'the body has missing, extra or fused limbs, the hands hold something, or the fingers of a hand are fused into a mitten though the request has no mittens, claws or hooves',
     mesh: 'a limb, hand or the head is missing, extra or fused to the body' },
-  creature: { picture: 'the animal has missing, extra or fused legs, or a second head or tail', mesh: 'a leg, the head or the tail is missing, extra or fused to the body' },
+  creature: { picture: 'the animal has missing, extra or fused legs or wings, or a second head or tail', mesh: 'a leg, a wing, the head or the tail is missing, extra or fused to the body' },
 };
 
 // Every picture gets its own verdict, so the others can be tried later without asking again. pick is an index into

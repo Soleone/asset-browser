@@ -40,7 +40,7 @@ const help = `Usage:
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--stereo] [--project name] [--persona name] [--db path | --server port]          a sound
   asset-browser generate motion <one sentence> [--duration 2-6] [--takes 1-4] [--loop] [--pack name] [--project name] [--persona name] [--server port]
                                                                           takes of an animation; with --pack, the best one is saved to it
-  asset-browser draft new <description> --kind prop|character|creature [--size meters] [--build wolf|lion|bear|horse|deer|bull|boar|badger|rat|lizard|snake|spider|scorpion|ant|beetle] [--style text] [--images model | --image file.png]
+  asset-browser draft new <description> --kind prop|character|creature [--size meters] [--build wolf|lion|bear|horse|deer|bull|boar|badger|rat|lizard|snake|spider|scorpion|ant|beetle|wasp|dragonfly|bird|bat|wyvern|griffin|pegasus|dragon] [--style text] [--images model | --image file.png]
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] [--persona name] [--auto [--pack name]] [--unchecked] [--server port]
                                                                           a project or persona as named on the Generate page
   asset-browser draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]
@@ -204,9 +204,16 @@ function integer(value, fallback, name, min, max) {
   return Number(value);
 }
 
-async function serverJson(port, route, body) {
-  const response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { redirect: 'error', signal: AbortSignal.timeout(60_000),
-    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+async function serverJson(port, route, body, tries = 3) {
+  let response;
+  try {
+    response = await fetch(`http://127.0.0.1:${port}/api/${route}`, { redirect: 'error', signal: AbortSignal.timeout(60_000),
+      ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  } catch (error) {
+    // A busy computer can drop a reply. Asking again is safe, starting something again is not.
+    if (body || tries === 1 || !(error.name === 'TimeoutError' || error.cause?.code === 'ECONNRESET' || error.cause?.code === 'UND_ERR_SOCKET')) throw error;
+    return serverJson(port, route, body, tries - 1);
+  }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? `Server returned ${response.status}`);
   return result;

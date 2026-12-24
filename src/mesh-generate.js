@@ -13,7 +13,7 @@ import { linuxPath, nativePath } from './windows.js';
 import { drawWithOpenAI, pictureBrief } from './openai-images.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { judgeMesh, judgePictures, judgeSize } from './checks.js';
-import { creatureBuilds, draftStore, medium, steps, wanted } from './drafts.js';
+import { creatureBuilds, draftStore, foxBodies, medium, steps, wanted } from './drafts.js';
 import { soundModel } from './generate.js';
 import { generationQueue, onlineQueue } from './generation-queue.js';
 import { imageModels, modelLibrary } from './generation-models.js';
@@ -443,7 +443,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
       referenceDetail: built.reference_detail, pose: built.pose,
       ...(built.clips && { clips: built.clips }),
       // Reptiles and insects have a skeleton and movements of their own.
-      ...(built.clips && creatureBuilds[built.delivery.build] === 'legs' && { credit: 'Skeleton, idle, walk and run based on the Khronos Fox by PixelMannen (CC0), tomkranis, AsoboStudio and scurest (CC BY 4.0)' }),
+      ...(built.clips && foxBodies.includes(creatureBuilds[built.delivery.build]) && { credit: 'Skeleton, idle, walk and run based on the Khronos Fox by PixelMannen (CC0), tomkranis, AsoboStudio and scurest (CC BY 4.0)' }),
       ...(asset.metahuman && { metahuman: asset.metahuman }),
       ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };
     saving.add(job);

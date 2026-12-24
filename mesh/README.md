@@ -100,7 +100,7 @@ alone does not prove that Unreal merged the bone tree.
 
 `make.py finish creature --build wolf` rigs and animates a mesh with the scripts in `creature/`, on the CPU, in about a
 minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-legs.png` or one of
-its own for a lizard, snake, spider, scorpion, ant and beetle), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
+its own for everything that isn't an ordinary animal on four legs), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
 
 | Script | What it does |
 | --- | --- |
@@ -120,16 +120,32 @@ and a right leg of very different size, or a leg that has a second end in the ai
 TRELLIS builds such lizards from pictures taken from high up or from the front, so `pose-lizard.png` is seen from the side,
 30 degrees up.
 
-Spiders, scorpions, ants and beetles share only `bake.py`. `insect.py` turns the mesh by its symmetry, with the fattest part
+Spiders, scorpions, ants, beetles, wasps and dragonflies share only `bake.py`. `insect.py` turns the mesh by its symmetry, with the fattest part
 of the body at the back, and finds everything that sticks out by flooding outwards from the middle: the six or eight longest
 parts that reach the ground are the legs. Two matching thick parts in front are the jaws or fangs, two thin ones the
 feelers; a mesh without them gets clips without them. Every part of the shell turns as one piece, except that an ant's
 abdomen curls. Where a low belly would touch the ground, the feet first step closer to the body, and if that isn't enough
 the clip tips the body less (`tips` in the log: how much, and how much closer the feet step). A scorpion's tail is the part
 that ends highest, and its arms are the ones that reach farthest forward. Each scorpion strikes along the lowest arc that
-its tail can take over its own back. Their pictures are seen from 55 degrees up and nearly from the front: six of six meshes
+its tail can take over its own back. A wasp's wings are what stays connected to a wing tip outside a tube around the
+body; a front and a hind wing that touch become one. They fold back as flat as the body and the other side allow, and one
+beat takes four frames. In the air the `Body` joint is higher, while `Root` stays on the ground below it. Their pictures are seen from 55 degrees up and nearly from the front: six of six meshes
 from there had all their legs, and none of three from 30 degrees up. TRELLIS often adds a few short legs under the belly,
-which `insect.py` cuts off.
+which `insect.py` cuts off. `glass.py` gives the wings a material of their own (`_Wings`), see-through between the veins,
+which it finds as thin dark lines in the picture. `import_generated.py` gives it a translucent material in Unreal.
+
+Birds, bats and wyverns: `perch.py` finds the wings, the two legs, the neck and the tail; `flyer.py` rigs them and makes the
+clips. `wing.py` is the wing itself, used by everything below too: an arm with four fingers and a fan at the elbow, found from
+the outline of the wing. It searches for the way to fold both wings that keeps them closest to the body without going into
+it. Bats and wyverns are drawn upright and nearly from the front: drawn level, every wyvern got hind legs as well as wings. A mesh that
+leans back onto its tail is tipped forward until it stands on its feet, and small scraps that float beside the body are removed.
+
+Griffins, pegasi and dragons take the four-legged way with two steps more. `pluck.py` cuts the wings off before `prep.py`
+looks for the legs, and `graft.py` sews them back on along the same cut, hangs them from the spine joint that holds the skin
+there, folds them in the clips on the ground and adds the clips in the air. A mesh with a wing on its rump is refused. In their pose
+pictures the tail lies on the middle line, in full view beside the hind legs: a tail hidden behind a wing gets painted a second
+time, and TRELLIS mirrors a tail that curves to one side into two. `pluck.py` removes such a twin when it still
+happens, mostly on griffins.
 
 `stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
 the take gets a warning, mostly for Run on bulky bodies. `fox.npz` holds the skeleton, the coarse skin and three clips of

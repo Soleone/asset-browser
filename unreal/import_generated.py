@@ -51,6 +51,8 @@ def build_material(material):
     # Without the shaders for its kind of mesh, the first draw after a restart can use the checkerboard fallback.
     for setting in ("two_sided", "used_with_skeletal_mesh", "used_with_nanite"):
         material.set_editor_property(setting, True)
+    # Only counts for wings, the one thing that is translucent.
+    material.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     edit = unreal.MaterialEditingLibrary
     prop = unreal.MaterialProperty
     sampler = unreal.MaterialSamplerType
@@ -88,6 +90,7 @@ def build_material(material):
         "/Engine/Functions/Engine_MaterialFunctions02/Utility/DitherTemporalAA"))
     link(base, "A", dither, "Alpha Threshold")
     link(dither, "Result", prop.MP_OPACITY_MASK)
+    link(base, "A", prop.MP_OPACITY)
     link(texture("Normal"), "RGB", prop.MP_NORMAL)
     packed = texture("ORM")
     occlusion = switch("Occluded", (texture("AmbientOcclusion"), "R"), (node("Constant", -900, r=1), ""))
@@ -112,9 +115,12 @@ def dress(instance, parent, textures, item):
             edit.set_material_instance_static_switch_parameter_value(instance, switch, True)
     if "Emissive" in textures:
         edit.set_material_instance_scalar_parameter_value(instance, "GlowStrength", item.get("glow") or 1)
+    # The alpha of the colors says how see-through glass and an insect's wings are.
+    blend = (unreal.BlendMode.BLEND_TRANSLUCENT if instance.get_name().endswith("_Wings")
+             else unreal.BlendMode.BLEND_MASKED if item.get("glass") else unreal.BlendMode.BLEND_OPAQUE)
     overrides = instance.get_editor_property("base_property_overrides")
-    overrides.set_editor_property("override_blend_mode", bool(item.get("glass")))
-    overrides.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED if item.get("glass") else unreal.BlendMode.BLEND_OPAQUE)
+    overrides.set_editor_property("override_blend_mode", blend != unreal.BlendMode.BLEND_OPAQUE)
+    overrides.set_editor_property("blend_mode", blend)
     instance.set_editor_property("base_property_overrides", overrides)
     edit.update_material_instance(instance)
 
