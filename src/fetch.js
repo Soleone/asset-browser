@@ -2,7 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -28,11 +28,11 @@ const phaseMinutes = { starting: 20, downloading: 91, dependencies: 16, exportin
 const phaseLimits = Object.fromEntries(Object.entries(phaseMinutes).map(([phase, minutes]) => [phase, minutes * 60_000]));
 const stalled = (phase, ms) => new Error(`Fetch stalled in ${phase} after ${ms / 1000} seconds`);
 
-// A project's asset-browser.json, beside the .uproject. {"packsFolder": "/Game/Packs"} keeps every fetched pack under
+// A project's supplydrop.json, beside the .uproject. {"packsFolder": "/Game/Packs"} keeps every fetched pack under
 // one folder: /Game/DarkRuins/SM_Wall lands at /Game/Packs/DarkRuins/SM_Wall. Generated characters and motions are imported
 // on "characterSkeleton", which also learns to play the clips of fetched packs, characters with "characterPostProcess" as their post-process Anim Blueprint.
 function projectSettings(project) {
-  const settings = join(dirname(project), 'asset-browser.json');
+  const settings = join(dirname(project), 'supplydrop.json');
   if (!existsSync(settings)) return {};
   const values = JSON.parse(readFileSync(settings, 'utf8'));
   for (const key of ['packsFolder', 'characterSkeleton', 'characterPostProcess']) {
@@ -44,7 +44,10 @@ export const packsFolder = project => projectSettings(project).packsFolder;
 
 // The folder in a project that one generated asset is imported into.
 export const generatedFolder = (folder = '/Game', pack, path) =>
-  `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, '.glb').replace(/\W+/g, '_')}`;
+  `${folder}/Generated/${basename(pack).replace(/\W+/g, '_')}/${basename(path, extname(path)).replace(/\W+/g, '_')}`;
+
+// The material all generated meshes of a project share.
+const sharedMaterial = (folder = '/Game') => `${folder}/Generated/M_Generated`;
 
 // Generated meshes import from their FBX into a fresh folder each: re-importing over old textures keeps stale ones.
 // A motion has no FBX until it is added.
@@ -65,6 +68,10 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
       if (!existsSync(nativePath(file))) blockers.push(`${path}: its file is missing at ${file}`);
       return { pack, path, kind, clip: file, to, skeleton: characterSkeleton };
     }
+    if (kind === 'sound') {
+      if (!existsSync(nativePath(file))) blockers.push(`${path}: its file is missing at ${file}`);
+      return { pack, path, kind, sound: file, to };
+    }
     const fbx = file.replace(/\.glb$/i, '.fbx');
     if (!existsSync(nativePath(fbx))) blockers.push(`${path}: its FBX is missing at ${fbx}`);
     let extra = {};
@@ -83,7 +90,7 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
         metahuman: generated.metahuman ?? { preset: 'Celeste', hair: null, hairColor: null },
       };
     }
-    return { pack, path, kind, fbx, to, sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength,
+    return { pack, path, kind, fbx, to, material: sharedMaterial(folder), sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength, glass: generated.delivery?.glass || undefined,
       triangles: generated.delivery?.triangles, route: generated.delivery?.route,
       ...(kind === 'static-mesh' && { nanite }),
       ...(generated.kind === 'creature' && { clips: Object.keys(generated.clips) }),
@@ -92,8 +99,8 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
   });
   if (!['inherit', 'on', 'off'].includes(nanite)) throw new Error('Choose Nanite inherit, on or off');
   if (nanite !== 'inherit' && !items.some(item => item.kind === 'static-mesh')) throw new Error('Nanite overrides need a generated static mesh');
-  if (items.some(item => item.kind !== 'static-mesh' && !item.clips && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
-    blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'asset-browser.json')} to import generated characters and motions`);
+  if (items.some(item => !['static-mesh', 'sound'].includes(item.kind) && !item.clips && item.assembly !== 'metahuman-garment' && !item.skeleton)) {
+    blockers.push(`Set characterSkeleton (and characterPostProcess) in ${join(dirname(project), 'supplydrop.json')} to import generated characters and motions`);
   }
   return { items, blockers, conflicts };
 }
@@ -102,21 +109,21 @@ const placed = (name, folder) => folder ? name.replace(/^\/Game(?=\/)/, folder) 
 
 // Projects assets are fetched into, listed by hand so nothing writes to a project nobody chose.
 export function projects(db) {
-  return db.prepare(`SELECT name, file, revision, general, cues FROM projects LEFT JOIN project_briefs ON project = name
-    ORDER BY name COLLATE NOCASE`).all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file, revision, general, cues }) => ({ name, file,
+  return db.prepare(`SELECT name, file, revision, general, cues, style, pictures FROM projects LEFT JOIN project_briefs ON project = name
+    ORDER BY name COLLATE NOCASE`).all().map(row => ({ ...row, file: nativePath(row.file) })).map(({ name, file, revision, general, cues, style, pictures }) => ({ name, file,
     engine: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).EngineAssociation ?? '' : null,
-    ...(revision && { brief: { revision, general, cues: JSON.parse(cues) } }) }));
+    ...(revision && { brief: { revision, general, cues: JSON.parse(cues), ...(style && { style }), ...(pictures !== '[]' && { pictures: JSON.parse(pictures) }) } }) }));
 }
 
-export function setProjectBrief(db, { project, general, cues }) {
+export function setProjectBrief(db, { project, general, cues, style = '', pictures }) {
   const { name } = findProject(db, project);
   if (typeof general !== 'string' || !cues || typeof cues !== 'object' || Object.entries(cues).some(([medium, note]) => !media.has(medium) || typeof note !== 'string')) {
     throw new Error('Give a general note and notes for Prop, Character, Sound or Motion as text');
   }
-  db.prepare(`INSERT INTO project_briefs(project, revision, general, cues) VALUES (?, 1, ?, ?)
-    ON CONFLICT(project) DO UPDATE SET revision = revision + 1, general = excluded.general, cues = excluded.cues`)
-    .run(name, general, JSON.stringify(cues));
-  return projects(db);
+  if (typeof style !== 'string' || style.length > 500) throw new Error('A style needs up to 500 characters');
+  db.prepare(`INSERT INTO project_briefs(project, revision, general, cues, style, pictures) VALUES (?, 1, ?, ?, ?, ?)
+    ON CONFLICT(project) DO UPDATE SET revision = revision + 1, general = excluded.general, cues = excluded.cues, style = excluded.style, pictures = excluded.pictures`)
+    .run(name, general, JSON.stringify(cues), style.trim(), JSON.stringify(pictures));
 }
 
 // Takes a .uproject file or its folder, as a WSL path or a Windows one such as D:\Games\Game.
@@ -152,7 +159,7 @@ export function projectFile(db, value) {
   const listed = db.prepare('SELECT file FROM projects WHERE name = ?').get(value);
   if (listed) return nativePath(listed.file);
   if (value.endsWith('.uproject')) return resolve(nativePath(value));
-  throw new Error(`Unknown project ${value}; add it with asset-browser projects add <file.uproject>`);
+  throw new Error(`Unknown project ${value}; add it with supplydrop projects add <file.uproject>`);
 }
 
 export function fetchChoices(db, { list, path, pack, set }, previewDir) {
@@ -233,10 +240,10 @@ function catalogPackages(db, pack) {
 export function planFetch(db, chosen, project, nanite = 'inherit', update, { keepExisting = false } = {}) {
   const engine = JSON.parse(readFileSync(project, 'utf8')).EngineAssociation;
   const content = join(dirname(project), 'Content');
-  const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated.kind') IS NOT NULL");
+  const isGenerated = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND json_extract(source, '$.generated') IS NOT NULL");
   const generated = planGenerated(db, chosen.filter(pick => isGenerated.get(pick.pack, pick.path)), project, content, nanite, keepExisting);
   let review;
-  if (chosen.length === 1 && generated.items.length && generated.items[0].kind !== 'animation' && !generated.items[0].clips && engine === '5.9') {
+  if (chosen.length === 1 && generated.items.length && generated.items[0].fbx && !generated.items[0].clips && engine === '5.9') {
     try {
       const candidate = reviewUpdate(project, generated.items[0]);
       if (candidate.recover || !generated.blockers.length) review = candidate;
@@ -358,7 +365,7 @@ async function updateEditor({ project, skeletons }, roots) {
 
 // Makes the FBX of a motion, and beside it the poses Unreal's import is checked against.
 async function motionFbx(clip, fbx, { meshModels, signal }) {
-  if (!meshModels) throw new Error('Set meshModels in the Asset Browser config first. Its Blender turns a motion into an FBX.');
+  if (!meshModels) throw new Error('Set meshModels in the Supplydrop config first. Its Blender turns a motion into an FBX.');
   const command = [`${meshModels}/blender`, '-b', '--factory-startup', '--python-exit-code', '1', '--python', linuxPath(motionScript), '--', linuxPath(clip), linuxPath(fbx)];
   const [cmd, ...args] = process.platform === 'win32' ? ['wsl.exe', '-e', ...command] : command;
   try { await exec(cmd, args, { signal, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 32 << 20 }); }
@@ -389,8 +396,8 @@ async function importGenerated(plan, { onPhase, ...options }) {
 }
 
 async function runImport(editor, generated) {
-  const items = generated.map(({ fbx, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, assembly, handsFbx, textures, metahuman, poses, clips }) => ({
-    fbx: windowsPath(nativePath(fbx)), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow,
+  const items = generated.map(({ fbx, sound, material, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, glass, assembly, handsFbx, textures, metahuman, poses, clips }) => ({
+    ...(fbx && { fbx: windowsPath(nativePath(fbx)) }), ...(sound && { sound: windowsPath(nativePath(sound)) }), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, glass, material,
     ...(assembly && { assembly }),
     ...(handsFbx && { handsFbx: windowsPath(nativePath(handsFbx)) }),
     ...(textures && { textures: Object.fromEntries(Object.entries(textures).map(([k, v]) => [k, windowsPath(nativePath(v))])) }),
@@ -439,7 +446,7 @@ async function stageFetch(worker, request, { signal, onLine, bundled, limits }) 
   const stop = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   stop.throwIfAborted();
   const staged = exec(...workerCommand(worker, [JSON.stringify(request)]), { cwd: request.workspace,
-    ...(bundled && { env: { ...process.env, ASSET_BROWSER_FETCH_PARENT: '1' } }) });
+    ...(bundled && { env: { ...process.env, SUPPLYDROP_FETCH_PARENT: '1' } }) });
   let phase;
   let timer;
   const enter = next => {

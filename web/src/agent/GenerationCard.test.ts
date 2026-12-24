@@ -50,7 +50,7 @@ test("agent.generate: a started asset gets the brief, and a model that is on", a
       triangles: 5000,
       imageModel: "flux3",
       auto: false,
-      direction: expect.objectContaining({ effective: "A coffin\ncold and wet" }),
+      direction: expect.objectContaining({ effective: "A coffin\nGame: cold and wet" }),
     }),
   );
 });

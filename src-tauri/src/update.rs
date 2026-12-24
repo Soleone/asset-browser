@@ -27,7 +27,7 @@ pub fn check(app: &AppHandle, manual: bool) {
 fn message(app: &AppHandle, text: impl Into<String>) {
     app.dialog()
         .message(text)
-        .title("Asset Browser")
+        .title("Supplydrop")
         .blocking_show();
 }
 
@@ -46,12 +46,12 @@ async fn offer(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()
         .await?
     else {
         if manual {
-            message(app, "You’re on the latest version of Asset Browser.");
+            message(app, "You’re on the latest version of Supplydrop.");
         }
         return Ok(());
     };
     if !app.dialog()
-        .message(format!("Asset Browser {} is available. Save your work before installing. The app will stop any running import or fetch and restart.", update.version))
+        .message(format!("Supplydrop {} is available. Save your work before installing. The app will stop any running import or fetch and restart.", update.version))
         .title("Update Available")
         .buttons(MessageDialogButtons::OkCancelCustom("Update and Restart".into(), "Later".into()))
         .blocking_show() {
@@ -73,7 +73,7 @@ async fn offer(app: &AppHandle, manual: bool) -> tauri_plugin_updater::Result<()
     if let Err(error) = update.install(bytes) {
         app.dialog()
             .message(format!(
-                "Could not install the update. Asset Browser will restart.\n\n{error}"
+                "Could not install the update. Supplydrop will restart.\n\n{error}"
             ))
             .title("Update Failed")
             .kind(MessageDialogKind::Error)

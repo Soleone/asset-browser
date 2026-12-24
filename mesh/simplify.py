@@ -2,8 +2,11 @@
 import math
 
 import cumesh
+import numpy as np
 import torch
 import trimesh
+
+from full_color import see_through
 
 
 def remesh(vertices, faces, resolution, center, size):
@@ -14,8 +17,8 @@ def remesh(vertices, faces, resolution, center, size):
     return surface
 
 
-def drop_hidden(surface):
-    """Keeps the faces a ray can reach from outside, and their neighbors. remesh wraps both sides of a wall, so half
+def drop_hidden(surface, grid=None):
+    """Keeps the faces a ray can reach from outside, also through glass, and their neighbors. remesh wraps both sides of a wall, so half
     its faces line the closed inside of an object, where they would take half the triangles and texture.
     Props only: rig.py's pose fit needs the hidden layer, or a cape outweighs the legs and turns them by up to 30 degrees."""
     vertices, faces = surface.read()
@@ -24,7 +27,10 @@ def drop_hidden(surface):
         torch.linalg.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), dim=1)
     size = float((vertices.amax(0) - vertices.amin(0)).max())
     starts = corners.mean(1) + normals * size * 1e-3
-    rays = cumesh.cuBVH(vertices, faces)
+    solid = faces if grid is None else faces[~see_through(grid, corners.mean(1))]
+    if len(solid) < 9:  # all glass, and too few for cuBVH
+        return
+    rays = cumesh.cuBVH(vertices, solid)
     seen = torch.zeros(len(faces), dtype=torch.bool, device="cuda")
     for i in range(128):  # directions spread evenly over a sphere
         z = 1 - (2 * i + 1) / 128
@@ -61,7 +67,8 @@ def replay(path, target, grid, kind):
         surface = cumesh.CuMesh()
         surface.init(v, f)
     if kind != "character":
-        drop_hidden(surface)
+        grid = path.with_suffix('.grid.npz')
+        drop_hidden(surface, np.load(grid) if grid.exists() else None)
     points, triangles = simplify(surface, target)
     if not len(triangles) or not points.isfinite().all() or triangles.min() < 0 or triangles.max() >= len(points):
         raise ValueError('Invalid simplified geometry')

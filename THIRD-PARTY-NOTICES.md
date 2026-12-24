@@ -1,6 +1,6 @@
 # Third-party notices
 
-Asset Browser is under the [MIT License](LICENSE). It includes or builds on the work below, which keeps its own license.
+Supplydrop is under the [MIT License](LICENSE). It includes or builds on the work below, which keeps its own license.
 
 ## Included in the source and the app
 

@@ -43,7 +43,7 @@ export default defineConfig(({ mode }) => ({
     }),
   ]),
   resolve: { alias: { "@": resolve(import.meta.dirname, "./src") } },
-  // `vp dev` talks to a running `asset-browser serve` on its default port.
+  // `vp dev` talks to a running `supplydrop serve` on its default port.
   server:
     mode === "showcase"
       ? {}

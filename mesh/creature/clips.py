@@ -178,15 +178,16 @@ def make(c, base, d, below, parts, hooves):
                 bent, a = settle(M, joints, below, lambda D: skin(D, part)[:, 2].min())
                 M = bent(a * loose[f])
             M[below[2], 2, 3] += max(-skin(M, slice(None))[:, 2].min(), 0)
+        elif len(tail) and skin(M, tail)[:, 2].min() < 0:
+            bent, a = settle(M, (13, 14, 15), below, lambda D: skin(D, tail)[:, 2].min())
+            M = bent(a)
         out.append(M)
     out = np.array(out)
     P = np.array([skin(M, slice(None)) for M in out])
     return (out, P, miss)
 
-def main(folder, hooves):
-    d = np.load(folder / 'rigged.npz')
-    base = np.load(folder / 'Idle.npz')['M'][0].astype(float)
-    report = json.loads((folder / 'clips.json').read_text())
+def anatomy(d):
+    """What hangs from each joint, and which skin belongs to which part of the body."""
     par = d['parents']
     N = len(par)
 
@@ -207,6 +208,13 @@ def main(folder, hooves):
     loin = w[:, legs].sum(1) < 0.05
     parts = (np.flatnonzero(loin), np.flatnonzero(loin & ends), np.flatnonzero(ends), face, tail,
         np.flatnonzero(w[:, [7, 8, 24, 10, 11, 25, 16, 17, 18, 20, 21, 22]].sum(1) > 0.5))
+    return below, parts
+
+def main(folder, hooves):
+    d = np.load(folder / 'rigged.npz')
+    base = np.load(folder / 'Idle.npz')['M'][0].astype(float)
+    report = json.loads((folder / 'clips.json').read_text())
+    below, parts = anatomy(d)
     clips = {k: c for k, c in CLIPS.items() if k not in ('Swipe', 'Pounce')} | HOOVES if hooves else CLIPS
     for name, c in clips.items():
         M, P, miss = make(c, base, d, below, parts, hooves)

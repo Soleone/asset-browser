@@ -243,7 +243,7 @@ test('the work revision moves when assets arrive, their media change or a step i
 });
 
 test('a catalog from 0.7.0, which had no project notes, gets them when it opens', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, 'catalog.sqlite');
   const old = openCatalog(file);
@@ -258,15 +258,15 @@ test('a catalog from 0.7.0, which had no project notes, gets them when it opens'
 });
 
 test('a new catalog needs no backup, and one from a newer version is left alone', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, 'catalog.sqlite');
   const newer = openCatalog(file);
   assert.equal(existsSync(`${file}.backup`), false);
   newer.exec('PRAGMA user_version = 99');
   newer.close();
-  assert.throws(() => openCatalog(file), /Update Asset Browser/);
-  assert.throws(() => openCatalog(file, { readOnly: true }), /Update Asset Browser/);
+  assert.throws(() => openCatalog(file), /Update Supplydrop/);
+  assert.throws(() => openCatalog(file, { readOnly: true }), /Update Supplydrop/);
   const db = new DatabaseSync(file, { readOnly: true });
   t.after(() => db.close());
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 99);

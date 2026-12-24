@@ -1,7 +1,8 @@
-"""Imports generated meshes (asset-browser generate --kind) into the open editor, ready to place.
+"""Imports generated meshes, motions and sounds into the open editor, ready to place.
 
-fetch sends this file with a call to run(items) appended; each item is {"fbx", "to", "kind"} plus "skeleton" and
-"postProcess" for characters, "clips" for creatures, or "skeleton" and "poses" for motions. Runs inside the project's editor through MCP and saves what it imports.
+fetch sends this file with a call to run(items) appended; each item is {"fbx", "to", "kind"} plus "material", the
+shared material's path, for meshes, "skeleton" and "postProcess" for characters, "clips" for creatures, or "skeleton" and
+"poses" for motions. A sound has "sound", its WAV, instead of "fbx". Runs inside the project's editor through MCP and saves what it imports.
 """
 from contextlib import contextmanager
 from hashlib import sha256
@@ -12,59 +13,123 @@ from tempfile import TemporaryDirectory
 
 import unreal
 
-CHANNELS = ("BaseColor", "Normal", "Roughness", "Metallic")
+# Exports pack occlusion, roughness and metallic into one map. Older ones and MetaHuman garments have them apart.
+PACKED = ("BaseColor", "Normal", "ORM")
+APART = ("BaseColor", "Normal", "Roughness", "Metallic")
 # Not every mesh glows, and older ones have no occlusion.
 OPTIONAL_CHANNELS = ("AmbientOcclusion", "Emissive")
+SRGB = ("BaseColor", "Emissive")
 
 
-def pbr_material(folder, textures, mesh, glow):
-    # Interchange's Phong parent interprets roughness as shininess and drops metallic entirely.
-    material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
-        "M_GeneratedPBR", folder, unreal.Material, unreal.MaterialFactoryNew())
-    material.set_editor_property("two_sided", True)
-    material.set_editor_property("used_with_skeletal_mesh", isinstance(mesh, unreal.SkeletalMesh))
-    # Interchange can enable Nanite on static imports. Compile the matching shaders before saving,
-    # otherwise the first draw after a restart can use the checkerboard fallback.
-    if mesh.get_editor_property("nanite_settings").get_editor_property("enabled"):
-        material.set_editor_property("used_with_nanite", True)
+def complete(channels):
+    return set(PACKED) <= set(channels) or set(APART) <= set(channels)
+
+
+def shared_material(path):
+    """The one material behind every generated asset of a project, so a change to it shows on all of them. Made once,
+    then left as it is. Interchange's own Phong parent reads roughness as shininess and drops metallic."""
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        return unreal.load_asset(path)
+    folder, name = path.rsplit("/", 1)
+    material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, folder, unreal.Material, unreal.MaterialFactoryNew())
+    try:
+        build_material(material)
+        errors = unreal.MaterialEditingLibrary.recompile_material(material)
+        if errors:
+            raise RuntimeError(f"Could not compile {path}: {errors}")
+        if not unreal.EditorAssetLibrary.save_loaded_asset(material):
+            raise RuntimeError(f"Could not save {path}")
+    except Exception:
+        # Else the next import would take the broken one.
+        unreal.EditorAssetLibrary.delete_asset(path)
+        raise
+    return material
+
+
+def build_material(material):
+    # Generated shells keep small gaps, which one-sided materials show as holes.
+    # Without the shaders for its kind of mesh, the first draw after a restart can use the checkerboard fallback.
+    for setting in ("two_sided", "used_with_skeletal_mesh", "used_with_nanite"):
+        material.set_editor_property(setting, True)
+    # Only counts for wings, the one thing that is translucent.
+    material.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     edit = unreal.MaterialEditingLibrary
     prop = unreal.MaterialProperty
     sampler = unreal.MaterialSamplerType
-    inputs = [("BaseColor", prop.MP_BASE_COLOR, sampler.SAMPLERTYPE_COLOR, "RGB"),
-              ("Normal", prop.MP_NORMAL, sampler.SAMPLERTYPE_NORMAL, "RGB"),
-              ("Roughness", prop.MP_ROUGHNESS, sampler.SAMPLERTYPE_LINEAR_COLOR, "R"),
-              ("Metallic", prop.MP_METALLIC, sampler.SAMPLERTYPE_LINEAR_COLOR, "R")]
-    if "AmbientOcclusion" in textures:
-        inputs.append(("AmbientOcclusion", prop.MP_AMBIENT_OCCLUSION, sampler.SAMPLERTYPE_LINEAR_COLOR, "R"))
+    rows = iter(range(0, 9999, 260))
+
+    def node(kind, column, **values):
+        made = edit.create_material_expression(material, getattr(unreal, "MaterialExpression" + kind), column, next(rows))
+        for key, value in values.items():
+            made.set_editor_property(key, value)
+        return made
+
+    def link(source, output, target, name=""):
+        connect = edit.connect_material_property if isinstance(target, prop) else edit.connect_material_expressions
+        if not connect(source, output, *((target,) if isinstance(target, prop) else (target, name))):
+            raise RuntimeError(f"Could not connect {target} in {material.get_name()}")
+
+    def texture(channel):
+        kind, default = ((sampler.SAMPLERTYPE_NORMAL, "EngineMaterials/FlatNormal") if channel == "Normal"
+                         else (sampler.SAMPLERTYPE_COLOR, "EngineResources/Gray") if channel in SRGB
+                         else (sampler.SAMPLERTYPE_LINEAR_COLOR, "EngineMaterials/BaseFlattenLinearColor"))
+        return node("TextureSampleParameter2D", -900, parameter_name=channel, sampler_type=kind,
+                    texture=unreal.load_asset("/Engine/" + default))
+
+    def switch(name, on, off):
+        made = node("StaticSwitchParameter", -400, parameter_name=name)
+        link(*on, made, "True")
+        link(*off, made, "False")
+        return made
+
+    base = texture("BaseColor")
+    link(base, "RGB", prop.MP_BASE_COLOR)
+    # Only counts where dress makes it masked, for glass. Anti-aliasing blends the pattern of dots into see-through, which
+    # unlike a translucent material works with Nanite, shadows and lights as everything else does.
+    dither = node("MaterialFunctionCall", -650, material_function=unreal.load_asset(
+        "/Engine/Functions/Engine_MaterialFunctions02/Utility/DitherTemporalAA"))
+    link(base, "A", dither, "Alpha Threshold")
+    link(dither, "Result", prop.MP_OPACITY_MASK)
+    link(base, "A", prop.MP_OPACITY)
+    link(texture("Normal"), "RGB", prop.MP_NORMAL)
+    packed = texture("ORM")
+    occlusion = switch("Occluded", (texture("AmbientOcclusion"), "R"), (node("Constant", -900, r=1), ""))
+    for channel, source, target in (("R", (occlusion, ""), prop.MP_AMBIENT_OCCLUSION),
+                                    ("G", (texture("Roughness"), "R"), prop.MP_ROUGHNESS),
+                                    ("B", (texture("Metallic"), "R"), prop.MP_METALLIC)):
+        link(switch("Packed", (packed, channel), source), "", target)
+    glow = node("Multiply", -650)
+    link(texture("Emissive"), "RGB", glow, "A")
+    link(node("ScalarParameter", -900, parameter_name="GlowStrength", default_value=1), "", glow, "B")
+    link(switch("Glows", (glow, ""), (node("Constant3Vector", -900), "")), "", prop.MP_EMISSIVE_COLOR)
+
+
+def dress(instance, parent, textures, item):
+    edit = unreal.MaterialEditingLibrary
+    edit.clear_all_material_instance_parameters(instance)
+    edit.set_material_instance_parent(instance, parent)
+    for channel in {*PACKED, *APART, *OPTIONAL_CHANNELS} & textures.keys():
+        edit.set_material_instance_texture_parameter_value(instance, channel, textures[channel])
+    for switch, channel in (("Packed", "ORM"), ("Occluded", "AmbientOcclusion"), ("Glows", "Emissive")):
+        if channel in textures:
+            edit.set_material_instance_static_switch_parameter_value(instance, switch, True)
     if "Emissive" in textures:
-        inputs.append(("Emissive", None, sampler.SAMPLERTYPE_COLOR, "RGB"))
-    for row, (name, target, sample, output) in enumerate(inputs):
-        node = edit.create_material_expression(material, unreal.MaterialExpressionTextureSample, -400, row * 300)
-        node.set_editor_property("texture", textures[name])
-        node.set_editor_property("sampler_type", sample)
-        if name == "Emissive":
-            # A parameter, so each instance can be made brighter or dimmer.
-            strength = edit.create_material_expression(material, unreal.MaterialExpressionScalarParameter, -400, row * 300 + 250)
-            strength.set_editor_property("parameter_name", "GlowStrength")
-            strength.set_editor_property("default_value", glow)
-            product = edit.create_material_expression(material, unreal.MaterialExpressionMultiply, -150, row * 300)
-            connected = (edit.connect_material_expressions(node, output, product, "A")
-                         and edit.connect_material_expressions(strength, "", product, "B")
-                         and edit.connect_material_property(product, "", prop.MP_EMISSIVE_COLOR))
-        else:
-            connected = edit.connect_material_property(node, output, target)
-        if not connected:
-            raise RuntimeError(f"Could not connect {name} in {folder}")
-    errors = edit.recompile_material(material)
-    if errors:
-        raise RuntimeError(f"Could not compile {folder}/M_GeneratedPBR: {errors}")
-    return material
+        edit.set_material_instance_scalar_parameter_value(instance, "GlowStrength", item.get("glow") or 1)
+    # The alpha of the colors says how see-through glass and an insect's wings are.
+    blend = (unreal.BlendMode.BLEND_TRANSLUCENT if instance.get_name().endswith("_Wings")
+             else unreal.BlendMode.BLEND_MASKED if item.get("glass") else unreal.BlendMode.BLEND_OPAQUE)
+    overrides = instance.get_editor_property("base_property_overrides")
+    overrides.set_editor_property("override_blend_mode", blend != unreal.BlendMode.BLEND_OPAQUE)
+    overrides.set_editor_property("blend_mode", blend)
+    instance.set_editor_property("base_property_overrides", overrides)
+    edit.update_material_instance(instance)
 
 
 def plain_material(folder):
     """The parent of a creature's mouth, teeth and tongue, which have a color and no textures."""
     material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
         "M_GeneratedPlain", folder, unreal.Material, unreal.MaterialFactoryNew())
+    material.set_editor_property("two_sided", True)
     material.set_editor_property("used_with_skeletal_mesh", True)
     edit = unreal.MaterialEditingLibrary
     for name, node, target in (("Color", unreal.MaterialExpressionVectorParameter, unreal.MaterialProperty.MP_BASE_COLOR),
@@ -85,39 +150,37 @@ def recolor(instance, parent):
     edit.set_material_instance_vector_parameter_value(instance, "Color", values["DiffuseColor"])
     # Blender writes roughness as shininess.
     edit.set_material_instance_scalar_parameter_value(instance, "Roughness", 1 - math.sqrt(values["Shininess"]) / 10)
+    edit.update_material_instance(instance)
 
 
-def fix_materials(folder, mesh, reuse_parent=False, glow=1):
+def fix_materials(item):
     # Each generated mesh imports into its own fresh folder with one textured material and one set of textures.
-    assets = [unreal.EditorAssetLibrary.load_asset(p) for p in unreal.EditorAssetLibrary.list_assets(folder, recursive=True)]
+    assets = [unreal.EditorAssetLibrary.load_asset(p) for p in unreal.EditorAssetLibrary.list_assets(item["to"], recursive=True)]
     textures = {a.get_name().rsplit("_", 1)[-1]: a for a in assets if isinstance(a, unreal.Texture2D)}
     if "Normal" in textures:
         # Blender bakes OpenGL normal maps; Unreal reads DirectX ones.
         textures["Normal"].set_editor_property("flip_green_channel", True)
-    if set(CHANNELS) <= textures.keys():
-        for name in {"Roughness", "Metallic", "AmbientOcclusion"} & textures.keys():
+    instances = [a for a in assets if isinstance(a, unreal.MaterialInstanceConstant)]
+    if complete(textures):
+        for name in textures.keys() - {*SRGB}:
             textures[name].set_editor_property("srgb", False)
-        if reuse_parent:
-            # Offline staging keeps the original compiled parent and instance packages.
-            return True
-        material = pbr_material(folder, textures, mesh, glow)
-    else:
-        material = None  # Older exports have just base color and normals. Keep their Phong parent.
-    plain = None
-    for asset in assets:
-        if isinstance(asset, unreal.MaterialInstanceConstant):
-            if not asset.get_editor_property("texture_parameter_values"):
-                plain = plain or plain_material(folder)
-                recolor(asset, plain)
-            elif material:
-                unreal.MaterialEditingLibrary.set_material_instance_parent(asset, material)
-            # Generated shells keep small gaps, which one-sided materials show as holes.
-            overrides = asset.get_editor_property("base_property_overrides")
-            overrides.set_editor_property("override_two_sided", True)
-            overrides.set_editor_property("two_sided", True)
-            asset.set_editor_property("base_property_overrides", overrides)
-            unreal.MaterialEditingLibrary.update_material_instance(asset)
-    return material is not None
+        parent = shared_material(item["material"])
+        plain = None
+        for instance in instances:
+            if "clips" in item and not instance.get_editor_property("texture_parameter_values"):
+                plain = plain or plain_material(item["to"])
+                recolor(instance, plain)
+            else:
+                dress(instance, parent, textures, item)
+        return True
+    # Older exports have just base color and normals. Keep their Phong parent.
+    for instance in instances:
+        overrides = instance.get_editor_property("base_property_overrides")
+        overrides.set_editor_property("override_two_sided", True)
+        overrides.set_editor_property("two_sided", True)
+        instance.set_editor_property("base_property_overrides", overrides)
+        unreal.MaterialEditingLibrary.update_material_instance(instance)
+    return False
 
 
 def bind_pose_warning(log, start, fbx):
@@ -138,21 +201,20 @@ def record_import(saved, folder, item, mesh_name, slot, nanite):
     # Only claim an exact, self-contained generated package set. Never adopt adjacent user content.
     if not slot.startswith('M_') or not slot[2:]:
         raise ValueError('Unexpected generated material slot')
-    names = {mesh_name, 'M_GeneratedPBR', slot}
-    if len(names) != 3:
+    if mesh_name == slot:
         raise ValueError('Generated packages need names of their own')
-    names.update(f'T_{slot[2:]}_{channel}' for channel in CHANNELS)
     packages = list(folder.iterdir())
-    names.update({f'T_{slot[2:]}_{channel}' for channel in OPTIONAL_CHANNELS} & {p.stem for p in packages})
-    if ({p.name for p in packages} != {name + '.uasset' for name in names}
+    channels = {c for c in (*PACKED, *APART, *OPTIONAL_CHANNELS) if folder / f'T_{slot[2:]}_{c}.uasset' in packages}
+    names = {mesh_name, slot, *(f'T_{slot[2:]}_{channel}' for channel in channels)}
+    if (not complete(channels) or {p.name for p in packages} != {name + '.uasset' for name in names}
             or any(p.is_symlink() or not p.is_file() for p in packages)):
         raise ValueError('Unexpected generated package set')
     receipt = {key: item[key] for key in ('masterId', 'sha256', 'to', 'kind')}
     if item['kind'] == 'skeletal-mesh':
         receipt.update(skeleton=item['skeleton'], postProcess=item.get('postProcess'))
-    receipt.update(version=1, mesh=mesh_name, slot=slot, nanite=nanite,
+    receipt.update(version=2, mesh=mesh_name, slot=slot, nanite=nanite,
                    packages={p.name: sha256(p.read_bytes()).hexdigest() for p in packages})
-    store = saved / 'AssetBrowser' / 'Imports'
+    store = saved / 'Supplydrop' / 'Imports'
     store.mkdir(parents=True, exist_ok=True)
     target = store / (sha256(item['to'].encode()).hexdigest() + '.json')
     with TemporaryDirectory(dir=store) as staging:
@@ -271,6 +333,22 @@ def import_motion(item):
     return {"to": item["to"], "assets": imported, "warnings": []}
 
 
+def import_sound(item):
+    task = unreal.AssetImportTask()
+    task.filename = item["sound"]
+    task.destination_path = item["to"]
+    task.destination_name = item["to"].rsplit("/", 1)[-1]
+    task.automated = True
+    task.save = False
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    imported = [str(path) for path in task.imported_object_paths]
+    if len(imported) != 1 or not isinstance(unreal.load_asset(imported[0]), unreal.SoundWave):
+        raise RuntimeError(f"Expected one sound from {item['sound']}, got {imported or 'nothing'}; see the Output Log")
+    if not unreal.EditorAssetLibrary.save_directory(item["to"]):
+        raise RuntimeError(f"Could not save {item['to']}")
+    return {"to": item["to"], "assets": imported, "warnings": []}
+
+
 def name_clips(item, mesh):
     """Names every sequence that came in after its mesh and clip, or fails when one is missing."""
     library = unreal.EditorAssetLibrary
@@ -371,13 +449,15 @@ def import_metahuman_garment(item):
             if tex is not None:
                 loaded[pbr_name] = tex
                 imported.append(f"{tex_dest}/T_{name}_{pbr_name}")
-        if set(CHANNELS) <= loaded.keys():
-            mat = pbr_material(to, loaded, garment_sm, item.get("glow") or 1)
+        if complete(loaded):
+            mat = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+                f"MI_{name}", to, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+            dress(mat, shared_material(item["material"]), loaded, item)
             slots = garment_sm.get_editor_property("materials")
             for slot in slots:
                 slot.set_editor_property("material_interface", mat)
             garment_sm.set_editor_property("materials", slots)
-            imported.append(f"{to}/M_GeneratedPBR")
+            imported.append(f"{to}/MI_{name}")
         else:
             warnings.append("Missing unpacked PBR textures; garment imported without PBR material.")
 
@@ -386,15 +466,17 @@ def import_metahuman_garment(item):
     return {"to": to, "assets": imported, "nanite": False, "warnings": warnings}
 
 
-def import_one(item, *, reuse_parent=False):
+def import_one(item):
     paths = unreal.Paths
     folder = Path(paths.convert_relative_path_to_full(paths.project_content_dir())) / item['to'].removeprefix('/Game/')
     saved = Path(paths.convert_relative_path_to_full(paths.project_saved_dir()))
-    pending = saved / 'AssetBrowser' / 'Imports' / (sha256(item['to'].encode()).hexdigest() + '.pending')
+    pending = saved / 'Supplydrop' / 'Imports' / (sha256(item['to'].encode()).hexdigest() + '.pending')
     if pending.exists():
         raise RuntimeError('Recover the interrupted update before importing this mesh.')
     if folder.exists() or unreal.EditorAssetLibrary.list_assets(item['to'], recursive=True):
         raise RuntimeError(f"{item['to']} already exists. Fetch will not overwrite it.")
+    if item["kind"] == "sound":
+        return import_sound(item)
     if item.get('sha256') and sha256(Path(item['fbx']).read_bytes()).hexdigest() != item['sha256']:
         raise RuntimeError('FBX changed since planning. Check the master and plan the import again.')
     if item.get('assembly') == 'metahuman-garment':
@@ -444,12 +526,12 @@ def import_one(item, *, reuse_parent=False):
         editor.set_nanite_settings(mesh, settings, True)
         if editor.get_nanite_settings(mesh).get_editor_property('enabled') != (override == 'on'):
             raise RuntimeError('Unreal did not apply the requested Nanite setting')
-    pbr = fix_materials(item["to"], mesh, reuse_parent, item.get("glow") or 1)
+    pbr = fix_materials(item)
     if not pbr:
         warnings.append("Missing PBR textures; kept the imported material parent.")
     if "clips" in item:
         name_clips(item, mesh)
-        imported = unreal.EditorAssetLibrary.list_assets(item["to"])
+        imported = list(unreal.EditorAssetLibrary.list_assets(item["to"]))
     if item.get("postProcess"):
         # Imported meshes get no post-process graph, so wrist rolls in clips twist the forearms into a ribbon.
         post = unreal.load_asset(item["postProcess"]).generated_class()

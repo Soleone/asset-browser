@@ -5,17 +5,19 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { catalogAgent } from './agent.js';
-import { addList, addPicks, assetAt, changeTags, coverage, describe, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
+import { addList, addPicks, assetAt, changeTags, coverage, describe, embedAssets, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
   setLabels, setPick, similar, tagCounts, usedLabels } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
-import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setInProject, setProjectBrief } from './fetch.js';
+import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setInProject } from './fetch.js';
 import { groupsOfAsset, projectAssets, projectLabels, scanProject, shownScan } from './project-assets.js';
 import { planRemoval, removeAssets, restoreRemoval } from './project-removal.js';
 import { fetchJobs } from './fetch-jobs.js';
 import { generationJobs } from './generate.js';
 import { meshJobs } from './mesh-generate.js';
 import { customPacks } from './custom-packs.js';
+import { uploadedPicture } from './mesh-reference.js';
 import { saveMotion } from './motion.js';
+import { briefStore } from './briefs.js';
 import { suggestDirection } from './direction.js';
 import { importJob } from './importing.js';
 import { downloadedPackIds, openPackFolder, packInventory, packPreferences, removeKeptCopy, setPackPreference } from './pack-management.js';
@@ -79,6 +81,7 @@ const scanSummary = ({ revision, ids, uncataloged, groups }) => ({ revision, ass
 let directing = false;
 
 async function route(db, previewDir, embedder, fetching, adds, importing, selection, sounds, generation, meshes, agent, req, res) {
+  const briefs = sounds && briefStore(db, sounds.briefRoot);
   const url = new URL(req.url, 'http://localhost');
   // Any website can send requests to localhost. A foreign Host means DNS rebinding, and requiring JSON makes the
   // browser ask before a cross-site POST, which this server never allows.
@@ -93,7 +96,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   }
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(503, { 'Content-Type': 'text/plain' });
-    return res.end('The Asset Browser page is not built. Run pnpm build in the asset-browser checkout.');
+    return res.end('The Supplydrop page is not built. Run pnpm build in the supplydrop checkout.');
   }
   if (req.method === 'GET' && preview) {
     return sendFile(res, join(previewDir, preview[1] + preview[2]), mediaTypes[preview[2]], forever);
@@ -235,7 +238,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (url.pathname === '/api/projects') {
     const change = req.method === 'POST' ? await readJson(req) : {};
     const listed = change.add ? addProject(db, change.add) : change.remove ? removeProject(db, change.remove)
-      : change.brief ? setProjectBrief(db, change.brief) : projects(db);
+      : change.brief ? briefs.saveProject(change.brief) : projects(db);
     return sendJson(res, 200, { projects: listed, canApply: Boolean(fetching) });
   }
   if (req.method === 'POST' && url.pathname === '/api/projects/scan') {
@@ -264,6 +267,19 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (req.method === 'GET') return sendJson(res, 200, { packs: sounds.list() });
     if (req.method === 'POST') return sendJson(res, 200, { pack: sounds.create((await readJson(req)).name) });
   }
+  if (briefs && url.pathname === '/api/personas') {
+    return sendJson(res, 200, req.method === 'POST' ? briefs.savePersonas(await readJson(req)) : briefs.personas());
+  }
+  if (briefs && req.method === 'POST' && url.pathname === '/api/briefs/pictures') {
+    const { imageData } = await readJson(req, 22 * 1024 * 1024);
+    return sendJson(res, 200, { id: briefs.addPicture(await uploadedPicture(imageData)) });
+  }
+  const example = url.pathname.match(/^\/api\/briefs\/pictures\/([\w-]+)$/);
+  if (briefs && req.method === 'GET' && example) {
+    const file = briefs.picture(example[1]);
+    if (!existsSync(file)) return sendJson(res, 404, { error: 'That picture is gone' });
+    return sendFile(res, file, 'image/png', forever);
+  }
   if (req.method === 'POST' && url.pathname === '/api/direction/suggest') {
     if (directing) return sendJson(res, 409, { error: 'A direction request is already running.' });
     directing = true;
@@ -285,7 +301,8 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (generation && req.method === 'POST' && url.pathname === '/api/generate') {
     const input = await readJson(req);
     if (importing?.busy()) throw new Error('Stop the import before generating sounds');
-    return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace, direction: input.direction }) });
+    return sendJson(res, 200, { job: generation.enqueue(input, { draft: input.draft === true, replace: input.replace,
+      direction: input.direction ?? briefs.direct('Sound', input.prompt, input) }) });
   }
   const takePreview = url.pathname.match(/^\/api\/generate\/preview\/([\w-]+)\/([\w-]+)$/);
   if (generation && req.method === 'GET' && takePreview) {
@@ -310,8 +327,8 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, status);
   }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes') {
-    if (importing?.busy()) throw new Error('Stop the import before generating meshes');
-    return sendJson(res, 200, { job: meshes.enqueue(await readJson(req, 22 * 1024 * 1024)) });
+    if (importing?.busy()) throw new Error('Stop the import before using a master');
+    return sendJson(res, 200, { job: meshes.master(await readJson(req)) });
   }
   if (meshes && req.method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, await meshes.modelFiles());
   if (meshes && req.method === 'POST' && url.pathname === '/api/models/pick-folder') return sendJson(res, 200, await meshes.modelFiles('pick'));
@@ -343,18 +360,12 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (!file) return sendJson(res, 404, { error: 'That MetaHuman render is no longer available' });
     return sendFile(res, file, 'image/png', 'no-store');
   }
-  const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene)$/);
+  const draftFile = url.pathname.match(/^\/api\/drafts\/([\w-]+)\/([\w-]+)\/(picture|scene|back)$/);
   if (meshes && req.method === 'GET' && draftFile) {
     const file = meshes.draftFile(...draftFile.slice(1));
     if (!file) return sendJson(res, 404, { error: 'That take no longer exists' });
     // A take never changes once made.
     return sendFile(res, file, draftFile[3] === 'scene' ? 'model/gltf-binary' : 'image/png', forever);
-  }
-  const meshImage = url.pathname.match(/^\/api\/meshes\/image\/([\w-]+)\/(\d+)$/);
-  if (meshes && req.method === 'GET' && meshImage) {
-    const file = meshes.image(meshImage[1], Number(meshImage[2]));
-    if (!file) return sendJson(res, 404, { error: 'That image is no longer available' });
-    return sendFile(res, file, 'image/png', 'no-store');
   }
   if (meshes && url.pathname === '/api/models/loaded') {
     if (req.method === 'GET') return sendJson(res, 200, { ...meshes.drafts().loaded, memory: await meshes.memory() });
@@ -462,12 +473,20 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   const sounds = soundSettings && customPacks(db, soundSettings.file, soundSettings.generatedSounds);
   const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings.generatePython);
   const meshes = sounds && meshJobs(db, previewDir, sounds, soundSettings, generation);
+  // Import embeds its packs itself. What was generated since is embedded when the assets are next listed, for the search after.
+  let embedding;
+  const embedGenerated = () => embedding ??= (async () => {
+    for (const { pack } of sounds.list()) await embedAssets(db, embedder, { pack });
+  })().catch(error => console.error(`supplydrop: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
   const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, { packs: sounds, sounds: generation, meshes }, soundSettings.file);
-  const server = createServer((req, res) => route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, agent, req, res)
-    .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); }));
+  const server = createServer((req, res) => {
+    if (embedder && sounds && req.url.startsWith('/api/search')) void embedGenerated();
+    return route(db, previewDir, embedder, fetching, adds, imports, selection, sounds, generation, meshes, agent, req, res)
+    .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); });
+  });
   return new Promise((done, fail) => {
     server.once('error', fail).listen(port, '127.0.0.1', () => {
-      if (process.env.ASSET_BROWSER_PROFILE_IMPORT === '1') profileServer(server);
+      if (process.env.SUPPLYDROP_PROFILE_IMPORT === '1') profileServer(server);
       meshes?.resume();
       if (fetching) {
         const prune = () => {
@@ -476,7 +495,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
             if (!lock) return;
             try { pruneRetainedPacks(db, fetching.scratch); }
             finally { lock.close(); }
-          } catch (error) { console.error(`asset-browser: could not clean the fetch cache: ${error.message}`); }
+          } catch (error) { console.error(`supplydrop: could not clean the fetch cache: ${error.message}`); }
         };
         prune();
         const timer = setInterval(prune, 15 * 60_000).unref();

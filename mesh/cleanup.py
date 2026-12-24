@@ -1,10 +1,11 @@
 """Stage 3: raw generated mesh -> UE-ready FBX, headless in Blender.
 
 usage: blender -b --python cleanup.py -- in.glb out_dir (--size 0.18 | --height 1.8) [--tris 5000 20000] [--texture 2048] [--occlusion] [--glow 5 [--glow-colors #40e0d0]]
-For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and a UCX_ convex hull,
-the same mesh as .glb (without the hull, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
+For each budget writes <out_dir>/<name>_<tris>.fbx with baked textures and UCX_ convex hulls,
+the same mesh as .glb (without the hulls, for web viewers), <name>_<tris>-preview.png (4 Cycles views) and <name>.json with sizes and timings.
 """
 import argparse, json, math, os, subprocess, sys, time
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,9 +16,14 @@ import xatlas  # not bundled with Blender: setup installs it into Blender's Pyth
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import collision
 import glow
+import tones
 from contact_sheet import render_preview, use_cycles
 from surface_fit import refit
+
+# Where the origin of a prop that doesn't just stand on its base lies between its least and greatest x, y and z. Its front faces -y.
+PIVOTS = {"hangs": (.5, .5, 1), "wall": (.5, 1, .5), "door": (0, .5, 0), "lid": (.5, 1, 0)}
 
 parser = argparse.ArgumentParser()
 parser.add_argument("input", type=Path)
@@ -29,12 +35,16 @@ parser.add_argument("--tris", type=int, nargs="+", default=[5000, 20000])
 parser.add_argument("--texture", type=int, default=2048)
 parser.add_argument("--low-resolution", type=int, default=0, help="CuMesh rebuild grid, for one-cell surface refitting")
 parser.add_argument("--reference", type=Path, help="front-view character cutout for detail recovery")
+parser.add_argument("--rigged", action="store_true", help="it gets a skeleton: no glass, and it collides as a whole")
+parser.add_argument("--match", type=Path, help="cutout whose colors the mesh gets")
 parser.add_argument("--occlusion", action="store_true", help="bake ambient occlusion too")
+parser.add_argument("--pivot", choices=["stands", *PIVOTS], default="stands", help="how the prop is used, which decides its origin")
 parser.add_argument("--glow", type=float, default=0, help="strength of the glow, 0 for none")
 parser.add_argument("--glow-colors", nargs="+", help="colors of the parts that glow, else the brightest ones")
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
 args.out.mkdir(parents=True, exist_ok=True)
 name = args.input.stem
+TRELLIS_PYTHON = Path(os.environ["MESH_MODELS"]) / "trellis2/env/bin/python"
 stats = {"input": str(args.input)}
 
 
@@ -54,7 +64,16 @@ def longest_side(points):
     return max(min((np.ptp(points, 0), np.ptp(own, 0)), key=np.prod))
 
 
-# --- import as one high-poly object, in meters, origin at the base -----------------------------
+def picture(path):
+    image = bpy.data.images.load(str(path))
+    width, height = image.size
+    pixels = np.empty(width * height * 4, np.float32)
+    image.pixels.foreach_get(pixels)
+    bpy.data.images.remove(image)
+    return pixels.reshape(height, width, 4)[::-1]
+
+
+# --- import as one high-poly object, in meters, origin at the base until the export -----------------------------
 done = timed("import_s")
 bpy.ops.wm.read_factory_settings(use_empty=True)
 if args.input.suffix.lower() in (".glb", ".gltf"):
@@ -82,6 +101,12 @@ if args.input.suffix == ".ply" and material_path.exists():
     for channel, data in zip(channels, values.T):
         attr = high.data.attributes.new(channel, "FLOAT", "POINT")
         attr.data.foreach_set("value", data.astype(np.float32) / 255)
+# Where on the mesh model's own surface every point is, to read its color grid there. full_color.py tells
+# them from texels without a point by the distance it adds.
+grid_path = args.input.with_suffix(".grid.npz")
+if grid_path.exists():
+    places = np.array([v.co[:] for v in high.data.vertices], np.float32) + 10
+    high.data.attributes.new("Place", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", places.ravel())
 # Exporters split vertices at flat-shaded edges and UV seams; decimation needs them welded.
 # Generated high-poly meshes also have large patches of inward-wound faces, which otherwise bake inverted normals.
 bm = bmesh.new()
@@ -116,13 +141,18 @@ if not has_image and high.data.color_attributes:
     mat.node_tree.links.new(attr.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
     high.data.materials.clear()
     high.data.materials.append(mat)
+match = lambda colors: colors
 if high.data.color_attributes:
     attribute = high.data.color_attributes[0]
     colors = np.empty(len(attribute.data) * 4, np.float32)
     attribute.data.foreach_get("color_srgb", colors)
-    stats["palette"] = glow.palette(np.clip(colors.reshape(-1, 4)[:, :3], 0, 1))
-    if args.glow:
-        stats["glow"] = {"strength": args.glow, "colors": args.glow_colors or glow.brightest(stats["palette"])}
+    colors = colors.reshape(-1, 4)
+    if args.match:
+        points = np.array([v.co[:] for v in high.data.vertices])
+        match = tones.matching(points, colors[:, :3], picture(args.match))
+        colors[:, :3] = match(colors[:, :3])
+        attribute.data.foreach_set("color_srgb", colors.ravel())
+    stats["palette"] = glow.palette(np.clip(colors[:, :3], 0, 1))
 done()
 stats["device"] = use_cycles(16)
 
@@ -194,13 +224,12 @@ def recover_detail(low, image):
     # Use the same low mesh and UVs that will be exported. Vertex colors alone undersample eyes and teeth.
     mesh = low.data
     indices = np.array([loop.vertex_index for loop in mesh.loops]).reshape(-1, 3)
-    python = Path(os.environ["MESH_MODELS"]) / "trellis2/env/bin/python"
     with TemporaryDirectory() as temp:
         geometry = Path(temp) / "surface.npz"
         np.savez(geometry, height=height, positions=np.array([v.co[:] for v in mesh.vertices])[indices],
                  normals=np.array([v.normal[:] for v in mesh.vertices])[indices],
                  uv=np.array([p.uv[:] for p in mesh.uv_layers.active.data]).reshape(-1, 3, 2))
-        status = subprocess.check_output([python, Path(__file__).with_name("reference_detail.py"), geometry,
+        status = subprocess.check_output([TRELLIS_PYTHON, Path(__file__).with_name("reference_detail.py"), geometry,
                                          args.reference, image.filepath_raw], text=True)
     stats["reference_detail"] = status.strip() == "applied"
     if stats["reference_detail"]:
@@ -226,12 +255,64 @@ def bake_textures(low, size):
     bake.cage_extrusion = (0.01 if refitted else 0.02) * max(stats["size_m"])
     bake.margin = 16  # wide enough that lower mips of small charts do not pull in the black background
 
-    def bake_map(kind, bake_type):
-        image = bpy.data.images.new(f"T_{low.name}_{kind}", size, size)
+    def new_map(kind, float_buffer=False):
+        image = bpy.data.images.new(f"T_{low.name}_{kind}", size, size, float_buffer=float_buffer, alpha=glass and kind == "BaseColor")
         image.colorspace_settings.name = "sRGB" if kind == "BaseColor" else "Non-Color"
         tex = nodes.new("ShaderNodeTexImage")
         tex.image = image
         nodes.active = tex
+        return tex
+
+    @contextmanager
+    def showing(attribute, output):
+        # Emission copies the values without lighting.
+        tree = high.active_material.node_tree
+        surface = tree.nodes["Material Output"].inputs["Surface"]
+        original = surface.links[0].from_socket
+        attr = tree.nodes.new("ShaderNodeAttribute")
+        attr.attribute_name = attribute
+        emission = tree.nodes.new("ShaderNodeEmission")
+        tree.links.new(attr.outputs[output], emission.inputs["Color"])
+        tree.links.new(emission.outputs[0], surface)
+        yield
+        tree.links.new(original, surface)
+        tree.nodes.remove(emission)
+        tree.nodes.remove(attr)
+
+    def full_color():
+        """The mesh model's own values at every texel: red, green, blue, roughness, metallic and opacity."""
+        tex = new_map("Place", float_buffer=True)
+        cycles = bpy.context.scene.cycles
+        # One sample is a point on the surface. The average of several can be anywhere, also when some of them miss,
+        # and so can what a margin makes up.
+        samples, cycles.samples = cycles.samples, 1
+        margin, bake.margin = bake.margin, 0
+        with showing("Place", "Vector"):
+            bpy.ops.object.bake(type="EMIT")
+        cycles.samples, bake.margin = samples, margin
+        pixels = np.empty(size * size * 4, np.float32)
+        tex.image.pixels.foreach_get(pixels)
+        bpy.data.images.remove(tex.image)
+        nodes.remove(tex)
+        with TemporaryDirectory() as temp:
+            places, colors = Path(temp) / "places.npy", Path(temp) / "colors.npy"
+            np.save(places, pixels.reshape(size, size, 4)[:, :, :3])
+            subprocess.check_call([TRELLIS_PYTHON, Path(__file__).with_name("full_color.py"), grid_path, places, colors])
+            values = np.load(colors).reshape(size * size, -1)
+        values[:, :3] = match(values[:, :3])
+        return values
+
+    def paint_map(kind, values, opacity=1):
+        tex = new_map(kind)
+        pixels = np.ones((size * size, 4), np.float32)
+        pixels[:, :3], pixels[:, 3] = values, opacity
+        tex.image.pixels.foreach_set(pixels.ravel())
+        store(tex.image)
+        return tex
+
+    def bake_map(kind, bake_type):
+        tex = new_map(kind)
+        image = tex.image
         bpy.ops.object.bake(type=bake_type, pass_filter={"COLOR"} if bake_type == "DIFFUSE" else set())
         if kind == "Normal":
             # Tangent-space normals with Z < 0.1 (blue < 0.55) are inverted backface/cross-wall ray hits; flatten them.
@@ -243,68 +324,158 @@ def bake_textures(low, size):
                 pixels[bad, :3] = (0.5, 0.5, 1.0)
                 image.pixels.foreach_set(pixels.ravel())
         store(image)
-        if kind == "BaseColor" and args.reference:
-            recover_detail(low, image)
-        return tex.outputs["Color"]
+        return tex
 
     def store(image):
         image.filepath_raw = str(args.out / f"{image.name}.png")
         image.file_format = "PNG"
         image.save()
 
-    links.new(bake_map("BaseColor", "DIFFUSE"), bsdf.inputs["Base Color"])
-    if "glow" in stats:
-        pixels = np.array(nodes.active.image.pixels[:], np.float32).reshape(-1, 4)
+    glass = False
+    values = full_color() if grid_path.exists() else None
+    # A character would show its empty head behind its glasses.
+    opacity = 1 if values is None or values.shape[1] < 6 or args.rigged else values[:, 5]
+    glass = bool(np.mean(opacity < 1) > .002)
+    base = bake_map("BaseColor", "DIFFUSE") if values is None else paint_map("BaseColor", values[:, :3], opacity)
+    if args.reference:
+        recover_detail(low, base.image)
+    links.new(base.outputs["Color"], bsdf.inputs["Base Color"])
+    pixels = np.array(base.image.pixels[:], np.float32).reshape(-1, 4)
+    if args.reference and "palette" in stats:
+        # The eyes of a character are often only in its picture.
+        stats["palette"] += glow.standout(pixels[:, :3], stats["palette"])
+    if args.glow and "palette" in stats:
+        stats["glow"] = {"strength": args.glow, "colors": args.glow_colors or glow.brightest(stats["palette"])}
         pixels[:, :3] *= glow.mask(pixels[:, :3], stats["palette"], stats["glow"]["colors"])[:, None]
-        tex = nodes.new("ShaderNodeTexImage")
-        tex.image = bpy.data.images.new(f"T_{low.name}_Emissive", size, size)
-        tex.image.pixels.foreach_set(pixels.ravel())
-        store(tex.image)
-        links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
+        links.new(paint_map("Emissive", pixels[:, :3]).outputs["Color"], bsdf.inputs["Emission Color"])
         bsdf.inputs["Emission Strength"].default_value = args.glow
     normal_map = nodes.new("ShaderNodeNormalMap")
-    links.new(bake_map("Normal", "NORMAL"), normal_map.inputs["Color"])
+    links.new(bake_map("Normal", "NORMAL").outputs["Color"], normal_map.inputs["Color"])
     links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
-    if channels:
-        # Emission copies the scalar without lighting. FBX needs separate images; glTF packs G/B on export.
-        tree = high.active_material.node_tree
-        surface = tree.nodes["Material Output"].inputs["Surface"]
-        original = surface.links[0].from_socket
-        attr = tree.nodes.new("ShaderNodeAttribute")
-        emission = tree.nodes.new("ShaderNodeEmission")
-        tree.links.new(attr.outputs["Fac"], emission.inputs["Color"])
-        tree.links.new(emission.outputs[0], surface)
-        for channel in channels:
-            attr.attribute_name = channel
-            links.new(bake_map(channel, "EMIT"), bsdf.inputs[channel])
-        tree.links.new(original, surface)
-        tree.nodes.remove(emission)
-        tree.nodes.remove(attr)
+    # FBX needs separate images; glTF packs G/B on export.
+    for column, channel in enumerate(channels):
+        if values is None:
+            with showing(channel, "Fac"):
+                tex = bake_map(channel, "EMIT")
+        else:
+            tex = paint_map(channel, values[:, 3 + column, None])
+        links.new(tex.outputs["Color"], bsdf.inputs[channel])
     if args.occlusion:
         scene = bpy.context.scene
         scene.world = scene.world or bpy.data.worlds.new("occlusion")
         # Only nearby parts shade each other: crevices go dark, the open inside of a crate doesn't go black.
         scene.world.light_settings.distance = 0.15 * max(high.dimensions)
         samples, scene.cycles.samples = scene.cycles.samples, 64
-        occlusion = bake_map("AmbientOcclusion", "AO")
+        occlusion = bake_map("AmbientOcclusion", "AO").outputs["Color"]
         scene.cycles.samples = samples
         # Where Blender's glTF export looks for it.
         group = nodes.new("ShaderNodeGroup")
         group.node_tree = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
         group.node_tree.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
         links.new(occlusion, group.inputs["Occlusion"])
-        return occlusion
+    if glass:
+        stats["glass"] = True
+        split_glass(low, opacity.reshape(size, size), base.name)
+
+
+def split_glass(low, opacity, base):
+    """Glass gets a material of its own, since viewers blend all of a see-through one without sorting what is behind."""
+    mesh, size = low.data, len(opacity)
+    pane = low.active_material.copy()
+    links = pane.node_tree.links
+    links.new(pane.node_tree.nodes[base].outputs["Alpha"], pane.node_tree.nodes["Principled BSDF"].inputs["Alpha"])
+    mesh.materials.append(pane)
+    corners = np.array([p.uv[:] for p in mesh.uv_layers.active.data]).reshape(-1, 3, 2)
+    points = np.concatenate([corners * .8 + corners.mean(1, keepdims=True) * .2, corners.mean(1, keepdims=True)], 1)
+    x, y = np.clip((points * size).astype(int), 0, size - 1).transpose(2, 0, 1)
+    mesh.polygons.foreach_set("material_index", (opacity[y, x] < 1).any(1).astype(np.int32))
+
+
+@contextmanager
+def one_material(low):
+    """In Unreal the opacity in the base color does it all."""
+    mesh = low.data
+    if len(mesh.materials) == 1:
+        yield
+        return
+    faces = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("material_index", faces)
+    pane = mesh.materials.pop(index=1)
+    mesh.polygons.foreach_set("material_index", np.zeros_like(faces))
+    yield
+    mesh.materials.append(pane)
+    mesh.polygons.foreach_set("material_index", faces)
+
+
+@contextmanager
+def packed_maps(low):
+    """Occlusion, roughness and metallic in one texture's red, green and blue, which Unreal reads at the cost of one.
+    glTF keeps the separate ones, since Blender packs them itself."""
+    bsdf = low.active_material.node_tree.nodes["Principled BSDF"]
+    links = low.active_material.node_tree.links
+    maps = {}
+    for channel in ("AmbientOcclusion", *channels):
+        image = bpy.data.images.get(f"T_{low.name}_{channel}")
+        if image:
+            pixels = np.empty(len(image.pixels), np.float32)
+            image.pixels.foreach_get(pixels)
+            maps[channel] = pixels[::4]
+    if "Roughness" not in maps:
+        yield
+        return
+    values = np.ones((len(maps["Roughness"]), 4), np.float32)
+    for column, channel in enumerate(("AmbientOcclusion", "Roughness", "Metallic")):
+        if channel in maps:
+            values[:, column] = maps[channel]
+    image = bpy.data.images.new(f"T_{low.name}_ORM", args.texture, args.texture)
+    image.colorspace_settings.name = "Non-Color"
+    image.pixels.foreach_set(values.ravel())
+    image.filepath_raw = str(args.out / f"{image.name}.png")
+    image.file_format = "PNG"
+    image.save()
+    node = low.active_material.node_tree.nodes.new("ShaderNodeTexImage")
+    node.image = image
+    # FBX has no slot for it, and only textures in a slot are embedded. The importer finds it by its name.
+    sockets = {channel: bsdf.inputs[channel].links[0].from_socket for channel in channels}
+    links.new(node.outputs["Color"], bsdf.inputs["Roughness"])
+    links.remove(bsdf.inputs["Metallic"].links[0])
+    yield
+    for channel, socket in sockets.items():
+        links.new(socket, bsdf.inputs[channel])
+    low.active_material.node_tree.nodes.remove(node)
+
+
+def pivot(low):
+    points = np.array([v.co[:] for v in low.data.vertices])
+    return Vector(points.min(0) + np.array(PIVOTS[args.pivot]) * np.ptp(points, 0))
+
+
+def convex_hull(points):
+    bm = bmesh.new()
+    for point in points:
+        bm.verts.new(point)
+    bmesh.ops.convex_hull(bm, input=bm.verts, use_existing_faces=False)
+    return bm
 
 
 def add_collision(low):
-    hull = bpy.data.objects.new(f"UCX_{low.name}_00", bpy.data.meshes.new(f"UCX_{low.name}_00"))
-    bm = bmesh.new()
-    bm.from_mesh(low.data)
-    bmesh.ops.convex_hull(bm, input=bm.verts, use_existing_faces=False)
-    bm.to_mesh(hull.data)
-    bm.free()
-    bpy.context.collection.objects.link(hull)
-    return hull
+    mesh = low.data
+    points = np.array([v.co[:] for v in mesh.vertices])
+    whole = convex_hull(points)
+    pieces = []
+    if not args.rigged:
+        mesh.calc_loop_triangles()
+        triangles = np.array([t.vertices[:] for t in mesh.loop_triangles])
+        pieces = [convex_hull(piece) for piece in collision.parts(points, triangles, whole.calc_volume())]
+    hulls = []
+    for index, bm in enumerate(pieces or [whole]):
+        # Unreal reads the name as collision for the mesh it names.
+        hull = bpy.data.objects.new(f"UCX_{low.name}_{index:02}", bpy.data.meshes.new("hull"))
+        bm.to_mesh(hull.data)
+        bpy.context.collection.objects.link(hull)
+        hulls.append(hull)
+    stats["collision_parts"] = len(hulls)
+    return hulls
 
 
 def export_fbx(objects, path):
@@ -327,24 +498,22 @@ def export_glb(low, path):
 for tris in args.tris:
     done = timed(f"lod{tris}_s")
     low = make_low(tris)
-    occlusion = bake_textures(low, args.texture)
-    hull = add_collision(low)
-    if occlusion:
-        # FBX has no slot for it, and only textures in a slot are embedded. The importer finds it by its name.
-        links = low.active_material.node_tree.links
-        specular = links.new(occlusion, low.active_material.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"])
-    export_fbx([low, hull], args.out / f"{low.name}.fbx")
-    if occlusion:
-        links.remove(specular)
-    export_glb(low, args.out / f"{low.name}.glb")
+    bake_textures(low, args.texture)
     render_preview(low, args.out / f"{low.name}-preview.png", stats["size_m"])
+    if args.pivot in PIVOTS:
+        low.data.transform(Matrix.Translation(-pivot(low)))
+    hulls = add_collision(low)
+    with one_material(low), packed_maps(low):
+        export_fbx([low, *hulls], args.out / f"{low.name}.fbx")
+    export_glb(low, args.out / f"{low.name}.glb")
     stats[f"lod{tris}_tris"] = tri_count(low)
     # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
     bm = bmesh.new()
     bm.from_mesh(low.data)
     stats[f"lod{tris}_open_edges"] = sum(e.is_boundary for e in bm.edges)
     bm.free()
-    bpy.data.objects.remove(hull)
+    for hull in hulls:
+        bpy.data.objects.remove(hull)
     low.hide_set(True)
     done()
 

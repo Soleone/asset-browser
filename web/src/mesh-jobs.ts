@@ -30,6 +30,7 @@ export function useMeshJobs(enabled: boolean, soundsRunning: boolean) {
   const busy =
     soundsRunning ||
     state?.jobs.some((job) => !job.endedAt) ||
+    state?.checking.length ||
     Object.values(state?.models ?? {}).some((models) => models.some(({ progress }) => progress)) ||
     state?.move.progress ||
     (state?.loaded.model && state.loaded.model.state !== "ready");
@@ -72,11 +73,13 @@ export function draftState(draft: Draft, jobs: MeshJob[]): DraftState {
   return draft.saved.some(({ take }) => take === draft.pick.finish) ? "saved" : "waiting";
 }
 
+export const failedCheck = (draft: Draft) => pickedTake(draft, "finish")?.review?.ok === false;
+
 /** What an asset wants from the user, in a few words. */
 export function draftStatus(draft: Draft, state: DraftState, job?: MeshJob) {
   if (state === "working") return job?.progress ?? "Queued";
   if (draft.error) return "Failed";
-  if (pickedTake(draft, "finish")?.review?.ok === false)
+  if (failedCheck(draft))
     return state === "saved" ? "In the pack, failed the check" : "Failed the check";
   if (state === "saved") return "In the pack";
   const next = nextStep(draft);
@@ -106,16 +109,6 @@ export function usualSeconds(drafts: Draft[], step: DraftStep, like: Partial<Dra
       .filter((take) => take.model === like.model && take.quality === like.quality)
       .flatMap((take) => take.seconds ?? []),
   );
-}
-
-/** The middle time of the phases after loading in earlier motions, in seconds, or nothing before the first one. */
-export function usualMotionSeconds(motions: Motion[], takes: number) {
-  const times = motions.flatMap(({ seconds }) => seconds ?? []);
-  if (!times.length) return;
-  return {
-    generate: middle(times.map(({ take }) => take))! * takes,
-    fit: middle(times.map(({ fit }) => fit))!,
-  };
 }
 
 const middle = (times: number[]): number | undefined =>

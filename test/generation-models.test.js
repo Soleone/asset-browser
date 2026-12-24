@@ -11,7 +11,7 @@ const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url)
 
 // uv and git are stand-ins, so install.py runs for real without downloading anything.
 function library(t, { uv = 'exit 0' } = {}) {
-  const directory = mkdtempSync(join(tmpdir(), 'asset-browser-models-'));
+  const directory = mkdtempSync(join(tmpdir(), 'supplydrop-models-'));
   const root = join(directory, 'models');
   for (const folder of ['bin', 'models/trellis2', 'models/image']) mkdirSync(join(directory, folder), { recursive: true });
   for (const [name, body] of [['uv', uv], ['git', 'exit 0']]) {
@@ -93,7 +93,7 @@ test('generate.model-folder: moving takes every download along, also from other 
 
   assert.match(await moved('models'), /whole path/);
   assert.match(await moved(join(root, 'trellis2/hf/new')), /not inside a model/);
-  const otherDisk = mkdtempSync('/dev/shm/asset-browser-models-');
+  const otherDisk = mkdtempSync('/dev/shm/supplydrop-models-');
   t.after(() => rmSync(otherDisk, { recursive: true, force: true }));
   for (const folder of [join(directory, 'new'), otherDisk, join(directory, 'again'), root]) {
     assert.equal(await moved(folder), undefined);

@@ -17,7 +17,7 @@ The models download to `hf` in that folder on first use, about 20 GB.
 
 ## Sound generation spike
 
-[Stable Audio 3 Medium](https://huggingface.co/stabilityai/stable-audio-3-medium) runs on the RTX 4090 from native Windows and WSL. The setup below includes a standalone smoke test; once it works, [generate into custom packs](../docs/asset-browser-guide.md#generate-sounds) from Browse or the CLI. Keep the generation environment separate from the captioner's because the generator pins an older PyTorch. Powered by Stability AI.
+[Stable Audio 3 Medium](https://huggingface.co/stabilityai/stable-audio-3-medium) runs on the RTX 4090 from native Windows and WSL. The setup below includes a standalone smoke test; once it works, [generate into custom packs](../docs/supplydrop-guide.md#generate-sounds) from Browse or the CLI. Keep the generation environment separate from the captioner's because the generator pins an older PyTorch. Powered by Stability AI.
 
 ### WSL
 
@@ -27,8 +27,8 @@ Keep the Python environment on WSL's Linux filesystem for fast imports. The chec
 # Set this to your existing audio models folder if you have one.
 HF_HOME=/mnt/d/workspace/asset-browser-live/audio-models/hf
 export HF_HOME HF_TOKEN_PATH="$HOME/.cache/huggingface/token"
-venv="$HOME/.local/share/asset-browser/audio-models/generate/.venv"
-# Set generatePython to this venv's bin/python in Asset Browser's settings if it sits outside audioModels.
+venv="$HOME/.local/share/supplydrop/audio-models/generate/.venv"
+# Set generatePython to this venv's bin/python in Supplydrop's settings if it sits outside audioModels.
 
 uv venv "$venv" --python 3.12
 uv pip install --python "$venv/bin/python" --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1

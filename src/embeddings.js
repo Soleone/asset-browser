@@ -11,7 +11,7 @@ function gemmaEmbedder() {
   const vector = async text => {
     context ??= (async () => {
       const { getLlama, resolveModelFile, LlamaLogLevel } = await import('node-llama-cpp');
-      const desktop = process.env.ASSET_BROWSER_DESKTOP === '1';
+      const desktop = process.env.SUPPLYDROP_DESKTOP === '1';
       const llama = await getLlama({ logLevel: LlamaLogLevel.error, ...(desktop && { gpu: false, build: 'never' }) });
       const loaded = await llama.loadModel({ modelPath: await resolveModelFile(model, { cli: false }) });
       return loaded.createEmbeddingContext();
@@ -43,9 +43,9 @@ function gemmaEmbedder() {
 let embedder;
 
 // The model loads on the first embedding, so commands that never embed stay fast.
-// ASSET_BROWSER_EMBEDDER names a module whose default export replaces the model (tests use a fake).
+// SUPPLYDROP_EMBEDDER names a module whose default export replaces the model (tests use a fake).
 export async function loadEmbedder() {
-  const override = process.env.ASSET_BROWSER_EMBEDDER;
+  const override = process.env.SUPPLYDROP_EMBEDDER;
   embedder ??= override ? (await import(pathToFileURL(resolve(override)).href)).default : gemmaEmbedder();
   return embedder;
 }

@@ -1,4 +1,4 @@
-import { ImageUp, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useState } from "react";
 import {
   type Draft,
@@ -6,7 +6,6 @@ import {
   type MeshKind,
   type MeshSnapshot,
   createDraft,
-  uploadedReference,
 } from "@/api";
 import { BuildField } from "@/BuildField";
 import { Button } from "@/components/ui/button";
@@ -22,13 +21,15 @@ import {
   approved,
   directionError,
   resolveDirection,
+  selected,
 } from "@/direction";
 import { startNote } from "@/loaded-model";
 import { chosenModel, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
+import { type OwnPicture, PictureInput } from "@/PictureInput";
 import { type Quality, QualityPicker, qualityPreset } from "@/QualityPicker";
 import { Segments } from "@/Segments";
-import { SizeField } from "@/SizeField";
+import { SizeField, eitherOf } from "@/SizeField";
 import { IconButton } from "@/Tip";
 
 const wording: Record<
@@ -74,7 +75,7 @@ export function AssetComposer({
   const [prompt, setPrompt] = useState("");
   const [excluded, setExcluded] = useState<Layer[]>([]);
   const [override, setOverride] = useState<string>();
-  const [picture, setPicture] = useState<{ src: string; data: string; name: string } | null>(null);
+  const [picture, setPicture] = useState<OwnPicture | null>(null);
   const [imageModel, setImageModel] = useState(() => chosenModel(state.models, "image").id);
   const [meshModel, setMeshModel] = useState(() => chosenModel(state.models, "mesh").id);
   const [quality, setQuality] = useState<Quality>(qualityPreset("standard", kind, limits[0]));
@@ -87,6 +88,7 @@ export function AssetComposer({
   const [size, setSize] = useState<number | null>(null);
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
+  const [check, setCheck] = useState(localStorage.getItem("checkAssets") !== "off");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const painter = chosenModel(state.models, "image", imageModel);
@@ -96,6 +98,7 @@ export function AssetComposer({
     !picture && painter.id !== "openai" ? painter.id : picture || auto ? builder.id : undefined;
   const resolved = resolveDirection(library, medium, prompt, excluded);
   const hasDirection = !picture && (resolved.layers.length > 0 || override !== undefined);
+  const project = picture || excluded.includes("Project") ? undefined : selected(library.Project);
   const directionInvalid =
     hasDirection && prompt.trim()
       ? Boolean(directionError({ medium, raw: prompt, effective: override ?? resolved.effective }))
@@ -112,14 +115,16 @@ export function AssetComposer({
         ...quality,
         meshModel: builder.id,
         auto,
+        check,
         ...(kind === "character" && { assembly }),
         ...(kind === "creature" && { build }),
-        ...(kind !== "character" && { size }),
+        ...(kind !== "character" || assembly === "freeform" ? { size } : {}),
         ...(picture
           ? { imageData: picture.data }
           : {
               imageModel: painter.id,
-              style: style ?? state.style,
+              project: project?.id,
+              ...(!project?.style && { style: style ?? state.style }),
               ...(direction && { direction }),
             }),
       });
@@ -134,21 +139,6 @@ export function AssetComposer({
     } finally {
       setSubmitting(false);
     }
-  };
-  const choosePicture = (file?: File) => {
-    if (!file) return;
-    if (file.size > 16 * 1024 * 1024) return setError("Choose a PNG up to 16 MiB.");
-    setError("");
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const src = typeof reader.result === "string" ? reader.result : "";
-      try {
-        setPicture({ src, data: uploadedReference(src), name: file.name });
-      } catch (problem) {
-        setError((problem as Error).message);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   return (
@@ -189,7 +179,10 @@ export function AssetComposer({
           />
         )}
 
-        {!picture && (
+        {project?.style && (
+          <p className="text-sm text-muted-foreground">Drawn in the style of {project.name}.</p>
+        )}
+        {!picture && !project?.style && (
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">Style</span>
             <Input
@@ -223,16 +216,9 @@ export function AssetComposer({
                 localStorage.setItem("imageModel", next);
               }}
             />
-            <label className="flex w-fit cursor-pointer items-center gap-1.5 rounded-md text-sm underline-offset-4 hover:underline has-focus-visible:ring-3 has-focus-visible:ring-ring/50">
-              <ImageUp className="size-4 text-muted-foreground" aria-hidden />
+            <PictureInput onChoose={setPicture} onError={setError}>
               Use my own picture instead
-              <input
-                type="file"
-                accept="image/png"
-                className="sr-only"
-                onChange={(event) => choosePicture(event.target.files?.[0])}
-              />
-            </label>
+            </PictureInput>
           </div>
         )}
 
@@ -243,13 +229,18 @@ export function AssetComposer({
           onChange={(next) => {
             setMeshModel(next);
             localStorage.setItem("meshModel", next);
+            if (!chosenModel(state.models, "mesh", next).rough)
+              setQuality(qualityPreset("standard", kind, limits[0]));
           }}
         />
 
         <QualityPicker
+          // Another set of choices starts at Standard again.
+          key={String(builder.rough)}
           kind={kind}
           limits={limits}
           value={quality}
+          rough={Boolean(builder.rough)}
           usual={(level) =>
             usualSeconds(state.drafts, "mesh", { model: builder.id, quality: level })
           }
@@ -279,13 +270,33 @@ export function AssetComposer({
           />
         )}
 
-        {kind !== "character" && <SizeField value={size} onChange={setSize} />}
+        {(kind !== "character" || assembly === "freeform") && (
+          <SizeField kind={kind} value={size} estimatedBy={state.checkedBy} onChange={setSize} />
+        )}
 
         <div className="flex flex-col gap-3">
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={auto} onCheckedChange={setAuto} />
             Build it in one go, without stopping for me
           </label>
+          <div className="flex flex-col gap-1">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={check}
+                onCheckedChange={(on) => {
+                  setCheck(on);
+                  localStorage.setItem("checkAssets", on ? "on" : "off");
+                }}
+              />
+              Have it checked against the description
+            </label>
+            <p className="pl-6 text-xs text-muted-foreground">
+              {auto
+                ? "The check picks the picture and has others made when one is wrong."
+                : "You see what the check says about each picture and the game mesh."}{" "}
+              Sent to {eitherOf(state.checkedBy)}.
+            </p>
+          </div>
           <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
             {submitting ? "Starting…" : createLabel}
           </Button>

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
@@ -16,7 +16,7 @@ import { initQueue, packQueue, queueAdd, queueDiscard, queueFirst, queueMove, qu
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 // Tests never read the settings file of whoever runs them.
-process.env.XDG_CONFIG_HOME = join(tmpdir(), 'asset-browser-tests-no-config');
+process.env.XDG_CONFIG_HOME = join(tmpdir(), 'supplydrop-tests-no-config');
 const embedder = fileURLToPath(new URL('./fake-embedder.mjs', import.meta.url));
 const codexAnalyzer = 'codex:gpt-6-luna:medium:thumbnail-v1';
 const claudeAnalyzer = 'claude:claude-haiku-5-5:medium:thumbnail-v1';
@@ -27,7 +27,7 @@ const listings = Array.from({ length: 3 }, (_, i) => {
 });
 
 async function fixture(t, entries = listings.slice(0, 1)) {
-  const root = await mkdtemp(join(tmpdir(), 'asset-browser-queue-test-'));
+  const root = await mkdtemp(join(tmpdir(), 'supplydrop-queue-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const scratch = join(root, 'scratch');
   const cache = join(root, 'cache');
@@ -48,7 +48,7 @@ const {listingId,manifest} = JSON.parse(process.argv[2]);
 appendFileSync(process.env.TEST_LOG, 'stage ' + listingId + '\\n');
 if (process.env.TEST_STAGE_DELAY) {
   console.error('status: reading thumbnails, 3 of 9');
-  appendFileSync(process.env.TEST_LOG, 'port ' + process.env.ASSET_BROWSER_UNREAL_PORT + '\\n');
+  appendFileSync(process.env.TEST_LOG, 'port ' + process.env.SUPPLYDROP_UNREAL_PORT + '\\n');
   await setTimeout(Number(process.env.TEST_STAGE_DELAY));
   appendFileSync(process.env.TEST_LOG, 'done ' + listingId + '\\n');
 }
@@ -117,17 +117,20 @@ if (calls === Number(process.env.TEST_CLAUDE_LIMIT)) {
 appendFileSync(process.env.TEST_LOG, 'claude ' + images.length + '\\n');
 console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map((_, i)=>({image:i+1,caption:'A wooden box',tags:['box']}))}}));
 `, { mode: 0o700 });
-  const env = { ...process.env, ASSET_BROWSER_CODEX: codex, ASSET_BROWSER_CLAUDE: claude, ASSET_BROWSER_EMBEDDER: embedder, TEST_LOG: log, TEST_INVENTORY: join(root, 'inventory.json') };
+  const env = { ...process.env, SUPPLYDROP_CODEX: codex, SUPPLYDROP_CLAUDE: claude, SUPPLYDROP_EMBEDDER: embedder, TEST_LOG: log, TEST_INVENTORY: join(root, 'inventory.json') };
   const runArgs = ['import', '--stage-worker', stageWorker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
   const config = join(root, 'default-config');
-  await mkdir(join(config, 'asset-browser'), { recursive: true });
-  await writeFile(join(config, 'asset-browser', 'config.json'), JSON.stringify({ vision: ['codex:gpt-6-luna:medium'] }));
+  await mkdir(join(config, 'supplydrop'), { recursive: true });
+  await writeFile(join(config, 'supplydrop', 'config.json'), JSON.stringify({ vision: ['codex:gpt-6-luna:medium'] }));
   env.XDG_CONFIG_HOME = config;
   const argv = args => [cli, ...args, '--db', db];
   const invoke = async (args, extra = {}) => JSON.parse((await exec(process.execPath, argv(args), { env: { ...env, ...extra }})).stdout);
   const start = (args, extra = {}, stdio = 'ignore') => spawn(process.execPath, argv(args), { env: { ...env, ...extra }, stdio });
   return { cache, db, invoke, log, root, runArgs, scratch, start };
 }
+
+// Tests mostly wait on their own processes and share no state, so a few run at once.
+describe('queue', { concurrency: 4 }, () => {
 
 test('import.fab-stopped: shows export progress and a separate outcome when the editor gives up', async t => {
   const f = await fixture(t, listings);
@@ -355,8 +358,8 @@ test('a lane keeps the reserve and stops after its configured 5-hour windows', a
   const reported = join(f.root, 'usage.json');
   const report = (resetAt, weekly) => writeFile(reported, JSON.stringify({ resetAt, weekly }));
   const settings = async limits => {
-    await mkdir(join(f.root, 'config', 'asset-browser'), { recursive: true });
-    await writeFile(join(f.root, 'config', 'asset-browser', 'config.json'), JSON.stringify({ limits, vision: ['codex:gpt-6-luna:medium'] }));
+    await mkdir(join(f.root, 'config', 'supplydrop'), { recursive: true });
+    await writeFile(join(f.root, 'config', 'supplydrop', 'config.json'), JSON.stringify({ limits, vision: ['codex:gpt-6-luna:medium'] }));
   };
   const env = { HOME: f.root, XDG_CONFIG_HOME: join(f.root, 'config'), TEST_USAGE: reported };
 
@@ -398,8 +401,8 @@ test('two editors stage two packs at once, each with its own block of MCP ports'
 
 test('a lane with parallel set sends that many batches at once and labels each thumbnail once', async t => {
   const f = await fixture(t);
-  await mkdir(join(f.root, 'config', 'asset-browser'), { recursive: true });
-  await writeFile(join(f.root, 'config', 'asset-browser', 'config.json'), JSON.stringify({ vision: ['codex:gpt-6-luna:medium'], limits: { codex: { parallel: 3 } } }));
+  await mkdir(join(f.root, 'config', 'supplydrop'), { recursive: true });
+  await writeFile(join(f.root, 'config', 'supplydrop', 'config.json'), JSON.stringify({ vision: ['codex:gpt-6-luna:medium'], limits: { codex: { parallel: 3 } } }));
   const result = await f.invoke(f.runArgs, { XDG_CONFIG_HOME: join(f.root, 'config'), TEST_MESHES: '18', TEST_CODEX_DELAY: '500' });
   assert.equal(result.packs[0].analyzed, 18);
   const lines = (await readFile(f.log, 'utf8')).trim().split('\n').filter(line => !line.startsWith('stage '));
@@ -409,7 +412,7 @@ test('a lane with parallel set sends that many batches at once and labels each t
 
 test('import brings in a folder of sounds and pictures, a pack per subfolder, and later only what changed', async t => {
   const f = await fixture(t, []);
-  const audio = { ASSET_BROWSER_AUDIO_WORKER: fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url)) };
+  const audio = { SUPPLYDROP_AUDIO_WORKER: fileURLToPath(new URL('./fake-audio-worker.mjs', import.meta.url)) };
   const source = join(f.root, 'Downloads');
   const pack = join(source, 'Forest Pack');
   await mkdir(join(pack, 'Doors'), { recursive: true });
@@ -452,7 +455,7 @@ test('import brings in a folder of sounds and pictures, a pack per subfolder, an
 });
 
 async function queueCatalog(t) {
-  const root = await mkdtemp(join(tmpdir(), 'asset-browser-queue-actions-'));
+  const root = await mkdtemp(join(tmpdir(), 'supplydrop-queue-actions-'));
   const db = openCatalog(join(root, 'catalog.sqlite'));
   t.after(() => {
     db.close();
@@ -510,4 +513,6 @@ test('import.pack-actions: a pack goes first, tries again, is left out or delete
   assert.throws(() => queueDiscard(db, ids[1], scratch), /keeps no files/);
   queueFirst(db, ids[0]);
   assert.equal(phases()[0], 'Clutter 1: waiting');
+});
+
 });

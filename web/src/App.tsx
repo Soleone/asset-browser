@@ -42,6 +42,7 @@ import {
   setLabels,
   setPick,
   undoRemoval,
+  savePersonas,
 } from "@/api";
 import { AgentDock, type AgentEvent } from "@/agent/AgentDock";
 import { AssetCard, useCardHandlers } from "@/AssetCard";
@@ -54,10 +55,11 @@ import { PackManager, packInScope, packScopeLabels } from "@/PackManager";
 import {
   type Brief,
   type Layer,
-  loadPersonas,
+  type Library,
+  type Personas,
+  openPersonas,
   projectBriefs,
   saveBrief,
-  savePersonas,
 } from "@/direction";
 import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
@@ -176,7 +178,7 @@ export function App() {
   const [project, setProject] = useState<string>(
     params.get("project") ?? localStorage.project ?? "",
   );
-  const [personas, setPersonas] = useState(loadPersonas);
+  const [personas, setPersonas] = useState<Personas>({ revision: 0, active: "", records: [] });
   const [showProject, setShowProject] = useState(!SHOWCASE && params.has("project"));
   const [group, setGroup] = useState(params.get("group") ?? "");
   const [scan, setScan] = useState<(ProjectScan & { project: string }) | null>(null);
@@ -204,8 +206,13 @@ export function App() {
     setGeneratePlace((place) => ({ tab: lastGenerateTab(), ...place, ...change }));
   };
   // Both views scroll the page, so each switch puts Browse back where it was left.
+  // Deferring past commit avoids forcing synchronous scroll/layout while WebView2 toggles hidden views.
   const browsedTo = useRef(0);
-  useLayoutEffect(() => scrollTo(0, generate ? 0 : browsedTo.current), [generate]);
+  useEffect(() => {
+    const top = generate ? 0 : browsedTo.current;
+    const frame = requestAnimationFrame(() => scrollTo(0, top));
+    return () => cancelAnimationFrame(frame);
+  }, [generate]);
   const browseAnew = () => {
     browsedTo.current = 0;
     setGenerate(false);
@@ -389,6 +396,7 @@ export function App() {
       // A linked project may have been removed from the list.
       if (!next.projects.some((p) => p.name === params.get("project"))) setShowProject(false);
     });
+    void openPersonas().then(setPersonas);
   }, []);
   useEffect(() => {
     // The whole catalog would flash by before the project has been read.
@@ -552,15 +560,14 @@ export function App() {
     setGroup("");
   };
   const library = { Project: projectBriefs(projects.projects, activeProject), Persona: personas };
-  const changePersonas = (next: typeof personas) => {
-    savePersonas(next);
-    setPersonas(next);
-  };
+  const changePersonas = async (next: Library["Persona"]) =>
+    setPersonas(await savePersonas({ ...next, revision: personas.revision }));
   // A project's notes are kept in the catalog, so they are the same in every browser. Its record's id is its name.
-  const saveProjectOrPersona = async (layer: Layer, { general, cues, ...record }: Brief) => {
+  const saveProjectOrPersona = async (layer: Layer, draft: Brief) => {
+    const { id, general, cues, style, pictures } = draft;
     if (layer === "Project")
-      setProjects(await changeProjects({ brief: { project: record.id, general, cues } }));
-    else changePersonas(saveBrief(personas, { ...record, general, cues }));
+      setProjects(await changeProjects({ brief: { project: id, general, cues, style, pictures } }));
+    else await changePersonas(saveBrief(personas, draft));
   };
   // Without a project yet, adding opens the list of projects to add one.
   const addToProject = (target: Omit<FetchTarget, "project">, label: string) => {
@@ -701,7 +708,7 @@ export function App() {
             setQuery(NO_FILTERS);
           }}
         >
-          Asset Browser
+          Supplydrop
         </button>
         {SHOWCASE && (
           <p className="self-center text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
@@ -1013,6 +1020,7 @@ export function App() {
               meshes={meshes}
               sounds={soundOpened ? sounds : undefined}
               onOpen={setOpen}
+              onAddToProject={addToProject}
               onBrowse={browseGenerated}
               onChange={refreshGenerated}
             />
@@ -1260,6 +1268,7 @@ export function App() {
               pack: asset.pack,
               prompt: meta.prompt,
               duration: meta.duration,
+              stereo: meta.stereo,
             },
           });
         }}
@@ -1370,7 +1379,7 @@ function NewListDialog({
             <DialogTitle>New list</DialogTitle>
             <DialogDescription>
               It becomes the active list, and stars on the cards add to it. Agents read it with
-              asset-browser picks.
+              supplydrop picks.
             </DialogDescription>
           </DialogHeader>
           <Input name="name" autoFocus placeholder="List name" autoComplete="off" />

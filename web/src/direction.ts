@@ -1,4 +1,4 @@
-import type { Projects } from "@/api";
+import { type Projects, loadPersonas, savePersonas } from "@/api";
 
 export type Medium = "Prop" | "Character" | "Creature" | "Sound" | "Motion";
 export type Layer = "Project" | "Persona";
@@ -8,8 +8,13 @@ export type Brief = {
   name: string;
   general: string;
   cues: Partial<Record<Medium, string>>;
+  /** A project's: what its pictures are drawn like, and the ids of up to three examples. */
+  style?: string;
+  pictures?: string[];
 };
 export type Library = Record<Layer, { active: string; records: Brief[] }>;
+/** revision counts their changes, so a page can't undo what another one saved. */
+export type Personas = Library["Persona"] & { revision: number };
 
 export type Snapshot = {
   medium: Medium;
@@ -33,6 +38,9 @@ const STORAGE_KEY = "supplydrop.direction";
 export const MEDIA: Medium[] = ["Prop", "Character", "Creature", "Sound", "Motion"];
 export const LAYERS: Layer[] = ["Project", "Persona"];
 
+/** Tells the model which lines describe the world the asset is for and which the character behind it. */
+const NOTE_LABEL: Record<Layer, string> = { Project: "Game", Persona: "Character" };
+
 export const emptyLibrary = (): Library => ({
   Project: { active: "", records: [] },
   Persona: { active: "", records: [] },
@@ -54,26 +62,14 @@ export const projectBriefs = (
   })),
 });
 
-export function loadPersonas(): Library["Persona"] {
-  try {
-    const group = (JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Library>)
-      .Persona;
-    if (!group || !Array.isArray(group.records)) return emptyLibrary().Persona;
-    const records = group.records.filter(
-      (r): r is Brief =>
-        Boolean(r) &&
-        typeof r.id === "string" &&
-        typeof r.name === "string" &&
-        typeof r.revision === "number",
-    );
-    return { active: records.some((r) => r.id === group.active) ? group.active : "", records };
-  } catch {
-    return emptyLibrary().Persona;
-  }
-}
-
-export function savePersonas(personas: Library["Persona"]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ Persona: personas }));
+/** Personas lived in the browser before the server kept them. Its first page to open hands them over. */
+export async function openPersonas(): Promise<Personas> {
+  const personas = await loadPersonas();
+  const kept = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Library>;
+  if (!kept.Persona || personas.revision) return personas;
+  const saved = await savePersonas({ ...kept.Persona, revision: 0 });
+  localStorage.removeItem(STORAGE_KEY);
+  return saved;
 }
 
 export function selected(group: Library[Layer]) {
@@ -119,13 +115,15 @@ export function resolveDirection(
       ? [{ layer, id: record.id, revision: record.revision, name: record.name, text }]
       : [];
   });
-  const cues = layers.map((l) => l.text);
-  const effective = !cues.length
+  // Motion takes one plain sentence about movement, so its notes join it without labels.
+  const effective = !layers.length
     ? raw
     : medium === "Motion"
-      ? [raw.trim().replace(/\.$/, ""), ...cues].join(", ")
-      : [raw.trim(), ...cues].join("\n");
-  return { medium, raw, layers, effective, resolver: "medium-note-1" };
+      ? [raw.trim().replace(/\.$/, ""), ...layers.map(({ text }) => text)].join(", ")
+      : [raw.trim(), ...layers.map(({ layer, text }) => `${NOTE_LABEL[layer]}: ${text}`)].join(
+          "\n",
+        );
+  return { medium, raw, layers, effective, resolver: "medium-note-2" };
 }
 
 export function directionError({

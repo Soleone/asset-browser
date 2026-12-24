@@ -1,5 +1,5 @@
 import { ArrowLeft, Box, Check, ChevronRight, LoaderCircle, TriangleAlert } from "lucide-react";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   type Asset,
   type Draft,
@@ -11,7 +11,10 @@ import {
   type MetahumanOptions,
   type MetahumanPreview,
   type MetahumanPreviewView,
+  type Pivot,
   changeDraft,
+  changePicture,
+  createPart,
   deleteDraft,
   draftSteps,
   loadAsset,
@@ -22,21 +25,24 @@ import {
   saveDraft,
   stopMesh,
   takeUrl,
+  giveCutout,
 } from "@/api";
 import { BuildField } from "@/BuildField";
 import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
 import { DirectionProvenance } from "@/DirectionBar";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
-import { useNow } from "@/hooks/use-now";
 import { GlowField } from "@/GlowField";
 import { FilterSelect } from "@/FilterSelect";
 import { startNote } from "@/loaded-model";
+import { JobProgress } from "@/JobProgress";
 import { draftState, draftTitle, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
+import { PictureInput } from "@/PictureInput";
 import { Segments } from "@/Segments";
 import { SizeField } from "@/SizeField";
 
@@ -57,6 +63,13 @@ const sameGlow = (asked: Glow | null | undefined, made: DraftTake["glow"]) =>
     ? asked.strength === made.strength &&
       (!asked.colors || asked.colors.toSorted().join() === made.colors.toSorted().join())
     : !asked && !made;
+const uses: { value: Pivot; label: string; origin: string }[] = [
+  { value: "stands", label: "Stands or is held", origin: "the middle of its base" },
+  { value: "hangs", label: "Hangs", origin: "the middle of its top" },
+  { value: "wall", label: "On a wall", origin: "the middle of its back" },
+  { value: "door", label: "Door", origin: "the bottom of its left side, seen from the front" },
+  { value: "lid", label: "Lid", origin: "the bottom of its back, where the hinges are" },
+];
 const details: Record<MeshQuality, string> = { draft: "Rough", standard: "Full" };
 const metahumanViewLabels: [MetahumanPreviewView, string][] = [
   ["full_front", "Full front"],
@@ -78,7 +91,9 @@ export function AssetPage({
   refresh,
   visible,
   onClose,
+  onPart,
   onOpen,
+  onAddToProject,
 }: {
   draft: Draft;
   state: MeshSnapshot;
@@ -86,7 +101,9 @@ export function AssetPage({
   /** The 3D view only draws while it can be seen. */
   visible: boolean;
   onClose: () => void;
+  onPart: (id: string) => void;
   onOpen: (asset: Asset) => void;
+  onAddToProject: (asset: { pack: string; path: string }, label: string) => void;
 }) {
   const job = state.jobs.find((entry) => entry.draft === draft.id && !entry.endedAt);
   const working = job?.step && job.step !== "save" ? job.step : undefined;
@@ -102,6 +119,13 @@ export function AssetPage({
   const limits = state.triangleLimits[draft.kind];
   const locked = sending || Boolean(job);
   const saved = draft.saved.find(({ take }) => take === draft.pick.finish);
+  // Saving is a job of its own, so what comes after waits until the pack has the asset.
+  const addNext = useRef(false);
+  useEffect(() => {
+    if (!saved || !addNext.current) return;
+    addNext.current = false;
+    onAddToProject(saved, draftTitle(draft));
+  }, [saved, draft, onAddToProject]);
 
   const act = async (work: () => Promise<unknown>) => {
     setError("");
@@ -117,6 +141,8 @@ export function AssetPage({
       setSending(false);
     }
   };
+  const hasRough = (model: string) =>
+    Boolean(state.models.mesh.find(({ id }) => id === model)?.rough);
   const run = (from?: DraftStep, auto?: boolean) => {
     setChosen(null);
     void act(() => runDraft(draft.id, from, auto));
@@ -128,6 +154,7 @@ export function AssetPage({
   const choices = before ? takes.filter((take) => take.from === draft.pick[before]) : takes;
   const after = draftSteps[draftSteps.indexOf(step) + 1];
   const goesOn = current && after && !draft.pick[after];
+  const checking = state.checking.includes(draft.id);
   const labels = takeLabels(choices, step, state);
   // The game mesh on screen no longer matches the fields beside it.
   const outdated =
@@ -135,6 +162,8 @@ export function AssetPage({
     (form.triangles !== current?.triangles ||
       (form.size ?? null) !== (current.size ?? null) ||
       (form.underside ?? "") !== (current.underside ?? "") ||
+      (form.pivot ?? "stands") !== (current.pivot ?? "stands") ||
+      Boolean(form.match) !== Boolean(current.match) ||
       form.build !== current.build ||
       (draft.kind === "character" &&
         (form.assembly ?? "freeform") !== (current?.assembly ?? "freeform")) ||
@@ -229,7 +258,7 @@ export function AssetPage({
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <section aria-label={names[step]} className="flex min-w-0 flex-col gap-3">
-          {job && current && <Progress text={job.progress} since={job.startedAt} />}
+          {job && current && <JobProgress job={job} state={state} />}
           {step === "image" && choices.length > 1 ? (
             // Up to four fit the window together, so they can be compared.
             <ul
@@ -320,13 +349,20 @@ export function AssetPage({
                       </Suspense>
                     )
                   ) : current ? (
-                    <img
-                      src={takeUrl(draft.id, current.id, "picture")}
-                      alt={names[step]}
-                      className="absolute inset-0 size-full object-contain"
-                    />
+                    <div className="absolute inset-0 flex">
+                      {(current.back ? (["picture", "back"] as const) : (["picture"] as const)).map(
+                        (side) => (
+                          <img
+                            key={side}
+                            src={takeUrl(draft.id, current.id, side)}
+                            alt={side === "back" ? "Back" : names[step]}
+                            className="size-full min-w-0 flex-1 object-contain"
+                          />
+                        ),
+                      )}
+                    </div>
                   ) : job ? (
-                    <Progress text={job.progress} since={job.startedAt} />
+                    <JobProgress job={job} state={state} />
                   ) : (
                     <p className="text-sm text-muted-foreground">Nothing made yet</p>
                   )}
@@ -354,6 +390,7 @@ export function AssetPage({
 
         <aside className="flex min-w-0 flex-col gap-4">
           {((!job && draft.error) ||
+            checking ||
             current?.review ||
             current?.warnings?.length ||
             step === "finish" ||
@@ -362,6 +399,12 @@ export function AssetPage({
               {!job && draft.error && (
                 <p role="alert" className="line-clamp-6 wrap-anywhere text-sm text-destructive">
                   {draft.error.message}
+                </p>
+              )}
+              {checking && (
+                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
+                  Checking it against the description
                 </p>
               )}
               {current?.review && <CheckResult review={current.review} />}
@@ -385,21 +428,29 @@ export function AssetPage({
                 <SaveToPack
                   pack={draft.skinOf?.pack}
                   disabled={locked || outdated}
-                  onSave={(target) => void act(async () => saveDraft(draft.id, await target()))}
+                  onSave={(target, add) => {
+                    addNext.current = add;
+                    void act(async () => saveDraft(draft.id, await target()));
+                  }}
                 />
               )}
               {step === "finish" && saved && (
-                <Button
-                  size="lg"
-                  variant="outline"
-                  onClick={() =>
-                    void loadAsset(saved.pack, saved.path).then(onOpen, (problem: Error) =>
-                      setError(problem.message),
-                    )
-                  }
-                >
-                  Open in Browse
-                </Button>
+                <div className="flex flex-col gap-2">
+                  <Button size="lg" onClick={() => onAddToProject(saved, draftTitle(draft))}>
+                    Add to project
+                  </Button>
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    onClick={() =>
+                      void loadAsset(saved.pack, saved.path).then(onOpen, (problem: Error) =>
+                        setError(problem.message),
+                      )
+                    }
+                  >
+                    Open in Browse
+                  </Button>
+                </div>
               )}
               {step !== "finish" && goesOn && (
                 <div className="flex flex-col gap-2">
@@ -416,6 +467,31 @@ export function AssetPage({
             </div>
           )}
 
+          {step === "image" && current && (
+            <PictureRequest
+              key={current.id}
+              label="Change this picture"
+              example="Make the lid flatter"
+              action="Change"
+              disabled={locked}
+              onSend={(text) => void act(() => changePicture(draft.id, text))}
+            />
+          )}
+          {step === "image" && current && draft.kind === "prop" && !draft.skinOf && (
+            <PictureRequest
+              label="Make a part its own asset"
+              example="The lid"
+              action="Make the part"
+              disabled={locked}
+              onSend={(text) =>
+                void act(async () => {
+                  const { draft: part } = await createPart(draft.id, text);
+                  await refresh();
+                  onPart(part.id);
+                })
+              }
+            />
+          )}
           <fieldset
             disabled={locked}
             className="flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-4"
@@ -456,6 +532,20 @@ export function AssetPage({
                         })
                       }
                     />
+                    {state.models.mesh.find(({ id }) => id === form.meshModel)?.back && (
+                      <div className="flex flex-col gap-1.5 text-sm">
+                        <label className="flex items-center justify-between gap-2">
+                          <span className="font-medium">Draw the back too</span>
+                          <Switch
+                            checked={Boolean(form.back)}
+                            onCheckedChange={(back) => change({ back })}
+                          />
+                        </label>
+                        <p className="text-xs text-muted-foreground">
+                          Otherwise the mesh model makes up the back.
+                        </p>
+                      </div>
+                    )}
                   </>
                 )}
                 <div className="flex items-center gap-2">
@@ -484,8 +574,16 @@ export function AssetPage({
               <p className="text-sm text-muted-foreground">
                 {draft.skinOf
                   ? "The outline is the original's, so the colors land in the right place."
-                  : "Only this part becomes a mesh. If a piece is missing, pick or draw another picture."}
+                  : "Only this part becomes a mesh. If a piece is missing, use another picture or cut it out yourself."}
               </p>
+            )}
+            {step === "cutout" && !draft.skinOf && (
+              <PictureInput
+                onChoose={({ data }) => void act(() => giveCutout(draft.id, data))}
+                onError={setError}
+              >
+                Use my own cutout
+              </PictureInput>
             )}
             {step === "mesh" && (
               <>
@@ -500,12 +598,18 @@ export function AssetPage({
                       models={state.models.mesh}
                       value={form.meshModel}
                       note={startNote(state, form.meshModel)}
-                      onChange={(meshModel) => change({ meshModel })}
+                      onChange={(meshModel) =>
+                        change({ meshModel, ...(!hasRough(meshModel) && { quality: "standard" }) })
+                      }
                     />
                     <Segments
                       label="Detail"
                       items={[
-                        { value: "draft", label: details.draft },
+                        {
+                          value: "draft",
+                          label: details.draft,
+                          disabled: !hasRough(form.meshModel),
+                        },
                         { value: "standard", label: details.standard },
                       ]}
                       value={form.quality}
@@ -558,12 +662,29 @@ export function AssetPage({
                     onChange={(build) => change({ build })}
                   />
                 )}
-                {draft.kind !== "character" && (
+                {(draft.kind !== "character" || form.assembly !== "metahuman-garment") && (
                   <SizeField
+                    kind={draft.kind}
                     value={form.size}
                     made={current?.sizeCm}
+                    estimatedBy={state.checkedBy}
                     onChange={(size) => change({ size })}
                   />
+                )}
+                {draft.kind === "prop" && (
+                  <div className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-medium">Used as</span>
+                    <FilterSelect
+                      label="Used as"
+                      items={uses}
+                      value={form.pivot ?? "stands"}
+                      onChange={(pivot) => change({ pivot: pivot as Pivot })}
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      Its origin is{" "}
+                      {uses.find(({ value }) => value === (form.pivot ?? "stands"))?.origin}.
+                    </span>
+                  </div>
                 )}
                 {draft.kind === "prop" && (
                   <label className="flex flex-col gap-1.5 text-sm">
@@ -580,6 +701,18 @@ export function AssetPage({
                     </span>
                   </label>
                 )}
+                <div className="flex flex-col gap-1.5 text-sm">
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="font-medium">Colors of the picture</span>
+                    <Switch
+                      checked={Boolean(form.match)}
+                      onCheckedChange={(match) => change({ match })}
+                    />
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    Mesh models drift to darker and other colors. This corrects them.
+                  </p>
+                </div>
                 <GlowField value={form.glow} made={current} onChange={(glow) => change({ glow })} />
                 <div className="flex flex-col gap-2">
                   <Button
@@ -626,6 +759,50 @@ export function AssetPage({
         </aside>
       </div>
     </div>
+  );
+}
+
+function PictureRequest({
+  label,
+  example,
+  action,
+  disabled,
+  onSend,
+}: {
+  label: string;
+  example: string;
+  action: string;
+  disabled: boolean;
+  onSend: (text: string) => void;
+}) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSend(text);
+      }}
+    >
+      <fieldset
+        disabled={disabled}
+        className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4"
+      >
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="font-medium">{label}</span>
+          <Textarea
+            required
+            rows={2}
+            maxLength={500}
+            value={text}
+            placeholder={example}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        <Button type="submit" variant="outline" disabled={!text.trim()}>
+          {action}
+        </Button>
+      </fieldset>
+    </form>
   );
 }
 
@@ -738,7 +915,7 @@ function SaveToPack({
 }: {
   pack?: string;
   disabled: boolean;
-  onSave: (target: () => Promise<string>) => void;
+  onSave: (target: () => Promise<string>, add: boolean) => void;
 }) {
   const choice = usePackTarget(pack);
   return (
@@ -746,12 +923,22 @@ function SaveToPack({
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        onSave(choice.resolve);
+        const { submitter } = event.nativeEvent as SubmitEvent;
+        onSave(choice.resolve, (submitter as HTMLButtonElement | null)?.value === "add");
       }}
     >
       <PackField choice={choice} />
       <Button type="submit" size="lg" disabled={disabled || !choice.packs}>
         Save
+      </Button>
+      <Button
+        type="submit"
+        value="add"
+        size="lg"
+        variant="outline"
+        disabled={disabled || !choice.packs}
+      >
+        Save and add to project
       </Button>
       {choice.error && (
         <p role="alert" className="wrap-anywhere text-sm text-destructive">
@@ -775,7 +962,7 @@ function takeLabels(takes: DraftTake[], step: DraftStep, state: MeshSnapshot) {
   return takes.map((take, index) =>
     [
       step === "mesh" && `Take ${index + 1}`,
-      varies("model") && madeWith({ ...take, quality: undefined }, state),
+      take.changes?.at(-1) ?? (varies("model") && madeWith({ ...take, quality: undefined }, state)),
       varies("quality") && take.quality && `${details[take.quality].toLowerCase()} detail`,
     ]
       .filter(Boolean)
@@ -790,21 +977,6 @@ function madeWith(take: DraftTake, { models }: MeshSnapshot) {
   const model = [...models.image, ...models.mesh].find(({ id }) => id === take.model)?.label;
   if (!model) return take.model ?? "Background removed";
   return take.quality === "draft" ? `${model}, rough` : model;
-}
-
-function Progress({ text, since }: { text: string; since?: number }) {
-  const now = useNow();
-  return (
-    <p role="status" className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
-      <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
-      {text}
-      {since && (
-        <span className="ml-auto pl-3 text-muted-foreground tabular-nums">
-          {elapsed(since, now)}
-        </span>
-      )}
-    </p>
-  );
 }
 
 function TakeButton({

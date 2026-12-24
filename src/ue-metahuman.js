@@ -39,7 +39,7 @@ export const metahumanMotionViews = ['motion_0', 'motion_1', 'motion_2', 'motion
 export const metahumanPreviewViews = [...metahumanStaticViews, ...metahumanMotionViews];
 
 export function findMotionClip() {
-  const clip = nativePath(process.env.ASSET_BROWSER_METAHUMAN_MOTION_FBX ?? '');
+  const clip = nativePath(process.env.SUPPLYDROP_METAHUMAN_MOTION_FBX ?? '');
   return /\.fbx$/i.test(clip) && existsSync(clip) ? clip : null;
 }
 
@@ -79,14 +79,14 @@ export function windowsPath(filePath) {
 
 export function findUnrealEditor() {
   const candidates = [
-    process.env.ASSET_BROWSER_UNREAL_EXE,
+    process.env.SUPPLYDROP_UNREAL_EXE,
     'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor.exe',
   ].filter(Boolean).map(nativePath);
   return candidates.find(path => /UnrealEditor\.exe$/i.test(path) && existsSync(path)) ?? null;
 }
 
 function ensurePreviewProject(scratchRoot) {
-  const configured = process.env.ASSET_BROWSER_METAHUMAN_PROJECT;
+  const configured = process.env.SUPPLYDROP_METAHUMAN_PROJECT;
   if (configured) {
     const target = nativePath(configured);
     if (!existsSync(target)) throw new Error(`No Unreal project at ${configured}`);
@@ -100,7 +100,7 @@ function ensurePreviewProject(scratchRoot) {
       FileVersion: 3,
       EngineAssociation: '5.9',
       Category: '',
-      Description: 'Asset Browser UE 5.9 MetaHuman preview project',
+      Description: 'Supplydrop UE 5.9 MetaHuman preview project',
       Plugins: minimalPlugins.map(Name => ({ Name, Enabled: true })),
     }, null, 2));
   }
@@ -109,12 +109,12 @@ function ensurePreviewProject(scratchRoot) {
 
 export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, preset, hair, hairColor, motion = false, outDir, scratch, characterName, signal }) {
   const editor = findUnrealEditor();
-  if (!editor) throw new Error('Set ASSET_BROWSER_UNREAL_EXE to UE 5.9 UnrealEditor.exe');
+  if (!editor) throw new Error('Set SUPPLYDROP_UNREAL_EXE to UE 5.9 UnrealEditor.exe');
   const motionClip = motion ? findMotionClip() : null;
-  if (motion && !motionClip) throw new Error('Set ASSET_BROWSER_METAHUMAN_MOTION_FBX to a UE5 Manny FBX animation clip');
+  if (motion && !motionClip) throw new Error('Set SUPPLYDROP_METAHUMAN_MOTION_FBX to a UE5 Manny FBX animation clip');
   mkdirSync(outDir, { recursive: true });
 
-  const scratchRoot = nativePath(process.env.ASSET_BROWSER_UE_SCRATCH ?? scratch);
+  const scratchRoot = nativePath(process.env.SUPPLYDROP_UE_SCRATCH ?? scratch);
   const tmpDir = join(scratchRoot, 'tmp');
   const ddcDir = join(scratchRoot, 'ddc');
   mkdirSync(tmpDir, { recursive: true });

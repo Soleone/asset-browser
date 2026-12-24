@@ -1,8 +1,8 @@
-# Asset Browser showcase
+# Supplydrop showcase
 
 ## Run and build
 
-With Node.js 24+ and pnpm, run `pnpm demo` and open `http://127.0.0.1:4312/`. `pnpm demo:build` writes the static site to `web/dist-showcase/`. Serve that directory at the root of a static host. Do not deploy the checkout or run `asset-browser serve` on a public host.
+With Node.js 24+ and pnpm, run `pnpm demo` and open `http://127.0.0.1:4312/`. `pnpm demo:build` writes the static site to `web/dist-showcase/`. Serve that directory at the root of a static host. Do not deploy the checkout or run `supplydrop serve` on a public host.
 
 The static build uses the real browser grid, list, filters, detail panel, theme picker and viewers. Its catalog client reads a fixed set of bundled records and supports word-prefix and exact-phrase search. It does not call the local API, read local paths or use accounts, models, Unreal, or Fab. It does not ship a SQLite catalog. Pick lists, CLI selection sync, Unreal import, project operations, semantic search, and the other asset kinds are not part of this sample. Copied `/Game/Showcase/…` references are fictional examples, not Unreal packages. The person-for-scale tool uses the viewer's existing capsule fallback, not an Epic asset.
 
@@ -23,7 +23,7 @@ With Chrome for `agent-browser`, FFmpeg, curl and Python 3 available, `showcase 
 
 ## Published showcase
 
-The [public demo](https://asset-browser.soleone.xyz) is a static build. The [public source](https://github.com/Soleone/asset-browser) starts from a reviewed snapshot rather than the private development history. 
+The [public demo](https://supplydrop.soleone.xyz) is a static build. The [public source](https://github.com/Soleone/supplydrop) starts from a reviewed snapshot rather than the private development history.
 
 Maintainers can rebuild and deploy just the static files:
 

@@ -1,13 +1,13 @@
 {
   "$schema": "https://raw.githubusercontent.com/Soleone/showcase/main/schema/showcase.schema.json",
-  "title": "Asset Browser",
+  "title": "Supplydrop",
   "pitch": "Find the right prop in an Unreal asset library by what it looks like, not just what its file is called.",
   "description": "Preview meshes and textures in the browser, inspect exact Unreal references, and export pick lists for a game or coding agent. The read-only showcase uses two fictional packs.",
   "kind": "local-web-app",
   "stage": "prototype",
   "year": 2026,
-  "repo": "https://github.com/Soleone/asset-browser",
-  "live": "https://asset-browser.soleone.xyz",
+  "repo": "https://github.com/Soleone/supplydrop",
+  "live": "https://supplydrop.soleone.xyz",
   "brand": { "icon": "web/public/favicon.svg" },
   "media": {
     "motion": "docs/media/showcase.webp",

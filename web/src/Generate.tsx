@@ -32,6 +32,7 @@ export function Generate({
   meshes,
   sounds,
   onOpen,
+  onAddToProject,
   onBrowse,
   onChange,
 }: {
@@ -41,12 +42,13 @@ export function Generate({
   library: Library;
   projectItems: { value: string; label: string }[];
   onProject: (value: string) => void;
-  onPersonas: (next: Library["Persona"]) => void;
+  onPersonas: (next: Library["Persona"]) => Promise<void>;
   onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   meshes: ReturnType<typeof useMeshJobs>;
   /** Without them the sound tab hasn't been opened yet. */
   sounds?: ReturnType<typeof useSoundJobs>;
   onOpen: (asset: Asset) => void;
+  onAddToProject: (asset: { pack: string; path: string }, label: string) => void;
   onBrowse: (pack: string, kind: string) => void;
   onChange: () => void;
 }) {
@@ -88,6 +90,7 @@ export function Generate({
             onSaveBrief={onSaveBrief}
             meshes={meshes}
             onOpen={onOpen}
+            onAddToProject={onAddToProject}
           />
         </TabsContent>
         <TabsContent value="motion" keepMounted>

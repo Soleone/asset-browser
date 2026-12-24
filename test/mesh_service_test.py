@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 MESH = Path(__file__).resolve().parents[1] / 'mesh'
-# Seed 1 crashes for the image "crash"; every other take answers.
+# Seed 1 crashes; every other take answers.
 TRELLIS = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -18,11 +18,11 @@ for line in sys.stdin:
     request = json.loads(line)
     out = Path(request['out'])
     out.parent.mkdir(parents=True, exist_ok=True)
-    if 'cutout' not in request:
-        if request['seed'] == 1 and 'crash' in out.name: os.abort()
-        for suffix in ['.ply', '.material.npy', f"_{request['lows'][0]}.ply"]: out.with_name(out.name + suffix).write_text('x')
-        out.with_name(out.name + '.json').write_text(json.dumps(dict(seed=request['seed'], pipeline_type=request['type'], model='fake')))
-    else: out.write_text('x')
+    if request['seed'] == 1: os.abort()
+    for suffix in ['.ply', '.material.npy', f"_{request['lows'][0]}.ply"]: out.with_name(out.name + suffix).write_text('x')
+    out.with_name(out.name + '.json').write_text(json.dumps(dict(seed=request['seed'], pipeline_type=request['type'], model='fake',
+                                                                open_edges={request['lows'][0]: 3},
+                                                                grids={request['lows'][0]: request['low_resolution']})))
     print(json.dumps({'done': str(out)}), flush=True)
 '''
 # The second take waits until the first is on Manny, so it only gets there when takes don't wait for each other.
@@ -51,7 +51,6 @@ for line in sys.stdin:
     print('step: Drawing', flush=True)
     print('{}', flush=True)
 '''
-# The take from seed 2 comes out closed, the rest with three open edges.
 BLENDER = '''#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
@@ -62,8 +61,7 @@ if 'fit.py' in ' '.join(sys.argv):
 mesh, out = map(Path, args[:2])
 tris = args[args.index('--tris') + 1]
 out.mkdir(parents=True)
-edges = 0 if mesh.stem.endswith('s2') or 'closed' in mesh.stem else 3
-(out / f'{mesh.stem}.json').write_text(json.dumps({'input_tris': 9, f'lod{tris}_open_edges': edges, f'lod{tris}_tris': int(tris),
+(out / f'{mesh.stem}.json').write_text(json.dumps({'input_tris': 9, f'lod{tris}_open_edges': 3, f'lod{tris}_tris': int(tris),
     f'lod{tris}_refit': True, f'lod{tris}_s': 1, 'height_m': .5, 'size_m': [1, .2, .5]}))
 '''
 
@@ -99,48 +97,43 @@ class ServiceTest(unittest.TestCase):
                     return answers
         self.fail('The service stopped')
 
-    def build(self, name, *options):
-        image = self.root / f'{name}.png'
+    def mesh(self, *options, seed=42):
+        image = self.root / 'urn.png'
         image.write_text('x')
-        return self.ask('build', 'prop', self.root / f'out-{name}', image, '--size', 1, *options)
+        return self.ask('mesh', 'prop', image, self.root / 'mesh/take', '--seed', seed, *options)
 
     def loads(self):
         return (self.root / 'loads').read_text()
 
-    def test_one_load_serves_every_job_and_a_closed_prop_stops_early(self):
+    def test_a_crash_fails_only_its_step_and_the_model_reloads(self):
         self.assertEqual(self.ask('load', 'trellis2'), [{'end': None}])
-        result, end = self.build('urn')
-        self.assertIsNone(end['end'])
-        self.assertEqual((result['pick'], result['open_edges']), ('urn-s2', {'urn-s42': 3, 'urn-s1': 3, 'urn-s2': 0}))
-        result, _ = self.build('closed', '--quality', 'standard', '--triangles', 20000, '--retain')
-        self.assertEqual(result['open_edges'], {'closed-s42': 0})
-        self.assertEqual(result['delivery']['requestedTriangles'], 20000)
-        self.assertTrue(Path(result['master']).exists())
-        self.assertEqual(self.build('sketch', '--quality', 'draft')[0]['delivery']['pipeline'], '512')
+        self.assertIn('GPU ran out of memory', self.mesh(seed=1)[-1]['end'])
         self.assertEqual(self.loads(), 'x')
-
-    def test_a_crashed_take_is_skipped_and_the_model_reloads(self):
-        result, end = self.build('crash')
-        self.assertIsNone(end['end'])
-        self.assertEqual(list(result['open_edges']), ['crash-s42', 'crash-s2'])
-        self.assertIn('1 of 3 takes failed', result['delivery']['warnings'][0])
+        self.assertEqual(self.mesh(), [{'open_edges': 3}, {'end': None}])
         self.assertEqual(self.loads(), 'xx')
 
     def test_steps_run_one_at_a_time_and_only_one_model_stays_loaded(self):
-        image = self.root / 'urn.png'
-        image.write_text('x')
-        stem = self.root / 'mesh/take'
         for model in ['trellis2', 'trellis2', 'pixal3d']:
-            self.assertEqual(self.ask('mesh', 'prop', image, stem, '--seed', 42, '--triangles', 20000, '--model', model), [{'end': None}])
+            self.assertEqual(self.mesh('--triangles', 20000, '--model', model), [{'open_edges': 3}, {'end': None}])
+        image, stem = self.root / 'urn.png', self.root / 'mesh/take'
         self.assertEqual(self.loads(), 'xx')
         out = self.root / 'finish'
         result, end = self.ask('finish', 'prop', out, stem, image, image, '--size', 1, '--triangles', 20000)
         self.assertIsNone(end['end'])
-        self.assertEqual((result['pick'], result['delivery']['triangles']), ('take', 20000))
+        self.assertEqual((result['open_edges'], result['delivery']['triangles']), (3, 20000))
         self.assertEqual(result['delivery']['sizeCm'], [100, 20, 50])
         self.assertTrue(Path(result['master']).exists())
         self.assertTrue(stem.with_suffix('.ply').exists())
         self.assertFalse((out / 'mesh').exists())
+
+    def test_a_dense_prop_is_rebuilt_on_a_finer_grid_that_its_game_mesh_knows(self):
+        image, stem = self.root / 'urn.png', self.root / 'mesh/take'
+        finish = lambda name, tris: self.ask('finish', 'prop', self.root / name, stem, image, image, '--size', 1, '--triangles', tris)[0]['delivery']['grid']
+        self.mesh('--triangles', 20000)
+        self.assertEqual(finish('fine', 20000), 384)
+        # Built before there was a finer grid.
+        stem.with_suffix('.json').write_text(json.dumps(dict(seed=1, pipeline_type='x', model='fake')))
+        self.assertEqual(finish('old', 20000), 192)
 
     def test_a_motion_take_does_not_wait_for_the_next(self):
         def motion(prompt):
@@ -166,11 +159,8 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.loads(), 'kpxp')
 
     def test_errors_leave_the_service_running(self):
-        self.assertIn('5000 to 75000', self.build('urn', '--triangles', 10)[-1]['end'])
-        image = self.root / 'urn.png'
-        image.write_text('x')
-        error = self.ask('mesh', 'prop', image, self.root / 'mesh/draft', '--seed', 42, '--model', 'pixal3d',
-                         '--quality', 'draft')[-1]['end']
+        self.assertIn('5000 to 75000', self.mesh('--triangles', 10)[-1]['end'])
+        error = self.mesh('--model', 'pixal3d', '--quality', 'draft')[-1]['end']
         self.assertIn('Pixal3D does not support draft', error)
         self.assertFalse((self.root / 'loads').exists())
         self.assertIsNone(self.ask('load', 'trellis2')[-1]['end'])

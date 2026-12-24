@@ -1,10 +1,10 @@
-# Asset Browser
+# Supplydrop
 
-Find the right prop in an Unreal asset library by what it looks like, not just what its file is called. Browse previews and searchable captions, inspect exact references, and collect picks for your game or coding agent.
+Call in the assets your game needs. Find the right prop in an Unreal asset library by what it looks like, generate meshes, sounds, and motions, collect picks for your game or coding agent, and bring them straight into Unreal.
 
-[Try it in your browser](https://asset-browser.soleone.xyz)
+[Try it in your browser](https://supplydrop.soleone.xyz)
 
-![Asset Browser showcase: browsing two sample packs, searching for a jar, and inspecting its 3D preview](docs/media/showcase.webp)
+![Supplydrop showcase: browsing two sample packs, searching for a jar, and inspecting its 3D preview](docs/media/showcase.webp)
 
 ## Try the sample catalog
 
@@ -20,11 +20,11 @@ The showcase is read-only and uses original sample meshes, textures, hand-writte
 
 ## Windows desktop app
 
-On Windows x64, run the `-setup.exe` installer from [GitHub Releases](https://github.com/Soleone/asset-browser/releases), or [build it locally](docs/desktop.md#build-locally). Then launch **Asset Browser** from Start. The installer is per-user and includes Node.js, so you do not need Node, pnpm, or a source checkout. Builds from GitHub check for signed updates at launch and offer **Update and Restart**. You can also use **Help → Check for Updates**.
+On Windows x64, run the `-setup.exe` installer from [GitHub Releases](https://github.com/Soleone/supplydrop/releases), or [build it locally](docs/desktop.md#build-locally). Then launch **Supplydrop** from Start. The installer is per-user and includes Node.js, so you do not need Node, pnpm, or a source checkout. Builds from GitHub check for signed updates at launch and offer **Update and Restart**. You can also use **Help → Check for Updates**.
 
-[Generate sound effects](docs/asset-browser-guide.md#generate-sounds) with a local Stable Audio 3 Medium setup, and save the WAVs in custom packs you can play and search in Browse.
+[Generate sound effects](docs/supplydrop-guide.md#generate-sounds) with a local Stable Audio 3 Medium setup, and save the WAVs in custom packs you can play and search in Browse.
 
-The desktop app uses the same Windows settings and SQLite catalog as `asset-browser serve`. Close any other Asset Browser server using that catalog or port before launching it. Nothing is copied or migrated. Unreal, Fab sign-in and optional media and labeling tools are still separate. See [desktop setup and release notes](docs/desktop.md) for paths and build instructions.
+The desktop app uses the same Windows settings and SQLite catalog as `supplydrop serve`. Close any other Supplydrop server using that catalog or port before launching it. Nothing is copied or migrated. Unreal, Fab sign-in and optional media and labeling tools are still separate. See [desktop setup and release notes](docs/desktop.md) for paths and build instructions.
 
 ## Ask an agent about your assets
 
@@ -49,7 +49,7 @@ node src/cli.js picks tavern --db ./catalog.sqlite
 
 Use the browser to star assets in a named pick list. `picks` gives an agent those references in JSON. With an Unreal staging worker configured, `fetch` plans how to bring the chosen assets into a project, then copies them only when asked to apply. It never overwrites existing project files.
 
-The local catalog and preview cache stay on your machine. Semantic search can use a local embedding model; vision labels are off until you name a provider in the settings, which then receives preview images. See the [Asset Browser reference](docs/asset-browser-guide.md) for settings, Unreal export, model setup, and importing your Fab library.
+The local catalog and preview cache stay on your machine. Semantic search can use a local embedding model; vision labels are off until you name a provider in the settings, which then receives preview images. See the [Supplydrop reference](docs/supplydrop-guide.md) for settings, Unreal export, model setup, and importing your Fab library.
 
 ## Motion experiments
 

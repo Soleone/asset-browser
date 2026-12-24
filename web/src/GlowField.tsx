@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 import type { CSSProperties } from "react";
 import type { DraftTake, Glow } from "@/api";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,8 @@ export function GlowField({
   onChange: (value: Glow | null) => void;
 }) {
   const colors = value?.colors ?? made?.glow?.colors;
+  // Small parts can have a color that is too rare to be among the main ones.
+  const choices = [...new Set([...(made?.palette ?? []), ...(colors ?? [])])];
   return (
     <div className="flex flex-col gap-3 text-sm">
       <label className="flex items-center justify-between gap-2">
@@ -43,7 +45,7 @@ export function GlowField({
             <fieldset className="min-w-0">
               <legend className="mb-1.5 text-muted-foreground">Colors that glow</legend>
               <div className="grid grid-cols-5 justify-items-start gap-2">
-                {made.palette.map((color) => {
+                {choices.map((color) => {
                   const on = colors.includes(color);
                   return (
                     <button
@@ -70,6 +72,19 @@ export function GlowField({
                     </button>
                   );
                 })}
+                <label className="relative grid size-8 cursor-pointer place-items-center rounded-md border border-dashed text-muted-foreground has-focus-visible:ring-3 has-focus-visible:ring-ring/50">
+                  <Plus className="size-4" aria-hidden />
+                  <input
+                    type="color"
+                    aria-label="Another color"
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                    // Browsers report every color passed over; leaving the picker settles on one.
+                    onBlur={(event) =>
+                      colors.includes(event.target.value) ||
+                      onChange({ ...value, colors: [...colors, event.target.value] })
+                    }
+                  />
+                </label>
               </div>
             </fieldset>
           ) : (

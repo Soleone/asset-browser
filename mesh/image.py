@@ -5,15 +5,19 @@ model is flux2 (FLUX.2 [klein] 4B, Apache 2.0), flux3 (FLUX 3 Klein, FLUX Kommun
 MIT); each runs in its own Python env. folder holds the model's files; flux2 comes from HF_HOME instead. Loads once, then
 takes one JSON request per line on stdin and answers each with one JSON line; make.py keeps it running between jobs.
 
-{"out": <folder>, "prompts": {<name>: <full prompt>}, "seeds": [0, 1], "pose": <png> or null} writes <out>/<name>-<seed>.png
-and a .json beside each with prompt, seed, model and seconds. With a pose, the prompt redresses the figure in that image.
-A failure ends the process.
+{"out": <folder>, "prompts": {<name>: <full prompt>}, "seeds": [0, 1], "pose": <png> or null, "examples": [<png>]} writes
+<out>/<name>-<seed>.png and a .json beside each with prompt, seed, model and seconds. With a pose, the prompt redresses the
+figure in that image. examples are pictures that show the look. A failure ends the process.
 """
 import hashlib, json, os, sys, time
 from pathlib import Path
 
 import torch
 from PIL import Image
+
+
+def pictures(pose, examples):
+    return [Image.open(path).convert("RGB") for path in [pose, *examples] if path] or None
 
 
 # Each loads a model and returns how to get ready for a request, which returns how to draw one picture of it.
@@ -27,7 +31,7 @@ def flux2(folder):
         weights.sum()
     pipe.vae.to("cuda")
 
-    def prepare(prompts, pose):
+    def prepare(prompts, pose, examples):
         # The text encoder and transformer (~16 GB) don't fit together beside the Windows desktop, so they take turns:
         # every prompt is encoded first, then the transformer stays on the GPU.
         pipe.transformer.to("cpu")
@@ -38,9 +42,9 @@ def flux2(folder):
         pipe.text_encoder.to("cpu")
         torch.cuda.empty_cache()
         pipe.transformer.to("cuda")
-        image = Image.open(pose).convert("RGB") if pose else None
+        image = pictures(pose, examples)
         # A repainted picture keeps the size of the one it was painted over.
-        size = {} if image else {"height": 1024, "width": 1024}
+        size = {} if pose else {"height": 1024, "width": 1024}
         return lambda prompt, seed: pipe(
             image=image, prompt_embeds=embeds[prompt], **size, guidance_scale=1.0, num_inference_steps=4,
             generator=torch.Generator("cuda").manual_seed(seed)).images[0]
@@ -61,8 +65,8 @@ def flux3(folder):
     # which reads free memory past our cap and kept the text encoder beside the transformer.
     manager.set_offload_strategy(lambda hooks, **_: hooks)
 
-    def prepare(prompts, pose):
-        references = {"image": Image.open(pose).convert("RGB")} if pose else {}
+    def prepare(prompts, pose, examples):
+        references = {"image": pictures(pose, examples)} if pose or examples else {}
         return lambda prompt, seed: pipe(prompt=prompt, height=1024, width=1024, output="images",
                                          generator=torch.Generator().manual_seed(seed), **references)[0]
     return prepare
@@ -88,8 +92,8 @@ def hidream(folder):
         folder, torch_dtype=torch.bfloat16, device_map="cuda").eval()
     add_special_tokens(get_tokenizer(processor))
     # It only draws well at 2048; the mesh models read 1024.
-    return lambda prompts, pose: lambda prompt, seed: generate_image(
-        model=model, processor=processor, prompt=prompt, ref_image_paths=[str(pose)] if pose else [],
+    return lambda prompts, pose, examples: lambda prompt, seed: generate_image(
+        model=model, processor=processor, prompt=prompt, ref_image_paths=[str(path) for path in [pose, *examples] if path],
         height=2048, width=2048, num_inference_steps=50, guidance_scale=5.0, shift=3.0, timesteps_list=None,
         scheduler_name="default", seed=seed, keep_original_aspect=bool(pose)).resize((1024, 1024), Image.LANCZOS)
 
@@ -116,6 +120,10 @@ def answer():
     print(json.dumps({"gb": round(torch.cuda.memory_reserved() / 2**30, 1)}), file=answers, flush=True)
 
 
+def begin(number, total):
+    print(f"phase: image {number}\nstep: Drawing {f'picture {number} of {total}' if total > 1 else 'the picture'}", file=answers, flush=True)
+
+
 name_of_model, load = MODELS[sys.argv[1]]
 cap_memory()
 started = time.perf_counter()
@@ -125,23 +133,25 @@ answer()
 for line in sys.stdin:
     request = json.loads(line)
     out, prompts, seeds, pose = Path(request["out"]), request["prompts"], request["seeds"], request["pose"]
-    print(f"step: Drawing {len(seeds)} reference image{'s' if len(seeds) > 1 else ''}", file=answers, flush=True)
+    drawings = [(name, prompt, seed) for name, prompt in prompts.items() for seed in seeds]
+    begin(1, len(drawings))
     out.mkdir(parents=True, exist_ok=True)
     cap_memory()
     torch.cuda.reset_peak_memory_stats()
-    draw = prepare(list(prompts.values()), pose)
-    for name, prompt in prompts.items():
-        for seed in seeds:
-            started = time.perf_counter()
-            image = draw(prompt, seed)
-            seconds = time.perf_counter() - started
-            stem = out / f"{name}-{seed}"
-            image.save(stem.with_suffix(".png"))
-            stem.with_suffix(".json").write_text(json.dumps({
-                "model": name_of_model, "prompt": prompt, "pose": pose, "seed": seed, "seconds": round(seconds, 2),
-                "sha256": hashlib.sha256(stem.with_suffix(".png").read_bytes()).hexdigest(),
-                "batch_load_seconds": round(load_seconds, 2),
-                "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-            }, indent=2))
+    draw = prepare(list(prompts.values()), pose, request.get("examples", []))
+    for number, (name, prompt, seed) in enumerate(drawings, 1):
+        if number > 1:
+            begin(number, len(drawings))
+        started = time.perf_counter()
+        image = draw(prompt, seed)
+        seconds = time.perf_counter() - started
+        stem = out / f"{name}-{seed}"
+        image.save(stem.with_suffix(".png"))
+        stem.with_suffix(".json").write_text(json.dumps({
+            "model": name_of_model, "prompt": prompt, "pose": pose, "seed": seed, "seconds": round(seconds, 2),
+            "sha256": hashlib.sha256(stem.with_suffix(".png").read_bytes()).hexdigest(),
+            "batch_load_seconds": round(load_seconds, 2),
+            "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+        }, indent=2))
     torch.cuda.empty_cache()
     answer()

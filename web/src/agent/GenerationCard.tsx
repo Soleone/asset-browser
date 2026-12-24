@@ -9,7 +9,7 @@ import {
 } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { type Library, type Medium, approved, resolveDirection } from "@/direction";
+import { type Library, type Medium, approved, resolveDirection, selected } from "@/direction";
 import type { GeneratePlace } from "@/Generate";
 import { chosenModel } from "@/mesh-jobs";
 import { type Preset, qualityPreset } from "@/QualityPicker";
@@ -78,13 +78,16 @@ export function startProposal(item: Proposal, library: Library, state: MeshSnaps
       takes: takesOf(item),
       direction,
     });
+  const project = selected(library.Project);
   return createDraft({
     kind: type,
     prompt,
     ...qualityPreset(quality, type, state.triangleLimits[type][0]),
     imageModel: chosenModel(state.models, "image").id,
     meshModel: chosenModel(state.models, "mesh").id,
-    style: state.style,
+    project: project?.id,
+    ...(!project?.style && { style: state.style }),
+    check: localStorage.getItem("checkAssets") !== "off",
     auto,
     direction,
     ...(type === "prop" && { size }),
