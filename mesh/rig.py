@@ -11,7 +11,7 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Euler, Matrix, Vector
+from mathutils import Euler, Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.interpolate import poly_3d_calc
 from mathutils.kdtree import KDTree
@@ -335,6 +335,24 @@ def posed_mannequin():
     return points
 
 
+def roll(ours, theirs, turn, axis):
+    """How far to turn the mannequin's hand around the way it points, so that its palm faces where the character's does."""
+    axis = np.array(axis.normalized()[:])
+    side = np.cross(axis, (0, 0, 1) if abs(axis[2]) < .9 else (1, 0, 0))
+    side /= np.linalg.norm(side)
+    across = np.stack([side, np.cross(axis, side)])
+    angles = []
+    for points in (ours @ np.array(turn.to_matrix()).T, theirs):
+        flat = (points - points.mean(0)) @ across.T
+        wide, narrow = np.linalg.eigh(np.cov(flat.T))[0][::-1]
+        if wide < 1.5 * narrow:
+            return Quaternion()  # a fist, which is as wide as it is thick
+        widest = np.linalg.eigh(np.cov(flat.T))[1][:, 1]
+        angles.append(math.atan2(widest[1], widest[0]))
+    # A palm has no front here, so never turn it over.
+    return Quaternion(axis, (angles[1] - angles[0] + math.pi / 2) % math.pi - math.pi / 2)
+
+
 def fit_limbs():
     turns = {}
     for bone, stop in LIMBS:
@@ -349,6 +367,8 @@ def fit_limbs():
         current = direction(posed_body[np.isin(body_dominant, names)], head, stop is not None)
         target = direction(char_points[np.isin(char_dominant, names)], head, stop is not None)
         turn = current.rotation_difference(target)
+        if bone.startswith("hand"):
+            turn = roll(posed_body[np.isin(body_dominant, names)], char_points[np.isin(char_dominant, names)], turn, target) @ turn
         turns[bone] = round(math.degrees(turn.angle))
         world_turn = Matrix.Translation(head) @ turn.to_matrix().to_4x4() @ Matrix.Translation(-head)
         pose_bone.matrix = armature.matrix_world.inverted() @ world_turn @ armature.matrix_world @ pose_bone.matrix
@@ -383,31 +403,12 @@ def hand_misfit():
     return float(np.mean(apart))
 
 
-# Characters are drawn with the open hands of open_hands.py, older ones with the mannequin's own.
-closed = hand_misfit()
-closed_pose = {bone: bone.matrix_basis.copy() for bone in armature.pose.bones}
-for bone in armature.pose.bones:
-    bone.matrix_basis = Matrix.Identity(4)
-bpy.context.view_layer.update()
-open_hands(armature)
-turns = fit_limbs()
-open_handed = hand_misfit() < closed
-if open_handed:
-    stats["pose_fit_deg"] = turns
-else:
-    for bone, pose in closed_pose.items():
-        bone.matrix_basis = pose
-    bpy.context.view_layer.update()
-
-
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 
 
-def find_fingers(points, triangles, side):
-    """Where each finger of an open hand parts from its neighbours and where it ends, by name. With four, the thumb is
-    missing or fused with the index finger; with fewer there are none. Cuts the hand at growing distances from the wrist,
-    so it doesn't matter how many shells it is made of."""
-    wrist, forward, across = hand_frame(side)
+def cut_hand(points, triangles, wrist, forward, across):
+    """The pieces a hand falls into at growing distances from the wrist, so it doesn't matter how many shells it is made
+    of: where each starts and ends, as an angle, and its middle."""
     away = np.linalg.norm(points - wrist, axis=1)
     angle = np.arctan2((points - wrist) @ across, (points - wrist) @ forward)
     cuts = []
@@ -426,6 +427,13 @@ def find_fingers(points, triangles, side):
             else:
                 fingers.append([low, high, [middle]])
         cuts.append([(low, high, np.mean(middles, 0)) for low, high, middles in fingers if (high - low) * level > .004])
+    return cuts
+
+
+def find_fingers(points, triangles, side):
+    """Where each finger of an open hand parts from its neighbours and where it ends, by name. With four, the thumb is
+    missing or fused with the index finger; with fewer there are none."""
+    cuts = cut_hand(points, triangles, *hand_frame(side))
     # The outermost cuts with that many, away from straps and cuffs around the wrist.
     last = next((i for count in (5, 4) for i in reversed(range(len(cuts))) if len(cuts[i]) == count), None)
     if last is None:
@@ -451,18 +459,72 @@ def find_fingers(points, triangles, side):
     return dict(zip(FINGERS[-len(fingers):], fingers))
 
 
+def hand_triangles(obj, groups, side):
+    obj.data.calc_loop_triangles()
+    triangles = np.array([t.vertices[:] for t in obj.data.loop_triangles])
+    return triangles[np.isin(groups, segment(f"hand_{side}", None))[triangles].all(1)]
+
+
+def character_fingers(side):
+    return find_fingers(char_points, hand_triangles(character, char_dominant, side), side)
+
+
+def face_palm(side):
+    """Turns the mannequin's hand around the way it points until its fingers lie side by side where the character's do.
+    fit_limbs can't tell which way a palm faces."""
+    wrist, forward, across = hand_frame(side)
+    triangles = hand_triangles(character, char_dominant, side)
+
+    def apart(angle):
+        """At how many distances from the wrist all fingers are apart, seen from there."""
+        turned = np.array((Quaternion(forward, math.radians(angle)) @ Vector(across))[:])
+        counts = [len(cut) for cut in cut_hand(char_points, triangles, wrist, forward, turned)]
+        return counts.count(5) + counts.count(4) / 2
+
+    angles = np.arange(-75, 76, 15)
+    scores = np.array([apart(angle) for angle in angles])
+    first = last = scores.argmax()
+    if scores[first] < 4:
+        return
+    # Seen from straight above, as far from where they start to overlap on either side.
+    while first > 0 and scores[first - 1] > .8 * scores.max():
+        first -= 1
+    while last < len(scores) - 1 and scores[last + 1] > .8 * scores.max():
+        last += 1
+    turn = Quaternion(forward, math.radians((angles[first] + angles[last]) / 2))
+    bone = armature.pose.bones[f"hand_{side}"]
+    pivot = Matrix.Translation(Vector(wrist))
+    bone.matrix = armature.matrix_world.inverted() @ pivot @ turn.to_matrix().to_4x4() @ pivot.inverted() @ armature.matrix_world @ bone.matrix
+    bpy.context.view_layer.update()
+
+
+# Characters are drawn with the open hands of open_hands.py, older ones with the mannequin's own. Hands that aren't quite
+# like either still have fingers to find.
+closed = hand_misfit()
+closed_pose = {bone: bone.matrix_basis.copy() for bone in armature.pose.bones}
+for bone in armature.pose.bones:
+    bone.matrix_basis = Matrix.Identity(4)
+bpy.context.view_layer.update()
+open_hands(armature)
+turns = fit_limbs()
+for side in ("l", "r"):
+    face_palm(side)
+open_handed = hand_misfit() < closed or any(character_fingers(side) for side in ("l", "r"))
+if open_handed:
+    stats["pose_fit_deg"] = turns
+else:
+    for bone, pose in closed_pose.items():
+        bone.matrix_basis = pose
+    bpy.context.view_layer.update()
+
+
 def fit_fingers(side):
     """Turns the mannequin's fingers the way the character's point and moves the character's hand onto them, so every
     joint bends where the shared skeleton has it. Returns how many it found."""
-    hand = segment(f"hand_{side}", None)
-    found = []
-    for obj, points, groups in ((body, posed_mannequin(), body_dominant), (character, char_points, char_dominant)):
-        obj.data.calc_loop_triangles()
-        triangles = np.array([t.vertices[:] for t in obj.data.loop_triangles])
-        found.append(find_fingers(points, triangles[np.isin(groups, hand)[triangles].all(1)], side))
-    ours, theirs = found
+    theirs = character_fingers(side)
     if not theirs:
         return 0
+    ours = find_fingers(posed_mannequin(), hand_triangles(body, body_dominant, side), side)
     wrist, forward, _ = hand_frame(side)
     moves = []
     for finger, (char_gap, char_tip) in theirs.items():
