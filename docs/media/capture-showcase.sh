@@ -6,7 +6,7 @@ url=http://127.0.0.1:4312/
 if curl -s --max-time 1 -o /dev/null "$url"; then echo "Stop the server on port 4312 before recording." >&2; exit 1; fi
 pnpm demo:build
 scratch=$(mktemp -d)
-session="asset-browser-capture-$$"
+session="supplydrop-capture-$$"
 browser=(agent-browser --session "$session")
 python3 -m http.server 4312 --bind 127.0.0.1 --directory web/dist-showcase >"$scratch/server.log" 2>&1 &
 server=$!
@@ -39,7 +39,7 @@ sleep 1.5
 sleep 0.9
 "${browser[@]}" find role button click --name 'Close' --exact
 "${browser[@]}" wait --fn '(() => { const b = document.querySelector("header button"); const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()'
-"${browser[@]}" find role button click --name 'Asset Browser' --exact
+"${browser[@]}" find role button click --name 'Supplydrop' --exact
 "${browser[@]}" wait --text '14 assets'
 sleep 1.1
 "${browser[@]}" record stop

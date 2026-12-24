@@ -1,9 +1,9 @@
-# Asset Browser web page
+# Supplydrop web page
 
-The page `asset-browser serve` opens. Built with the kit `web` template (see AGENTS.md).
+The page `supplydrop serve` opens. Built with the kit `web` template (see AGENTS.md).
 
 ```sh
-asset-browser serve --db /path/to/catalog.sqlite   # API on :4317
+supplydrop serve --db /path/to/catalog.sqlite   # API on :4317
 vp dev                                             # this page with hot reload, proxied to :4317
 ```
 

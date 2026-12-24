@@ -1,6 +1,6 @@
-# Asset Browser web page specification
+# Supplydrop web page specification
 
-The page `asset-browser serve` opens: a thumbnail grid over a local asset catalog, for finding Unreal assets by eye and collecting them into pick lists that agents can read.
+The page `supplydrop serve` opens: a thumbnail grid over a local asset catalog, for finding Unreal assets by eye and collecting them into pick lists that agents can read.
 
 This spec says what the app does. It doesn't say how it is built, what is proven where, or why every decision was made; that lives in docs/.
 
