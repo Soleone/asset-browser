@@ -444,8 +444,11 @@ def find_fingers(points, triangles, side):
             finger = touching[0]
         return finger[2]
 
-    return {name: (follow(finger, range(middle - 1, -1, -1)), follow(finger, range(middle + 1, len(cuts))))
-            for name, finger in zip(FINGERS[-len(cuts[middle]):], cuts[middle])}
+    fingers = [(follow(finger, range(middle - 1, -1, -1)), follow(finger, range(middle + 1, len(cuts)))) for finger in cuts[middle]]
+    # A fist around a handle also comes apart into pieces for a cut or two.
+    if min(np.linalg.norm(tip - gap) for gap, tip in fingers) < .01:
+        return {}
+    return dict(zip(FINGERS[-len(fingers):], fingers))
 
 
 def fit_fingers(side):
