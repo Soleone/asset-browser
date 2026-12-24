@@ -129,7 +129,8 @@ Griffins, pegasi and dragons take the four-legged way with two steps more. `pluc
 looks for the legs, and `graft.py` sews them back on along the same cut, hangs them from the spine joint that holds the skin
 there, folds them in the clips on the ground and adds the clips in the air. A mesh with a wing on its rump is refused. In their pose
 pictures the tail lies on the middle line, in full view beside the hind legs: a tail hidden behind a wing gets painted a second
-time, and TRELLIS mirrors a tail that curves to one side into two.
+time, and TRELLIS mirrors a tail that curves to one side into two. `pluck.py` removes such a twin when it still
+happens, mostly on griffins.
 
 `stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
 the take gets a warning, mostly for Run on bulky bodies. `fox.npz` holds the skeleton, the coarse skin and three clips of
