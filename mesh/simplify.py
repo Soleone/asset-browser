@@ -68,7 +68,7 @@ def replay(path, target, grid, kind):
         surface.init(v, f)
     if kind != "character":
         grid = path.with_suffix('.grid.npz')
-        drop_hidden(surface, np.load(grid) if grid.exists() else None)
+        drop_hidden(surface, np.load(grid) if kind == 'prop' and grid.exists() else None)
     points, triangles = simplify(surface, target)
     if not len(triangles) or not points.isfinite().all() or triangles.min() < 0 or triangles.max() >= len(points):
         raise ValueError('Invalid simplified geometry')

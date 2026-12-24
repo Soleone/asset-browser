@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mesh"))
 from simplify import replay
 
 
-def rebuilt(mesh, opacity=None):
+def rebuilt(mesh, opacity=None, kind="prop"):
     with TemporaryDirectory() as temp:
         source = Path(temp) / "source.ply"
         mesh.export(source)
@@ -21,7 +21,7 @@ def rebuilt(mesh, opacity=None):
             values[:, 5] = opacity((cells + .5) / 64 - .5) * 255
             np.savez(source.with_suffix(".grid.npz"), coords=cells.astype(np.uint16), values=values,
                      to_grid=np.block([[np.eye(3) * 64, np.full((3, 1), 32)], [np.zeros((1, 3)), 1]]))
-        replay(source, 2000, 64, "prop")
+        replay(source, 2000, 64, kind)
         return trimesh.load(source.with_name("source_2000.ply"), process=False)
 
 
@@ -35,6 +35,12 @@ class MeshHiddenTest(unittest.TestCase):
         for opacity, kept in ((.5, True), (.98, False)):
             distance = np.linalg.norm(rebuilt(ball, lambda at: np.full(len(at), opacity)).triangles_center, axis=1)
             self.assertEqual((distance < .2).any(), kept)
+
+    def test_a_creature_is_never_glass(self):
+        ball = trimesh.creation.icosphere(subdivisions=4, radius=.4)
+        whole = rebuilt(ball, lambda at: np.where(at[:, 0] > .2, .5, 1), "creature")
+        self.assertTrue(whole.is_watertight)
+        self.assertGreater(np.linalg.norm(whole.triangles_center, axis=1).min(), .39)
 
     def test_open_cup_keeps_its_inside(self):
         cup = trimesh.creation.icosphere(subdivisions=5, radius=.5)

@@ -199,7 +199,8 @@ def make_take(image, back, out, seed, type, lows, low_resolution, kind):
     low, high = vertices.min(0).values, vertices.max(0).values
     coarse = remesh(vertices, faces, low_resolution, (low + high) / 2, float((high - low).max()))
     if kind != "character":
-        drop_hidden(coarse, np.load(ply.with_suffix(".grid.npz")))
+        # The model paints thin spots into an animal's hide, and what shows through them would be left as scraps.
+        drop_hidden(coarse, np.load(ply.with_suffix(".grid.npz")) if kind == "prop" else None)
     # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
     stats["open_edges"] = {}
     stats["grids"] = {tris: low_resolution for tris in lows}
