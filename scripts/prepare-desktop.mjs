@@ -8,7 +8,7 @@ process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const backend = 'src-tauri/backend';
 rmSync(backend, { recursive: true, force: true });
 mkdirSync(backend, { recursive: true });
-for (const file of ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']) copyFileSync(file, `${backend}/${file}`);
+for (const file of ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'LICENSE', 'THIRD-PARTY-NOTICES.md']) copyFileSync(file, `${backend}/${file}`);
 execSync(`pnpm --dir ${backend} --config.node-linker=hoisted install --prod --frozen-lockfile --ignore-scripts`, { stdio: 'inherit' });
 // Ship the prebuilt CPU engine. The optional GPU variants multiply the installer size.
 for (const variant of ['win-arm64', 'win-x64-cuda', 'win-x64-cuda-ext', 'win-x64-vulkan']) {

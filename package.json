@@ -2,6 +2,7 @@
   "name": "asset-browser",
   "version": "0.9.1",
   "description": "An agent-friendly local catalog for Unreal assets",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "asset-browser": "src/cli.js"
@@ -19,7 +20,8 @@
     "motion/*.py",
     "motion/README.md",
     "unreal",
-    "web/dist"
+    "web/dist",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "scripts": {
     "build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build",

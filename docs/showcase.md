@@ -10,7 +10,7 @@ The static build uses the real browser grid, list, filters, detail panel, theme 
 
 ## Sample asset provenance
 
-Harbor Workshop and Old Town Market are fictional packs. All descriptions and pack records were written for the sample. Every mesh is original procedural geometry, the thumbnail is rendered from that geometry, and the two texture swatches are original procedural patterns. None were exported from an actual library, editor, Marketplace/Fab download, or other project. The generated sample WebP and GLB files in `web/src/showcase/assets/` are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). This dedication is for these generated sample assets, not the application source.
+Harbor Workshop and Old Town Market are fictional packs. All descriptions and pack records were written for the sample. Every mesh is original procedural geometry, the thumbnail is rendered from that geometry, and the two texture swatches are original procedural patterns. None were exported from an actual library, editor, Marketplace/Fab download, or other project. The generated sample WebP and GLB files in `web/src/showcase/assets/` are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). This dedication is for these generated sample assets. The application source is under the [MIT License](../LICENSE).
 
 To regenerate the assets, install both workspaces with `pnpm install` and `pnpm --dir web install --frozen-lockfile`, then run:
 
@@ -23,7 +23,7 @@ With Chrome for `agent-browser`, FFmpeg, curl and Python 3 available, `showcase 
 
 ## Published showcase
 
-The [public demo](https://asset-browser.soleone.xyz) is a static build. The [public source](https://github.com/Soleone/asset-browser) starts from a reviewed snapshot rather than the private development history. The application source is not covered by the sample assets' CC0 dedication.
+The [public demo](https://asset-browser.soleone.xyz) is a static build. The [public source](https://github.com/Soleone/asset-browser) starts from a reviewed snapshot rather than the private development history. 
 
 Maintainers can rebuild and deploy just the static files:
 

@@ -29,7 +29,10 @@ const noCva = {
 };
 
 export default defineConfig(({ mode }) => ({
-  build: { outDir: mode === "showcase" ? "dist-showcase" : "dist" },
+  build: {
+    outDir: mode === "showcase" ? "dist-showcase" : "dist",
+    license: { fileName: "licenses.md" },
+  },
   plugins: lazyPlugins(() => [
     react(),
     tailwindcss(),

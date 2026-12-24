@@ -49,7 +49,7 @@ node src/cli.js picks tavern --db ./catalog.sqlite
 
 Use the browser to star assets in a named pick list. `picks` gives an agent those references in JSON. With an Unreal staging worker configured, `fetch` plans how to bring the chosen assets into a project, then copies them only when asked to apply. It never overwrites existing project files.
 
-The local catalog and preview cache stay on your machine. Semantic search can use a local embedding model; vision labels are optional, and providers you configure may receive preview images. See the [Asset Browser reference](docs/asset-browser-guide.md) for settings, Unreal export, model setup, and importing your Fab library.
+The local catalog and preview cache stay on your machine. Semantic search can use a local embedding model; vision labels are off until you name a provider in the settings, which then receives preview images. See the [Asset Browser reference](docs/asset-browser-guide.md) for settings, Unreal export, model setup, and importing your Fab library.
 
 ## Motion experiments
 
@@ -64,3 +64,7 @@ pnpm demo:build  # isolated static site in web/dist-showcase/
 ```
 
 The [web app](web/README.md) uses Vite+, React, shadcn and the `@soleone` theme kit. See [showcase notes](docs/showcase.md) for what is simulated, sample asset provenance and how to regenerate the media.
+
+## License
+
+[MIT](LICENSE). Bundled work by others is listed in the [third-party notices](THIRD-PARTY-NOTICES.md). AI models have licenses of their own.
