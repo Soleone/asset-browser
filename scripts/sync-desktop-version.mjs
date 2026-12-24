@@ -9,8 +9,8 @@ if (!stableVersion.test(version)) throw new Error('Desktop releases require a st
 // Only the root crate changes; keep locked dependency versions intact without requiring Rust.
 const files = [
   ['tauri.conf.json', /^(\s*"version": ")[^"]+("[,]?)$/m],
-  ['Cargo.toml', /^(\[package\]\r?\nname = "asset-browser"\r?\nversion = ")[^"]+("$)/m],
-  ['Cargo.lock', /^(\[\[package\]\]\r?\nname = "asset-browser"\r?\nversion = ")[^"]+("$)/m],
+  ['Cargo.toml', /^(\[package\]\r?\nname = "supplydrop"\r?\nversion = ")[^"]+("$)/m],
+  ['Cargo.lock', /^(\[\[package\]\]\r?\nname = "supplydrop"\r?\nversion = ")[^"]+("$)/m],
 ];
 const updates = files.map(([name, pattern]) => {
   const file = new URL(`../src-tauri/${name}`, import.meta.url);

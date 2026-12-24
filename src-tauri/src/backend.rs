@@ -23,7 +23,7 @@ impl Backend {
         let mut child = Command::new(backend.join("node.exe"))
             .args(["--no-warnings", "src/cli.js", "serve"])
             .current_dir(backend)
-            .env("ASSET_BROWSER_DESKTOP", "1")
+            .env("SUPPLYDROP_DESKTOP", "1")
             .env_remove("NODE_OPTIONS")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

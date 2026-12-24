@@ -4,7 +4,7 @@
     "requireBranch": "main",
     "commitMessage": "chore(release): v${version}",
     "tagName": "v${version}",
-    "tagAnnotation": "Asset Browser ${version}",
+    "tagAnnotation": "Supplydrop ${version}",
     "pushArgs": ["--follow-tags", "--atomic"]
   },
   "npm": {
