@@ -91,7 +91,11 @@ def rounds(p, front):
             continue
         # what is left of a wing widens only its own side
         out.append((y + 0.01, middle, top - half, min(np.percentile(x, 90) for x in sides), half))
-    return np.array(out)
+    out = np.array(out)
+    # The same piece of wing left on both sides looks like a wide back, but only for a short stretch.
+    usual = [np.median(out[abs(out[:, 0] - y) < 0.2, 3]) for y in out[:, 0]]
+    out[:, 3] = np.minimum(out[:, 3], 1.15 * np.array(usual))
+    return out
 
 def sticks_out(p, shape):
     """How far each point is from the middle of the body, where its round back is 1, and that middle. Points outside of that stretch or well below its middle are 0."""
