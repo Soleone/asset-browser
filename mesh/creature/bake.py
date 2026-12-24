@@ -4,7 +4,9 @@ import bpy, bmesh, sys, json, numpy as np
 from pathlib import Path
 from mathutils import Matrix
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).parent))
 import contact_sheet
+from glass import SUFFIX
 folder, longest = sys.argv[sys.argv.index('--') + 1:]
 folder = Path(folder)
 bpy.ops.wm.open_mainfile(filepath=str(folder / 'mouth.blend'))
@@ -137,6 +139,12 @@ def fbx_maps(material):
         if image.packed_file:
             image.unpack(method='REMOVE')
 bpy.ops.object.mode_set(mode='OBJECT')
+for material in body.data.materials:
+    if material.name.endswith(SUFFIX):
+        # The importer makes its own see-through material. FBX would add the picture a second time.
+        for link in list(material.node_tree.links):
+            if link.to_socket.name == 'Alpha':
+                material.node_tree.links.remove(link)
 fbx_maps(body.data.materials[0])
 bpy.ops.export_scene.fbx(filepath=str(folder / 'rigged.fbx'), object_types={'ARMATURE', 'MESH'},
     apply_scale_options='FBX_SCALE_UNITS', axis_forward='-Y', axis_up='Z', mesh_smooth_type='FACE', path_mode='COPY',

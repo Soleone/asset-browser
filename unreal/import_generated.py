@@ -17,16 +17,21 @@ CHANNELS = ("BaseColor", "Normal", "Roughness", "Metallic")
 OPTIONAL_CHANNELS = ("AmbientOcclusion", "Emissive")
 
 
-def pbr_material(folder, textures, mesh, glow):
+def pbr_material(folder, textures, mesh, glow, name="M_GeneratedPBR"):
     # Interchange's Phong parent interprets roughness as shininess and drops metallic entirely.
     material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
-        "M_GeneratedPBR", folder, unreal.Material, unreal.MaterialFactoryNew())
+        name, folder, unreal.Material, unreal.MaterialFactoryNew())
     material.set_editor_property("two_sided", True)
     material.set_editor_property("used_with_skeletal_mesh", isinstance(mesh, unreal.SkeletalMesh))
     # Interchange can enable Nanite on static imports. Compile the matching shaders before saving,
     # otherwise the first draw after a restart can use the checkerboard fallback.
     if mesh.get_editor_property("nanite_settings").get_editor_property("enabled"):
         material.set_editor_property("used_with_nanite", True)
+    # The alpha of the colors says how see-through an insect's wings are.
+    wings = name == "M_GeneratedWings"
+    if wings:
+        material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+        material.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     edit = unreal.MaterialEditingLibrary
     prop = unreal.MaterialProperty
     sampler = unreal.MaterialSamplerType
@@ -38,11 +43,11 @@ def pbr_material(folder, textures, mesh, glow):
         inputs.append(("AmbientOcclusion", prop.MP_AMBIENT_OCCLUSION, sampler.SAMPLERTYPE_LINEAR_COLOR, "R"))
     if "Emissive" in textures:
         inputs.append(("Emissive", None, sampler.SAMPLERTYPE_COLOR, "RGB"))
-    for row, (name, target, sample, output) in enumerate(inputs):
+    for row, (channel, target, sample, output) in enumerate(inputs):
         node = edit.create_material_expression(material, unreal.MaterialExpressionTextureSample, -400, row * 300)
-        node.set_editor_property("texture", textures[name])
+        node.set_editor_property("texture", textures[channel])
         node.set_editor_property("sampler_type", sample)
-        if name == "Emissive":
+        if channel == "Emissive":
             # A parameter, so each instance can be made brighter or dimmer.
             strength = edit.create_material_expression(material, unreal.MaterialExpressionScalarParameter, -400, row * 300 + 250)
             strength.set_editor_property("parameter_name", "GlowStrength")
@@ -53,11 +58,13 @@ def pbr_material(folder, textures, mesh, glow):
                          and edit.connect_material_property(product, "", prop.MP_EMISSIVE_COLOR))
         else:
             connected = edit.connect_material_property(node, output, target)
+        if channel == "BaseColor" and wings:
+            connected = connected and edit.connect_material_property(node, "A", prop.MP_OPACITY)
         if not connected:
-            raise RuntimeError(f"Could not connect {name} in {folder}")
+            raise RuntimeError(f"Could not connect {channel} in {folder}")
     errors = edit.recompile_material(material)
     if errors:
-        raise RuntimeError(f"Could not compile {folder}/M_GeneratedPBR: {errors}")
+        raise RuntimeError(f"Could not compile {folder}/{name}: {errors}")
     return material
 
 
@@ -103,12 +110,15 @@ def fix_materials(folder, mesh, reuse_parent=False, glow=1):
         material = pbr_material(folder, textures, mesh, glow)
     else:
         material = None  # Older exports have just base color and normals. Keep their Phong parent.
-    plain = None
+    plain = wings = None
     for asset in assets:
         if isinstance(asset, unreal.MaterialInstanceConstant):
             if not asset.get_editor_property("texture_parameter_values"):
                 plain = plain or plain_material(folder)
                 recolor(asset, plain)
+            elif material and asset.get_name().endswith("_Wings"):
+                wings = wings or pbr_material(folder, textures, mesh, glow, "M_GeneratedWings")
+                unreal.MaterialEditingLibrary.set_material_instance_parent(asset, wings)
             elif material:
                 unreal.MaterialEditingLibrary.set_material_instance_parent(asset, material)
             # Generated shells keep small gaps, which one-sided materials show as holes.
