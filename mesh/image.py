@@ -120,6 +120,10 @@ def answer():
     print(json.dumps({"gb": round(torch.cuda.memory_reserved() / 2**30, 1)}), file=answers, flush=True)
 
 
+def begin(number, total):
+    print(f"phase: image {number}\nstep: Drawing {f'picture {number} of {total}' if total > 1 else 'the picture'}", file=answers, flush=True)
+
+
 name_of_model, load = MODELS[sys.argv[1]]
 cap_memory()
 started = time.perf_counter()
@@ -129,23 +133,25 @@ answer()
 for line in sys.stdin:
     request = json.loads(line)
     out, prompts, seeds, pose = Path(request["out"]), request["prompts"], request["seeds"], request["pose"]
-    print(f"step: Drawing {len(seeds)} reference image{'s' if len(seeds) > 1 else ''}", file=answers, flush=True)
+    drawings = [(name, prompt, seed) for name, prompt in prompts.items() for seed in seeds]
+    begin(1, len(drawings))
     out.mkdir(parents=True, exist_ok=True)
     cap_memory()
     torch.cuda.reset_peak_memory_stats()
     draw = prepare(list(prompts.values()), pose, request.get("examples", []))
-    for name, prompt in prompts.items():
-        for seed in seeds:
-            started = time.perf_counter()
-            image = draw(prompt, seed)
-            seconds = time.perf_counter() - started
-            stem = out / f"{name}-{seed}"
-            image.save(stem.with_suffix(".png"))
-            stem.with_suffix(".json").write_text(json.dumps({
-                "model": name_of_model, "prompt": prompt, "pose": pose, "seed": seed, "seconds": round(seconds, 2),
-                "sha256": hashlib.sha256(stem.with_suffix(".png").read_bytes()).hexdigest(),
-                "batch_load_seconds": round(load_seconds, 2),
-                "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-            }, indent=2))
+    for number, (name, prompt, seed) in enumerate(drawings, 1):
+        if number > 1:
+            begin(number, len(drawings))
+        started = time.perf_counter()
+        image = draw(prompt, seed)
+        seconds = time.perf_counter() - started
+        stem = out / f"{name}-{seed}"
+        image.save(stem.with_suffix(".png"))
+        stem.with_suffix(".json").write_text(json.dumps({
+            "model": name_of_model, "prompt": prompt, "pose": pose, "seed": seed, "seconds": round(seconds, 2),
+            "sha256": hashlib.sha256(stem.with_suffix(".png").read_bytes()).hexdigest(),
+            "batch_load_seconds": round(load_seconds, 2),
+            "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+        }, indent=2))
     torch.cuda.empty_cache()
     answer()

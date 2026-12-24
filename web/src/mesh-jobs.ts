@@ -111,15 +111,5 @@ export function usualSeconds(drafts: Draft[], step: DraftStep, like: Partial<Dra
   );
 }
 
-/** The middle time of the phases after loading in earlier motions, in seconds, or nothing before the first one. */
-export function usualMotionSeconds(motions: Motion[], takes: number) {
-  const times = motions.flatMap(({ seconds }) => seconds ?? []);
-  if (!times.length) return;
-  return {
-    generate: middle(times.map(({ take }) => take))! * takes,
-    fit: middle(times.map(({ fit }) => fit))!,
-  };
-}
-
 const middle = (times: number[]): number | undefined =>
   times.toSorted((a, b) => a - b)[Math.floor(times.length / 2)];

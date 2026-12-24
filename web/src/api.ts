@@ -160,6 +160,19 @@ export type GenerationTake = {
   /** How well it fits the description; only compares takes of one job. */
   match?: number;
 };
+/** One thing a job does, timed on this machine. */
+export type JobStep = {
+  id: string;
+  /** Missing when it only loads a model. */
+  name?: string;
+  loads?: string;
+  /** Steps with the same one run without letting other jobs go between. */
+  turn?: string;
+  /** In seconds. Unknown before the first time. */
+  usual?: number;
+  startedAt?: number;
+  endedAt?: number;
+};
 export type GenerationJob = GenerationInput & {
   id: string;
   state: "queued" | "running" | "stopping" | "stopped" | "done" | "failed";
@@ -169,6 +182,8 @@ export type GenerationJob = GenerationInput & {
   results: GenerationTake[];
   error?: string;
   endedAt?: number;
+  /** What it does, in order. */
+  steps?: JobStep[];
 };
 export type GenerationSnapshot = {
   jobs: GenerationJob[];
@@ -201,13 +216,16 @@ export type LoadedState = {
   model?: { id: string; state: "loading" | "ready" | "unloading"; unloadsAt?: number };
   /** A job is running. */
   working: boolean;
+  /** The one that has the GPU. */
+  running?: string;
   /** How long a model stays after the last job. Null is until it is unloaded by hand. */
   keepMinutes: number | null;
   /** Jobs that need the same model run together. */
   grouped: boolean;
-  /** Waiting jobs in the order they run, with the model each needs and whether it has to load for it. */
-  order: { id: string; model?: string; loads: boolean }[];
-  /** How long each model took to load last time. */
+  /** Waiting jobs in the order they run, with the model each needs and whether it has to load for it. steps is what it
+   * does in this turn, later what comes after. */
+  order: { id: string; model?: string; loads: boolean; steps: JobStep[]; later: JobStep[] }[];
+  /** How long each model usually takes to load. */
   loadSeconds: Record<string, number>;
   /** How much loading grouping saves the waiting jobs. */
   savesSeconds: number;
@@ -230,8 +248,6 @@ export type MeshJob = Omit<GenerationJob, "results" | keyof GenerationInput> & {
   action: string;
   /** How many takes of a motion it makes. */
   takes?: number;
-  /** When each phase of a motion began. */
-  phases?: Partial<Record<MotionPhase, number>>;
   kind: MeshKind;
   prompt: string;
   pack?: string;
@@ -430,8 +446,6 @@ export const metahumanPreviewUrl = (
   updatedAt?: number,
 ) => `/api/drafts/${draft}/${take}/metahuman/${view}${updatedAt ? `?v=${updatedAt}` : ""}`;
 
-export const motionPhases = ["load", "generate", "fit"] as const;
-type MotionPhase = (typeof motionPhases)[number];
 export type MotionTake = {
   id: string;
   seed: number;
@@ -448,8 +462,6 @@ export type Motion = {
   loop?: boolean;
   createdAt: number;
   takes: MotionTake[];
-  /** How long its last job took: each take, and the rest on Manny. */
-  seconds?: { take: number; fit: number };
   error?: string;
 };
 const motionAction = (body: Record<string, unknown>) =>

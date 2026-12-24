@@ -254,6 +254,11 @@ export function draftStore(root) {
     },
     savedAs: (pack, path) => list().find(draft => draft.saved.some(saved => saved.pack === pack && saved.path === path)),
     next: draft => steps.find(step => !draft.pick[step]),
+    /** The steps a run would do, up to its next stop. */
+    ahead(draft, step = this.next(draft), through) {
+      const left = step ? steps.slice(steps.indexOf(step)) : [];
+      return through ? left : left.slice(0, left.findIndex(name => stops.includes(name)) + 1 || undefined);
+    },
     // A caller that may lose the answer names the asset itself, so it can find it again. A skin brings the working files
     // of its mesh, which stay even when that mesh is deleted.
     create({ id = randomUUID(), skinOf, partOf, direction, examples = [], ...input }, reference, original) {

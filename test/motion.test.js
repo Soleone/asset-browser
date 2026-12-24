@@ -161,22 +161,26 @@ test('generate.motion-progress: a take is there before the rest, survives a stop
   const meshes = open();
   const { id } = await meshes.motion({ action: 'new', prompt: 'wait after one', duration: 4, takes: 2 });
   await firstTake(meshes);
-  assert.deepEqual(Object.keys(meshes.list().jobs[0].phases), ['load', 'generate']);
+  const [load, generate, fit] = meshes.list().jobs[0].steps;
+  assert.deepEqual([load.loads, generate.id, fit.id], ['kimodo', 'generate', 'fit']);
+  assert.ok(load.endedAt && generate.startedAt && !generate.endedAt && !fit.startedAt);
   await meshes.shutdown();
 
   const next = open();
   next.resume();
-  assert.equal(next.list().jobs[0].phases, undefined);
   while (next.list().jobs[0].progress !== 'Waiting') await sleep(20);
   next.stop(next.list().jobs[0].id);
   await next.wait();
   assert.equal(takes(next).length, 1);
-  assert.equal(next.drafts().motions[0].seconds, undefined, 'a stopped job says nothing about the usual time');
+  assert.equal(next.list().jobs[0].steps.find(({ id }) => id === 'generate').usual, undefined);
   await next.motion({ action: 'delete', id });
 
   await next.motion({ action: 'new', prompt: 'Walk', duration: 4, takes: 2 });
   await next.wait();
-  assert.deepEqual(Object.keys(next.drafts().motions[0].seconds), ['take', 'fit']);
+  assert.equal(next.list().jobs[0].steps.find(({ id }) => id === 'generate').usual, undefined, 'a stopped job says nothing about the usual time');
+  await next.motion({ action: 'new', prompt: 'Run', duration: 4, takes: 2 });
+  await next.wait();
+  assert.ok(next.list().jobs[0].steps.every(({ usual, endedAt }) => usual >= 0 && endedAt));
 });
 
 test('generate.motion-loop: a loop is made as one, and saved as one', async t => {

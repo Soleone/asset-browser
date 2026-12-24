@@ -16,7 +16,7 @@ import { judgeMesh, judgePictures, judgeSize } from './checks.js';
 import { creatureBuilds, draftStore, foxBodies, medium, steps, wanted } from './drafts.js';
 import { soundModel } from './generate.js';
 import { generationQueue, onlineQueue } from './generation-queue.js';
-import { imageModels, modelLibrary } from './generation-models.js';
+import { imageModels, meshModels as meshModelInfo, modelLibrary } from './generation-models.js';
 import { askFirst, askedNames, defaultLlms } from './labelers.js';
 import { masterAction, previewSource, saveMaster, skinSource, triangleLimits } from './mesh-master.js';
 import { meshSizeCm } from './mesh-size.js';
@@ -84,7 +84,7 @@ function unfinishedJobs(db) {
   db.exec('CREATE TABLE IF NOT EXISTS unfinished_jobs (id INTEGER PRIMARY KEY, job TEXT NOT NULL)');
   return {
     save(jobs) {
-      for (const { startedAt, phases, ...job } of jobs) db.prepare('INSERT INTO unfinished_jobs (job) VALUES (?)').run(JSON.stringify(job));
+      for (const { startedAt, steps, ...job } of jobs) db.prepare('INSERT INTO unfinished_jobs (job) VALUES (?)').run(JSON.stringify(job));
     },
     take: () => db.prepare('DELETE FROM unfinished_jobs RETURNING id, job').all().sort((a, b) => a.id - b.id).map(({ job }) => JSON.parse(job)),
   };
@@ -161,7 +161,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
     service.stderr = '';
     const results = [];
     return new Promise((resolve, reject) => {
-      service.request = { reject, onStep: text => { job.progress = text; }, onPhase: name => { job.phases[name] = Date.now(); }, onAnswer: line => {
+      service.request = { reject, onStep: text => { job.progress = text; }, onPhase: id => queue.reach(job, id), onAnswer: line => {
         let answer;
         try { answer = JSON.parse(line); } catch { return reject(new Error('Invalid mesh worker response')); }
         if (!('end' in answer)) onResult ? onResult(answer) : results.push(answer);
@@ -193,7 +193,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
   // One GPU job at a time: the sound model leaves the card before a mesh job starts. needs is the model it loads.
   function useGpu(job, work, needs) {
     if (onGpu && job.startedAt) job.progress = 'Waiting for the GPU';
-    return queue.add(job.id, async () => {
+    return queue.add(job, async () => {
       onGpu = job;
       try {
         begin(job);
@@ -204,9 +204,23 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
     }, { needs, signal: signalOf(job) });
   }
 
+  // Work beside the GPU line, as the next step of the job.
+  async function timed(job, step, work) {
+    queue.next(job, [step]);
+    queue.reach(job, step.id);
+    try {
+      const result = await work();
+      queue.endStep(job);
+      return result;
+    } catch (error) {
+      queue.endStep(job, false);
+      throw error;
+    }
+  }
+
   async function estimateSize(job, asset, picture) {
     begin(job, 'Estimating the size');
-    try { return await judgeSize(look(signalOf(job)), { kind: asset.kind, prompt: wanted(asset) }, picture); }
+    try { return await timed(job, sizeStep, () => judgeSize(look(signalOf(job)), { kind: asset.kind, prompt: wanted(asset) }, picture)); }
     catch (error) { throw new Error(`Couldn't estimate the size: ${error.message}. Enter it instead.`, { cause: error }); }
   }
 
@@ -226,7 +240,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
   // Runs a draft's steps in the queue, up to its next stop, or to the end and into a pack if one was given.
   async function runDraft(job, work) {
     const run = async args => {
-      const results = await useGpu(job, () => make(job, args), modelOf(args));
+      const [step] = args;
+      queue.next(job, madeBy(drafts.get(job.draft))[step]().filter(({ id }) => id === step).slice(0, 1));
+      const results = await useGpu(job, () => { queue.reach(job, step); return make(job, args); }, modelOf(args));
       const mapPaths = value => typeof value === 'string' ? nativePath(value)
         : value && typeof value === 'object' && !Array.isArray(value)
           ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, typeof v === 'string' ? nativePath(v) : v]))
@@ -234,16 +250,18 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
       return results.map(result => Object.fromEntries(Object.entries(result).map(([key, value]) => [key, mapPaths(value)])));
     };
     const draw = async asked => {
-      const { kind, model: painter, seed, build } = asked;
+      const { kind, model: painter, seed, build, takes, back } = asked;
+      const steps = back ? [backStep(painter)] : pictureSteps(painter, takes);
       if (painter !== 'openai') {
-        const files = await useGpu(job, () => drawLocally(job, join(work, 'images'), asked), painter);
+        queue.next(job, steps);
+        const files = await useGpu(job, () => { queue.reach(job, steps[0].id); return drawLocally(job, join(work, 'images'), asked); }, painter);
         return files.map((file, i) => ({ bytes: readFileSync(file), seed: seed + i }));
       }
       return online(async () => {
         begin(job, 'Drawing with OpenAI');
         try {
-          return (await drawWithOpenAI({ ...asked, body: creatureBuilds[build], signal: signalOf(job), pose: asked.over ? undefined : posePicture(kind, build) }))
-            .map(bytes => ({ bytes }));
+          const drawn = await timed(job, steps[0], () => drawWithOpenAI({ ...asked, body: creatureBuilds[build], signal: signalOf(job), pose: asked.over ? undefined : posePicture(kind, build) }));
+          return drawn.map(bytes => ({ bytes }));
         } catch (error) {
           throw new Error(`OpenAI drew no image: ${error.message}`, { cause: error });
         }
@@ -289,10 +307,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
     class Unchecked extends Error {}
     const decide = () => async (...question) => {
       begin(job, 'Checking the result');
-      try { return await ask(...question); }
+      try { return await timed(job, checkStep, () => ask(...question)); }
       catch (error) { signalOf(job).throwIfAborted(); throw new Unchecked(error.message); }
     };
     const run = async (draft, { step, auto }) => {
+      queue.plan(job, stepsOf(job, step));
       try { await drafts.run(draft.id, step, auto, tools); }
       catch (error) {
         // A game mesh that can't be finished is the mesh's fault, so another one is tried.
@@ -306,6 +325,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
     const item = { draft: job.draft, prompt, approved: job.step === 'image' ? undefined : pick.image, rounds: 0 };
     const draw = async ({ draft, redraw }) => {
       item.rounds++;
+      queue.plan(job, stepsOf(job, 'image'));
       await drafts.run(draft, 'image', false, { ...tools, wording: redraw && redraw + notes });
     };
     const actions = { set: drafts.update, pick: (id, { step, take }) => drafts.pick(id, step, take), review: (id, { take, ...review }) => drafts.review(id, take, review) };
@@ -386,9 +406,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
     const { prompt, duration, loop, direction } = motions.get(job.motion);
     const effective = direction ? motionSentence(direction.effective) : prompt;
     motions.note(job.motion, { error: undefined });
-    job.phases = { load: Date.now() };
     const body = join(work, 'manny.glb');
     if (!fake) await writeManny(db, previews, body);
+    queue.reach(job, 'generate');
     // After a restart the job makes its takes again, also those it already added.
     const had = new Set(motions.get(job.motion).takes.map(({ seed }) => seed));
     const adding = [];
@@ -401,8 +421,6 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
         take => adding.push(add(take).catch(error => { failure ??= error; })));
     } finally { await Promise.all(adding); }
     if (failure) throw failure;
-    const { generate, fit } = job.phases;
-    motions.note(job.motion, { seconds: { take: (fit - generate) / 1000 / job.takes, fit: (Date.now() - fit) / 1000 } });
   }
 
   // What characters and creatures are painted over. Only WSL can read the mesh models folder, so Windows asks it for the
@@ -428,7 +446,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
     let rigged;
     const isMetahumanGarment = (asset.assembly ?? built.delivery?.assembly) === 'metahuman-garment';
     if (asset.kind === 'character' && !isMetahumanGarment && !fake) {
-      try { rigged = await useGpu(job, () => riggedPreview(job, work, files.fbx)); }
+      queue.next(job, [previewStep]);
+      try { rigged = await useGpu(job, () => { queue.reach(job, 'preview'); return riggedPreview(job, work, files.fbx); }); }
       catch (error) {
         signalOf(job).throwIfAborted();
         built.delivery.warnings.push(`Static preview only: ${error.message}`);
@@ -448,9 +467,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
       ...(rig && { rig: { spanRatio: rig.span_ratio, limbOffsetCm: rig.limb_offset_cm } }), createdAt: new Date().toISOString() };
     saving.add(job);
     job.progress = 'Saving to pack';
-    const discard = saveMaster(packs.masterRoot, files, metadata);
-    const glb = await publish(directory, { ...files, image }, metadata, file => indexFolderGlb(db, previews, pack, file, rigged))
-      .catch(error => { discard(); throw error; });
+    const glb = await timed(job, saveStep(asset.kind), async () => {
+      const discard = saveMaster(packs.masterRoot, files, metadata);
+      return publish(directory, { ...files, image }, metadata, file => indexFolderGlb(db, previews, pack, file, rigged))
+        .catch(error => { discard(); throw error; });
+    });
     const path = basename(glb);
     return [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: assetAt(db, pack, path, previews).kind, master: metadata.master, warnings: metadata.delivery?.warnings }];
   }
@@ -505,10 +526,49 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
 
   const staysPut = () => { if (models.move().progress) throw new Error('Wait until the models have moved'); };
 
+  // OpenAI draws every picture at once.
+  const pictureSteps = (model, takes) => model === 'openai' ? [{ id: 'image 1', name: 'Draw with OpenAI', turn: 'image', time: 'image openai' }]
+    : Array.from({ length: takes }, (_, i) => ({ id: `image ${i + 1}`, name: takes > 1 ? `Draw picture ${i + 1}` : 'Draw the picture', turn: 'image', time: `image ${model}`, model }));
+  const backStep = model => ({ ...pictureSteps(model, 1)[0], id: 'back', name: 'Draw its back', turn: 'back' });
+  const sizeStep = { id: 'size', name: 'Estimate the size', turn: 'size', time: 'size' };
+  const checkStep = { id: 'check', name: 'Check the result', turn: 'check', time: 'check' };
+  const previewStep = { id: 'preview', name: 'Pose the preview', turn: 'preview', time: 'preview' };
+  const saveStep = kind => ({ id: 'save', name: 'Save to the pack', turn: 'save', time: `save ${kind}` });
+
+  // What each step of a draft takes on this machine.
+  function madeBy({ kind, size, skinOf, settings: { imageModel, takes, meshModel, quality, underside, assembly, back, pivot } }) {
+    const cutout = { id: 'cutout', name: 'Cut it out', turn: 'cutout', time: 'cutout' };
+    const sized = assembly === 'metahuman-garment' || (size && (kind !== 'prop' || pivot));
+    return {
+      image: () => pictureSteps(imageModel, takes),
+      cutout: () => [cutout, ...(back && !skinOf && meshModelInfo[meshModel].back ? [backStep(imageModel), { ...cutout, name: 'Cut out its back' }] : [])],
+      mesh: () => [skinOf ? { id: 'mesh', name: 'Paint the mesh', turn: 'mesh', time: 'skin', model: 'trellis2' }
+        : { id: 'mesh', name: 'Build the mesh', turn: 'mesh', time: `mesh ${meshModel} ${quality}`, model: meshModel }],
+      finish: () => [...(sized ? [] : [sizeStep]),
+        { id: 'finish', name: 'Make the game mesh', turn: 'finish', time: ['finish', kind, assembly, underside && 'underside'].filter(Boolean).join(' ') }],
+    };
+  }
+
+  // What a job does from a step on, if nothing has to be made again. Exports and previews have no estimate.
+  function stepsOf(job, step = job.step) {
+    if (job.action === 'motion') return [
+      { id: 'generate', name: 'Generate takes', time: 'motion kimodo', count: job.takes, model: 'kimodo' },
+      { id: 'fit', name: 'Put them on Manny', time: 'motion fit' }];
+    if (job.action !== 'draft') return [];
+    const draft = drafts.get(job.draft);
+    const made = madeBy(job.change ? { ...draft, settings: { ...draft.settings, takes: 1 } } : draft);
+    const checked = job.check && job.auto;
+    const steps = step === 'save' ? [] : drafts.ahead(draft, step, job.auto)
+      .flatMap(name => [...made[name](), ...(checked && ['image', 'finish'].includes(name) ? [checkStep] : [])]);
+    if (!job.pack) return steps;
+    return [...steps, ...(draft.kind === 'character' && draft.settings.assembly !== 'metahuman-garment' ? [previewStep] : []), saveStep(draft.kind)];
+  }
+
   function enqueue(job) {
     staysPut();
     if ([...recent.values()].filter(({ endedAt }) => !endedAt).length >= 32) throw new Error('The mesh queue is full');
     Object.assign(job, { state: 'queued', progress: 'Queued', queuedAt: Date.now(), results: [] });
+    queue.plan(job, stepsOf(job));
     recent.set(job.id, job);
     if (recent.size > 50) recent.delete([...recent.values()].find(old => old.endedAt)?.id);
     controls.set(job.id, new AbortController());

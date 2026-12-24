@@ -235,7 +235,7 @@ const seen = (usable, more) => ({ pictures: [{ image: 1, shows: '', usable, reas
 const mesh = (usable, colors = '') => ({ usable, reason: usable ? 'fine' : 'a hole', colors });
 const lid = { action: 'new', kind: 'prop', prompt: 'Chest Lid', size: 1, pivot: 'lid', imageModel: 'flux2', takes: 1, check: true };
 
-test('generate.check: in one go, a wrong picture is drawn again and a wrong mesh is built again', async t => {
+test('generate.check, generate.estimate: in one go, a wrong picture is drawn again and a wrong mesh is built again', async t => {
   const { directory, meshes, pack } = fixture(t);
   seeingCodex(t, directory, [seen(false), seen(true, { glows: true }), { glows: 'the runes', colors: [1] }, mesh(false),
     { glows: 'the runes', colors: [1] }, mesh(true, 'The handle is far paler')]);
@@ -249,6 +249,8 @@ test('generate.check: in one go, a wrong picture is drawn again and a wrong mesh
   assert.deepEqual(draft.takes.finish.at(-1).review, { ok: true, reason: 'fine', colors: 'The handle is far paler' });
   assert.deepEqual(draft.settings.glow.colors, ['#202020']);
   assert.equal(draft.saved.length, 1);
+  const { steps } = meshes.list().jobs[0];
+  assert.ok(steps.every(({ endedAt }) => endedAt), 'nothing it planned is left over');
 });
 
 test('generate.check: a build in one go still finishes when nothing can check it, and says so', async t => {

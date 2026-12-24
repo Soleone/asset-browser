@@ -23,6 +23,7 @@ import {
   directionError,
   resolveDirection,
 } from "@/direction";
+import { JobProgress } from "@/JobProgress";
 import { SOUND_MODEL, startNote } from "@/loaded-model";
 import type { useMeshJobs } from "@/mesh-jobs";
 import { PackField, usePackTarget } from "@/PackTarget";
@@ -279,11 +280,14 @@ export function GenerateSound({
               ? "Starting…"
               : !connected
                 ? "Reconnecting…"
-                : running
-                  ? job?.progress
-                  : meshes.state && startNote(meshes.state, SOUND_MODEL)}
+                : !running && meshes.state && startNote(meshes.state, SOUND_MODEL)}
           </p>
         </div>
+        {running && job && connected && meshes.state && (
+          <div className="mt-4">
+            <JobProgress job={job} state={meshes.state} />
+          </div>
+        )}
         {problem && (
           <p role="alert" className="mt-3 wrap-anywhere text-sm text-destructive">
             {problem}

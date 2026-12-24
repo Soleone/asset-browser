@@ -19,7 +19,8 @@ JSON array, and ends each with a JSON line holding "end" (null, or the error). [
 loading <name>", "model: ready <name>" and "model: off" lines follow its state, "memory: <GB>" what it holds on the GPU.
 Closing stdin stops everything, even mid-job.
 motion writes takes of an animation for UE5 Manny, whose mesh it needs, with the scripts in ../motion. Each take's result
-comes as soon as it is on Manny, in any order. "phase: generate" and "phase: fit" lines mark when those parts start.
+comes as soon as it is on Manny, in any order. "phase: generate" and "phase: fit" lines mark when those parts start, and
+"phase: image <n>" when images begins its next picture.
 --skin-of takes the retained inputs of a finished asset: images paints over its picture, cutout keeps its outline and
 mesh keeps its shape, with new colors and materials.
 --back shows TRELLIS.2 the same thing from behind too.

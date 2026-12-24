@@ -29,6 +29,8 @@
   --color-destructive: var(--destructive);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  /* Some themes have a warning like their primary color, so what runs late leans to red. */
+  --color-late: color-mix(in oklab, var(--warning), var(--destructive) 40%);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
