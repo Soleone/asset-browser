@@ -156,6 +156,22 @@ pictures the tail lies on the middle line, in full view beside the hind legs: a 
 time, and TRELLIS mirrors a tail that curves to one side into two. `pluck.py` removes such a twin when it still
 happens, mostly on griffins.
 
+Raptors, rexes and ostriches: `stride.py` finds the two legs, the neck, the tail and small arms, and `runner.py` makes the clips.
+Both share `two_legs.py` and `biped.py` with the birds.
+
+Dinosaurs on four legs and hydras take the four-legged way with clips of their own (`OWN` in `clips.py`). Where the neck is
+longer than the way between the front and hind legs, `fit.py` follows it to the head, and `neck.py` gives it six joints that
+share its turns, so that it can coil up and strike. That goes for any animal, so an imported giraffe gets it too.
+
+A crab is an insect with claws at the end of its arms and a gait to the side. A moth's front and hind wing beat as one.
+
+Centaurs, nagas and arachnes: `waist.py` finds the hands and the shoulders between them, cuts the human off at the
+narrowest place below, and closes the cut. The rest is rigged like a horse, a snake or a spider. `human.py` joins the two again
+and adds the joints and clips of the human half. A mesh whose arms or hair have grown together with the body is refused.
+
+`heads.py` runs last, on any of these with a neck: it copies the neck and head with their joints, leans the copies apart until
+there is room for all, and lets every head act a little later than the first.
+
 `stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
 the take gets a warning, mostly for Run on bulky bodies. `fox.npz` holds the skeleton, the coarse skin and three clips of
 the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox): model by PixelMannen (CC0),

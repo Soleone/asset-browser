@@ -11,14 +11,15 @@ sys.path.insert(0, str(Path(__file__).parent))
 from fit import fit
 from weights import along as bone_shares, muscle
 F = np.load(Path(__file__).with_name('fox.npz'))
-mesh = np.load(folder / 'mouth.npz')
+half_human = not (folder / 'mouth.npz').exists()
+mesh = np.load(folder / ('shape.npz' if half_human else 'mouth.npz'))
 v, f = (mesh['v'].astype(float), mesh['f'])
 names = [str(n) for n in F['names']]
 par = F['parents'].copy()
 old = F['bind'].astype(float)
 nf = len(names)
-J, info = fit(mesh['closed_v'], mesh['closed_f'])
-J['b_Jaw'] = mesh['hinge']
+J, info = fit(v, f) if half_human else fit(mesh['closed_v'], mesh['closed_f'])
+J['b_Jaw'] = J['b_Head_05'] if half_human else mesh['hinge']
 if feet == 'hooves':
     # what looks like the front knee of a horse is its wrist, halfway up the leg
     for side, arm, hand in (('Right', '07', '08'), ('Left', '010', '011')):
@@ -44,7 +45,7 @@ s = bind[2, 2, 3] / old[2, 2, 3]
 wide = (info['back'] - info['belly']) / F['trunk']
 print('hip scale', round(s, 3), 'trunk scale', round(wide, 3),
     {k: round(float(x), 3) if not isinstance(x, (list, tuple)) else x for k,
-    x in info.items() if k not in ('widths', 'paws', 'limbs', 'tail')})
+    x in info.items() if k not in ('widths', 'paws', 'limbs', 'tail', 'neck')})
 
 def rot(x, y):
     c = x @ y
@@ -190,6 +191,18 @@ t[:, 14] = 1 - t[:, 15] - t[:, 13]
 q[i] = t
 q[q.sum(1) < 1e-06, 2] = 1
 q /= q.sum(1, keepdims=True)
+if info['neck'] is not None:
+    # the Fox's neck is too short to say which skin is whose here
+    skin, u = line(info['neck'])
+    ends = np.r_[0, np.cumsum(np.linalg.norm(np.diff(info['neck'], axis=0), axis=1))]
+    u = np.interp(u, np.arange(len(ends)), ends)
+    face = ends[-1] - np.linalg.norm(info['neck'][-1] - bind[6, :3, 3])
+    at_chest = pos[:, 1] < bind[5, 1, 3] + 0.1 * H
+    share = np.clip(u / (0.12 * ends[-1]), 0, 1) * at_chest * (owner < 0)
+    beyond = np.clip((u - face) / (0.05 * ends[-1]) + 0.5, 0, 1)
+    q *= 1 - share[:, None]
+    q[:, 4] += q[:, [5, 6]].sum(1)
+    q[:, [5, 6]] = np.c_[share * (1 - beyond), share * beyond]
 # fused limbs stay apart
 cross = (owner[E[:, 0]] != owner[E[:, 1]]) & (owner[E] >= 0).all(1)
 E = E[~cross]
@@ -227,8 +240,9 @@ for k, ch in enumerate(legs):
     q[i] *= 1 - b
     q[i, ch[3]] += b[:, 0]
 w = q[weld]
-w[:, JAW] = w[:, 5:7].sum(1) * mesh['jaw']
-w[:, 5:7] *= 1 - mesh['jaw'][:, None]
+if not half_human:
+    w[:, JAW] = w[:, 5:7].sum(1) * mesh['jaw']
+    w[:, 5:7] *= 1 - mesh['jaw'][:, None]
 top = np.argsort(w, 1)[:, :-4]
 np.put_along_axis(w, top, 0, 1)
 w /= w.sum(1, keepdims=True)
@@ -242,7 +256,7 @@ for i, e in zip((9, 12, 23, 19), info['paws']):
     C[i] = rot(np.array([*e / np.linalg.norm(e), 0]), np.array([0, -1.0, 0]))
 # the idle starts where the head looks straight ahead
 still = F['Idle'].shape[0] * 52 // 82
-out = dict(fused=f[fused], names=np.array(names), parents=par, bind=bind, skin_v=v, skin_f=f,
+out = dict({} if info['neck'] is None else {'neck': info['neck']}, fused=f[fused], names=np.array(names), parents=par, bind=bind, skin_v=v, skin_f=f,
     skin_w=w)
 for c in ('Idle', 'Walk', 'Run'):
     P = F[c].astype(float)

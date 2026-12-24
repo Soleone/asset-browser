@@ -115,6 +115,7 @@ async function execute([step, kind, out, ...rest]) {
     if (kind === 'creature') {
       result.clips = { Idle: { frames: 82, metres_per_second: 0 }, Walk: { frames: 24, metres_per_second: 0.8 } };
       result.delivery.build = option('--build');
+      result.delivery.heads = Number(option('--heads') ?? 1);
     }
     if (kind === 'character') {
       result.reference_detail = false;

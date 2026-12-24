@@ -1,5 +1,5 @@
 """Cut a mouth into a closed muzzle: split the skin along the mouth line and line both halves, so a jaw bone can open it.
-blender -b -P mouth.py -- folder fangs|flat|beak. Writes mouth.blend and mouth.npz (v, f, the closed mesh, jaw share per vertex, hinge)."""
+blender -b -P mouth.py -- folder fangs|snout|flat|beak. snout: fangs in a long head on a neck that comes from below. Writes mouth.blend and mouth.npz (v, f, the closed mesh, jaw share per vertex, hinge)."""
 import bpy, bmesh, sys, numpy as np
 from pathlib import Path
 from mathutils import Vector
@@ -17,8 +17,10 @@ if (Path(out) / 'spine.npz').exists():
     head = np.load(out + '/spine.npz')['head']
     k = v[:, 1] < head[1]
     H = 2.5 * np.ptp(v[k, 2])
+    below = kind in ('beak', 'snout')
 else:
     J, info = fit(v, f)
+    below = kind in ('beak', 'snout') or info['neck'] is not None
     head = J['b_Head_05']
     H = info['height']
 
@@ -40,8 +42,8 @@ slab = lambda k: q[(abs(d - k * L) < 0.03 * L) & (abs(x) < 0.12 * L)][:, 2]
 chin = min((np.percentile(slab(k), 4) for k in (0.1, 0.15, 0.2, 0.25) if len(slab(k)) > 20))
 h = -chin
 rise = 0.5 * (head[2] - nose[2] + 0.54 * h) / L
-if kind == 'beak':
-    # A beak is hooked: its tip tells nothing. It closes a little above its underside.
+if below:
+    # A beak is hooked, so its tip tells nothing, and a neck from below says nothing about the slope. They close a little above their underside.
     low, top = np.array([np.percentile(slab(k), (4, 96)) for k in (0.15, 0.32)]).T
     line = low + 0.36 * (top - low)
     rise = float(np.clip((line[1] - line[0]) / (0.17 * L), -0.4, 0.4))
@@ -185,6 +187,7 @@ def hidden(rings):
         if (w - c).dot(nn) > 0 or dist < 0.02 * h:
             return False
     return True
+fangs = kind in ('fangs', 'snout')
 if kind != 'beak':
     ivory = paint('Teeth', (0.62, 0.55, 0.4, 1), 0.35)
     pink = paint('Tongue', (0.3, 0.07, 0.07, 1), 0.5)
@@ -193,15 +196,15 @@ if kind != 'beak':
         # nose to corner
         for lip in (rim[:len(right)][::-1], rim[len(right):]):
             g = np.r_[0, np.cumsum(np.linalg.norm(np.diff(lip, axis=0), axis=1))]
-            for i, k in enumerate(np.linspace(0.06, 0.72, 8 if kind == 'fangs' else 7)):
+            for i, k in enumerate(np.linspace(0.06, 0.72, 8 if fangs else 7)):
                 at = np.array([np.interp(k * g[-1], g, lip[:, j]) for j in (0, 1)])
-                big = kind == 'fangs' and i == (2 if way > 0 else 1)
+                big = fangs and i == (2 if way > 0 else 1)
                 # grazers have a gap behind the front teeth
                 if kind == 'flat' and 0.3 < k < 0.55:
                     continue
-                size = min(0.6 * h if big else (0.2 + 0.05 * (i % 2)) * h if kind == 'fangs' else 0.2 * h, 0.2 * L)
-                r = min(0.09 * h if big else 0.06 * h if kind == 'fangs' else 0.09 * h, 0.03 * L)
-                tipw = 0.12 if kind == 'fangs' else 0.75
+                size = min(0.6 * h if big else (0.2 + 0.05 * (i % 2)) * h if fangs else 0.2 * h, 0.2 * L)
+                r = min(0.09 * h if big else 0.06 * h if fangs else 0.09 * h, 0.03 * L)
+                tipw = 0.12 if fangs else 0.75
                 # the largest tooth nearest the lip that a closed mouth still hides
                 for fit_ in range(24):
                     grow = 0.88 ** (fit_ // 4)

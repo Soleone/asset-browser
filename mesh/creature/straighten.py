@@ -1,5 +1,5 @@
-"""Lay a generated snake or lizard out straight: head towards -Y, on the ground, at the length every later step is tuned for.
-blender -b -P straighten.py -- in.glb folder snake|lizard. Writes shape.blend, shape.npz and spine.npz, or reject.txt."""
+"""Lay a generated snake or lizard, or the snake half of a naga, out straight: head towards -Y, on the ground, at the length every later step is tuned for.
+blender -b -P straighten.py -- in.glb folder snake|lizard|naga. Writes shape.blend, shape.npz and spine.npz, or reject.txt."""
 import sys, heapq, numpy as np
 from pathlib import Path
 from mathutils.kdtree import KDTree
@@ -9,7 +9,7 @@ from fit import surface_points, clusters
 from gate import torn
 LENGTH = 1.5
 # where the skull may end, as shares of the length
-NECK = {'snake': (0.05, 0.13), 'lizard': (0.13, 0.27)}
+NECK = {'snake': (0.05, 0.13), 'naga': (0.02, 0.05), 'lizard': (0.13, 0.27)}
 unit = lambda v: v / np.linalg.norm(v, axis=-1, keepdims=True)
 
 class Reject(Exception):
@@ -93,7 +93,14 @@ def centreline(p, legs):
         line = line[::-1]
     return resample(smooth(line, 3), 121)
 
-def along(p, line, flat):
+def carried(ways):
+    """What is up along a line that rises steeply in front: straight up at its last point, and from there it only turns as far as the line does."""
+    out = [unit(np.cross(np.cross(ways[-1], [0, 0, 1.0]), ways[-1]))]
+    for w in ways[-2::-1]:
+        out.append(unit(out[-1] - w * (out[-1] @ w)))
+    return np.array(out[::-1])
+
+def along(p, line, flat, steep=False):
     """For each point: how far along the line it is, and its offsets to the side and up. flat: only straighten in the ground plane."""
     c = line * [1, 1, 0] if flat else line
     q = p * [1, 1, 0] if flat else p
@@ -114,7 +121,7 @@ def along(p, line, flat):
     at = np.clip(s, 0, u[-1])
     pick = lambda x: np.stack([np.interp(at, u, k) for k in x.T], 1)
     w = unit(pick(way))
-    side = unit(np.cross(w, [0, 0, 1.0]))
+    side = unit(np.cross(w, pick(carried(way)) if steep else [0, 0, 1.0]))
     off = q - pick(c)
     return (s, (off * side).sum(1), p[:, 2] if flat else (off * np.cross(side, w)).sum(1), u[-1])
 
@@ -195,7 +202,7 @@ def main(src, out, kind):
     body, v, f = load(src)
     if reason := torn(v, f):
         raise Reject(reason)
-    flat = kind == 'lizard'
+    flat, steep = kind == 'lizard', kind == 'naga'
     p = surface_points(v, f, 60000)
     line = centreline(p, flat)
     if flat:
@@ -220,19 +227,24 @@ def main(src, out, kind):
             line = resample(bend, len(line))
     for _ in range(0 if flat else 3):
         # move each point to the middle of the slice across it; legs reach out of the slice on both sides
-        s, x, z, whole = along(p, line, False)
+        s, x, z, whole = along(p, line, False, steep)
         u = np.linspace(0, whole, len(line))
         near = [abs(s - a) < 0.012 * whole for a in u]
         r = np.array([np.median(np.hypot(x[k], z[k])) if k.sum() > 8 else 0 for k in near])
         r = np.array([np.median(r[max(0, i - 12):i + 13]) for i in range(len(r))])
         w = unit(smooth(np.gradient(line, axis=0), 3))
-        side = unit(np.cross(w, [0, 0, 1.0]))
+        side = unit(np.cross(w, carried(w) if steep else [0, 0, 1.0]))
         up = np.cross(side, w)
         for i, k in enumerate(near):
             k = k & (np.hypot(x, z) < 2.2 * r[i])
             if k.sum() > 8:
                 line[i] += 0.7 * (np.percentile(x[k], [3, 97]).mean() * side[i] + np.percentile(z[k], [3, 97]).mean() * up[i])
         line = resample(smooth(line, 3), len(line))
+    if steep:
+        # its front stands up straight below the waist
+        waist = np.load(out / 'waist.npz')['at']
+        below = line[np.linalg.norm(line - waist, axis=1) > 0.14]
+        line = resample(smooth(np.r_[waist + np.outer(np.linspace(0, 0.1, 9), [0, 0, -1.0]), resample(below, 111)], 2), len(line))
     # the skull is one bone, so it keeps its shape
     lo, hi = (int(k * 120) for k in NECK[kind])
     n = (lo + hi) // 2
@@ -240,7 +252,8 @@ def main(src, out, kind):
     w = np.linalg.svd(line[1:n + 1] - c)[2][0]
     line[:n + 1] = c + ((line[:n + 1] - c) @ w)[:, None] * w
     line = resample(line, len(line))
-    s, x, z, whole = along(v, line, flat)
+    raised = (line[0, 2] - line[:, 2].min()) / np.linalg.norm(np.diff(line, axis=0), axis=1).sum()
+    s, x, z, whole = along(v, line, flat, steep)
     k = LENGTH / np.ptp(s)
     was = v * k
     v = np.c_[x, s - s.min(), z] * k
@@ -293,7 +306,7 @@ def main(src, out, kind):
     print('neck at', round(neck / 60, 3), 'half width', half[::6].round(3), 'middle', mid[::6].round(3), 'size', np.ptp(v, 0).round(3))
     save(body, v, out / 'shape.blend')
     np.savez(out / 'shape.npz', v=v, f=f)
-    np.savez(out / 'spine.npz', y=u - LENGTH / 2, half=half, mid=mid, belly=low, head=np.array([0, u[neck] - LENGTH / 2, mid[neck]]))
+    np.savez(out / 'spine.npz', y=u - LENGTH / 2, half=half, mid=mid, belly=low, raised=raised, head=np.array([0, u[neck] - LENGTH / 2, mid[neck]]))
 
 if __name__ == '__main__':
     src, out, kind = sys.argv[sys.argv.index('--') + 1:]

@@ -114,6 +114,17 @@ def centreline(p, tip, root, cell):
         wide.append(w)
     return np.array([root] + line[::-1])
 
+def skull(p, line):
+    """How far along a long neck its head begins: where it is thinnest, behind the thickest part of the head."""
+    u = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+    s = np.linspace(0.5, 0.97, 24)
+    c = np.array([np.interp(s * u[-1], u, line[:, i]) for i in range(3)]).T
+    near = np.linalg.norm(p[:, None] - c, axis=2)
+    ring = near.argmin(1)
+    wide = np.array([np.median(near[ring == i, i]) if (ring == i).any() else 0 for i in range(len(s))])
+    face = 12 + wide[12:].argmax()
+    return s[max(face - 8, 0) + wide[max(face - 8, 0):face + 1].argmin()]
+
 # trunk middle at one station: centre of the widest connected part
 def spine(p, y, cell):
     q = p[abs(p[:, 1] - y) < cell]
@@ -133,6 +144,14 @@ def fit(v, f):
     body = body[body[:, 2] > 0.6 * min((t[-1, 0] for t in T))]
     mx = np.percentile(body[:, 0], [4, 96]).mean()
     belly, back = np.percentile(body[abs(body[:, 0] - mx) < 0.05 * H][:, 2], [2, 99])
+    # plates on a back are thin
+    def wide(z):
+        x = body[abs(body[:, 2] - z) < 0.02 * H][:, 0]
+        return np.ptp(np.percentile(x, [4, 96])) if len(x) else 0
+    trunk_wide = max(wide(z) for z in np.linspace(belly, back, 12)[1:-1])
+    top = max(z for z in np.linspace(belly, back, 24)[:-1] if wide(z) >= 0.45 * trunk_wide)
+    if back - top > 0.2 * (back - belly):
+        back = top
     D = back - belly
     x0 = np.median(body[:, 0])
 
@@ -152,6 +171,16 @@ def fit(v, f):
     hd = n + (tip - n) * 0.52
     s = fr[abs(fr[:, 1] - hd[1]) < 0.04 * L]
     out['b_Head_05'] = np.array([np.percentile(s[:, 0], [4, 96]).mean(), hd[1], np.median(s[:, 2])]) if len(s) else hd
+    neck = None
+    if np.linalg.norm(tip - n) > 1.15 * L:
+        # Too long for one joint: neck.py gives it more. The head is a small part of it.
+        away = np.array([1, -1, 1])
+        neck = centreline(fr * away, fr[np.linalg.norm(fr - tip, axis=1).argmin()] * away, n * away, 0.03 * H) * away
+        # its skin goes on over the chest
+        neck = np.r_[neck[:1], neck[1 + np.linalg.norm(neck[1:len(neck) // 2] - n, axis=1).argmin():]]
+        u = np.r_[0, np.cumsum(np.linalg.norm(np.diff(neck, axis=0), axis=1))]
+        out['b_Head_05'] = np.array([np.interp(skull(fr, neck) * u[-1], u, neck[:, i]) for i in range(3)])
+        neck = neck + [0, 0, z0]
     # Tail: the farthest part behind, followed back to the rump.
     up = p[(p[:, 2] > belly + 0.55 * D) & (p[:, 2] < back) & (p[:, 1] > hy - 0.1 * L) &
         (abs(p[:, 0] - mid(hy)) < 0.35 * D)]
@@ -203,7 +232,7 @@ def fit(v, f):
         e = e[:, 1] * (-1 if e[1, 1] > 0 else 1)
         paws.append(e)
     return (out, dict(paws=paws, limbs=[(t[0, 1], t[0, 2], t[-1, 0]) for t in T], tail=(far + [0, 0, z0]).tolist(),
-        height=H, belly=belly, back=back, front_y=fy, hind_y=hy, widths=[t for t in
+        neck=neck, height=H, belly=belly, back=back, front_y=fy, hind_y=hy, widths=[t for t in
         T], tops=[round(float(t[-1, 0] / belly), 2) for t in T]))
 
 def pieces(v, f):

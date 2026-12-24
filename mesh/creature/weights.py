@@ -28,3 +28,19 @@ def muscle(p, top, mid, reach, side, x0):
     width = reach * (1 + 0.25 * np.clip(h, 0, 1))
     return up * (1 - step((fore - 0.65 * width) / (0.6 * width))) * step(side * (p[:, 0] - x0) /
         (0.35 * abs(top[0] - x0)) - 0.1)
+
+def soften(v, f, w):
+    """Evens the weights out between neighbors, so that skin bends without edges. Seams of the texture count as one place."""
+    _, ids = np.unique(v.round(5), axis=0, return_inverse=True)
+    ids = ids.ravel()
+    e = ids[np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])]
+    n = ids.max() + 1
+    spot = np.zeros((n, w.shape[1]))
+    spot[ids] = w
+    count = np.maximum(np.bincount(e.ravel(), minlength=n), 1)[:, None]
+    for _ in range(4):
+        total = np.zeros_like(spot)
+        np.add.at(total, e[:, 0], spot[e[:, 1]])
+        np.add.at(total, e[:, 1], spot[e[:, 0]])
+        spot = 0.5 * spot + 0.5 * total / count
+    w[:] = spot[ids]

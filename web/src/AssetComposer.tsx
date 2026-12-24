@@ -8,6 +8,7 @@ import {
   createDraft,
 } from "@/api";
 import { BuildField } from "@/BuildField";
+import { HeadsField } from "@/HeadsField";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -85,12 +86,14 @@ export function AssetComposer({
       : "freeform",
   );
   const [build, setBuild] = useState(Object.keys(state.creatureBuilds)[0]);
+  const [heads, setHeads] = useState(1);
   const [size, setSize] = useState<number | null>(null);
   const [style, setStyle] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
   const [check, setCheck] = useState(localStorage.getItem("checkAssets") !== "off");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const manyHeaded = !state.oneHeaded.includes(state.creatureBuilds[build]);
   const painter = chosenModel(state.models, "image", imageModel);
   const builder = chosenModel(state.models, "mesh", meshModel);
   // The first model it needs before it stops. OpenAI draws elsewhere.
@@ -117,7 +120,7 @@ export function AssetComposer({
         auto,
         check,
         ...(kind === "character" && { assembly }),
-        ...(kind === "creature" && { build }),
+        ...(kind === "creature" && { build, ...(manyHeaded && { heads }) }),
         ...(kind !== "character" || assembly === "freeform" ? { size } : {}),
         ...(picture
           ? { imageData: picture.data }
@@ -266,8 +269,14 @@ export function AssetComposer({
           <BuildField
             builds={Object.keys(state.creatureBuilds)}
             value={build}
-            onChange={setBuild}
+            onChange={(picked) => {
+              setBuild(picked);
+              setHeads(picked === "hydra" ? 3 : 1);
+            }}
           />
+        )}
+        {kind === "creature" && manyHeaded && (
+          <HeadsField counts={state.headCounts} value={heads} onChange={setHeads} />
         )}
 
         {(kind !== "character" || assembly === "freeform") && (

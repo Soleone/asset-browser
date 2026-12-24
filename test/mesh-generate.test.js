@@ -609,6 +609,14 @@ test('generate.creature: a creature is drawn over its own pose, rigged by its bu
   assert.match(saved.credit, /CC BY 4\.0/);
   assert.equal(db.prepare('SELECT kind FROM assets').get().kind, 'skeletal-mesh');
 
+  // More heads are copied from the one in the picture, so they only redo the game mesh.
+  await meshes.draft({ action: 'set', id, heads: 3 });
+  await meshes.draft({ action: 'run', id, step: 'finish' });
+  await meshes.wait();
+  assert.deepEqual([asset().takes.mesh.length, asset().takes.finish.length, asset().takes.finish[2].heads], [1, 3, 3]);
+  await assert.rejects(meshes.draft({ action: 'set', id, heads: 4 }), /how many heads/);
+  await assert.rejects(meshes.draft({ action: 'new', ...creature, build: 'spider', heads: 2 }), /how many heads/);
+
   // A snake's skeleton and movements are our own, so nobody needs credit.
   const { id: snake } = await meshes.draft({ action: 'new', ...creature, prompt: 'a viper', build: 'snake', auto: true, pack: pack.pack });
   await meshes.wait();

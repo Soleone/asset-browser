@@ -1,4 +1,4 @@
-"""Rig and animate a straightened snake or lizard: blender -b -P reptile.py -- folder snake|lizard.
+"""Rig and animate a straightened snake or lizard, or the snake half of a naga: blender -b -P reptile.py -- folder snake|lizard|naga.
 Both have a spine that bends anywhere from skull to tail tip; a lizard also has four legs that reach out to the side.
 Writes rigged.npz, one file per clip (M: joint matrices, P: skin, per frame) and clips.json.
 Units: degrees, and body lengths for distances. The creature faces -Y, so its left is +X."""
@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from fit import surface_points
 from plant import strain
-from straighten import flood, limbs, trunk
+from straighten import carried, flood, limbs, trunk
 from walk import curve, tip
 from weights import along as bone_shares, step
 FPS = 24
@@ -17,7 +17,9 @@ unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12
 class Spine:
     """The body as a row of stiff segments, skull first."""
 
-    def __init__(self, d, joints, pivot):
+    def __init__(self, d, joints, pivot, steep):
+        # whether its front can stand up, past the point where which side is up turns over
+        self.steep = steep
         self.y = np.r_[d['y'][0], joints]
         self.length = d['y'][-1] - d['y'][0]
         self.mid = np.interp(self.y, d['y'], d['mid'])
@@ -30,7 +32,7 @@ class Spine:
 
     def turned(self, joints, roll):
         way = unit(np.diff(joints, axis=0))
-        side = unit(np.cross(way, [0, 0, 1.0]))
+        side = unit(np.cross(way, carried(way) if self.steep else [0, 0, 1.0]))
         up = np.cross(side, way)
         c, s = (np.cos(np.radians(roll))[:, None], np.sin(np.radians(roll))[:, None])
         return np.stack([c * side - s * up, way, s * side + c * up], -1)
@@ -122,6 +124,17 @@ SNAKE = {
  'Death': dict(end=60, wave={0:1,8:1.35,16:.8,24:1.25,32:.9,44:.8,60:.8}, turn={0:0,8:.25,16:-.2,24:.15,34:0,60:0}, coil={0:0,6:44,14:-34,22:26,32:0,60:0}, rise={0:14,6:30,14:8,22:14,32:0,60:0},
   head={0:(0,0),6:(-20,20),14:(10,-24),22:(-8,12),34:(0,0),60:(0,0)}, roll={0:0,18:0,38:172,42:180,60:180}, jaw={0:0,6:34,16:10,24:30,40:16,60:18}),
 }
+# How the raised front of a naga helps while the human half attacks. human.py moves the rest. turn: how far it heads to its left.
+NAGA = {
+ 'Slash': dict(end=36, rise={0:84,9:98,13:62,18:64,36:84}, turn={0:0,9:-10,13:12,18:10,36:0}, lean={0:0,9:-6,13:5,36:0}),
+ 'Thrust': dict(end=32, rise={0:84,9:102,13:52,17:55,32:84}, turn={0:0,9:-6,13:4,32:0}),
+ 'Shoot': dict(end=56, rise={0:84,14:90,41:91,44:95,56:84}),
+ 'Throw': dict(end=36, rise={0:84,11:104,15:58,19:60,36:84}, turn={0:0,11:-8,15:8,36:0}),
+ 'Cast': dict(end=52, rise={0:84,14:94,24:99,29:66,38:69,52:84}),
+ 'Threat': dict(end=60, rise={0:84,8:74,16:98,44:97,60:84}, lean={0:0,16:0,24:10,34:-10,44:6,60:0}, wave={0:1,16:1.15,44:1.15,60:1}),
+ 'Hit': dict(end=18, rise={0:84,3:102,9:80,18:84}, turn={0:0,3:16,9:-3,18:0}, lean={0:0,3:8,9:-2,18:0}),
+ 'Death': dict(end=54, rise={0:84,5:100,12:92,22:24,27:0,54:0}, lean={0:0,5:-6,12:8,24:0,54:0}, turn={0:0,12:8,24:16,54:16}, wave={0:1,8:1.2,20:.85,30:1.05,40:.9,54:.9}),
+}
 # move: (side, back, up); turn: (pitch, yaw, roll) of the whole body, pitch + is nose down; bend: how far the trunk curves
 # to its left; tail: (up, left), growing towards its tip; loose: how far the legs have let go of the ground.
 LIZARD = {
@@ -142,23 +155,28 @@ GAITS = {'Walk': dict(frames=26, reach=.105, duty=.64, lift=.045, bend=17, wag=2
 class Rig:
 
     def __init__(self, folder, kind):
-        mesh = np.load(folder / 'mouth.npz')
         d = np.load(folder / 'spine.npz')
+        if kind == 'naga':
+            # it has no head of its own
+            mesh = dict(np.load(folder / 'shape.npz'), hinge=d['head'], jaw=0)
+            self.raised = float(d['raised'])
+        else:
+            mesh = np.load(folder / 'mouth.npz')
         self.v, self.f = (mesh['v'].astype(float), mesh['f'])
         self.kind = kind
         neck, end = (d['head'][1], d['y'][-1])
         self.legs = {}
-        if kind == 'snake':
+        if kind != 'lizard':
             joints = np.linspace(neck, end, 25)
             pivot = 10
-            names = ['Head', *(f'Body{i + 1:02d}' for i in range(24))]
+            names = ['Head' if kind == 'snake' else 'Body00', *(f'Body{i + 1:02d}' for i in range(24))]
         else:
             self.legs = find_legs(mesh['closed_v'], mesh['closed_f'], d)
             front, hind = (np.mean([self.legs[n][0][0, 1] for n in LEGS if n[0] == end_]) for end_ in 'FH')
             joints = np.r_[neck, np.linspace(front, hind, 5), np.linspace(hind, end, 10)[1:]]
             pivot = 5
             names = ['Head', 'Neck', 'Spine04', 'Spine03', 'Spine02', 'Spine01', *(f'Tail{i + 1:02d}' for i in range(9))]
-        self.spine = Spine(d, joints, pivot)
+        self.spine = Spine(d, joints, pivot, kind == 'naga')
         n = len(names)
         # segments in front of the pivot hang from the one behind them, the others from the one in front
         self.names = ['Root', *names, 'Jaw']
@@ -327,6 +345,17 @@ def slither(rig, frames, bend, raised):
         base = at(np.array([-0.5]))[0, 1]
         j = np.c_[xy[:, 0] - centre, xy[:, 1] - base + travel * f / frames, sp.mid]
         lift = raised * sp.length * (1 - step(sp.at / 0.16))
+        if rig.kind == 'naga':
+            # its front stands on the track, and leans into where it goes
+            phi = np.radians(upright(rig, sp.s, raised))
+            total = lambda x: np.r_[0, np.cumsum((x[1:] + x[:-1]) / 2) / 400]
+            ahead, high = (np.interp(sp.at, sp.s, total(k(phi))) for k in (np.cos, np.sin))
+            xy = at(head - ahead)
+            lift = (high[-1] - high) * sp.length
+            j[:, :2] = np.c_[xy[:, 0] - centre, xy[:, 1] - base + travel * f / frames]
+            j[:, 2] += lift
+            out.append(lay(rig, j, faced(j), 0, (0, 0), lift[1:] < 0.004))
+            continue
         j[:, 2] += lift
         # the skull looks where the snake is going, and stays level
         yaw = np.degrees(np.arctan2(*(j[1] - j[0])[:2]))
@@ -343,6 +372,27 @@ def sideways(sp, A, step_):
     way = unit(way + np.roll(way, -1, 0))
     move = np.roll(p, -1, 0) - p - [0, step_]
     return float(abs(move[..., 0] * way[..., 1] - move[..., 1] * way[..., 0]).max() * 1000)
+
+def upright(rig, s, rise):
+    """How steeply each part of a naga rises whose front stands up."""
+    bend = 0.18
+    return rise * (1 - step((s - max(rig.raised - 0.5 * bend, 0.02)) / bend))
+
+def faced(joints):
+    """How far each part of a raised front turns about itself, so that its upper end faces where the naga goes."""
+    way = unit(np.diff(joints, axis=0))
+    side = np.cross(way, carried(way))
+    return np.degrees(np.arctan2(side[:, 1], side[:, 0])) * step((-way[:, 2] - 0.3) / 0.6)
+
+def naga_pose(rig, c):
+    def theta(s):
+        return CURVE * c['wave'] * np.sin(2 * np.pi * (START - s / WAVE)) * step((s - rig.raised) / 0.2) + c['turn'] * step((rig.raised + 0.1 - s) / 0.1)
+    j = rig.spine.joints(theta, lambda s: upright(rig, s, c['rise']), 0.6)
+    h = j[:, 2] - rig.spine.mid
+    j[:, 2] -= h.min()
+    h -= h.min()
+    j[:, 0] += np.sin(np.radians(c['lean'])) * h
+    return lay(rig, j, None, 0, (0, 0), (h[1:] + h[:-1]) / 2 < 0.012)
 
 def lizard_pose(rig, c, feet=None):
     """feet: where each foot is from its place at rest, as (side, back, up) in body lengths, and its pitch."""
@@ -474,7 +524,15 @@ def main(folder, kind):
     clips = {}
     n = 72
     breath = 2 * np.pi * np.arange(n + 1) / n
-    if kind == 'snake':
+    if kind == 'naga':
+        idle = dict(wave=1.0, rise=84.0, lean=0.0, turn=0.0)
+        rest = [dict(idle, rise=84 + 1.5 * np.sin(2 * b), lean=2.5 * np.sin(b)) for b in breath]
+        clips['Idle'] = (*zip(*(naga_pose(rig, c) for c in rest)), 0, 0)
+        clips['Slither'] = slither(rig, 30, 42, 78)
+        clips['Dash'] = slither(rig, 14, 34, 66)
+        for name, c in NAGA.items():
+            clips[name] = (*zip(*(naga_pose(rig, k) for k in keyed(c, idle, c['end'] + 1))), 0, 0)
+    elif kind == 'snake':
         idle = dict(wave=1.0, front=0.0, coil=0.0, rise=14.0, head=(0.0, 0.0), lean=0.0, roll=0.0, turn=0.0, jaw=0.0)
         rest = [dict(idle, rise=14 + 2.5 * (1 - np.cos(b)), lean=7 * np.sin(b), head=(0, 5 * np.sin(b))) for b in breath]
         clips['Idle'] = (*zip(*(snake_pose(rig, c) for c in rest)), 0, 0)
@@ -504,7 +562,7 @@ def main(folder, kind):
         P = np.array(P)
         np.savez(folder / f'{name}.npz', M=np.array(A) @ rig.bind, P=P)
         report[name] = dict(frames=len(P), loops=name in ('Idle', 'Eat', 'Slither', 'Dash', 'Walk', 'Run'), metres_per_second=round(float(speed), 3),
-            slip_mm=round(float(off) * (1 if kind == 'snake' else 1000), 2), stretched=round(strain(d, P), 4), lowest_mm=round(float(P[..., 2].min()) * 1000, 1))
+            slip_mm=round(float(off) * (1000 if kind == 'lizard' else 1), 2), stretched=round(strain(d, P), 4), lowest_mm=round(float(P[..., 2].min()) * 1000, 1))
         print(name, report[name])
     (folder / 'clips.json').write_text(json.dumps(report))
 

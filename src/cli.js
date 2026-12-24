@@ -40,7 +40,7 @@ const help = `Usage:
   asset-browser generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--stereo] [--project name] [--persona name] [--db path | --server port]          a sound
   asset-browser generate motion <one sentence> [--duration 2-6] [--takes 1-4] [--loop] [--pack name] [--project name] [--persona name] [--server port]
                                                                           takes of an animation; with --pack, the best one is saved to it
-  asset-browser draft new <description> --kind prop|character|creature [--size meters] [--build wolf|lion|bear|horse|deer|bull|boar|badger|rat|lizard|snake|spider|scorpion|ant|beetle|wasp|dragonfly|bird|bat|wyvern|griffin|pegasus|dragon] [--style text] [--images model | --image file.png]
+  asset-browser draft new <description> --kind prop|character|creature [--size meters] [--build wolf|lion|bear|horse|deer|bull|boar|badger|rat|lizard|snake|spider|scorpion|crab|ant|beetle|wasp|dragonfly|moth|bird|bat|wyvern|griffin|pegasus|dragon|raptor|rex|ostrich|triceratops|stegosaurus|sauropod|hydra|centaur|naga|arachne] [--heads 1|2|3|5] [--style text] [--images model | --image file.png]
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] [--persona name] [--auto [--pack name]] [--unchecked] [--server port]
                                                                           a project or persona as named on the Generate page
   asset-browser draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]

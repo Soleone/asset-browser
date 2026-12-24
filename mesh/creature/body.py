@@ -4,7 +4,11 @@ from mathutils import Matrix, Vector
 from mathutils.kdtree import KDTree
 
 def load(src):
-    """The largest mesh of a GLB, alone in the scene as Creature, with its vertices and triangles in world space."""
+    """The largest mesh of a GLB, alone in the scene as Creature, with its vertices and triangles in world space. A .blend is opened as it is."""
+    if str(src).endswith('.blend'):
+        bpy.ops.wm.open_mainfile(filepath=str(src))
+        body = bpy.data.objects['Creature']
+        return (body, *arrays(body))
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(src))
     body = max((o for o in bpy.data.objects if o.type == 'MESH' and not o.name.startswith('UCX')),
@@ -45,7 +49,7 @@ def without_scraps(body):
         for i in np.flatnonzero(np.isin(piece, near)):
             tree.insert(v[i], i)
         tree.balance()
-        near = [i for i in loose if min(tree.find(x)[2] for x in v[piece == i]) < 0.05 * size]
+        near = [i for i in loose if min(tree.find(x)[2] for x in v[piece == i]) < 0.02 * size]
         loose -= set(near)
     scraps = np.isin(piece, [i for i in loose if area[i] < 0.03])
     if scraps.any():

@@ -49,12 +49,18 @@ MESH_MODELS = ("trellis2", "pixal3d")
 POSES = {"character": POSE, "legs": HERE / "creature/pose-legs.png",
          "lizard": HERE / "creature/pose-lizard.png", "snake": HERE / "creature/pose-snake.png",
          "spider": HERE / "creature/pose-spider.png", "ant": HERE / "creature/pose-ant.png",
-         "scorpion": HERE / "creature/pose-scorpion.png",
+         "scorpion": HERE / "creature/pose-scorpion.png", "crab": HERE / "creature/pose-crab.png",
          "beetle": HERE / "creature/pose-beetle.png", "wasp": HERE / "creature/pose-wasp.png",
-         "dragonfly": HERE / "creature/pose-dragonfly.png", "bird": HERE / "creature/pose-bird.png",
+         "dragonfly": HERE / "creature/pose-dragonfly.png", "moth": HERE / "creature/pose-moth.png",
+         "bird": HERE / "creature/pose-bird.png",
          "bat": HERE / "creature/pose-bat.png", "wyvern": HERE / "creature/pose-wyvern.png",
          "griffin": HERE / "creature/pose-griffin.png", "pegasus": HERE / "creature/pose-pegasus.png",
-         "dragon": HERE / "creature/pose-dragon.png"}
+         "dragon": HERE / "creature/pose-dragon.png", "raptor": HERE / "creature/pose-raptor.png",
+         "rex": HERE / "creature/pose-rex.png", "ostrich": HERE / "creature/pose-ostrich.png",
+         "triceratops": HERE / "creature/pose-triceratops.png", "stegosaurus": HERE / "creature/pose-stegosaurus.png",
+         "sauropod": HERE / "creature/pose-sauropod.png", "hydra": HERE / "creature/pose-hydra.png",
+         "centaur": HERE / "creature/pose-centaur.png", "naga": HERE / "creature/pose-naga.png",
+         "arachne": HERE / "creature/pose-arachne.png"}
 # What an animal is built like: its legs and tail as shares of the ones in that picture, how many degrees the tail
 # hangs, and its teeth.
 BUILDS = {
@@ -70,13 +76,24 @@ BUILDS = {
     "griffin": (0.88, 1, 45, "beak", "paws"),
     "pegasus": (1, 0.9, 40, "flat", "hooves"),
     "dragon": (0.88, 1, 45, "fangs", "paws"),
+    "triceratops": (1, 1, 0, "beak", "hooves"),
+    "stegosaurus": (1, 1, 0, "flat", "hooves"),
+    "sauropod": (1, 1, 0, "flat", "hooves"),
+    "hydra": (1, 1, 0, "fangs", "paws"),
+    "centaur": (1, 1, 0, None, "hooves"),
 }
+# These have moves of their own.
+OWN_MOVES = ("triceratops", "stegosaurus", "sauropod", "hydra", "centaur")
 # Four-legged animals that can fly, and what their wings are made of.
 WINGS = {"griffin": "feathers", "pegasus": "feathers", "dragon": "skin"}
 # What stands on two legs beside its wings, and its teeth.
 FLYERS = {"bird": "beak", "bat": "fangs", "wyvern": "fangs"}
+# What runs on two legs, and its teeth.
+RUNNERS = {"raptor": "snout", "rex": "snout", "ostrich": "beak"}
 REPTILES = ("lizard", "snake")
-BUGS = ("spider", "scorpion", "ant", "beetle", "wasp", "dragonfly")
+# A human upper body where the head of an animal would be.
+HALF_HUMAN = ("centaur", "naga", "arachne")
+BUGS = ("spider", "scorpion", "crab", "ant", "beetle", "wasp", "dragonfly", "moth")
 HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 
 
@@ -292,13 +309,13 @@ def paint_underside(mesh, look):
     run(*tool, "paint", mesh, folder / "painted-0.png")
 
 
-def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly, match, pivot, animal):
+def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside, assembly, match, pivot, animal, heads):
     if assembly != "freeform" and kind != "character":
         raise ValueError("MetaHuman assembly only applies to characters")
     if (kind == "creature") != bool(animal):
         raise ValueError("Creatures need --build, and only they have one")
     settings = dict(KINDS[kind], tris=triangles or KINDS[kind]["tris"], occlusion=True, glow=glow, assembly=assembly,
-                    match=match, pivot=pivot, build=animal, size=size)
+                    match=match, pivot=pivot, build=animal, heads=heads, size=size)
     check_triangles(kind, settings["tris"])
     measure = real_size(kind, size)
     free_gpu()
@@ -360,12 +377,12 @@ def replay(kind, out, archive, target, route):
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
                 "occlusion": recipe.get("occlusion"), "glow": recipe.get("glow"),
                 "assembly": recipe.get("assembly", "freeform"), "match": recipe.get("match"),
-                "pivot": recipe.get("pivot", "stands"), "build": recipe.get("build"), "size": recipe.get("size")}
+                "pivot": recipe.get("pivot", "stands"), "build": recipe.get("build"), "heads": recipe.get("heads", 1), "size": recipe.get("size")}
     cutout = out / "winner.png"
     take = clean(kind, out, "winner", cutout, ("--height", recipe["height"]), settings)
     result = deliver(kind, out, "winner", take, cutout, settings, route)
     mouth = 3000 if kind == "creature" else 0  # up to 32 teeth, a tongue and a lining come on top
-    if not 0 < result["delivery"]["triangles"] <= target * 1.05 + mouth:
+    if not 0 < result["delivery"]["triangles"] <= (target * 1.05 + mouth) * settings["heads"]:
         raise ValueError("Invalid export triangle count")
     if kind == "character" and (take["forearm_cm"] > 2 or take["max_stretch_mm"] > 100):
         raise ValueError("Unsafe character deformation; keeping previous delivery")
@@ -396,7 +413,7 @@ def clean(kind, out, take, cutout, measure, settings):
     if kind == "prop":
         return {"open_edges": edges, "height": stats["height_m"]}
     if kind == "creature":
-        animate(folder / f"{take}_{tris}.glb", folder, settings["build"], settings["size"])
+        animate(folder / f"{take}_{tris}.glb", folder, settings["build"], settings["heads"], settings["size"])
         return {"open_edges": edges, "height": stats["height_m"]}
     assembly = settings.get("assembly", "freeform")
     step("Assembling the character" if assembly != "freeform" else "Rigging and checking the character")
@@ -414,7 +431,7 @@ def clean(kind, out, take, cutout, measure, settings):
             "max_stretch_mm": rig["max_stretch_mm"], "stretched_edges": rig["stretched_edges"]}
 
 
-def animate(mesh, folder, build, size):
+def animate(mesh, folder, build, heads, size):
     """Rigs a creature's mesh and gives it its clips, as rigged.* in folder. Its longest side becomes size meters."""
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
@@ -422,15 +439,21 @@ def animate(mesh, folder, build, size):
             if (work / "reject.txt").exists():
                 raise ValueError(f"{(work / 'reject.txt').read_text()}, so it can't be animated. Try another mesh take.")
 
-        if build in REPTILES:
+        if build in HALF_HUMAN:
+            step("Finding its waist")
+            blender("creature/waist.py", mesh, work)
+            check()
+            mesh = work / "beast.blend"
+        if build in REPTILES or build == "naga":
             step("Straightening it out")
             blender("creature/straighten.py", mesh, work, build)
             check()
-            blender("creature/mouth.py", work, "fangs")
+            if build != "naga":
+                blender("creature/mouth.py", work, "fangs")
             step("Rigging and animating")
             blender("creature/reptile.py", work, build)
             check()
-        elif build in BUGS:
+        elif build in BUGS or build == "arachne":
             step("Rigging and animating")
             blender("creature/insect.py", mesh, work, build)
             check()
@@ -442,6 +465,14 @@ def animate(mesh, folder, build, size):
             step("Rigging and animating")
             blender("creature/flyer.py", work, build)
             check()
+        elif build in RUNNERS:
+            step("Finding its legs and arms")
+            blender("creature/stride.py", mesh, work)
+            check()
+            blender("creature/mouth.py", work, RUNNERS[build])
+            step("Rigging and animating")
+            blender("creature/runner.py", work, build)
+            check()
         else:
             *shape, teeth, feet = BUILDS[build]
             step("Checking the legs")
@@ -449,16 +480,24 @@ def animate(mesh, folder, build, size):
             check()
             step("Giving it its own proportions")
             blender("creature/shape.py", work, *shape)
-            blender("creature/mouth.py", work, teeth)
+            if teeth:
+                blender("creature/mouth.py", work, teeth)
             step("Rigging")
             blender("creature/rig.py", work, feet)
             step("Animating")
             blender("creature/plant.py", work, feet)
-            blender("creature/clips.py", work, feet)
+            blender("creature/clips.py", work, feet, *([build] if build in OWN_MOVES else []))
+            blender("creature/neck.py", work)
             if build in WINGS:
                 step("Teaching it to fly")
                 blender("creature/graft.py", work, WINGS[build], feet)
                 check()
+        if build in HALF_HUMAN:
+            step("Animating its human half")
+            blender("creature/human.py", work, build)
+        if heads > 1:
+            step("Growing more heads")
+            blender("creature/heads.py", work, heads)
         blender("creature/bake.py", work, size)
         for file in work.glob("rigged*"):
             if file.suffix != ".npz":
@@ -496,7 +535,7 @@ def deliver(kind, out, pick, measured, cutout, settings, route):
         if pulled:
             warnings.append(f"The skin stretches in {', '.join(pulled)}.")
         result.update(glb=f"{rigged}.glb", fbx=f"{rigged}.fbx", preview=f"{rigged}-preview.png", clips=made["clips"])
-        result["delivery"].update(triangles=made["triangles"], build=settings["build"],
+        result["delivery"].update(triangles=made["triangles"], build=settings["build"], heads=settings["heads"],
                                   sizeCm=[round(side * 100, 1) for side in made["size_m"]])
     if kind == "character":
         if not measured["reference_detail"]:
@@ -570,7 +609,7 @@ def execute(argv):
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
                     {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
-                    args.assembly, args.match, args.pivot, args.build)
+                    args.assembly, args.match, args.pivot, args.build, args.heads)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -615,7 +654,7 @@ p.add_argument("--seed", type=int, default=0)
 p.add_argument("--skin-of", type=Path)
 p.add_argument("--examples", type=Path, nargs="+", default=[], help="pictures that show the look")
 p.add_argument("--over", type=Path, help="a picture to change as the prompt says")
-p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS))
+p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS, *RUNNERS, "naga", "arachne"))
 p = sub.add_parser("cutout")
 p.add_argument("image", type=Path)
 p.add_argument("out", type=Path)
@@ -644,7 +683,8 @@ p.add_argument("--underside", help="what it looks like from below, to paint it")
 p.add_argument("--match", action="store_true", help="give the mesh the colors of the cutout")
 p.add_argument("--pivot", choices=["stands", "hangs", "wall", "door", "lid"], default="stands", help="how the prop is used, which decides its origin")
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
-p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS), help="the animal a creature is built like")
+p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS, *RUNNERS, "naga", "arachne"), help="the animal a creature is built like")
+p.add_argument("--heads", type=int, choices=(1, 2, 3, 5), default=1, help="how many heads a creature gets, copied from its own")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)
 p.add_argument("body", type=Path)

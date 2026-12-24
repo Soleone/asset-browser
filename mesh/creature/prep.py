@@ -1,6 +1,6 @@
 """Turn a generated GLB to face -Y with soles at Z=0, at the length every later step is tuned for.
 blender -b -P prep.py -- in.glb folder [wings]. Writes prep.blend and prep.npz, or reject.txt when the mesh is not worth rigging."""
-import sys, numpy as np
+import bpy, sys, numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import pluck
@@ -58,8 +58,15 @@ def toes(t):
     mid = lambda lo, hi: np.percentile(q[near & (q[:, 2] >= lo * H) & (q[:, 2] < hi * H), 1], [3, 97]).mean()
     return mid(0, 0.035) - mid(0.09, 0.14)
 # toes point forward on every animal; a raised tail can pass for a head
-toe = np.mean([toes(t) for t in T]) / H
+try:
+    toe = np.mean([toes(t) for t in T]) / H
+except IndexError:
+    (Path(out) / 'reject.txt').write_text('A leg of this mesh ends in the air')
+    sys.exit()
 turn = toe > 0
+if 'Human' in bpy.data.objects:
+    # what waist.py cut already faces -Y
+    turn = np.cos(-np.pi / 2 - a) < 0
 if turn:
     a += np.pi
     T = [np.c_[t[:, 0], -t[:, 1:3], t[:, 3:]] for t in (T[3], T[2], T[1], T[0])]

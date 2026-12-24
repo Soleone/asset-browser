@@ -28,6 +28,7 @@ import {
   giveCutout,
 } from "@/api";
 import { BuildField } from "@/BuildField";
+import { HeadsField } from "@/HeadsField";
 import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
 import { DirectionProvenance } from "@/DirectionBar";
@@ -165,6 +166,7 @@ export function AssetPage({
       (form.pivot ?? "stands") !== (current.pivot ?? "stands") ||
       Boolean(form.match) !== Boolean(current.match) ||
       form.build !== current.build ||
+      (form.heads ?? 1) !== (current.heads ?? 1) ||
       (draft.kind === "character" &&
         (form.assembly ?? "freeform") !== (current?.assembly ?? "freeform")) ||
       !sameGlow(form.glow, current.glow));
@@ -660,6 +662,13 @@ export function AssetPage({
                     )}
                     value={form.build}
                     onChange={(build) => change({ build })}
+                  />
+                )}
+                {form.build && !state.oneHeaded.includes(state.creatureBuilds[form.build]) && (
+                  <HeadsField
+                    counts={state.headCounts}
+                    value={form.heads ?? 1}
+                    onChange={(heads) => change({ heads })}
                   />
                 )}
                 {(draft.kind !== "character" || form.assembly !== "metahuman-garment") && (

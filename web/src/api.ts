@@ -289,6 +289,8 @@ export type DraftTake = {
   assembly?: HumanAssembly;
   /** The animal a creature is built like. */
   build?: string;
+  /** How many heads it has, when more than one. */
+  heads?: number;
   /** The animations in its file. */
   clips?: string[];
   /** Latest Unreal 5.9 MetaHuman preview rendered for an MH Garment take. */
@@ -331,6 +333,8 @@ type DraftSettings = {
   assembly?: HumanAssembly;
   /** The animal a creature is built like, for its legs, tail and teeth. */
   build?: string;
+  /** How many heads a creature gets, copied from the one in its picture. */
+  heads?: number;
 };
 /** An asset on its way to a pack, with every take of every step. */
 /** The mesh a skin was made for. Its master holds all looks of a mesh together. */
@@ -486,6 +490,9 @@ export type MeshSnapshot = {
   metahuman?: MetahumanOptions;
   /** The animals a creature can be built like, and the body each has. */
   creatureBuilds: Record<string, string>;
+  headCounts: number[];
+  /** The bodies that can only have one head. */
+  oneHeaded: string[];
 };
 
 // Generated meshes, motions and sounds are folder files Unreal can import.

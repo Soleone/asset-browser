@@ -13,7 +13,7 @@ import { linuxPath, nativePath } from './windows.js';
 import { drawWithOpenAI, pictureBrief } from './openai-images.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { judgeMesh, judgePictures, judgeSize } from './checks.js';
-import { creatureBuilds, draftStore, foxBodies, medium, steps, wanted } from './drafts.js';
+import { creatureBuilds, draftStore, foxBodies, headCounts, medium, oneHeaded, steps, wanted } from './drafts.js';
 import { soundModel } from './generate.js';
 import { generationQueue, onlineQueue } from './generation-queue.js';
 import { imageModels, modelLibrary } from './generation-models.js';
@@ -533,7 +533,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
     const original = meta.skinOf ?? { master: meta.master.id, name: skinOf.path.replace(/_\d+\.glb$/, ''), prompt: meta.prompt };
     return drafts.create({ id, kind: meta.kind, prompt, style: meta.style, takes, imageModel: 'flux2',
       size: meta.kind === 'character' ? meta.size ?? 1.8 : Math.round(Math.max(...meshSizeCm(file)) * 10) / 1000, pivot: delivery.pivot ?? undefined,
-      triangles: delivery.requestedTriangles, build: delivery.build, underside: delivery.underside ?? undefined,
+      triangles: delivery.requestedTriangles, build: delivery.build, heads: delivery.heads, underside: delivery.underside ?? undefined,
       // Its colors are new, so the ones that glow have to be found again.
       glow: delivery.glow ? { strength: delivery.glow.strength } : undefined,
       skinOf: { master: original.master, name: original.name, prompt: original.prompt, pack } }, undefined, inputs);
@@ -638,7 +638,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms },
     draftFile: drafts.file,
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
-    drafts: () => ({ drafts: drafts.list(), checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), checkedBy: askedNames(small), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds }),
+    drafts: () => ({ drafts: drafts.list(), checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), checkedBy: askedNames(small), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds, headCounts, oneHeaded }),
     modelFiles: models.files,
     async changeModel(action, id) {
       if (action === 'move') {
