@@ -1,5 +1,7 @@
 # Motion experiments (local only)
 
+These scripts have paths to the maintainer's PC built in and aren't part of the app. They are here as a record, not to run elsewhere.
+
 Start with the [Motion guide](../../docs/motion.md) to use the preview or the [field notes](../../docs/generative-animation.md) to interpret the measurements. This page covers running the experiments.
 
 ## Wolf weight control

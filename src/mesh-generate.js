@@ -106,7 +106,7 @@ function unfinishedJobs(db) {
 // Prop and character generation: reference images from a prompt, then a mesh from a picked image, cleaned up, rigged
 // for characters and saved into a custom pack. mesh/make.py stays running between jobs with the last model loaded.
 // settings.meshModels is the folder mesh/setup.sh filled.
-export function meshJobs(db, previews, packs, { meshModels, audioModels }, sounds) {
+export function meshJobs(db, previews, packs, { meshModels, audioModels, scratch }, sounds) {
   const fake = process.env.ASSET_BROWSER_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
   const setup = () => fake || (meshModels && hf) ? null : `In the Asset Browser config, set ${!meshModels ? 'meshModels to the WSL models directory (usually /home/<user>/.local/share/asset-gen)' : 'audioModels to the folder containing the hf cache'}. Restart Asset Browser after saving.`;
@@ -307,6 +307,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels }, sound
         hairColor: job.hairColor,
         motion: job.motion,
         outDir,
+        // Unreal's compiled shaders stay here, so later previews start faster.
+        scratch: join(scratch ?? tmpdir(), 'metahuman-preview'),
         characterName: `AB_${draft.id.slice(0, 8)}_${job.preset.replace(/[^a-zA-Z0-9]/g, '')}`,
         signal: drawing.signal,
       });
