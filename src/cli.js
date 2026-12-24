@@ -41,7 +41,7 @@ const help = `Usage:
   asset-browser generate <prompt> --kind prop|character [--images openai|local] [--takes n]       reference images to pick from
   asset-browser generate <prompt> --kind prop|character --pack <name> [--images openai|local | --image file.png [--image-origin openai|local|supplied] [--image-seed n]] [--size meters]
                          [--quality draft|standard] [--takes n] [--triangles n] [--no-master] [--db path | --server port]
-  asset-browser draft new <description> --kind prop|character|creature [--size meters] [--build wolf|lion|bear|horse|deer|bull|boar|badger|rat|lizard|snake|spider|scorpion|ant|beetle|wasp] [--style text] [--images model | --image file.png]
+  asset-browser draft new <description> --kind prop|character|creature [--size meters] [--build wolf|lion|bear|horse|deer|bull|boar|badger|rat|lizard|snake|spider|scorpion|ant|beetle|wasp|dragonfly|bird|bat|wyvern|griffin|pegasus|dragon] [--style text] [--images model | --image file.png]
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--auto [--pack name]] [--server port]
   asset-browser draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]
   asset-browser draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | pick <id> <step> <take> | save <id> --pack <name> | delete <id>

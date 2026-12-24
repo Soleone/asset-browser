@@ -1,5 +1,5 @@
 """Text to game-ready FBX in WSL: reference images, then mesh, cleanup and (characters) a rig on the UE mannequin, or
-(creatures) a four-legged rig with its animations.
+(creatures) a rig of their own with its animations.
 
 usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0] [--skin-of m]
        python3 make.py cutout <image> <out.png> [--skin-of m]
@@ -47,12 +47,16 @@ BLENDER = MODELS / "blender"
 POSE = MODELS / "mannequin/pose.png"
 MANNEQUIN = MODELS / "mannequin/SKM_Manny_Simple.fbx"
 MESH_MODELS = ("trellis2", "pixal3d")
-# Creatures are drawn over a grey four-legged model, so every one stands the way its rig expects.
+# Creatures are drawn over a grey model, so every one stands the way its rig expects.
 POSES = {"character": POSE, "legs": HERE / "creature/pose-legs.png",
          "lizard": HERE / "creature/pose-lizard.png", "snake": HERE / "creature/pose-snake.png",
          "spider": HERE / "creature/pose-spider.png", "ant": HERE / "creature/pose-ant.png",
          "scorpion": HERE / "creature/pose-scorpion.png",
-         "beetle": HERE / "creature/pose-beetle.png", "wasp": HERE / "creature/pose-wasp.png"}
+         "beetle": HERE / "creature/pose-beetle.png", "wasp": HERE / "creature/pose-wasp.png",
+         "dragonfly": HERE / "creature/pose-dragonfly.png", "bird": HERE / "creature/pose-bird.png",
+         "bat": HERE / "creature/pose-bat.png", "wyvern": HERE / "creature/pose-wyvern.png",
+         "griffin": HERE / "creature/pose-griffin.png", "pegasus": HERE / "creature/pose-pegasus.png",
+         "dragon": HERE / "creature/pose-dragon.png"}
 # What an animal is built like: its legs and tail as shares of the ones in that picture, how many degrees the tail
 # hangs, and its teeth.
 BUILDS = {
@@ -65,9 +69,16 @@ BUILDS = {
     "boar": (0.72, 0.55, 20, "flat", "hooves"),
     "badger": (0.6, 0.35, 20, "fangs", "paws"),
     "rat": (0.72, 1.25, 25, "fangs", "paws"),
+    "griffin": (0.88, 1, 45, "beak", "paws"),
+    "pegasus": (1, 0.9, 40, "flat", "hooves"),
+    "dragon": (0.88, 1, 45, "fangs", "paws"),
 }
+# Four-legged animals that can fly, and what their wings are made of.
+WINGS = {"griffin": "feathers", "pegasus": "feathers", "dragon": "skin"}
+# What stands on two legs beside its wings, and its teeth.
+FLYERS = {"bird": "beak", "bat": "fangs", "wyvern": "fangs"}
 REPTILES = ("lizard", "snake")
-BUGS = ("spider", "scorpion", "ant", "beetle", "wasp")
+BUGS = ("spider", "scorpion", "ant", "beetle", "wasp", "dragonfly")
 HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 
 
@@ -224,7 +235,7 @@ def free_gpu():
 def images(kind, out, prompt, model, takes, seed, skin_of, animal):
     name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
     seeds = range(seed, seed + takes)
-    figure = (animal if animal in (*REPTILES, *BUGS) else "legs") if kind == "creature" else kind
+    figure = (animal if animal in POSES else "legs") if kind == "creature" else kind
     with original(skin_of, "reference.png") if skin_of else nullcontext([POSES.get(figure)]) as [pose]:
         draw(model, on_line=relay, out=out, prompts={name: prompt}, seeds=list(seeds), pose=pose)
     print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in seeds]}), flush=True)
@@ -445,10 +456,18 @@ def animate(mesh, folder, build, size):
             step("Rigging and animating")
             blender("creature/insect.py", mesh, work, build)
             check()
+        elif build in FLYERS:
+            step("Finding its wings and legs")
+            blender("creature/perch.py", mesh, work)
+            check()
+            blender("creature/mouth.py", work, FLYERS[build])
+            step("Rigging and animating")
+            blender("creature/flyer.py", work, build)
+            check()
         else:
             *shape, teeth, feet = BUILDS[build]
             step("Checking the legs")
-            blender("creature/prep.py", mesh, work)
+            blender("creature/prep.py", mesh, work, *(["wings"] if build in WINGS else []))
             check()
             step("Giving it its own proportions")
             blender("creature/shape.py", work, *shape)
@@ -458,6 +477,10 @@ def animate(mesh, folder, build, size):
             step("Animating")
             blender("creature/plant.py", work, feet)
             blender("creature/clips.py", work, feet)
+            if build in WINGS:
+                step("Teaching it to fly")
+                blender("creature/graft.py", work, WINGS[build], feet)
+                check()
         blender("creature/bake.py", work, size)
         for file in work.glob("rigged*"):
             if file.suffix != ".npz":
@@ -617,7 +640,7 @@ p.add_argument("--model", choices=IMAGE_PY, default="flux2")
 p.add_argument("--takes", type=int, default=4)
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--skin-of", type=Path)
-p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS))
+p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS))
 p = sub.add_parser("cutout")
 p.add_argument("image", type=Path)
 p.add_argument("out", type=Path)
@@ -643,7 +666,7 @@ p.add_argument("--glow", type=float)
 p.add_argument("--glow-colors", nargs="+")
 p.add_argument("--underside", help="what it looks like from below, to paint it")
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
-p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS), help="the animal a creature is built like")
+p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS), help="the animal a creature is built like")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)
 p.add_argument("body", type=Path)

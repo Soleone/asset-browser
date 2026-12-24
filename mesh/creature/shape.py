@@ -56,7 +56,10 @@ c = spine_(along) - root
 c *= (short / np.maximum(along, 1e-09))[:, None]
 thin = 1 + (min(1, max(k, 0.45)) - 1) * step(along / (0.5 * s))
 tail = np.where(reach[:, None], root + c + off_ * thin[:, None], v)
-t = np.radians(-look_droop) * step(along / (0.45 * s)) * reach
+# some meshes come with a tail that hangs already
+fall = line[1] - root
+hangs = np.degrees(np.arctan2(-fall[2], np.hypot(*fall[:2])))
+t = np.radians(min(max(hangs, 0) - look_droop, 0)) * step(along / (0.45 * s)) * reach
 q = tail - root
 tail = root + np.c_[q[:, 0], np.cos(t) * q[:, 1] - np.sin(t) * q[:, 2], np.sin(t) * q[:, 1] + np.cos(t) * q[:, 2]]
 k = look_legs
@@ -66,6 +69,10 @@ tail[:, 2] = z0 + np.minimum(z, foot) + k * np.clip(z - foot, 0, knee - foot) + 
 body.data.vertices.foreach_set('co', tail.astype(np.float32).ravel())
 body.data.update()
 tail = np.array([w.co for w in body.data.vertices])
+if wings := bpy.data.objects.get('Wings'):
+    # they come down with the back
+    for w in wings.data.vertices:
+        w.co.z += (k - 1) * (knee - foot)
 np.savez(out + '/shape.npz', v=tail, f=f)
 bpy.ops.wm.save_as_mainfile(filepath=out + '/shape.blend')
 print('shape crumbs removed', len(lost), 'height', round(H, 2), 'to', round(float(np.ptp(tail[:, 2])), 2))

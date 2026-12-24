@@ -1,6 +1,7 @@
 """Getting a generated mesh in and out of Blender."""
-import bpy, numpy as np
+import bmesh, bpy, numpy as np
 from mathutils import Matrix
+from mathutils.kdtree import KDTree
 
 def load(src):
     """The largest mesh of a GLB, alone in the scene as Creature, with its vertices and triangles in world space."""
@@ -20,6 +21,41 @@ def load(src):
 def arrays(body):
     body.data.calc_loop_triangles()
     return (np.array([x.co for x in body.data.vertices]), np.array([t.vertices[:] for t in body.data.loop_triangles]))
+
+def without_scraps(body):
+    """Takes away small pieces of the mesh that float well clear of the rest. Returns the body, its vertices and triangles."""
+    v, f = arrays(body)
+    size = np.ptp(v, 0).max()
+    spot = np.unique(np.round(v, 5), axis=0, return_inverse=True)[1].ravel()
+    g, piece = spot[f], np.arange(spot.max() + 1)
+    while True:
+        joined = piece.copy()
+        for k in range(3):
+            np.minimum.at(joined, g[:, k], piece[g].min(1))
+        joined = joined[joined]
+        if (joined == piece).all():
+            break
+        piece = joined
+    piece = piece[spot]
+    area = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
+    area = np.bincount(piece[f[:, 0]], area, len(v)) / area.sum()
+    near, loose = [area.argmax()], set(np.flatnonzero(area)) - {area.argmax()}
+    while near:
+        tree = KDTree(int(np.isin(piece, near).sum()))
+        for i in np.flatnonzero(np.isin(piece, near)):
+            tree.insert(v[i], i)
+        tree.balance()
+        near = [i for i in loose if min(tree.find(x)[2] for x in v[piece == i]) < 0.05 * size]
+        loose -= set(near)
+    scraps = np.isin(piece, [i for i in loose if area[i] < 0.03])
+    if scraps.any():
+        b = bmesh.new()
+        b.from_mesh(body.data)
+        b.verts.ensure_lookup_table()
+        bmesh.ops.delete(b, geom=[b.verts[i] for i in np.flatnonzero(scraps)], context='VERTS')
+        b.to_mesh(body.data)
+        b.free()
+    return (body, *arrays(body))
 
 def save(body, v, file):
     """Moves the vertices to v and saves the scene with its textures inside."""

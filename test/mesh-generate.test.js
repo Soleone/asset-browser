@@ -537,7 +537,7 @@ test('generate.steps: stop after the pictures and the mesh, keep every take, and
 test('generate.creature: a creature is drawn over its own pose, rigged by its build, and saved with its clips', async t => {
   const { db, directory, meshes, pack, packs } = fixture(t);
   const creature = { kind: 'creature', prompt: 'a gaunt wolf', size: 1.6, imageModel: 'flux2' };
-  await assert.rejects(meshes.draft({ action: 'new', ...creature, build: 'dragon' }), /built like/);
+  await assert.rejects(meshes.draft({ action: 'new', ...creature, build: 'kraken' }), /built like/);
   await assert.rejects(meshes.draft({ action: 'new', ...creature, kind: 'prop', build: 'bear' }), /Only creatures/);
   const { id } = await meshes.draft({ action: 'new', ...creature, build: 'bear', auto: true });
   await meshes.wait();
