@@ -74,7 +74,18 @@ export function draftState(draft: Draft, jobs: MeshJob[]): DraftState {
   return draft.saved.some(({ take }) => take === draft.pick.finish) ? "saved" : "waiting";
 }
 
-export const failedCheck = (draft: Draft) => pickedTake(draft, "finish")?.review?.ok === false;
+const failedCheck = (draft: Draft) => pickedTake(draft, "finish")?.review?.ok === false;
+
+/** Something went wrong with it, and nothing works on that yet. */
+export const draftFailed = (draft: Draft, state: DraftState) =>
+  state !== "working" && (Boolean(draft.error) || failedCheck(draft));
+
+/** Whether every word is somewhere in an asset's description. */
+export const draftMatches = (draft: Draft, words: string) =>
+  words
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => draftTitle(draft).toLowerCase().includes(word));
 
 /** What an asset wants from the user, in a few words. */
 export function draftStatus(draft: Draft, state: DraftState, job?: MeshJob) {

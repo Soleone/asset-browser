@@ -79,16 +79,16 @@ async function execute([step, kind, out, ...rest]) {
     if (/(^|into )fail\./.test(description)) throw new Error('Fake model failure');
     const takes = Number(rest[rest.indexOf('--takes') + 1]);
     console.log('step: Drawing images');
-    const images = [];
     for (let i = 0; i < takes; i++) {
       console.log(`phase: image ${i + 1}`);
-      images.push(join(out, `fake-${i}.png`));
+      if (i && /(^|into )wait after one\./.test(description)) { console.log('step: Waiting'); await new Promise(() => {}); }
+      const image = join(out, `fake-${i}.png`);
       const bytes = await png('#806040');
-      writeFileSync(images[i], bytes);
+      writeFileSync(image, bytes);
       writeFileSync(join(out, `fake-${i}.json`), JSON.stringify({ model: 'black-forest-labs/FLUX.2-klein-4B',
         seed: i, sha256: createHash('sha256').update(bytes).digest('hex') }));
+      console.log(JSON.stringify({ image }));
     }
-    console.log(JSON.stringify({ images }));
   } else {
     const [image] = rest;
     console.log('step: Building the game mesh');

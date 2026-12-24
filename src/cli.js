@@ -32,7 +32,7 @@ const help = `Usage:
                        [--with-coverage] [--cache path] [--db path | --server port]
   supplydrop packs custom [--db path | --server port]
   supplydrop packs create <name> [--db path | --server port]
-  supplydrop generate collection <brief> --kind prop|character --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto | --status
+  supplydrop generate collection <brief> --kind prop|character|creature --pack <name> [--count n] [--run name] [--server port] [--vision lane ...] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto | --status
   supplydrop generate <prompt> --pack <name> [--duration seconds] [--takes n] [--seed n] [--stereo] [--project name] [--persona name] [--db path | --server port]          a sound
   supplydrop generate motion <one sentence> [--duration 2-6] [--takes 1-4] [--loop] [--pack name] [--project name] [--persona name] [--server port]
                                                                           takes of an animation; with --pack, the best one is saved to it

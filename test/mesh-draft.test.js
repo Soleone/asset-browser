@@ -55,6 +55,68 @@ test('generate.steps: stop after the pictures and the mesh, keep every take, and
   assert.deepEqual(meshes.drafts().drafts.map(({ id }) => id), [next.id]);
 });
 
+test('generate.pictures: each picture can be seen while the next is drawn, and stays when the rest is stopped', async t => {
+  const { meshes } = fixture(t);
+  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'wait after one', size: 1, imageModel: 'flux2', takes: 3 });
+  const asset = () => meshes.drafts().drafts[0];
+  while (meshes.list().jobs[0].progress !== 'Waiting') await new Promise(done => setTimeout(done, 10));
+  const [first] = asset().takes.image;
+  assert.equal(asset().pick.image, first.id);
+  assert.ok(existsSync(meshes.draftFile(id, first.id, 'picture')));
+  meshes.stop(meshes.list().jobs[0].id);
+  await meshes.wait();
+  assert.deepEqual(asset().takes.image, [first]);
+});
+
+test('generate.retry: goes on where it failed as it was asked, and builds a rejected mesh again', async t => {
+  const { directory, meshes, pack } = fixture(t);
+  const asset = () => meshes.drafts().drafts[0];
+  const { id } = await meshes.draft({ action: 'new', kind: 'prop', prompt: 'fail', size: 1, imageModel: 'flux2', takes: 1, auto: true, pack: pack.pack });
+  await meshes.wait();
+  assert.equal(asset().error.step, 'image');
+  await meshes.draft({ action: 'set', id, prompt: 'a chest' });
+  await meshes.draft({ action: 'retry', id });
+  await meshes.wait();
+  assert.deepEqual([asset().error, asset().saved.length], [undefined, 1]);
+  await assert.rejects(meshes.draft({ action: 'retry', id }), /Nothing went wrong/);
+
+  await meshes.draft({ action: 'review', id, take: asset().pick.finish, ok: false, reason: 'a hole' });
+  await meshes.draft({ action: 'set', id, check: true });
+  seeingCodex(t, directory, [mesh(true)]);
+  await meshes.draft({ action: 'retry', id });
+  await meshes.wait();
+  assert.deepEqual([asset().takes.image.length, asset().takes.mesh.length, asset().takes.finish.at(-1).review.ok], [1, 2, true]);
+});
+
+test('generate.set: a language model plans it for the game, and nothing is made yet', async t => {
+  const { directory, db, packs, meshes } = fixture(t);
+  writeFileSync(join(directory, 'Breakwater.uproject'), '{}');
+  addProject(db, directory);
+  briefStore(db, packs.briefRoot).saveProject({ project: 'Breakwater', general: 'Coastal fortress', cues: {}, style: 'Hand-painted' });
+  const answer = { style: 'Worn', assets: [{ prompt: 'Hydra: a swamp hydra', size: 6, use: 'stands', glows: false, underside: '', build: 'hydra' }] };
+  seeingCodex(t, directory, [answer, answer]);
+  const asked = { kind: 'creature', brief: 'one hydra', count: 1 };
+  await assert.rejects(meshes.plan({ ...asked, brief: ' ' }), /Describe the set/);
+  await assert.rejects(meshes.plan({ ...asked, count: 40 }), /1 to 32/);
+  const assets = [{ prompt: 'Hydra: a swamp hydra', size: 6, build: 'hydra', heads: 3 }];
+  assert.deepEqual(await meshes.plan(asked), { style: 'Worn', assets });
+  assert.deepEqual(await meshes.plan({ ...asked, project: 'Breakwater' }), { style: undefined, assets }, 'the project has a style of its own');
+  assert.deepEqual(meshes.drafts().drafts, []);
+});
+
+test('generate.notify: once nothing is left to do, one note says how it all went', async t => {
+  const { db, previews, packs, pack } = fixture(t);
+  const told = [];
+  const meshes = meshJobs(db, previews, packs, {}, undefined, note => told.push(note));
+  t.after(() => meshes.shutdown());
+  const make = (prompt, more) => meshes.draft({ action: 'new', kind: 'prop', prompt, size: 1, imageModel: 'flux2', takes: 1, ...more });
+  await Promise.all([make('Key: iron', { auto: true, pack: pack.pack }), make('fail'), make('Stool: oak')]);
+  await meshes.wait();
+  await make('Lamp: brass');
+  await meshes.wait();
+  assert.deepEqual(told, [{ title: '3 generation jobs are done', body: '1 saved to a pack, 1 ready to look at, 1 failed.' }, { title: 'Lamp', body: 'Ready to look at.' }]);
+});
+
 test('generate.creature: a creature is drawn over its own pose, rigged by its build, and saved with its clips', async t => {
   const { db, directory, meshes, pack, packs } = fixture(t);
   const creature = { kind: 'creature', prompt: 'a gaunt wolf', size: 1.6, imageModel: 'flux2' };

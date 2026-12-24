@@ -355,6 +355,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
       return sendJson(res, 200, { draft: await meshes.draft(input) });
     }
   }
+  if (meshes && req.method === 'POST' && url.pathname === '/api/plans') return sendJson(res, 200, await meshes.plan(await readJson(req)));
   if (meshes && req.method === 'POST' && url.pathname === '/api/motions') {
     const input = await readJson(req);
     if (importing?.busy()) throw new Error('Stop the import before making or saving a motion');
@@ -515,7 +516,9 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
   const imports = importing && importJob(db, embedder, importing);
   const sounds = soundSettings && customPacks(db, soundSettings.file, soundSettings.generatedSounds);
   const generation = sounds && generationJobs(db, previewDir, sounds, soundSettings);
-  const meshes = sounds && meshJobs(db, previewDir, sounds, soundSettings, generation);
+  const meshes = sounds && meshJobs(db, previewDir, sounds, soundSettings, generation,
+    // The desktop window reads this line, and shows it when nobody is looking.
+    process.env.SUPPLYDROP_DESKTOP === '1' ? note => console.log(JSON.stringify({ notify: note })) : undefined);
   // Import embeds its packs itself. What was generated since is embedded when the assets are next listed, for the search after.
   let embedding;
   const embedGenerated = () => embedding ??= (async () => {

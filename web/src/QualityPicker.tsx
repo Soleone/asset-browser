@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { type MeshKind, type MeshQuality } from "@/api";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { elapsed } from "@/FetchActivity";
@@ -34,6 +34,7 @@ export function QualityPicker({
   usual: (quality: MeshQuality) => number | undefined;
   onChange: (value: Quality) => void;
 }) {
+  const budget = useId();
   const [preset, setPreset] = useState<Preset>("standard");
   const seconds = usual(value.quality);
   return (
@@ -53,10 +54,10 @@ export function QualityPicker({
       />
       <InputGroup>
         <InputGroupAddon>
-          <label htmlFor="triangle-budget">Triangle budget</label>
+          <label htmlFor={budget}>Triangle budget</label>
         </InputGroupAddon>
         <InputGroupInput
-          id="triangle-budget"
+          id={budget}
           type="number"
           required
           min={limits[0]}

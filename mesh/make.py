@@ -211,6 +211,15 @@ class LoadedModel:
         raise ModelStopped(f"The {kind} model stopped, usually because the GPU ran out of memory{free}")
 
     def ask(self, name, on_line=sys.stderr.write, **request):
+        """A model that stops gets one more try with a fresh start, since what filled the GPU is often gone by then. The
+        second try makes everything again, so on_line can hear of the same result twice."""
+        try:
+            self.request(name, on_line, request)
+        except ModelStopped as problem:
+            print(f"{problem}. Trying once more", file=sys.stderr, flush=True)
+            self.request(name, on_line, request)
+
+    def request(self, name, on_line, request):
         self.load(name)
         print(json.dumps(request, default=str), file=self.worker.stdin, flush=True)
         self.answer(on_line)
@@ -277,11 +286,18 @@ def free_gpu():
 
 def images(kind, out, prompt, model, takes, seed, skin_of, over, examples, animal):
     name = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "asset"
-    seeds = range(seed, seed + takes)
     figure = (animal if animal in POSES else "legs") if kind == "creature" else kind
     with original(skin_of, "reference.png") if skin_of else nullcontext([over or POSES.get(figure)]) as [pose]:
-        draw(model, on_line=relay, out=out, prompts={name: prompt}, seeds=list(seeds), pose=pose, examples=examples)
-    print(json.dumps({"images": [str(out / f"{name}-{s}.png") for s in seeds]}), flush=True)
+        drawn = set()
+
+        def on_line(line):
+            if not line.startswith("drawn: "):
+                relay(line)
+            elif line not in drawn:
+                drawn.add(line)
+                relay(json.dumps({"image": line.removeprefix("drawn: ").strip()}) + "\n")
+
+        draw(model, on_line=on_line, out=out, prompts={name: prompt}, seeds=list(range(seed, seed + takes)), pose=pose, examples=examples)
 
 
 def cut_out(image, out, skin_of):
@@ -599,11 +615,12 @@ def motion(out, body, prompt, duration, takes, seed, loop):
         # One write, since print adds the line break in a second one that another take could get in between.
         relay(json.dumps(result) + "\n")
 
-    fits = []
+    fits = {}
 
     def on_line(line):
         if line.startswith("take: "):
-            fits.append(pool.submit(fit, out / line.removeprefix("take: ").strip()))
+            if line not in fits:
+                fits[line] = pool.submit(fit, out / line.removeprefix("take: ").strip())
         else:
             relay(line)
 
@@ -614,7 +631,7 @@ def motion(out, body, prompt, duration, takes, seed, loop):
         loaded.ask("kimodo", on_line, out=out, prompt=prompt, duration=duration, takes=takes, seed=seed)
         print("phase: fit", flush=True)
         step("Putting it on Manny")
-    for done in fits:
+    for done in fits.values():
         done.result()
 
 

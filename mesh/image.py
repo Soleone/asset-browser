@@ -6,7 +6,7 @@ MIT); each runs in its own Python env. folder holds the model's files; flux2 com
 takes one JSON request per line on stdin and answers each with one JSON line; make.py keeps it running between jobs.
 
 {"out": <folder>, "prompts": {<name>: <full prompt>}, "seeds": [0, 1], "pose": <png> or null, "examples": [<png>]} writes
-<out>/<name>-<seed>.png and a .json beside each with prompt, seed, model and seconds. With a pose, the prompt redresses the
+<out>/<name>-<seed>.png and a .json beside each with prompt, seed, model and seconds, and says "drawn: <png>" after each. With a pose, the prompt redresses the
 figure in that image. examples are pictures that show the look. A failure ends the process.
 """
 import hashlib, json, os, sys, time
@@ -153,5 +153,6 @@ for line in sys.stdin:
             "batch_load_seconds": round(load_seconds, 2),
             "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
         }, indent=2))
+        print(f"drawn: {stem.with_suffix('.png')}", file=answers, flush=True)
     torch.cuda.empty_cache()
     answer()

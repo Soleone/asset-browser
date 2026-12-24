@@ -6,7 +6,15 @@ import {
   type MeshSnapshot,
   metahumanPreviewUrl,
 } from "@/api";
-import { chosenModel, draftState, nextStep, reachedStep, usualSeconds } from "@/mesh-jobs";
+import {
+  chosenModel,
+  draftFailed,
+  draftMatches,
+  draftState,
+  nextStep,
+  reachedStep,
+  usualSeconds,
+} from "@/mesh-jobs";
 
 const draft = (change: Partial<Draft> = {}): Draft => ({
   id: "a",
@@ -118,4 +126,25 @@ test("generate.models: without an earlier choice a model on this machine draws, 
   expect(chosenModel(offered("openai", "flux2"), "image", null).id).toBe("flux2");
   expect(chosenModel(offered("openai", "flux2"), "image", "openai").id).toBe("openai");
   expect(chosenModel(offered("openai"), "image", null).id).toBe("openai");
+});
+
+test("generate.find: every word has to be in the description, in any order", () => {
+  expect(draftMatches(draft({ prompt: "Iron Key: small" }), "key iron")).toBe(true);
+  expect(draftMatches(draft({ prompt: "Iron Key: small" }), "key gold")).toBe(false);
+  expect(draftMatches(draft(), "")).toBe(true);
+});
+
+test("generate.retry: an error or a rejected game mesh counts as failed, until something works on it", () => {
+  const finish = [{ id: "4", review: { ok: false, reason: "a hole" } }];
+  const rejected = draft({
+    takes: { image: [], cutout: [], mesh: [], finish },
+    pick: { image: "1", cutout: "2", mesh: "3", finish: "4" },
+  });
+  const stopped = draft({ error: { step: "mesh", message: "out of memory" } });
+  expect([rejected, stopped, draft()].map((one) => draftFailed(one, "waiting"))).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  expect(draftFailed(stopped, "working")).toBe(false);
 });

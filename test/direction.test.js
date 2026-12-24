@@ -41,9 +41,9 @@ test('draftStore preserves raw prompt, sends directed wording to draw, and ignor
     let drawnPrompt;
     await store.run(created.id, 'image', false, {
       onStep() {},
-      async draw({ prompt }) {
+      async draw({ prompt }, onPicture) {
         drawnPrompt = prompt;
-        return [{ bytes: Buffer.from('png'), seed: 83 }];
+        onPicture({ bytes: Buffer.from('png'), seed: 83 });
       },
     });
     assert.equal(drawnPrompt, direction.effective);

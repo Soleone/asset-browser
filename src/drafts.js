@@ -150,10 +150,10 @@ export function draftStore(root) {
     return save({ ...draft, error: undefined });
   }
 
-  function add(id, step, takes) {
+  function add(id, step, takes, pick = takes[0].id) {
     const draft = get(id);
     draft.takes[step].push(...takes);
-    choose(draft, step, takes[0].id);
+    choose(draft, step, pick);
     return save(draft);
   }
 
@@ -169,15 +169,17 @@ export function draftStore(root) {
       // A part is drawn from the picture of its whole, and changed like any other picture.
       const over = before?.picture ?? draft.whole;
       const effective = wording || (draft.direction?.effective ?? draft.prompt);
-      const started = Date.now();
-      const drawn = await draw({ kind: draft.kind, style: draft.style, assembly: draft.settings.assembly, build: draft.settings.build, heads: draft.settings.heads, prompt: change || effective, over: over && join(dir, over), part: !before && Boolean(draft.whole), examples: draft.examples?.map(file => join(dir, file)), reference: draft.reference && join(dir, referenceName), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length });
-      const seconds = (Date.now() - started) / 1000 / drawn.length;
       mkdirSync(join(dir, 'image'), { recursive: true });
-      return drawn.map(({ bytes, seed }) => {
+      const made = [];
+      // Each picture is kept as soon as it is there, so it can be looked at while the next one is drawn. The first is picked.
+      await draw({ kind: draft.kind, style: draft.style, assembly: draft.settings.assembly, build: draft.settings.build, heads: draft.settings.heads, prompt: change || effective, over: over && join(dir, over), part: !before && Boolean(draft.whole), examples: draft.examples?.map(file => join(dir, file)), reference: draft.reference && join(dir, referenceName), original: draft.skinOf && join(dir, 'original'), model: imageModel, takes, seed: draft.takes.image.filter(take => take.model === imageModel).length }, ({ bytes, seed }) => {
         const id = randomUUID();
         writeFileSync(join(dir, 'image', `${id}.png`), bytes);
-        return { id, model: imageModel, prompt: before ? before.prompt : effective, ...(change && { changes: [...(before.changes ?? []), change] }), seed, seconds, picture: `image/${id}.png` };
+        const take = { id, model: imageModel, prompt: before ? before.prompt : effective, ...(change && { changes: [...(before.changes ?? []), change] }), seed, picture: `image/${id}.png` };
+        made.push(take);
+        add(draft.id, 'image', [take], made[0].id);
       });
+      return made;
     },
     async cutout(draft, dir, { run, drawBack }) {
       const image = picked(draft, 'image');
@@ -321,7 +323,7 @@ export function draftStore(root) {
         tools.onStep(step);
         const draft = get(id);
         const takes = await make[step](draft, folder(id), { ...tools, through });
-        if (draft.takes[step].some(take => take.id === takes[0].id)) this.pick(id, step, takes[0].id);
+        if (get(id).takes[step].some(take => take.id === takes[0].id)) this.pick(id, step, takes[0].id);
         else add(id, step, takes);
         if (!through && stops.includes(step)) return;
       }

@@ -420,7 +420,25 @@ type NewDraft = DraftChanges & {
   direction?: ApprovedDirection;
   /** The project whose style and example pictures it is drawn with. */
   project?: string;
+  /** Where one made without stopping is saved. */
+  pack?: string;
 };
+export type PlannedAsset = {
+  prompt: string;
+  size: number;
+  glows?: boolean;
+  pivot?: Pivot;
+  underside?: string;
+  build?: string;
+  heads?: number;
+};
+/** The designs of a set, by a language model. Without a count, one for each thing the brief lists. */
+export const planSet = (input: {
+  kind: MeshKind;
+  brief: string;
+  count?: number;
+  project?: string;
+}) => api<{ style?: string; assets: PlannedAsset[] }>("/api/plans", input);
 const draftAction = (body: Record<string, unknown>) => api<{ draft: Draft }>("/api/drafts", body);
 export const createDraft = (input: NewDraft) => draftAction({ action: "new", ...input });
 export const createSkin = ({ pack, path }: Asset, look: string) =>
@@ -430,6 +448,8 @@ export const changeDraft = (id: string, changes: DraftChanges) =>
 /** Runs a step again, or the next open one, up to the next stop, or without stopping. */
 export const runDraft = (id: string, step?: DraftStep, auto?: boolean) =>
   draftAction({ action: "run", id, step, auto });
+/** Goes on where it failed, or builds a rejected mesh again. */
+export const retryDraft = (id: string) => draftAction({ action: "retry", id });
 export const pickTake = (id: string, step: DraftStep, take: string) =>
   draftAction({ action: "pick", id, step, take });
 /** Draws the picked picture again with one thing changed, as another take. */
@@ -503,6 +523,8 @@ export type MeshSnapshot = {
   };
   /** Who checks pictures and estimates sizes, the first choice first. */
   checkedBy: string[];
+  /** Who plans a set, the first choice first. */
+  plannedBy: string[];
   /** Moving the downloaded models to another folder. */
   move: { progress?: string; error?: string };
   setup: string | null;

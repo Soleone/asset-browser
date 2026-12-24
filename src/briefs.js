@@ -58,6 +58,7 @@ export function briefStore(db, root) {
       writeFileSync(picture(id), bytes);
       return id;
     },
+    projectBrief: name => findProject(db, name).brief,
     // How a project's pictures look: its style, if it has one, and its examples.
     look(name) {
       const { style, pictures = [] } = findProject(db, name).brief ?? {};

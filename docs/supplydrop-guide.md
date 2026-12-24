@@ -238,7 +238,9 @@ It becomes an animation in that pack, plays on Manny or any character with his b
 
 To add a saved motion to a game, set `characterSkeleton` in the project's `supplydrop.json` as above, open the project in Unreal and choose **Add to project** (or use `supplydrop fetch`). It becomes one animation in its own folder under `Generated/<pack>`. A motion that travels moves the character when the game uses root motion (a montage, or **Root Motion from Everything** in the Anim Blueprint) and stays in place when it doesn't. The skeleton has to be UE5 Manny's: Supplydrop compares every bone on every frame in the editor, and imports nothing when one is out of place. This needs the Blender in `meshModels`. Tested with Unreal 5.9.
 
-For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine. The smart [language model](#language-models) plans the designs and the small one checks the results, so the brief goes to the first, and the pictures and renders to the second. `--vision` picks another model for both. Pictures come from OpenAI, or from local FLUX.2 klein once Codex reaches its limit. Repeat `--images` to name your own order of models, like `--images flux3 --images flux2`, and pick the mesh model with `--mesh-model`; `supplydrop models list` has the ids. `--images local` is FLUX.2 klein and never draws with OpenAI. Do not run a second catalog writer.
+To make several assets that belong together, choose **A set** above the form, describe it and press **Plan the set**. The smart [language model](#language-models) writes a list for you to correct; nothing is made until you press **Make**. Each asset is then drawn, built, checked and saved to the pack on its own, also after a restart. What failed is under **Failed**, where one button tries all of it again. A set has no parts that fit each other, like a chest and its lid: use a collection for those.
+
+For an unattended collection, keep the updated Browse server open on the GPU machine. Run the updated CLI in WSL on that same machine. The smart [language model](#language-models) plans the designs and the small one checks the results, so the brief goes to the first, and the pictures and renders to the second. `--vision` picks another model for both. Pictures come from the model that drew last on this server. If that is OpenAI, local FLUX.2 klein takes over once Codex reaches its limit. Repeat `--images` to name your own order of models, like `--images flux3 --images flux2`, and pick the mesh model with `--mesh-model`; `supplydrop models list` has the ids. `--images local` is FLUX.2 klein and never draws with OpenAI. Do not run a second catalog writer.
 
 ```sh
 supplydrop generate collection 'Ten distinct medieval dungeon keys, one per faction, 15 cm tall' --kind prop --pack 'Dungeon Keys' --count 10 --server 4318 --auto
@@ -321,7 +323,7 @@ Generating asks for a model by role, and `llms` says who fills it. The agent cho
 
 | Role | What it does | Without it |
 | --- | --- | --- |
-| `smart` | Plans a collection from its brief | No collections |
+| `smart` | Plans a collection or a set from its description | No collections or sets |
 | `small` | Checks pictures and game meshes, estimates sizes, finds the colors that glow | Pick and check yourself, enter sizes, choose the colors that glow |
 
 Each is a list of `provider:model:effort`, the first choice first. The next one is asked while the one before isn't installed, isn't signed in or is at its usage limit or out of credit; any other failure shows as it is. `codex` uses your ChatGPT plan and `claude` your Claude plan. `pi` reaches every provider Pi is signed in to, with the name from `pi --list-models`, like `pi:openrouter/particle-ai/particle-1:free:low`; it can cost money per use, and a `small` model has to see images. Restart Supplydrop after a change.

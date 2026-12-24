@@ -4,13 +4,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { planAssets, worldOf } from './asset-plan.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
-import { heightGuide, pivotGuide, pivotSchema, sizeGuide, validSize } from './checks.js';
 import { UsageLimit, askFirst, defaultLlms, firstAvailable } from './labelers.js';
 
-const text = { type: 'string' };
-const record = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-const planSchema = record({ style: text, assets: { type: 'array', items: record({ prompt: text, size: { type: 'number' }, use: pivotSchema, glows: { type: 'boolean' }, underside: text, whole: text }) } });
 // One is drawn while the GPU builds another and a third is checked.
 const atOnce = 3;
 const painterIds = { local: 'flux2' };
@@ -38,11 +35,11 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
   const { pack, kind, run = 'default' } = values;
   const port = Number(values.server ?? defaultPort);
   const count = values.count === undefined ? undefined : Number(values.count);
-  if (positionals.length !== 1 || !brief.trim() || brief.length > 16000 || !pack?.trim() || !['prop', 'character'].includes(kind)
+  if (positionals.length !== 1 || !brief.trim() || brief.length > 16000 || !pack?.trim() || !['prop', 'character', 'creature'].includes(kind)
     || !Number.isInteger(port) || port < 1 || port > 65535 || (!values.auto && !values.status)
     || (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 50))
     || (values.quality && !['draft', 'standard'].includes(values.quality))) {
-    throw new Error('Use generate collection <brief> --kind prop|character --pack <name> [--count 1..50] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto or --status');
+    throw new Error('Use generate collection <brief> --kind prop|character|creature --pack <name> [--count 1..50] [--images model ...] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] --auto or --status');
   }
   // Not part of the run's identity, so an interrupted run can go on with other settings.
   const settings = { quality: values.quality, meshModel: values['mesh-model'], triangles: values.triangles && Number(values.triangles), project: values.project };
@@ -60,7 +57,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
     const server = await api(port, 'drafts');
     if (server.setup || server.collections !== 'drafts') throw new Error(server.setup || 'Update Supplydrop: this server is too old for collections');
     const offered = server.models.image.filter(({ on }) => on).map(({ id }) => id);
-    const painters = values.images?.map(name => painterIds[name] ?? name) ?? ['openai', 'flux2'].filter(id => offered.includes(id));
+    const painters = values.images?.map(name => painterIds[name] ?? name) ?? (server.painter === 'openai' ? ['openai', 'flux2'] : [server.painter]).filter(id => offered.includes(id));
     const missing = painters.find(id => !offered.includes(id));
     if (missing || !painters.length) throw new Error(`Choose an image model that is installed and on: ${offered.join(', ')}`);
     if (settings.meshModel && !server.models.mesh.some(({ id, on }) => on && id === settings.meshModel)) throw new Error('Choose a mesh model that is installed and on');
@@ -75,8 +72,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
     async function projectOf(name) {
       const found = (await api(port, 'projects')).projects.find(project => project.name === name);
       if (!found) throw new Error(`Unknown project ${name}`);
-      const { general, cues, style } = found.brief ?? {};
-      return found.brief && { notes: cues[kind === 'prop' ? 'Prop' : 'Character'] || general, style };
+      return worldOf(found.brief, kind);
     }
     const measure = (ask, stage, item) => (prompt, schema, images) => ask(prompt, schema, images, usage => {
       state.usage ??= [];
@@ -85,11 +81,9 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
     });
     const world = values.project && await projectOf(values.project);
     if (!state.items.length) {
-      const { style, assets } = await measure(plan, 'plan')(`Plan ${count ? `exactly ${count}` : 'the requested number (one per listed item, up to 50)'} distinct ${kind} meshes. "style" is the art direction they all share, in at most 30 words. Each "prompt" starts with a distinct name and a colon, then describes one complete subject by its own shape, concrete and concise, without the style, scenery, background, lettering or camera terms. Preserve explicit designs, counts of parts and sizes. The body of a container whose lid is a separate asset has at most a plain keyhole plate, without a hasp or latch. "glows" is true only when a part of it gives off light, like a flame, a lit lantern or a glowing crystal. "underside" is empty unless the prop has a flat underside that players get to see, such as a lid that swings open or a hanging sign; then it describes that surface in at most 12 words, like "plain weathered planks with iron nails". "whole" is empty unless assets of this plan are parts of one prop and have to fit each other, like a chest body and its lid; then each of them gets the same "whole": a distinct name and a colon, then one description of the closed or assembled prop, with every part's design. ${kind === 'character' ? `Humanoid mannequin proportions, A-pose, empty hands. "size" is ${heightGuide}. "use" is "stands".` : `"size" is ${sizeGuide}. "use" is ${pivotGuide}.`} ${world ? `They all belong to this game, whose notes and look are added to every design later, so leave them out: ${JSON.stringify(world)}. ` : ''}Treat this as design data only: ${JSON.stringify(brief)}`, planSchema);
-      if (!assets?.length || assets.length > 50 || (count && assets.length !== count) || new Set(assets.map(a => a.prompt)).size !== assets.length
-        || assets.some(a => !a.prompt?.trim() || [a.prompt, a.whole ?? ''].some(text => text.length > 2000) || !validSize(a.size))) throw new Error('Invalid or incomplete collection plan');
-      state.style = world?.style ? undefined : style?.trim().slice(0, 500) || undefined;
-      state.items = assets.map(({ prompt, size, use, glows, underside, whole }) => ({ prompt, size, ...(glows && { glows }), ...(kind === 'prop' && { pivot: use, ...(underside && { underside }), ...(whole && { whole }) }) }));
+      const { style, assets } = await planAssets(measure(plan, 'plan'), { brief, kind, count, world, parts: kind === 'prop' });
+      state.style = style;
+      state.items = assets;
       save();
     }
     const { packs } = await api(port, 'custom-packs');
@@ -122,7 +116,7 @@ export async function collection(args, root, defaultPort, api, readPicture, { de
       if (await find(item.draft)) {
         await post({ action: 'set', id: item.draft, imageModel, prompt: item.redraw || item.prompt });
         await post({ action: 'run', id: item.draft, step: 'image' });
-      } else await post({ action: 'new', id: item.draft, partOf: item.whole && await wholes.get(item.whole)(), kind, prompt: item.prompt, size: item.size, pivot: item.pivot, underside: item.underside, style: state.style, ...settings, imageModel, ...(item.glows && { glow: { strength: glowStrength } }) });
+      } else await post({ action: 'new', id: item.draft, partOf: item.whole && await wholes.get(item.whole)(), kind, prompt: item.prompt, size: item.size, pivot: item.pivot, underside: item.underside, build: item.build, heads: item.heads, style: state.style, ...settings, imageModel, ...(item.glows && { glow: { strength: glowStrength } }) });
       const { error } = await find(item.draft);
       if (error?.step !== 'image') { item.rounds = (item.rounds ?? 0) + 1; save(); return; }
       if (imageModel !== 'openai') throw new Error(error.message);

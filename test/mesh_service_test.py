@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 MESH = Path(__file__).resolve().parents[1] / 'mesh'
-# Seed 1 crashes; every other take answers.
+# Seed 1 crashes, and seed 2 the first time; every other take answers.
 TRELLIS = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -19,6 +19,7 @@ for line in sys.stdin:
     out = Path(request['out'])
     out.parent.mkdir(parents=True, exist_ok=True)
     if request['seed'] == 1: os.abort()
+    if request['seed'] == 2 and Path(os.environ['LOADS']).read_text() == 'x': os.abort()
     for suffix in ['.ply', '.material.npy', f"_{request['lows'][0]}.ply"]: out.with_name(out.name + suffix).write_text('x')
     out.with_name(out.name + '.json').write_text(json.dumps(dict(seed=request['seed'], pipeline_type=request['type'], model='fake',
                                                                 open_edges={request['lows'][0]: 3},
@@ -48,7 +49,12 @@ import json, os, sys
 with open(os.environ['LOADS'], 'a') as loads: loads.write('p')
 print('{}', flush=True)
 for line in sys.stdin:
+    request = json.loads(line)
     print('step: Drawing', flush=True)
+    for name in request['prompts']:
+        for seed in request['seeds']:
+            if seed == 1 and open(os.environ['LOADS']).read() == 'p': sys.exit(1)
+            print(f"drawn: {request['out']}/{name}-{seed}.png", flush=True)
     print('{}', flush=True)
 '''
 BLENDER = '''#!/usr/bin/env python3
@@ -106,12 +112,22 @@ class ServiceTest(unittest.TestCase):
     def loads(self):
         return (self.root / 'loads').read_text()
 
+    def test_a_model_that_stops_gets_one_more_try(self):
+        self.assertEqual(self.mesh(seed=2), [{'open_edges': 3}, {'end': None}])
+        self.assertEqual(self.loads(), 'xx')
+
+    def test_each_picture_is_told_once_as_soon_as_it_is_drawn(self):
+        *pictures, end = self.ask('images', 'prop', self.root / 'drawn', 'an urn', '--takes', 2)
+        self.assertIsNone(end['end'])
+        self.assertEqual([Path(picture['image']).name for picture in pictures], ['an-urn-0.png', 'an-urn-1.png'])
+        self.assertEqual(self.loads(), 'pp', 'it stopped before the second picture')
+
     def test_a_crash_fails_only_its_step_and_the_model_reloads(self):
         self.assertEqual(self.ask('load', 'trellis2'), [{'end': None}])
         self.assertRegex(self.mesh(seed=1)[-1]['end'], r'GPU ran out of memory\. 15 GB of video memory were free')
-        self.assertEqual(self.loads(), 'x')
-        self.assertEqual(self.mesh(), [{'open_edges': 3}, {'end': None}])
         self.assertEqual(self.loads(), 'xx')
+        self.assertEqual(self.mesh(), [{'open_edges': 3}, {'end': None}])
+        self.assertEqual(self.loads(), 'xxx')
 
     def test_steps_run_one_at_a_time_and_only_one_model_stays_loaded(self):
         for model in ['trellis2', 'trellis2', 'pixal3d']:
@@ -142,7 +158,7 @@ class ServiceTest(unittest.TestCase):
         *takes, end = motion('walk')
         self.assertIsNone(end['end'])
         self.assertEqual([Path(take['glb']).name for take in takes], ['0.glb', '1.glb'])
-        first, end = motion('fail')
+        first, *_, end = motion('fail')
         self.assertEqual(Path(first['glb']).name, '0.glb')
         self.assertIn('The motion model stopped', end['end'])
 

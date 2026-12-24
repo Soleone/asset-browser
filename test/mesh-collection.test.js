@@ -20,7 +20,7 @@ const judge = ({ picture = () => true, mesh = () => true, prompts = ['Silver: a 
   const usable = picture(question);
   return { pictures: images.map((_, i) => ({ image: i + 1, usable, reason: usable ? 'whole' : 'wrong part' })), pick: usable ? 1 : 0, redraw: usable ? '' : 'a flat slab' };
 };
-const offered = { collections: 'drafts', models: { image: [{ id: 'openai', on: true }, { id: 'flux2', on: true }], mesh: [] } };
+const offered = { collections: 'drafts', painter: 'flux2', models: { image: [{ id: 'openai', on: true }, { id: 'flux2', on: true }], mesh: [] } };
 const keys = ['two keys', '--kind', 'prop', '--pack', 'Keys', '--count', '2', '--images', 'local', '--auto'];
 const savedMeshes = (packs, title) => readdirSync(packs.target(packs.list().find(pack => pack.title === title).pack).directory).filter(name => name.endsWith('.glb')).sort();
 
@@ -166,6 +166,14 @@ else console.log(JSON.stringify({ is_error: false, usage: { input_tokens: 7 }, s
   const state = await collection([...args.slice(0, -5), '--status'], directory, 4318);
   assert.deepEqual(state.items, [{ prompt: 'Barrel', size: 1 }]);
   assert.equal(state.usage[0].input_tokens, 7);
+});
+
+test('collection: without a choice, it draws with what drew last, and never with OpenAI on its own', async t => {
+  const { directory, packs, meshes } = fixture(t);
+  const [api, picture] = collectionServer(() => meshes, packs);
+  const usual = async (...args) => ({ ...await api(...args), ...(!args[2] && args[1] === 'drafts' && { painter: 'flux2' }) });
+  await collection(keys.filter(arg => !['--images', 'local'].includes(arg)), directory, 4318, usual, picture, { decide: judge(), poll: 5 });
+  assert.deepEqual(meshes.drafts().drafts.map(draft => draft.takes.image[0].model), ['flux2', 'flux2']);
 });
 
 test('collection: draw with OpenAI, then locally once it is at its usage limit', async t => {

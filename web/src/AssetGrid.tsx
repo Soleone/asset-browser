@@ -1,14 +1,16 @@
 import { Box, LoaderCircle, PawPrint, PersonStanding } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { type Draft, type MeshKind, type MeshSnapshot, stopMesh, takeUrl } from "@/api";
+import { type Draft, type MeshKind, type MeshSnapshot, retryDraft, stopMesh, takeUrl } from "@/api";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   activeMesh,
+  draftFailed,
+  draftMatches,
   draftState,
   draftStatus,
   draftTitle,
-  failedCheck,
   pickedTake,
 } from "@/mesh-jobs";
 
@@ -18,7 +20,7 @@ const filters = [
   { value: "waiting", label: "Waiting for you" },
   { value: "working", label: "Working" },
   { value: "saved", label: "In a pack" },
-  { value: "failed", label: "Failed the check" },
+  { value: "failed", label: "Failed" },
 ] as const;
 
 export function AssetPicture({ draft }: { draft: Draft }) {
@@ -46,6 +48,7 @@ export function AssetGrid({
   state,
   onOpen,
   onError,
+  refresh,
   children,
 }: {
   kind: MeshKind;
@@ -54,18 +57,33 @@ export function AssetGrid({
   state: MeshSnapshot;
   onOpen: (id: string) => void;
   onError: (message: string) => void;
+  refresh: () => Promise<void>;
 }) {
   const [filter, setFilter] = useState<(typeof filters)[number]["value"]>("all");
+  const [words, setWords] = useState("");
+  const [retrying, setRetrying] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const assets = state.drafts
-    .filter((draft) => draft.kind === kind)
+    .filter((draft) => draft.kind === kind && draftMatches(draft, words.trim()))
     .map((draft) => ({ draft, at: draftState(draft, state.jobs) }));
   const inFilter = (value: typeof filter) =>
     assets.filter(
       ({ draft, at }) =>
-        value === "all" || (value === "failed" ? failedCheck(draft) : at === value),
+        value === "all" || (value === "failed" ? draftFailed(draft, at) : at === value),
     );
   const matching = inFilter(filter);
+  const retryAll = async () => {
+    onError("");
+    setRetrying(true);
+    try {
+      for (const { draft } of matching) await retryDraft(draft.id);
+    } catch (problem) {
+      onError((problem as Error).message);
+    } finally {
+      await refresh();
+      setRetrying(false);
+    }
+  };
   const others = state.jobs.filter((job) => activeMesh(job) && !job.draft);
   return (
     <div className="flex flex-col gap-4">
@@ -112,11 +130,29 @@ export function AssetGrid({
             ))}
           </TabsList>
         </Tabs>
-        {children}
+        <div className="flex flex-wrap items-center gap-2">
+          {filter === "failed" && matching.length > 0 && (
+            <Button size="sm" disabled={retrying} onClick={() => void retryAll()}>
+              {matching.length === 1 ? "Try it again" : `Try all ${matching.length} again`}
+            </Button>
+          )}
+          <Input
+            type="search"
+            aria-label="Find an asset"
+            placeholder="Find"
+            className="w-40"
+            value={words}
+            onChange={(event) => {
+              setWords(event.target.value);
+              setShown(PAGE);
+            }}
+          />
+          {children}
+        </div>
       </div>
       {matching.length === 0 ? (
         <p className="max-w-prose py-12 text-sm text-muted-foreground">
-          {assets.length
+          {assets.length || words
             ? "Nothing here right now."
             : `Describe your first ${kind}. You get pictures to pick from, then a mesh to look at, and you save it to a pack once you like it.`}
         </p>
