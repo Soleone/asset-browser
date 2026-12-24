@@ -9,7 +9,7 @@ from plant import strain
 from reptile import about, bend_leg, keyed, turn, unit
 from straighten import Reject
 from weights import along as bone_shares, step
-from wing import Wing, fold_alike
+from wing import Wing, beat, fold_alike
 from wing_paint import grow
 FPS = 24
 SIDES = {'Left': 1, 'Right': -1}
@@ -36,9 +36,9 @@ ACTIONS = {
  'Threat': dict(end=60, move={0:(0,0,0),12:(0,.03,.0),48:(0,.03,.0),60:(0,0,0)}, turn={0:(0,0,0),12:(-16,0,0),24:(-12,4,3),36:(-17,-4,-3),48:(-14,0,0),60:(0,0,0)}, neck={0:(0,0),12:(-12,0),24:(6,6),36:(-10,-6),48:(4,0),60:(0,0)},
   head={0:(0,0),12:(10,0),24:(-6,8),36:(10,-8),48:(-4,0),60:(0,0)}, jaw={0:0,10:4,16:32,26:28,30:6,36:32,46:26,54:0,60:0}, tail={0:(0,0),12:(-12,0),24:(-6,14),36:(-12,-14),60:(0,0)},
   wing={0:(8,0,0,1),12:(34,8,24,.12),20:(26,8,24,.2),28:(38,8,24,.08),36:(28,8,24,.2),46:(36,8,24,.12),60:(8,0,0,1)}),
- 'Hover': dict(still=HOVER, end=48, move={0:(0,0,FLY),12:(.02,0,FLY),36:(-.02,0,FLY),48:(0,0,FLY)}, turn={0:(-30,0,0),12:(-28,2,4),24:(-31,0,0),36:(-28,-2,-4),48:(-30,0,0)}),
- 'Fly': dict(still=FLIGHT, end=48, move={0:(0,0,FLY),12:(.015,0,FLY),36:(-.015,0,FLY),48:(0,0,FLY)}, turn={0:(2,0,0),12:(2,1,5),36:(2,-1,-5),48:(2,0,0)}),
- 'Glide': dict(still=GLIDE, end=72, move={0:(0,0,FLY),18:(.03,0,above(.02)),36:(0,0,FLY),54:(-.03,0,above(.02)),72:(0,0,FLY)}, turn={0:(4,0,0),18:(5,3,11),36:(4,0,0),54:(5,-3,-11),72:(4,0,0)}, wing={0:(9,6,2,0),20:(12,6,3,0),40:(8,8,1,.04),58:(12,6,3,0),72:(9,6,2,0)}, tail={0:(0,0),18:(2,8),54:(2,-8),72:(0,0)}),
+ 'Hover': dict(still=HOVER, end=96, move={0:(0,0,FLY),24:(.03,.01,above(.02)),48:(0,0,above(-.01)),72:(-.03,-.01,above(.02)),96:(0,0,FLY)}, turn={0:(-30,0,0),24:(-27,3,6),48:(-32,0,0),72:(-27,-3,-6),96:(-30,0,0)}, neck={0:(14,0),14:(12,0),24:(10,14),40:(12,12),52:(17,0),64:(11,-14),82:(12,-10),96:(14,0)}, head={0:(12,0),12:(12,0),21:(10,16),40:(16,10),50:(13,0),61:(10,-16),82:(14,-8),96:(12,0)}, tail={0:(-14,0),26:(-10,9),50:(-17,0),74:(-10,-9),96:(-14,0)}),
+ 'Fly': dict(still=FLIGHT, end=96, move={0:(0,0,FLY),24:(.025,0,above(.01)),48:(0,0,FLY),72:(-.025,0,above(.01)),96:(0,0,FLY)}, turn={0:(2,0,0),24:(3,3,9),48:(1,0,0),72:(3,-3,-9),96:(2,0,0)}, neck={0:(-6,0),16:(-5,8),30:(-8,8),48:(-6,0),64:(-3,-8),78:(-7,-8),96:(-6,0)}, head={0:(-2,0),13:(0,9),30:(-2,5),40:(6,-3),52:(4,3),61:(0,-9),78:(-3,-5),96:(-2,0)}, tail={0:(0,0),28:(3,10),52:(-2,0),76:(3,-10),96:(0,0)}),
+ 'Glide': dict(still=GLIDE, end=72, move={0:(0,0,FLY),18:(.03,0,above(.02)),36:(0,0,FLY),54:(-.03,0,above(.02)),72:(0,0,FLY)}, turn={0:(4,0,0),18:(5,3,11),36:(4,0,0),54:(5,-3,-11),72:(4,0,0)}, neck={0:(-6,0),14:(-5,9),30:(-9,6),50:(-5,-9),64:(-8,-5),72:(-6,0)}, head={0:(-2,0),11:(0,12),26:(8,8),36:(4,-2),47:(0,-12),62:(-4,-4),72:(-2,0)}, leg={0:(.75,.3,0),22:(.70,.36,.02),46:(.77,.27,0),72:(.75,.3,0)}, wing={0:(9,6,2,0),20:(12,6,3,0),40:(8,8,1,.04),58:(12,6,3,0),72:(9,6,2,0)}, tail={0:(0,0),18:(2,8),54:(2,-8),72:(0,0)}),
  'TakeOff': dict(still=HOVER, end=48, move={0:(0,0,0),10:(0,.02,-.09),15:(0,-.02,.10),24:(0,0,.30),36:(0,0,above(.04)),48:(0,0,FLY)}, turn={0:(0,0,0),10:(12,0,0),15:(-36,0,0),30:(-34,0,0),48:(-30,0,0)}, neck={0:(0,0),10:(-14,0),16:(16,0),48:(14,0)}, head={0:(0,0),48:(12,0)}, tail={0:(0,0),12:(10,0),20:(-20,0),48:(-14,0)},
   level={0:0,12:0,24:.4,48:.4}, air={0:0,12:0,16:1,48:1}, leg={0:(.25,.7,0),16:(.3,.95,0),30:(.25,.7,0),48:(.25,.7,0)}, wing={0:(8,0,0,1),9:(44,0,14,.1),12:(40,2,10,0),48:(8,4,8,0)}, flap={0:0,9:0,13:46,24:50,48:40}),
  'Land': dict(still=HOVER, end=48, move={0:(0,0,FLY),14:(0,0,.22),22:(0,0,.03),26:(0,.01,-.07),34:(0,0,.01),48:(0,0,0)}, turn={0:(-30,0,0),16:(-40,0,0),25:(-4,0,0),31:(6,0,0),48:(0,0,0)}, neck={0:(14,0),16:(20,0),27:(-8,0),48:(0,0)}, head={0:(12,0),30:(0,0),48:(0,0)}, tail={0:(-14,0),16:(-26,0),28:(8,0),48:(0,0)},
@@ -140,13 +140,13 @@ class Rig:
         self.v, self.f, held = grow(bpy.data.objects['Creature'], list(self.wings.values()), self.edges())
         self.w = np.zeros((len(self.v), len(self.names)))
         self.w[:self.count] = own
-        for (ids, share), b in zip(held, self.wing_bones.values()):
-            self.w[ids, 1] = share[:, 0]
-            self.w[ids, b:b + share.shape[1] - 1] = share[:, 1:]
+        for wing, on, b in zip(self.wings.values(), held, self.wing_bones.values()):
+            wing.carry(self.v, self.w, b, on, self.count)
         np.put_along_axis(self.w, np.argsort(self.w, 1)[:, :-4], 0, 1)
         self.w /= self.w.sum(1, keepdims=True)
         only = lambda ids: self.w[:, ids].sum(1)
-        self.trunk = np.flatnonzero(self.w[:, 1] > 0.9)[::2]
+        trunk = [1, *self.wing_bones.values()]
+        self.trunk = np.flatnonzero(only(trunk) > 0.9)[::2]
         self.front = np.flatnonzero(only([*self.neck, self.head, self.jaw]) > 0.6)[::2]
         self.rear = [np.flatnonzero(only([b]) > 0.5)[::2] for b in self.tail]
         self.ends = np.concatenate([self.front, *self.rear])
@@ -157,7 +157,7 @@ class Rig:
         for k in range(3):
             np.add.at(normals, self.f[:, k], n)
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
-        body = np.flatnonzero((np.arange(len(self.v)) < self.count) & (only([1, *self.neck, *self.tail, *(b for f in self.leg_bones.values() for b in (f, f + 1))]) > 0.8))[::3]
+        body = np.flatnonzero((np.arange(len(self.v)) < self.count) & (only([*trunk, *self.neck, *self.tail, *(b for f in self.leg_bones.values() for b in (f, f + 1))]) > 0.8))[::3]
         costs = []
         for wing, (ids, share) in zip(self.wings.values(), held):
             costs.append(wing.folds(self.v[ids], share, self.v[body], normals[body]))
@@ -243,9 +243,7 @@ class Rig:
     def pose(self, c, steps=None):
         """steps: how far each foot is from its place, as (out, back, up, toes down). Returns the joints, the skin and how far a foot misses its place."""
         A = np.tile(np.eye(4), (len(self.names), 1, 1))
-        beat = c['beat']
-        # the wings come down faster than they go up
-        beat = 2 * np.pi * (beat / 0.9 if beat < 0.45 else 0.5 + (beat - 0.45) / 1.1)
+        wings, high = beat(c['beat'], c['wing'], c['flap'])
         pitch, yaw, roll = c['turn']
         pitch += c['level'] * self.lean
         middle = self.bind[1, :3, 3]
@@ -253,9 +251,11 @@ class Rig:
         A[1] = about(pivot, turn(0, yaw, 0) @ turn(pitch, 0, 0) @ turn(0, 0, roll))
         move = np.array(c['move'])
         # each beat lifts it
-        move[2] -= 0.0011 * c['flap'] * np.cos(beat)
+        move[2] -= 0.0011 * c['flap'] * high
         A[1, :3, 3] += move * self.long
         A[1, 2, 3] -= (1 - c['air']) * self.sink
+        # the skin around the shoulders goes along until the wings are placed
+        A[list(self.wing_bones.values())] = A[1]
         self.bend(A, c, 0, np.zeros(len(self.tail)))
         upper = [i for i in range(1, len(self.names)) if not any(b <= i < b + 4 for b in self.leg_bones.values())]
         place = {}
@@ -284,13 +284,13 @@ class Rig:
                 self.bend(A, c, lift, lifts)
             self.lay_tail(A, c, lift, lifts)
             A[upper, 2, 3] += max(-0.004 - self.skin(A, self.ends)[:, 2].min(), 0)
-        self.beat_wings(A, c, beat)
+        self.beat_wings(A, c, *wings)
         miss = 0
         for s, j in self.legs.items():
             sign, b, long = (1 if s == 'Left' else -1, self.leg_bones[s], self.leg_long(j))
             back, down, out = c['leg']
             hip = A[1, :3, :3] @ j[0] + A[1, :3, 3]
-            hung = A[1, :3, :3] @ (j[0] + long * np.array([sign * out, back, -down])) + A[1, :3, 3]
+            hung = A[1, :3, :3] @ (j[0] + long * np.array([sign * out, back + sign * c.get('kick', 0), -down])) + A[1, :3, 3]
             goal = (1 - c['air']) * place[s] + c['air'] * hung
             tilt = steps[s][3] if steps else 0
             toes = c['air'] * c['toe'] + (1 - c['air']) * tilt
@@ -365,13 +365,7 @@ class Rig:
             A[b] = A[hold] @ about(self.bind[b, :3, 3], turn(0, side - left / len(self.tail), 0) @ turn(up, 0, 0) @ turn(0, -side, 0))
             hold = b
 
-    def beat_wings(self, A, c, beat):
-        up, back, twist, fold = c['wing']
-        flap = c['flap']
-        up += flap * np.cos(beat)
-        fold = fold + 0.3 * min(flap / 40, 1) * max(-np.sin(beat), 0) * (1 - fold)
-        twist -= 0.3 * flap * np.sin(beat)
-        bend = -0.5 * flap * np.sin(beat)
+    def beat_wings(self, A, c, up, back, twist, fold, bend):
         # a back that stood up straight lies level in the air, but an open wing stays as it was
         level = turn(-c['level'] * self.lean * (1 - fold) * (1 - c['limp']), 0, 0)
         for s, wing in self.wings.items():
@@ -389,8 +383,20 @@ class Rig:
     def leg_long(self, j):
         return np.linalg.norm(j[1] - j[0]) + np.linalg.norm(j[2] - j[1]) + np.linalg.norm(j[3] - j[2])
 
+def lively(rig, poses):
+    """Every beat of the wings goes through the whole body: it rocks, the head stays calm, the tail pumps and the feet dangle, each a little later."""
+    out = []
+    for i, p in enumerate(poses):
+        w, much = 2 * np.pi * i / BEAT[rig.kind], p['air'] * (1 - p['limp']) * p['flap'] / 40
+        late = lambda by: much * np.sin(w - by)
+        (pitch, *turns), (nod, aside), (chin, look), (up, left), (back, down, wide) = (p[k] for k in ('turn', 'neck', 'head', 'tail', 'leg'))
+        out.append(dict(p, turn=(pitch + 4 * late(0.5), *turns), neck=(nod - 5 * late(0.8), aside), head=(chin + 3 * late(1.6), look), tail=(up + 8 * late(1.8), left),
+            leg=(back + 0.08 * late(2.2), down + 0.06 * late(1.4), wide), kick=0.07 * much * np.sin(w / 2 + 0.6), toe=p['toe'] + 12 * late(2.8)))
+    return out
+
 def trailing(rig, poses, loops=False):
     """Each joint of the neck and the tail follows a little later than the one before it. Counts the beats of the wings."""
+    poses = lively(rig, poses)
     n = np.arange(len(poses))
     last = len(poses) - 1
     before = lambda x, k: x[(n - k) % last if loops else np.maximum(n - k, 0)]
@@ -426,7 +432,7 @@ def walk(rig, G, reach):
         saw = ((2 * t + 0.1) % 1)
         thrust = G['bob'] * (saw / 0.7 if saw < 0.7 else 1 - step((saw - 0.7) / 0.3))
         frames.append((dict(REST, move=(0.02 * np.sin(w), 0, 0.012 * np.cos(2 * w) - 0.015), turn=(1.5 * np.sin(2 * w), 4 * np.cos(w), 4 * np.sin(w)), neck=(14 * (0.5 - thrust), -4 * np.cos(w)), head=(-14 * (0.5 - thrust), 0),
-            tail=(2 * np.sin(2 * w), 12 * np.cos(w))), steps))
+            tail=(2 * np.sin(2 * w), 12 * np.cos(w)), wing=(8 + 2 * np.sin(2 * w), 0, 0, 0.98 - 0.02 * np.sin(2 * w))), steps))
     done = [rig.pose(c, s) for c, s in zip(trailing(rig, [c for c, _ in frames], True), [s for _, s in frames])][:-1]
     A, P, miss = zip(*done)
     return A, P, reach * long / duty * FPS / n, max(miss)
@@ -454,7 +460,7 @@ def animate(rig):
     # it looks around in short jerks
     look = keyed(dict(neck={0:(0,0),10:(0,0),14:(-4,14),34:(-4,14),38:(3,-10),56:(3,-10),60:(-2,4),80:(-2,4),84:(0,0),96:(0,0)}, head={0:(0,0),11:(0,0),14:(0,12),34:(2,10),37:(4,-12),56:(0,-10),59:(0,8),80:(0,6),84:(0,0),96:(0,0)}), REST, 97)
     calm = 1 if kind == 'bird' else 0.7
-    idle = [dict(p, move=(0, 0, 0.004 * np.sin(2 * x)), turn=(1.2 * np.sin(2 * x), 0, 0), neck=calm * p['neck'], head=calm * p['head'], tail=(3 * np.sin(2 * x), 5 * np.sin(x)), jaw=0,
+    idle = [dict(p, move=(0.012 * np.sin(x), 0, 0.006 * np.sin(2 * x)), turn=(1.6 * np.sin(2 * x), 1.5 * np.sin(x - 0.5), 1.5 * np.sin(x)), neck=calm * p['neck'], head=calm * p['head'], tail=(3 * np.sin(2 * x), 5 * np.sin(x)), jaw=0,
         wing=(8, 0, 0, 1 - 0.05 * max(np.sin(3 * x), 0) ** 6)) for p, x in zip(look, b)]
     clips = {}
     A, P, miss = zip(*(rig.pose(c) for c in trailing(rig, idle, True)))

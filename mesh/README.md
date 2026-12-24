@@ -137,12 +137,15 @@ which it finds as thin dark lines in the picture. `import_generated.py` gives it
 Wings of feathers or skin are built, not taken from the mesh: TRELLIS makes them one lumpy sheet that tears at the shoulder and
 crumples when it folds. The old wings only give their length and their colors. `plumage.py` builds 28 long feathers per wing with
 three rows of shorter ones on top and one below, or an arm, four fingers and the skin between them. `wing_paint.py` paints
-both and puts that beside the body's own textures, which become twice as wide. `wing.py` is the rig: feathers turn in small groups
+both and puts that beside the body's own textures, which become twice as wide. The arm does not just stick in the back: skin runs
+from the body into it, in the body's own colors where it starts, and a shoulder blade under both takes the skin of the back along
+with every beat. `wing.py` is the rig: feathers turn in small groups
 and slide over each other, and skin sinks between the fingers when they close and fills with air when they beat. It searches for the
 way to fold both wings that keeps them closest to the body without going into it. Two wings add about 5,000 triangles with
-feathers and 9,000 with skin.
+feathers and 9,000 with skin. A beat goes through the whole body: spine, neck, tail and dangling legs follow it, each a little later.
 
-Birds, bats and wyverns: `perch.py` finds the wings, the two legs, the neck and the tail, and cuts the wings off; `flyer.py` gives
+Birds, bats and wyverns: `perch.py` finds the wings, the two legs, the neck and the tail, cuts the wings off and presses their
+stumps onto the back; `flyer.py` gives
 it new ones, a rig and the clips. Bats and wyverns are drawn upright and nearly from the front: drawn level, every wyvern got hind legs as well as wings. A mesh that
 leans back onto its tail is tipped forward until it stands on its feet, and small scraps that float beside the body are removed.
 

@@ -13,6 +13,7 @@ class Mesh:
     def __init__(self, kind):
         self.names = [b[0] for b in bones(kind)]
         self.p, self.uv, self.w, self.f, self.n = [], [], [], [], 0
+        self.rim = None
 
     def hold(self, shape, **shares):
         w = np.zeros((*shape, 1 + len(self.names)))
@@ -29,9 +30,31 @@ class Mesh:
         for old, new in ((self.p, p), (self.uv, uv), (self.w, w)):
             old.append(np.broadcast_to(new, (m, n, new.shape[-1])).reshape(m * n, -1))
         self.n += m * n
+        return i
+
+    def shoulder(self, ring, first, onto, uv):
+        """The skin between the body and the first ring of the arm, whose points are the ones from first on. It widens towards the body, and each part of it goes along with the arm as far as it is out.
+        onto: the nearest places on the body; uv: where in the texture, by how far out and how far around."""
+        aside = ring - ring.mean(0)
+        aside[:, 0] = 0
+        aside /= np.linalg.norm(aside, axis=1, keepdims=True)
+        # it reaches further back than forward, and there it runs down under the feathers
+        behind = np.maximum(aside[:, 1:2], 0)
+        # looked for from outside, or it lands on the spikes of a back
+        rim = onto(ring * [0, 1, 1] + [0.06, 0, 0] + aside * (0.06 + 0.05 * behind) - behind * [0, 0, 0.03])
+        corner = np.c_[np.minimum(rim[:, 0].mean() + 0.02, ring[:, 0] - 0.03), ring[:, 1:]] - behind * [0, 0, 0.03]
+        t = np.linspace(0, 1, 8)[:, None]
+        p = ((1 - t) ** 2)[..., None] * rim + (2 * t * (1 - t))[..., None] * corner + (t ** 2)[..., None] * ring
+        turn = np.linspace(0, 1, len(ring))
+        hold = self.hold((len(t), 1), Body=1 - step(t / 0.6), UpperArm=step((t - 0.35) / 0.65))
+        hold[..., 1 + self.names.index('Shoulder')] = 1 - hold.sum(-1)
+        i = self.sheet(p[:-1], np.stack(np.broadcast_arrays(*uv(t, turn)), -1)[:-1], hold[:-1], False)
+        self.rim, last, arm = i[0], i[-1], np.arange(len(ring)) + first
+        self.f.append(np.concatenate([np.stack([last[:-1], arm[1:], arm[:-1]], -1), np.stack([last[:-1], last[1:], arm[1:]], -1)]))
 
     def done(self):
-        return tuple(np.concatenate(x) for x in (self.p, self.uv, self.w, self.f))
+        """Points, places in the texture, holds, triangles, and which points lie on the body."""
+        return *(np.concatenate(x) for x in (self.p, self.uv, self.w, self.f)), self.rim
 
 # Where each part is in the texture, from 0 to 1: left, bottom, width, height.
 BOX = {'feathers': dict(flight=(0, 0, 1, 0.5), coverts=(0, 0.5, 1, 0.25), arm=(0, 0.75, 1, 0.25)), 'skin': dict(skin=(0, 0, 1, 0.64), arm=(0, 0.64, 1, 0.36))}
@@ -57,6 +80,8 @@ def flight():
 COVERTS = ((0.52, 0.012, 0.007, 1.0), (0.36, 0.018, 0.014, 1.08), (0.25, 0.030, 0.029, 1.14), (0.42, 0.012, -0.007, 0.9))
 # how much higher each feather lies than the one outside of it
 LAYER = 0.0022
+# how far out the arm comes out of the shoulder, and which share of the texture of the arm that has
+ROOT, SHARE = 0.11, 0.25
 
 def height(a):
     """How high the feathers lie that far out from the shoulder."""
@@ -90,7 +115,7 @@ def front(a):
     joints = ARM['feathers']
     return np.interp(a, [-0.04, 0.10, 0.45, 0.56, 0.66], [-0.032, -0.045, -0.068, -0.05, -0.004]), np.interp(a, [0, *joints[1:, 0]], [0.02, *joints[1:, 1]])
 
-def feathered():
+def feathered(onto):
     mesh, boxes = Mesh('feathers'), BOX['feathers']
     all_ = flight()
     for k, (start, angle, long, wide, (one, two, t), slot) in enumerate(all_):
@@ -98,34 +123,31 @@ def feathered():
         z = LAYER * k
         feather(mesh, start, angle, long, wide, z, cell(boxes['flight'], k, len(all_)), hold, slot)
         for row, (size, ahead, lift, _) in enumerate(COVERTS):
-            feather(mesh, start - ahead * way(angle), angle, size * long, 1.04 * wide, z + lift * min(1, 0.45 + 0.05 * k), cell(boxes['coverts'], 4 * k + row, 4 * len(all_)), hold, rows=5, curl=0.08)
+            feather(mesh, start - ahead * way(angle), angle, size * long, 1.04 * wide, z + lift * min(1, 0.45 + 0.05 * k, 0.3 + start[0] / 0.15), cell(boxes['coverts'], 4 * k + row, 4 * len(all_)), hold, rows=5, curl=0.08)
     # the arm inside its small feathers: a ring across the wing at each place along it
-    # it ends in a round shoulder inside the body
-    a = np.array([-0.075, -0.07, -0.05, -0.02, 0.02, 0.06, 0.11, 0.16, 0.21, 0.26, 0.31, 0.36, 0.41, 0.45, 0.49, 0.54, 0.59, 0.64, 0.665])
+    a = np.array([ROOT, 0.16, 0.21, 0.26, 0.31, 0.36, 0.41, 0.45, 0.49, 0.54, 0.59, 0.64, 0.665])
     lead, line = front(a)
     back = line + np.interp(a, [0, 0.45, 0.66], [0.075, 0.05, 0.015])
-    close = np.interp(a, [-0.075, -0.07, -0.05], [0, 0.6, 1])
-    middle = (lead + back) / 2
-    lead, back = middle + close * (lead - middle), middle + close * (back - middle)
-    thick = np.interp(a, [-0.075, -0.07, -0.05, 0.05, 0.21, 0.45, 0.60, 0.665], [0, 0.028, 0.045, 0.045, 0.036, 0.024, 0.014, 0.002])
+    thick = np.interp(a, [ROOT, 0.21, 0.45, 0.60, 0.665], [0.043, 0.036, 0.024, 0.014, 0.002])
     turn = np.linspace(0, 2 * np.pi, 13)
-    # a round front edge and a thin back edge
+    # a round front edge and a thin back edge that stays under the feathers
     chord = 0.5 - 0.5 * np.cos(turn)
     bulge = np.where(turn <= np.pi, 1, -0.75) * 1.7 * np.sqrt(chord) * (1 - chord) ** 0.9
     b = lead[:, None] + chord * (back - lead)[:, None]
-    p = np.dstack([np.broadcast_to(a[:, None], b.shape), b, height(a)[:, None] + 0.004 + bulge * thick[:, None]])
+    p = np.dstack([np.broadcast_to(a[:, None], b.shape), b, height(a)[:, None] + 0.004 + bulge * thick[:, None] - 0.022 * chord ** 3])
     x, y, w, h = boxes['arm']
-    uv = np.stack(np.broadcast_arrays(x + w * (0.01 + 0.98 * (a - a[0]) / np.ptp(a))[:, None], y + h * (0.02 + 0.96 * turn / (2 * np.pi))), -1)
+    uv = np.stack(np.broadcast_arrays(x + w * (SHARE + (0.99 - SHARE) * (a - ROOT) / np.ptp(a))[:, None], y + h * (0.02 + 0.96 * turn / (2 * np.pi))), -1)
     elbow, wrist = ARM['feathers'][1:3]
     # the skin in front of the elbow bends over a wider stretch than the elbow itself
     room = 0.05 + 0.6 * np.clip(elbow[1] - b, 0, None)
     fore = step((p[..., 0] - elbow[0]) / (2 * room) + 0.5)
     hand = step((p[..., 0] - wrist[0]) / 0.09 + 0.5)
-    mesh.sheet(p, uv, mesh.hold(b.shape, UpperArm=1 - fore, ForeArm=fore * (1 - hand), Hand=fore * hand), False)
+    i = mesh.sheet(p, uv, mesh.hold(b.shape, UpperArm=1 - fore, ForeArm=fore * (1 - hand), Hand=fore * hand), False)
+    mesh.shoulder(p[0], i[0, 0], onto, lambda t, turn: (x + w * SHARE * t, y + h * (0.02 + 0.96 * turn)))
     return mesh.done()
 
-def tube(mesh, line, thick, box, hold, flat=1.0, sides=9):
-    """A limb around a line of points: (out, back, up)."""
+def tube(mesh, line, thick, box, hold, flat=1.0, sides=9, low=0.02):
+    """A limb around a line of points: (out, back, up). low: where in its part of the texture it starts."""
     d = np.gradient(line, axis=0)
     d /= np.linalg.norm(d, axis=1, keepdims=True)
     aside = np.cross(np.array([0, 0, 1.0]), d)
@@ -136,8 +158,8 @@ def tube(mesh, line, thick, box, hold, flat=1.0, sides=9):
     p = line[:, None] + r * (np.cos(turn)[:, None] * aside[:, None] + flat * np.sin(turn)[:, None] * over[:, None])
     x, y, w, h = box
     along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
-    uv = np.stack(np.broadcast_arrays((x + w * (0.05 + 0.9 * turn / (2 * np.pi))), (y + h * (0.02 + 0.96 * along / along[-1]))[:, None]), -1)
-    mesh.sheet(p, uv, hold, False)
+    uv = np.stack(np.broadcast_arrays((x + w * (0.05 + 0.9 * turn / (2 * np.pi))), (y + h * (low + (0.98 - low) * along / along[-1]))[:, None]), -1)
+    return p, mesh.sheet(p, uv, hold, False)
 
 BEND = 0.035
 
@@ -159,9 +181,9 @@ def on_ray(mesh, k, u):
 
 def limb(k):
     """The parts of a skin wing with a tube of their own, in their place in the texture."""
-    return cell(BOX['skin']['arm'], k, 9)
+    return cell(BOX['skin']['arm'], k, 8)
 
-def skinned(body_line):
+def skinned(body_line, onto):
     """body_line: where the skin ends at the body, from the shoulder back, as (out, back, up)."""
     mesh = Mesh('skin')
     shoulder, elbow, wrist = ARM['skin']
@@ -200,10 +222,12 @@ def skinned(body_line):
     fore = step((s - 0.5) / (0.12 + 0.8 * across[..., 0]) + 0.5)
     both(q[:, ::-1], q[:, ::-1], mesh.hold(fore.shape, UpperArm=1 - fore, ForeArm=fore)[:, ::-1])
     # arm, fingers and claws
-    s = np.r_[-0.2, -0.18, np.linspace(-0.12, 1, 9)]
+    s = np.r_[0.3, np.linspace(0.4, 1, 7)]
     line = np.c_[shoulder + s[:, None] * (elbow - shoulder), np.zeros(len(s))]
     bend = step((s - 0.9) / 0.2)[:, None]
-    tube(mesh, line, np.interp(s, [-0.2, -0.18, -0.12, 0.1, 0.45, 0.85, 1], [0.0004, 0.03, 0.050, 0.046, 0.036, 0.022, 0.024]), limb(0), mesh.hold((len(s), 1), UpperArm=1 - bend, ForeArm=bend))
+    p, i = tube(mesh, line, np.interp(s, [0.3, 0.45, 0.85, 1], [0.042, 0.036, 0.022, 0.024]), limb(0), mesh.hold((len(s), 1), UpperArm=1 - bend, ForeArm=bend), sides=13, low=SHARE)
+    x, y, w, h = limb(0)
+    mesh.shoulder(p[0], i[0, 0], onto, lambda t, turn: (x + w * (0.05 + 0.9 * turn), y + h * SHARE * t))
     s = np.linspace(0, 1, 9)
     line = np.c_[elbow + s[:, None] * (wrist - elbow), np.zeros(9)]
     bend = step((0.1 - s) / 0.2)[:, None]

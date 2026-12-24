@@ -8,7 +8,7 @@ from body import arrays
 from plant import strain
 from walk import curve
 from weights import step
-from wing import Wing, fold_alike
+from wing import Wing, beat, fold_alike
 from wing_paint import grow
 SIDES = {'Left': 1, 'Right': -1}
 BEAT = 24
@@ -24,30 +24,24 @@ WINGS = {
  'Rear': {0:SHUT,8:(20,0,8,.6),17:(50,2,24,0),22:(20,2,14,0),27:(48,2,22,0),36:(26,4,8,.4),48:SHUT}, 'Kick': {0:SHUT,12:(30,14,0,.6),18:(34,14,0,.5),30:SHUT},
  'Hit': {0:SHUT,4:(34,-6,10,.45),10:(20,0,4,.75),18:SHUT}, 'Death': {0:SHUT,5:(44,-6,14,.3),13:(36,0,8,.4),22:(30,10,0,.3),48:(30,10,0,.3)},
 }
+# how many degrees they bob in a gait
+GIVE = {'Walk': 2, 'Trot': 3, 'Run': 4}
 # In the air: move, turn and the rest of the body as in clips.py. tuck: how far the front and the hind feet are drawn up, and
 # how far back each pair hangs. wing and flap: see above.
 HOVER = dict(move=(0,0,FLY), turn=(-24,0,0), neck=(10,0,0), head=(8,0,0), tail=(-6,0,0), tuck=(.34,.10,.10,.16), wing=OPEN, flap=38)
-FLIGHT = dict(HOVER, turn=(0,0,0), neck=(6,0,0), head=(-4,0,0), tail=(4,0,0), tuck=(.40,.22,.16,.42), wing=(9,4,2,0), flap=34)
+FLIGHT = dict(HOVER, turn=(0,0,0), neck=(6,0,0), head=(-4,0,0), tail=(4,0,0), tuck=(.48,.15,.26,.50), wing=(9,4,2,0), flap=34)
 STAND = dict(move=(0,0,0), turn=(0,0,0), neck=(0,0,0), head=(0,0,0), tail=(0,0,0), tuck=(0,0,0,0), wing=SHUT, flap=0)
 AIR = {
  'TakeOff': (48, HOVER, dict(move={0:(0,0,0),10:(0,.04,-.24),16:(0,-.02,.22),28:(0,0,.85),38:(0,0,above(.06)),48:(0,0,FLY)}, turn={0:(0,0,0),10:(4,0,0),16:(-34,0,0),30:(-30,0,0),48:(-24,0,0)}, neck={0:(0,0,0),10:(-12,0,0),18:(14,0,0),48:(10,0,0)}, head={0:(0,0,0),48:(8,0,0)}, tail={0:(0,0,0),10:(10,0,0),20:(-16,0,0),48:(-6,0,0)},
    tuck={0:(0,0,0,0),10:(0,0,0,0),18:(.30,-.05,-.04,.20),30:(.34,.10,.04,.24),48:(.34,.10,.10,.16)}, wing={0:SHUT,9:(48,0,14,.08),12:(44,2,10,0),48:OPEN}, flap={0:0,9:0,13:44,26:48,48:38}, foot={0:0,10:0,16:1,48:1})),
- 'Hover': (48, HOVER, dict(move={0:(0,0,FLY),12:(.03,0,FLY),36:(-.03,0,FLY),48:(0,0,FLY)}, turn={0:(-24,0,0),12:(-23,2,3),24:(-25,0,0),36:(-23,-2,-3),48:(-24,0,0)}, tuck={0:(.34,.10,.10,.16),12:(.28,.05,.14,.12),24:(.36,.12,.08,.18),36:(.30,.08,.14,.20),48:(.34,.10,.10,.16)})),
- 'Fly': (48, FLIGHT, dict(turn={0:(0,0,0),12:(1,1,4),36:(1,-1,-4),48:(0,0,0)}, tail={0:(4,0,0),12:(6,8,0),36:(6,-8,0),48:(4,0,0)})),
- 'Glide': (72, dict(FLIGHT, wing=(9,6,2,0), flap=0), dict(move={0:(0,0,FLY),18:(.04,0,above(.04)),36:(0,0,FLY),54:(-.04,0,above(.04)),72:(0,0,FLY)}, turn={0:(2,0,0),18:(3,3,10),36:(2,0,0),54:(3,-3,-10),72:(2,0,0)}, tail={0:(2,0,0),20:(4,12,0),56:(4,-12,0),72:(2,0,0)}, wing={0:(9,6,2,0),20:(12,6,3,0),40:(8,8,1,.05),58:(12,6,3,0),72:(9,6,2,0)})),
+ 'Hover': (96, HOVER, dict(move={0:(0,0,FLY),24:(.05,.02,above(.03)),48:(0,0,above(-.02)),72:(-.05,-.02,above(.03)),96:(0,0,FLY)}, turn={0:(-24,0,0),24:(-21,3,5),48:(-26,0,0),72:(-21,-3,-5),96:(-24,0,0)}, neck={0:(10,0,0),24:(6,12,0),42:(10,8,0),66:(6,-12,0),84:(12,-6,0),96:(10,0,0)}, head={0:(8,0,0),21:(6,10,4),42:(13,6,0),62:(6,-10,-4),84:(10,-4,0),96:(8,0,0)}, tail={0:(-6,0,0),28:(-2,14,0),52:(-10,0,0),76:(-2,-14,0),96:(-6,0,0)}, tuck={0:(.34,.10,.10,.16),24:(.28,.05,.14,.12),48:(.36,.12,.08,.18),72:(.30,.08,.14,.20),96:(.34,.10,.10,.16)})),
+ 'Fly': (96, FLIGHT, dict(move={0:(0,0,FLY),24:(.04,0,above(.02)),48:(0,0,FLY),72:(-.04,0,above(.02)),96:(0,0,FLY)}, turn={0:(0,0,0),24:(1,3,8),48:(-1,0,0),72:(1,-3,-8),96:(0,0,0)}, neck={0:(6,0,0),18:(4,8,0),34:(8,6,0),64:(4,-8,0),82:(9,-5,0),96:(6,0,0)}, head={0:(-4,0,0),15:(-4,8,-4),34:(0,2,0),46:(4,-3,0),61:(-4,-8,4),82:(-1,-2,0),96:(-4,0,0)}, tail={0:(4,0,0),28:(7,14,0),52:(3,0,0),76:(7,-14,0),96:(4,0,0)})),
+ 'Glide': (72, dict(FLIGHT, wing=(9,6,2,0), flap=0), dict(move={0:(0,0,FLY),18:(.04,0,above(.04)),36:(0,0,FLY),54:(-.04,0,above(.04)),72:(0,0,FLY)}, turn={0:(2,0,0),18:(3,3,10),36:(2,0,0),54:(3,-3,-10),72:(2,0,0)}, neck={0:(6,0,0),15:(4,9,0),32:(9,5,0),50:(4,-9,0),64:(8,-3,0),72:(6,0,0)}, head={0:(-4,0,0),12:(-4,9,-4),30:(3,3,0),47:(-4,-9,4),64:(-1,-2,0),72:(-4,0,0)}, tuck={0:(.48,.15,.26,.50),24:(.42,.20,.29,.45),50:(.51,.12,.23,.54),72:(.48,.15,.26,.50)}, tail={0:(2,0,0),20:(4,12,0),56:(4,-12,0),72:(2,0,0)}, wing={0:(9,6,2,0),20:(12,6,3,0),40:(8,8,1,.05),58:(12,6,3,0),72:(9,6,2,0)})),
  'Swoop': (48, HOVER, dict(move={0:(0,0,FLY),11:(0,.36,above(.34)),18:(0,-.50,above(-.42)),23:(0,-.55,above(-.38)),34:(0,-.1,above(.16)),48:(0,0,FLY)}, turn={0:(-24,0,0),11:(-34,0,0),18:(6,0,0),23:(0,0,0),35:(-26,0,0),48:(-24,0,0)}, neck={0:(10,0,0),11:(-10,0,0),18:(18,0,0),22:(16,8,0),26:(14,-6,0),48:(10,0,0)}, head={0:(8,0,0),11:(4,0,0),18:(-14,0,0),24:(4,0,0),48:(8,0,0)},
    jaw={0:(0,0,0),11:(16,0,0),17:(32,0,0),20:(3,0,0),30:(0,0,0),48:(0,0,0)}, tuck={0:(.34,.10,.10,.16),11:(.46,-.06,.16,.16),17:(.30,-.46,.12,.30),20:(.10,-.40,.12,.30),26:(.26,-.16,.12,.24),48:(.34,.10,.10,.16)}, wing={0:OPEN,11:(34,2,16,0),18:(26,10,4,.25),25:(20,4,14,0),48:OPEN}, flap={0:38,11:24,18:8,26:34,34:46,48:38})),
  'Land': (48, HOVER, dict(move={0:(0,0,FLY),16:(0,0,.42),25:(0,0,.0),30:(0,.02,-.22),38:(0,0,.02),48:(0,0,0)}, turn={0:(-24,0,0),16:(-30,0,0),26:(-4,0,0),32:(3,0,0),48:(0,0,0)}, neck={0:(10,0,0),16:(14,0,0),28:(-10,0,0),48:(0,0,0)}, head={0:(8,0,0),30:(4,0,0),48:(0,0,0)}, tail={0:(-6,0,0),16:(-16,0,0),30:(8,0,0),48:(0,0,0)},
    tuck={0:(.34,.10,.10,.16),14:(.20,-.14,-.02,-.06),22:(.04,-.03,0,0),26:(0,0,0,0),48:(0,0,0,0)}, wing={0:OPEN,18:(14,2,22,0),27:(36,2,14,.05),36:(30,0,0,.5),46:SHUT,48:SHUT}, flap={0:38,14:46,23:26,29:0,48:0}, foot={0:1,16:1,26:0,48:0})),
 }
-
-def beat(k, up, back, twist, fold, flap):
-    """Where the wings are, k beats into a clip: (up, back, front edge up, folded, how far the hand hangs behind)."""
-    k = k % 1
-    # they come down faster than they go up
-    a = 2 * np.pi * (k / 0.9 if k < 0.45 else 0.5 + (k - 0.45) / 1.1)
-    fold += 0.3 * min(flap / 40, 1) * max(-np.sin(a), 0) * (1 - fold)
-    return (up + flap * np.cos(a), back, twist - 0.3 * flap * np.sin(a), fold, -0.5 * flap * np.sin(a)), np.cos(a)
 
 class Winged:
 
@@ -74,8 +68,7 @@ class Winged:
                 names.append(side + name)
                 par.append(self.chest if hold < 0 else wing.first + hold)
                 bind.append(m)
-            w[on, self.chest] = share[:, 0]
-            w[on, wing.first:wing.first + each] = share[:, 1:]
+            wing.carry(v, w, wing.first, (on, share), len(own))
         np.put_along_axis(w, np.argsort(w, 1)[:, :-4], 0, 1)
         self.w = w / w.sum(1, keepdims=True)
         self.wings, self.v, self.f, self.bind = (wings, v, f, np.array(bind))
@@ -103,7 +96,7 @@ class Winged:
             z = top - share * (top - low)
             return np.array([np.percentile(abs(cut[abs(cut[:, 2] - z) < 0.12 * (top - low), 0] - front[0]), 80), y, z])
         shoulder = side(front[1] + 0.10 * trunk, 0.30)
-        shoulder[0] = 0.62 * side(shoulder[1], 0.5)[0]
+        shoulder[0] = 0.85 * side(shoulder[1], 0.5)[0]
         tail = side(front[1] + 0.75 * trunk, 0.12)
         tail[0] *= 0.6
         old = np.array([x.co for x in bpy.data.objects['Wings'].data.vertices])
@@ -164,24 +157,34 @@ def fly(d, base, below, parts, hooves, n, still, keys):
     ch['foot'] = curve(keys.get('foot', {0: 1, n: 1}), t)
     wings = []
     for f in t:
-        c, lift = beat(f / BEAT, *ch['wing'][f], ch['flap'][f][0])
+        c, lift = beat(f / BEAT % 1, ch['wing'][f], ch['flap'][f][0])
         wings.append(c)
         # each beat lifts it
         ch['move'][f][2] -= 0.0016 * ch['flap'][f][0] * lift
     H = base[2, 2, 3]
+    # Every beat goes through the whole body, each part a little later than the one before. The head stays the calmest.
+    much = (ch['flap'] * ch['foot'])[:, 0] / 40
+    late = lambda by, beats=1: much * np.sin(2 * np.pi * t / BEAT / beats - by)
+    ch['spine'] = np.c_[5 * late(0.9), np.zeros((n + 1, 2))]
+    for part, size, by in (('turn', 3, 0.4), ('neck', -7, 1.0), ('head', 4, 1.8), ('tail', 9, 2.0)):
+        ch[part][:, 0] += size * late(by)
     feet = {}
     for p, leg in ground.LEGS.items():
         at = base[leg[2], :3, 3] - base[2, :3, 3]
         track = {}
+        # they dangle, and paddle slowly in turn
+        by = {'FL': 0, 'HR': 0.9, 'FR': np.pi, 'HL': np.pi + 0.9}[p]
+        dangle = np.c_[0.05 * late(1.4 + 0.5 * (p[0] == 'H')) + 0.04 * late(by, 2), 0.04 * late(2.2) + 0.09 * late(by + 1.2, 2)]
         for f in t:
             up, back = ch['tuck'][f][[0, 1] if p[0] == 'F' else [2, 3]]
             # the left and the right leg do not hang quite the same
-            up = up * (1 + 0.12 * (p[1] == 'L'))
+            up = up * (1 + 0.12 * (p[1] == 'L')) + dangle[f, 0]
+            back = back + dangle[f, 1]
             now = ground.turn(ch['turn'][f]) @ (at + np.array([0, back, up]) * H) + ch['move'][f] * H
             track[int(f)] = tuple(ch['foot'][f][0] * (now - at) / H)
         feet[p] = track
     every = lambda k: {int(f): tuple(ch[k][f]) for f in t}
-    c = dict(end=n, move=every('move'), turn=every('turn'), neck=every('neck'), head=every('head'), tail=every('tail'), **feet)
+    c = dict(end=n, move=every('move'), turn=every('turn'), neck=every('neck'), head=every('head'), tail=every('tail'), spine=every('spine'), **feet)
     if 'jaw' in keys:
         c['jaw'] = keys['jaw']
     M, _, miss = ground.make(c, base, d, below, parts, hooves)
@@ -201,6 +204,11 @@ def main(folder, kind, hooves):
         c = curve(WINGS[name], t) if name in WINGS else np.tile(np.array(SHUT, float), (len(M), 1))
         if name == 'Idle':
             c[:, 3] -= 0.06 * np.maximum(np.sin(6 * np.pi * t / len(M)), 0) ** 6
+        if name in ('Walk', 'Trot', 'Run'):
+            # they give a little with every step
+            bob = np.sin(4 * np.pi * t / len(M))
+            c[:, 0] += GIVE[name] * bob
+            c[:, 3] -= 0.01 * GIVE[name] * (1 + bob)
         done[name] = (M, np.c_[c, np.zeros(len(M))])
     for name, (n, still, keys) in AIR.items():
         M, wings, miss = fly(d, base, below, parts, hooves, n, still, keys)

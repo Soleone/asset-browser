@@ -1,8 +1,10 @@
 """Paints the wings of plumage.py: feathers with barbs and a shaft, or skin with folds and scales, in the colors of
 the wings that came with the mesh, and joins them to the body."""
 import bmesh, bpy, numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 from fit import surface_points
-from plumage import BOX, COVERTS, SIZE, cell, feathered, flight, front, skinned, way
+from plumage import BOX, COVERTS, ROOT, SHARE, SIZE, cell, feathered, flight, front, skinned, way
 from weights import step
 from wing import ARM, TIPS
 GRID = (48, 20)
@@ -128,11 +130,12 @@ def small(r, u, v, rows, columns):
         light = np.where(use, 0.72 + 0.34 * along + 0.16 * tone, light)
     return np.where(light == 0, 0.7, light), best
 
-def paint(kind, grid):
-    """Color, height, roughness and shadow of the wings, each SIZE pixels wide and high."""
+def paint(kind, grid, rim):
+    """Color, height, roughness and shadow of the wings, each SIZE pixels wide and high. rim: the colors of the body around the shoulder."""
     r = np.random.default_rng(3)
     color, height, shadow = np.zeros((SIZE, SIZE, 3)), np.zeros((SIZE, SIZE)), np.ones((SIZE, SIZE))
     boxes = BOX[kind]
+    around = lambda turn: np.stack([np.interp(turn, np.linspace(0, 1, len(rim)), x) for x in rim.T], -1)
     if kind == 'feathers':
         all_ = flight()
         for k, (start, angle, long, wide, *_) in enumerate(all_):
@@ -141,12 +144,16 @@ def paint(kind, grid):
                 on, u, v = patch(box)
                 color[on], height[on], shadow[on] = one_feather(r, grid, start, angle, size * long, wide, (u, v), shade * (0.88 + 0.24 * r.random()))
         on, u, v = patch(boxes['arm'])
-        a = -0.075 + 0.74 * (u - 0.01) / 0.98
-        chord = 0.5 - 0.5 * np.cos(2 * np.pi * (v - 0.02) / 0.96)
+        a = ROOT + (0.665 - ROOT) * (u - SHARE) / (0.99 - SHARE)
+        turn = (v - 0.02) / 0.96
+        chord = 0.5 - 0.5 * np.cos(2 * np.pi * turn)
+        # from the color of the body to its own
+        own = step(u / SHARE)[..., None]
         # both sides run from the front edge to the back one
         light, h = small(r, u, np.where(v < 0.5, 2 * v, 2 - 2 * v), 9, 44)
-        color[on] = look_up(grid, a, 0.38 * chord) * (light / light.mean() * (0.95 + 0.1 * r.random(u.shape)))[..., None]
-        height[on] = 1.2 * h
+        light = 1 + (light / light.mean() * (0.95 + 0.1 * r.random(u.shape)) - 1) * (0.6 + 0.4 * own[..., 0])
+        color[on] = (own * look_up(grid, a, 0.38 * chord) + (1 - own) * around(turn)) * light[..., None]
+        height[on] = 1.2 * h * (0.4 + 0.6 * own[..., 0])
         shadow[on] = 0.6 + 0.4 * np.clip(light, 0, 1)
         return color, height, np.full((SIZE, SIZE), 0.62), shadow
     on, u, v = patch(boxes['skin'])
@@ -170,14 +177,17 @@ def paint(kind, grid):
     shadow[on] = 1 - 0.25 * np.exp(-(beside / 0.02) ** 2)
     on, u, v = patch(boxes['arm'])
     # the limbs have the color of the front edge
-    part = np.floor(u * 9).astype(int)
-    a = np.select([part == 0, part == 1, part < 7], [0.25 * v, 0.25 + 0.22 * v, 0.47 + 0.5 * v], 0.47)
-    light, h = small(r, u * 9 % 1, v, 60, 9)
+    part = np.floor(u * 8).astype(int)
+    a = np.select([part == 0, part == 1, part < 7], [0.075 + 0.175 * (v - SHARE) / (1 - SHARE), 0.25 + 0.22 * v, 0.47 + 0.5 * v], 0.47)
+    light, h = small(r, u * 8 % 1, v, 60, 9)
     c = look_up(grid, a, np.full_like(a, 0.06))
+    own = np.where(part == 0, step(v / SHARE), 1)
+    c = own[..., None] * c + (1 - own[..., None]) * around((u * 8 % 1 - 0.05) / 0.9)
+    light = 1 + (light / light.mean() - 1) * (0.4 + 0.6 * own)
     horn = np.where(part == 7, step(v / 0.35), np.where((part > 1) & (part < 6), step((v - 0.93) / 0.03), 0))[..., None]
-    c = c * (light / light.mean())[..., None]
+    c = c * light[..., None]
     color[on] = (1 - horn) * c + horn * (0.12 + 0.10 * v[..., None]) * np.array([1.0, 0.92, 0.8])
-    height[on] = 1.0 * h * (1 - horn[..., 0])
+    height[on] = h * (0.4 + 0.6 * own) * (1 - horn[..., 0])
     return color, height, np.full((SIZE, SIZE), 0.55), shadow
 
 def bumps(height, strength):
@@ -185,27 +195,26 @@ def bumps(height, strength):
     n = np.dstack([-strength * dx, -strength * dy, np.ones_like(height)])
     return n / np.linalg.norm(n, axis=-1, keepdims=True) * 0.5 + 0.5
 
-def dress(material, wings, kind):
+def behind(material, socket):
+    """The picture that feeds an input of a material, through whatever lies between."""
+    for link in next(x for x in material.node_tree.nodes if x.type == 'BSDF_PRINCIPLED').inputs[socket].links:
+        node = link.from_node
+        while node.type != 'TEX_IMAGE':
+            node = next(l.from_node for i in node.inputs for l in i.links if l.from_node.type != 'VALUE')
+        return node.image
+
+def dress(material, wings, kind, rim):
     """Paints the wings to the right of what the body's textures hold. The body's share of each becomes the left half."""
-    nodes = material.node_tree.nodes
-    bsdf = next(x for x in nodes if x.type == 'BSDF_PRINCIPLED')
-    def behind(socket):
-        """The picture that feeds an input, through whatever lies between."""
-        for link in bsdf.inputs[socket].links:
-            node = link.from_node
-            while node.type != 'TEX_IMAGE':
-                node = next(l.from_node for i in node.inputs for l in i.links if l.from_node.type != 'VALUE')
-            return node.image
-    base = behind('Base Color')
+    base = behind(material, 'Base Color')
     grid = colors(wings, pixels(base))
-    color, height, rough, shadow = paint(kind, grid)
+    color, height, rough, shadow = paint(kind, grid, rim)
     one = np.ones((SIZE, SIZE))
     looks = {base: color}
-    if image := behind('Normal'):
+    if image := behind(material, 'Normal'):
         looks[image] = bumps(height, 5.0)
-    if image := behind('Roughness'):
+    if image := behind(material, 'Roughness'):
         looks[image] = np.dstack([shadow, rough, 0 * one])
-    for image in {n.image for n in nodes if n.type == 'TEX_IMAGE' and n.image}:
+    for image in {n.image for n in material.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image}:
         old = pixels(image)
         h, w = old.shape[:2]
         look = looks.get(image, np.zeros((SIZE, SIZE, 3)))
@@ -221,25 +230,54 @@ def dress(material, wings, kind):
         bpy.data.images.remove(image)
         new.name = name
 
+class Skin:
+    """The body the wings grow from."""
+
+    def __init__(self, bm, picture):
+        bm.faces.ensure_lookup_table()
+        self.tree, self.bm, self.picture = BVHTree.FromBMesh(bm), bm, picture
+
+    def nearest(self, points):
+        """The nearest places on the body, just under its skin."""
+        return np.array([at - 0.003 * normal for at, normal, *_ in map(self.tree.find_nearest, points)])
+
+    def colors(self, points):
+        """The color there, evened out a little."""
+        uv, (h, w) = self.bm.loops.layers.uv.active, self.picture.shape[:2]
+        out = []
+        for x in points:
+            loops = self.bm.faces[self.tree.find_nearest(x)[2]].loops
+            x, y = sum((l[uv].uv for l in loops), Vector((0, 0))) / len(loops)
+            x, y = int(x % 1 * w), int(y % 1 * h)
+            out.append(np.median(self.picture[max(y - 6, 0):y + 7, max(x - 6, 0):x + 7, :3], (0, 1)))
+        return np.array(out)
+
 def grow(body, sides, body_lines):
     """Joins new wings to the body, for each side of wing.py. The wings that came with the mesh are the object Wings, which goes.
     Returns the points and triangles of the whole, and for each side its points and how much each bone holds them, the body first."""
-    wings = bpy.data.objects['Wings']
-    kind = sides[0].kind
-    dress(body.data.materials[0], wings, kind)
-    bpy.data.objects.remove(wings)
+    wings, material, kind = bpy.data.objects['Wings'], body.data.materials[0], sides[0].kind
     bm = bmesh.new()
     bm.from_mesh(body.data)
+    skin = Skin(bm, pixels(behind(material, 'Base Color')))
+    parts, rims = [], []
+    for wing, line in zip(sides, body_lines):
+        to = lambda x: (x - wing.shoulder) @ wing.frame / wing.long
+        back = lambda x: wing.shoulder + wing.long * x @ wing.frame.T
+        onto = lambda x: to(skin.nearest(back(x)))
+        p, at, w, f, rim = feathered(onto) if kind == 'feathers' else skinned(to(line), onto)
+        parts.append((back(p), at, w, f if wing.sign > 0 else f[:, ::-1]))
+        rims.append(skin.colors(back(p[rim])))
+    dress(material, wings, kind, np.mean(rims, 0))
+    bpy.data.objects.remove(wings)
     uv = bm.loops.layers.uv.active
     for face in bm.faces:
         for loop in face.loops:
             loop[uv].uv.x *= 0.5
     held = []
-    for wing, line in zip(sides, body_lines):
-        p, at, w, f = feathered() if kind == 'feathers' else skinned((line - wing.shoulder) @ wing.frame / wing.long)
+    for p, at, w, f in parts:
         first = len(bm.verts)
-        new = [bm.verts.new(x) for x in wing.shoulder + wing.long * p @ wing.frame.T]
-        for t in f if wing.sign > 0 else f[:, ::-1]:
+        new = [bm.verts.new(x) for x in p]
+        for t in f:
             face = bm.faces.new([new[i] for i in t])
             face.smooth = True
             for loop, i in zip(face.loops, t):

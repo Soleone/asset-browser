@@ -3,6 +3,7 @@ blender -b -P perch.py -- in.glb folder. Writes shape.blend, shape.npz and spine
 import sys, numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
+from back import rounds, shave
 from body import cut, load, marked, save, without_scraps
 from fit import clusters, surface_points
 from gate import torn
@@ -212,6 +213,20 @@ def stand(v, f):
         parts[side + 'Wing'], parts[side + 'WingFrom'] = wings[side]
     return v, parts
 
+def smooth_back(v, parts):
+    """Presses the stumps of the raised old wings onto the back, which may stand up straight."""
+    neck, hip = parts['neck_joints'][-1], np.mean([parts[s + 'Leg'][0] for s in ('Left', 'Right')], 0)
+    a = np.arctan2(neck[2] - hip[2], hip[1] - neck[1])
+    level = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
+    p, on = parts['p'], parts['LeftWing'] | parts['RightWing']
+    trunk = tree_of(p[~on])
+    # only around the cut: spikes and a crooked back stay as they are
+    seam = tree_of(np.array([x for x in p[on] if trunk.find(x)[2] < 0.015]))
+    near = step(2 - np.array([seam.find(x)[2] for x in v]) / 0.08)[:, None]
+    p = p[~on] @ level.T
+    front, root = (neck @ level.T)[1] - 0.14, (hip @ level.T)[1]
+    return v + near * (shave(v @ level.T, rounds(p, front, 0), root) @ level - v)
+
 def rings_width(q, away):
     at, _, wide = rings(q[np.isfinite(away)], away[np.isfinite(away)])
     return at, wide
@@ -232,6 +247,7 @@ if __name__ == '__main__':
         # flyer.py gives it new wings of the same size and colors
         wings = marked(tree_of(parts['p']), parts['LeftWing'] | parts['RightWing'], v, f)
         v, f = cut(body, wings, np.zeros(len(f), bool))
+        v = smooth_back(v, parts)
         save(body, v, out + '/shape.blend')
         np.savez(out + '/shape.npz', v=v, f=f)
         np.savez(out + '/spine.npz', head=parts['neck_joints'][0])
