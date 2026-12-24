@@ -27,16 +27,18 @@ const humanAssemblies = ['freeform', 'metahuman-garment'];
 export const creatureBuilds = { wolf: 'legs', lion: 'legs', bear: 'legs', horse: 'legs', deer: 'legs', bull: 'legs', boar: 'legs', badger: 'legs', rat: 'legs', lizard: 'lizard', snake: 'snake', spider: 'spider', scorpion: 'scorpion', crab: 'crab', ant: 'ant', beetle: 'beetle', wasp: 'wasp', dragonfly: 'dragonfly', moth: 'moth', bird: 'bird', bat: 'bat', wyvern: 'wyvern', griffin: 'griffin', pegasus: 'pegasus', dragon: 'dragon', raptor: 'raptor', rex: 'rex', ostrich: 'ostrich', triceratops: 'triceratops', stegosaurus: 'stegosaurus', sauropod: 'sauropod', hydra: 'hydra', centaur: 'centaur', naga: 'naga', arachne: 'arachne' };
 // A creature is drawn with one head. More are copied from it when the game mesh is made, which takes a neck.
 export const headCounts = [1, 2, 3, 5];
-export const oneHeaded = ['spider', 'scorpion', 'crab', 'ant', 'beetle', 'wasp', 'dragonfly', 'moth', 'centaur', 'naga', 'arachne'];
+const halfHuman = ['centaur', 'naga', 'arachne'];
+export const oneHeaded = ['spider', 'scorpion', 'crab', 'ant', 'beetle', 'wasp', 'dragonfly', 'moth', ...halfHuman];
 // The bodies whose skeleton and first animations come from the Khronos Fox, so they carry its credit.
 export const foxBodies = ['legs', 'griffin', 'pegasus', 'dragon', 'triceratops', 'stegosaurus', 'sauropod', 'hydra', 'centaur'];
 export const medium = { prop: 'Prop', character: 'Character', creature: 'Creature' };
 
 // What an asset has to show: its description, and what was changed about the picture it is built from.
-export function wanted({ kind, prompt, settings: { assembly, heads }, takes, pick }) {
+export function wanted({ kind, prompt, settings: { assembly, heads, build }, takes, pick }) {
   const { changes = [] } = takes.image.find(({ id }) => id === pick.image) ?? {};
   const subject = isGarment({ kind, assembly }) ? `Only the outfit of this character, on a plain grey mannequin whose head and hands stay bare: ${prompt}`
-    : heads > 1 ? `${prompt}. Shown with one head: the other ${heads - 1} are added later` : prompt;
+    : heads > 1 ? `${prompt}. Shown with one head: the other ${heads - 1} are added later`
+    : halfHuman.includes(build) ? `${prompt}. Its hands are empty and nothing hangs on its back: weapons and bags are added later` : prompt;
   return [subject, ...changes.map(change => `Changed afterwards: ${change}`)].join('\n');
 }
 

@@ -29,7 +29,8 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
     }
     const [image, mesh, finish] = ['image', 'mesh', 'finish'].map(step => picked(draft, step));
     if (draft.error?.step === 'finish') {
-      await review(draft, mesh, false, draft.error.message);
+      // what the worker logged follows below the reason
+      await review(draft, mesh, false, draft.error.message.split('\n')[0]);
       continue;
     }
     const { glow } = draft.settings;
@@ -73,7 +74,7 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
     }
     const untried = draft.takes.image.find(take => take.review.ok && !failedFrom(take));
     if (untried) { await post({ action: 'pick', id: draft.id, step: 'image', take: untried.id }); continue; }
-    if (item.rounds >= most.rounds) throw new Error(`No picture passed the check. The last one: ${draft.takes.image.at(-1)?.review.reason}`);
+    if (item.rounds >= most.rounds) throw new Error(rejected ? `No mesh passed the check. The last one: ${rejected.reason}` : `No picture passed the check. The last one: ${draft.takes.image.at(-1)?.review.reason}`);
     await draw(item);
   }
 }

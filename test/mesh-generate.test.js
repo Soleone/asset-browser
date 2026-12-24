@@ -272,6 +272,14 @@ test('generate.check: without an answer about its colors, nothing glows', async 
   assert.match(finish.warnings.at(-1), /^Nothing checked this, and nothing glows/);
 });
 
+test('generate.check: when only the meshes of the last picture failed, the error is about a mesh', async t => {
+  const { directory, meshes } = fixture(t);
+  seeingCodex(t, directory, [seen(false), seen(false), seen(true), mesh(false), mesh(false)]);
+  await meshes.draft({ ...lid, auto: true });
+  await meshes.wait();
+  assert.match(meshes.drafts().drafts[0].error.message, /^No mesh passed the check. The last one: a hole/);
+});
+
 test('generate.check: a picture the user picked stays, and step by step the check is only a hint', async t => {
   const { directory, meshes } = fixture(t);
   seeingCodex(t, directory, [seen(false, { glows: true }), mesh(false), mesh(false)]);
