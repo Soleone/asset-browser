@@ -1,5 +1,4 @@
 import { execFile, spawn } from 'node:child_process';
-import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -76,6 +75,18 @@ if (process.env.TEST_INTERRUPT) await setTimeout(30_000);
 import {appendFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 const args = process.argv.slice(2);
 if (args[0] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
+if (args[0] === 'app-server') {
+  if (!process.env.TEST_USAGE) process.exit(1);
+  const { resetAt, weekly } = JSON.parse(readFileSync(process.env.TEST_USAGE, 'utf8'));
+  const rateLimits = {
+    primary: Date.now() < resetAt ? {usedPercent:95,resetsAt:resetAt/1000} : {usedPercent:3,resetsAt:Date.now()/1000+18000},
+    secondary: {usedPercent:weekly,resetsAt:Date.now()/1000+3*86400}};
+  for await (const line of (await import('node:readline')).createInterface({input:process.stdin})) {
+    const {id} = JSON.parse(line);
+    if (id) console.log(JSON.stringify({id,result:{rateLimits}}));
+  }
+  process.exit(0);
+}
 if (args[0] !== 'exec' || !args.includes('--ephemeral')) process.exit(2);
 readFileSync(0);
 const images = args[args.indexOf('-i') + 1].split(',');
@@ -108,6 +119,10 @@ console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map(
 `, { mode: 0o700 });
   const env = { ...process.env, ASSET_BROWSER_CODEX: codex, ASSET_BROWSER_CLAUDE: claude, ASSET_BROWSER_EMBEDDER: embedder, TEST_LOG: log, TEST_INVENTORY: join(root, 'inventory.json') };
   const runArgs = ['import', '--stage-worker', stageWorker, '--scratch', scratch, '--cache', cache, '--min-free-gib', '1'];
+  const config = join(root, 'default-config');
+  await mkdir(join(config, 'asset-browser'), { recursive: true });
+  await writeFile(join(config, 'asset-browser', 'config.json'), JSON.stringify({ vision: ['codex:gpt-6-luna:medium'] }));
+  env.XDG_CONFIG_HOME = config;
   const argv = args => [cli, ...args, '--db', db];
   const invoke = async (args, extra = {}) => JSON.parse((await exec(process.execPath, argv(args), { env: { ...env, ...extra }})).stdout);
   const start = (args, extra = {}, stdio = 'ignore') => spawn(process.execPath, argv(args), { env: { ...env, ...extra }, stdio });
@@ -118,7 +133,7 @@ test('import.fab-stopped: shows export progress and a separate outcome when the 
   const f = await fixture(t, listings);
   const server = f.start(['serve', '--port', '0', ...f.runArgs.slice(1)], {
     // Progress is sampled once a second; keep the fake worker in its export step for two ticks.
-    TEST_FAIL_ALL: '1', TEST_STAGE_DELAY: '2200', ASSET_BROWSER_CODEX_USAGE_URL: 'http://127.0.0.1:9/',
+    TEST_FAIL_ALL: '1', TEST_STAGE_DELAY: '2200',
   }, ['ignore', 'pipe', 'ignore']);
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
@@ -327,43 +342,44 @@ test('a download whose editor is gone starts over in a fresh workspace', async t
   assert.deepEqual((await readdir(f.scratch)).filter(name => name.startsWith('pack-')), []);
 });
 
+test('nothing is sent for labeling until a provider is chosen', async t => {
+  const f = await fixture(t);
+  const result = await f.invoke(f.runArgs, { XDG_CONFIG_HOME: join(f.root, 'no-config') });
+  assert.equal(result.packs[0].state, 'imported');
+  assert.deepEqual(result.lanes, {});
+  assert.equal((await readFile(f.log, 'utf8')).trim(), `stage ${listings[0].listingId}`);
+});
+
 test('a lane keeps the reserve and stops after its configured 5-hour windows', async t => {
   const f = await fixture(t);
-  let resetAt = 0;
-  let weekly = 30;
-  const usage = createServer((req, res) => res.end(JSON.stringify({ rate_limit: {
-    primary_window: Date.now() < resetAt ? { used_percent: 95, reset_at: resetAt / 1000 } : { used_percent: 3, reset_at: Date.now() / 1000 + 18000 },
-    secondary_window: { used_percent: weekly, reset_at: Date.now() / 1000 + 3 * 86400 } } })));
-  await new Promise(done => usage.listen(0, '127.0.0.1', done));
-  t.after(() => usage.close());
-  await mkdir(join(f.root, '.codex'));
-  await writeFile(join(f.root, '.codex', 'auth.json'), JSON.stringify({ tokens: { access_token: 'token', account_id: 'account' } }));
+  const reported = join(f.root, 'usage.json');
+  const report = (resetAt, weekly) => writeFile(reported, JSON.stringify({ resetAt, weekly }));
   const settings = async limits => {
     await mkdir(join(f.root, 'config', 'asset-browser'), { recursive: true });
-    await writeFile(join(f.root, 'config', 'asset-browser', 'config.json'), JSON.stringify({ limits }));
+    await writeFile(join(f.root, 'config', 'asset-browser', 'config.json'), JSON.stringify({ limits, vision: ['codex:gpt-6-luna:medium'] }));
   };
-  const env = { HOME: f.root, XDG_CONFIG_HOME: join(f.root, 'config'), ASSET_BROWSER_CODEX_USAGE_URL: `http://127.0.0.1:${usage.address().port}/` };
+  const env = { HOME: f.root, XDG_CONFIG_HOME: join(f.root, 'config'), TEST_USAGE: reported };
 
   await settings({ codex: { windows: 1, reserve: 10 } });
-  resetAt = Date.now() + 60_000;
+  await report(Date.now() + 60_000, 30);
   const held = await f.invoke(f.runArgs, env);
   assert.equal(held.lanes[codexAnalyzer], 'paused');
   assert.match(held.vision[0].pause.reason, /at 95% of its 5-hour window, keeping 10%/);
   assert.equal(held.packs[0].analyzed, 0);
 
   await settings({ codex: { windows: 2, reserve: 10 } });
-  resetAt = Date.now() + 2000;
+  await report(Date.now() + 2000, 30);
   const waited = await f.invoke(f.runArgs, env);
   assert.equal(waited.lanes[codexAnalyzer], 'finished');
   assert.equal(waited.packs[0].analyzed, 1);
 
   // Three days before the weekly reset, 3/7 of the reserve is kept: 92% still labels. A full weekly window resets in days,
   // so at 97% the lane stops instead of waiting.
-  weekly = 92;
+  await report(0, 92);
   await settings({ codex: { windows: 3, reserve: 10 } });
   const weeklyOpen = await f.invoke([...f.runArgs, '--redo', 'stage'], { ...env, TEST_MESHES: '2' });
   assert.equal(weeklyOpen.packs[0].analyzed, 2);
-  weekly = 97;
+  await report(0, 97);
   const weeklyHeld = await f.invoke([...f.runArgs, '--redo', 'stage'], { ...env, TEST_MESHES: '3' });
   assert.equal(weeklyHeld.lanes[codexAnalyzer], 'paused');
   assert.match(weeklyHeld.vision[0].pause.reason, /at 97% of its weekly window, keeping 4%/);
@@ -383,7 +399,7 @@ test('two editors stage two packs at once, each with its own block of MCP ports'
 test('a lane with parallel set sends that many batches at once and labels each thumbnail once', async t => {
   const f = await fixture(t);
   await mkdir(join(f.root, 'config', 'asset-browser'), { recursive: true });
-  await writeFile(join(f.root, 'config', 'asset-browser', 'config.json'), JSON.stringify({ limits: { codex: { parallel: 3 } } }));
+  await writeFile(join(f.root, 'config', 'asset-browser', 'config.json'), JSON.stringify({ vision: ['codex:gpt-6-luna:medium'], limits: { codex: { parallel: 3 } } }));
   const result = await f.invoke(f.runArgs, { XDG_CONFIG_HOME: join(f.root, 'config'), TEST_MESHES: '18', TEST_CODEX_DELAY: '500' });
   assert.equal(result.packs[0].analyzed, 18);
   const lines = (await readFile(f.log, 'utf8')).trim().split('\n').filter(line => !line.startsWith('stage '));

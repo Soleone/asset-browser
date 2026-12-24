@@ -336,7 +336,7 @@ test('import.live-progress: streams the run and log separately from catalog deta
   await run('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1', join(f.dir, 'Door.wav')]);
   await f.cli('ingest', f.writeManifest('Forest', [{ path: '/Game/Door.Door', name: 'Door', kind: 'sound', media: [{ role: 'audio', file: 'Door.wav' }] }]));
   const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, ASSET_BROWSER_DB: join(f.dir, 'catalog.sqlite'),
-    ASSET_BROWSER_EMBEDDER: embedder, ASSET_BROWSER_AUDIO_WORKER: audioWorker, ASSET_BROWSER_CODEX_USAGE_URL: 'http://127.0.0.1:9/' } });
+    ASSET_BROWSER_EMBEDDER: embedder, ASSET_BROWSER_AUDIO_WORKER: audioWorker } });
   t.after(() => server.kill());
   const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
   const get = async path => (await fetch(new URL(path, url))).json();

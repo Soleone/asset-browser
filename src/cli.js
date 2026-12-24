@@ -152,6 +152,7 @@ Search --pack and --kind take a comma-separated list, or one to leave out after 
 Pack scopes: all (excludes hidden), favorites, downloaded, pinned, hidden, including-hidden. Downloaded checks
 for files in the configured Fab cache; it does not guarantee offline staging. Search --in takes comma-separated
 name, caption, tags, source, meaning. Packs prints JSON with preferences, verified storage and filtered totals.
+Labeling sends pictures of your assets to the providers you name with --vision or in the settings file, and is off without any.
 Repeat --vision to label in parallel, e.g. --vision codex:gpt-6-luna:medium --vision claude:claude-haiku-5-5:medium.
 Kinds: ${kinds.join(', ')}
 Analyze defaults to local Ollama. Use --openai-url or ASSET_BROWSER_OPENAI_URL for a Chat Completions endpoint.`;
@@ -185,7 +186,8 @@ function readConfig(file) {
   return config;
 }
 
-const visionsOf = lanes => [...new Set(lanes ?? ['codex:gpt-6-luna:medium'])].map(parseVision);
+// Labeling sends pictures to a provider, so it only runs with the lanes someone chose.
+const visionsOf = (lanes = []) => [...new Set(lanes)].map(parseVision);
 
 function integer(value, fallback, name, min, max) {
   if (value === undefined) return fallback;

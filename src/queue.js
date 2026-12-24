@@ -468,6 +468,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab and exported again` : ''}`);
     }
     const analyzers = visions.map(vision => vision.analyzer);
+    if (!visions.length) log('labeling is off: "vision" in the settings file names no provider');
     const getPause = db.prepare('SELECT * FROM vision_pause WHERE analyzer = ?');
     const clearPause = db.prepare('DELETE FROM vision_pause WHERE analyzer = ?');
     // A pause without a reset time stopped its lane for that run; a new run tries again.

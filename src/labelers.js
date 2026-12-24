@@ -108,7 +108,7 @@ async function run(executable, args, { cwd, signal, provider }) {
   }
 }
 
-const codexExecutable = () => process.env.ASSET_BROWSER_CODEX || 'codex';
+export const codexExecutable = () => process.env.ASSET_BROWSER_CODEX || 'codex';
 const codexExec = ['exec', '--ignore-user-config', '--disable', 'shell_tool', '--disable', 'hooks',
   '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-s', 'read-only', '--skip-git-repo-check', '--json'];
 // -i accepts comma-separated filenames, which is why only the batch's own names go there.
