@@ -25,13 +25,13 @@ const mostBuilds = 3;
 const humanAssemblies = ['freeform', 'metahuman-garment'];
 // What a creature can be built like, and the body that goes with it: how it is drawn, rigged and animated.
 // mesh/make.py knows the proportions.
-export const creatureBuilds = { wolf: 'legs', lion: 'legs', bear: 'legs', horse: 'legs', deer: 'legs', bull: 'legs', boar: 'legs', badger: 'legs', rat: 'legs', lizard: 'lizard', snake: 'snake', spider: 'spider', scorpion: 'scorpion', crab: 'crab', ant: 'ant', beetle: 'beetle', wasp: 'wasp', dragonfly: 'dragonfly', moth: 'moth', bird: 'bird', bat: 'bat', wyvern: 'wyvern', griffin: 'griffin', pegasus: 'pegasus', dragon: 'dragon', raptor: 'raptor', rex: 'rex', ostrich: 'ostrich', triceratops: 'triceratops', stegosaurus: 'stegosaurus', sauropod: 'sauropod', hydra: 'hydra', centaur: 'centaur', naga: 'naga', arachne: 'arachne' };
+export const creatureBuilds = { wolf: 'legs', lion: 'legs', bear: 'heavy', horse: 'legs', deer: 'legs', bull: 'heavy', boar: 'heavy', badger: 'heavy', rat: 'legs', lizard: 'lizard', snake: 'snake', spider: 'spider', scorpion: 'scorpion', crab: 'crab', ant: 'ant', beetle: 'beetle', wasp: 'wasp', dragonfly: 'dragonfly', moth: 'moth', bird: 'bird', bat: 'bat', wyvern: 'wyvern', griffin: 'griffin', pegasus: 'pegasus', dragon: 'dragon', raptor: 'raptor', rex: 'rex', ostrich: 'ostrich', triceratops: 'triceratops', stegosaurus: 'stegosaurus', sauropod: 'sauropod', hydra: 'hydra', centaur: 'centaur', naga: 'naga', arachne: 'arachne' };
 // A creature is drawn with one head. More are copied from it when the game mesh is made, which takes a neck.
 export const headCounts = [1, 2, 3, 5];
 const halfHuman = ['centaur', 'naga', 'arachne'];
 export const oneHeaded = ['spider', 'scorpion', 'crab', 'ant', 'beetle', 'wasp', 'dragonfly', 'moth', ...halfHuman];
 // The bodies whose skeleton and first animations come from the Khronos Fox, so they carry its credit.
-export const foxBodies = ['legs', 'griffin', 'pegasus', 'dragon', 'triceratops', 'stegosaurus', 'sauropod', 'hydra', 'centaur'];
+export const foxBodies = ['legs', 'heavy', 'griffin', 'pegasus', 'dragon', 'triceratops', 'stegosaurus', 'sauropod', 'hydra', 'centaur'];
 export const medium = { prop: 'Prop', character: 'Character', creature: 'Creature' };
 
 // What an asset has to show: its description, and what was changed about the picture it is built from.

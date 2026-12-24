@@ -60,11 +60,11 @@ test('generate.creature: a creature is drawn over its own pose, rigged by its bu
   const creature = { kind: 'creature', prompt: 'a gaunt wolf', size: 1.6, imageModel: 'flux2' };
   await assert.rejects(meshes.draft({ action: 'new', ...creature, build: 'kraken' }), /built like/);
   await assert.rejects(meshes.draft({ action: 'new', ...creature, kind: 'prop', build: 'bear' }), /Only creatures/);
-  const { id } = await meshes.draft({ action: 'new', ...creature, build: 'bear', auto: true });
+  const { id } = await meshes.draft({ action: 'new', ...creature, build: 'lion', auto: true });
   await meshes.wait();
   const asset = () => meshes.drafts().drafts.find(draft => draft.id === id);
   assert.equal(asset().error, undefined);
-  assert.deepEqual([asset().takes.finish[0].build, asset().takes.finish[0].clips], ['bear', ['Idle', 'Walk']]);
+  assert.deepEqual([asset().takes.finish[0].build, asset().takes.finish[0].clips], ['lion', ['Idle', 'Walk']]);
 
   // Another build only redoes the game mesh, unless it has a body the picture wasn't drawn for.
   await assert.rejects(meshes.draft({ action: 'set', id, build: 'snake' }), /Make a new creature/);

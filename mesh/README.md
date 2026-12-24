@@ -99,13 +99,13 @@ alone does not prove that Unreal merged the bone tree.
 ## Creatures
 
 `make.py finish creature --build wolf` rigs and animates a mesh with the scripts in `creature/`, on the CPU, in about a
-minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-legs.png` or one of
-its own for everything that isn't an ordinary animal on four legs), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
+minute after the bake. FLUX paints over a neutral grey animal (`creature/pose-legs.png`, `pose-heavy.png` for bears, bulls, boars
+and badgers, or one of its own for everything that isn't an ordinary animal on four legs), so every mesh stands the way its rig expects. For the animals on four upright legs, in order:
 
 | Script | What it does |
 | --- | --- |
 | `prep.py` | Turns the mesh to face -Y at 1.5 m, the length every later step is tuned for. `gate.py` refuses fused legs and large holes. |
-| `shape.py` | Gives it the legs and tail of its build, since the pose picture gives every animal the same ones. `BUILDS` in `make.py` lists them. |
+| `shape.py` | Gives it the legs and tail of its build, since a pose picture gives every animal drawn over it the same ones. `BUILDS` in `make.py` lists them. |
 | `mouth.py` | Cuts the closed muzzle open and adds a lining, teeth and a tongue, each small enough to stay hidden in the closed mouth. |
 | `rig.py` | Finds the joints from the surface (`fit.py`) and weights the skin (`weights.py`). |
 | `plant.py` | Idle, Walk, Trot (`walk.py`) and Run, with feet locked to the ground at one speed. Hooves gallop and keep their front knees straight under load. |
