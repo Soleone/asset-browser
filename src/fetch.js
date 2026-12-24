@@ -14,7 +14,8 @@ import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPac
 import { connectPython } from './unreal-mcp.js';
 import { media } from './direction.js';
 import { reviewUpdate, updateGenerated } from './mesh-update.js';
-import { linuxPath, nativePath, workerCommand } from './windows.js';
+import { modelHost } from './model-host.js';
+import { nativePath, workerCommand } from './windows.js';
 
 const exec = promisify(execFile);
 const fabWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
@@ -366,8 +367,8 @@ async function updateEditor({ project, skeletons }, roots) {
 // Makes the FBX of a motion, and beside it the poses Unreal's import is checked against.
 async function motionFbx(clip, fbx, { meshModels, signal }) {
   if (!meshModels) throw new Error('Set meshModels in the Supplydrop config first. Its Blender turns a motion into an FBX.');
-  const command = [`${meshModels}/blender`, '-b', '--factory-startup', '--python-exit-code', '1', '--python', linuxPath(motionScript), '--', linuxPath(clip), linuxPath(fbx)];
-  const [cmd, ...args] = process.platform === 'win32' ? ['wsl.exe', '-e', ...command] : command;
+  const host = modelHost(meshModels);
+  const [cmd, args] = host.blender(['-b', '--factory-startup', '--python-exit-code', '1', '--python', host.path(motionScript), '--', host.path(clip), host.path(fbx)]);
   try { await exec(cmd, args, { signal, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 32 << 20 }); }
   catch (error) {
     signal?.throwIfAborted();

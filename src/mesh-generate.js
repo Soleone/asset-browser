@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,8 @@ import { assetAt } from './catalog.js';
 import { useUnrealBones } from './mesh-preview.js';
 import { addMissingSizes, indexFolderGlb } from './folders.js';
 import { uploadedCutout, uploadedPicture } from './mesh-reference.js';
-import { linuxPath, nativePath } from './windows.js';
+import { modelHost } from './model-host.js';
+import { nativePath } from './windows.js';
 import { drawWithOpenAI, pictureBrief } from './openai-images.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { judgeMesh, judgePictures, judgeSize } from './checks.js';
@@ -26,7 +27,6 @@ import { motionSentence } from './direction.js';
 import { metahumanMotionViews, metahumanOptions, metahumanStaticViews, renderMetahumanPreview, validateMetahumanOptions } from './ue-metahuman.js';
 
 const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
-const windows = process.platform === 'win32';
 
 // What is done to a saved mesh's master.
 function masterRequest({ action, pack, path, triangles, route = 'grid' }) {
@@ -96,7 +96,7 @@ function unfinishedJobs(db) {
 export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, scratch }, sounds) {
   const fake = process.env.SUPPLYDROP_MESH_WORKER;
   const hf = process.env.HF_HOME ?? (audioModels && join(audioModels, 'hf'));
-  const setup = () => fake || (meshModels && hf) ? null : `In the Supplydrop config, set ${!meshModels ? 'meshModels to the WSL models directory (usually /home/<user>/.local/share/asset-gen)' : 'audioModels to the folder containing the hf cache'}. Restart Supplydrop after saving.`;
+  const setup = () => fake || (meshModels && hf) ? null : `In the Supplydrop config, set ${!meshModels ? 'meshModels to the folder with the models' : 'audioModels to the folder containing the hf cache'}. Restart Supplydrop after saving.`;
   const recent = new Map();
   // What the jobs that haven't ended are doing: controls stops one, running is their promises, saving can't be stopped.
   const controls = new Map();
@@ -116,6 +116,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
   // Which of them are at their usage limit, for every job.
   const limited = new Map();
   const look = signal => askFirst(small, signal, limited);
+  const host = modelHost(meshModels);
   const models = modelLibrary(db, meshModels, python);
   const drafts = draftStore(packs.draftRoot);
   const motions = motionStore(packs.motionRoot);
@@ -125,14 +126,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
   function python(name, args) {
-    const env = [`MESH_MODELS=${linuxPath(meshModels)}`, `HF_HOME=${linuxPath(hf ?? meshModels)}`];
-    return windows ? ['wsl.exe', ['-e', 'env', ...env, 'python3', linuxPath(script(name)), ...args]]
-      : ['env', [...env, 'python3', script(name), ...args]];
+    return host.python(script(name), args, { MESH_MODELS: meshModels, HF_HOME: hf ?? meshModels });
   }
 
   function startWorker() {
-    const [cmd, argv] = fake ? [process.execPath, [fake]] : python('make.py', ['serve']);
-    const child = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const [cmd, argv, env] = fake ? [process.execPath, [fake]] : python('make.py', ['serve']);
+    const child = spawn(cmd, argv, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const started = { child, stderr: '', closed: new Promise(done => child.on('close', done)) };
     child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
     child.stdin.on('error', () => {});
@@ -168,7 +167,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
         else if (answer.end) reject(new Error([answer.end, ...service.stderr.trim().split('\n').slice(-20)].join('\n').trim()));
         else resolve(results);
       } };
-      service.child.stdin.write(JSON.stringify(args.map(arg => linuxPath(String(arg)))) + '\n');
+      service.child.stdin.write(JSON.stringify(args.map(arg => host.path(String(arg)))) + '\n');
     }).finally(() => { service.request = undefined; });
   }
 
@@ -425,13 +424,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms, s
     if (failure) throw failure;
   }
 
-  // What characters and creatures are painted over. Only WSL can read the mesh models folder, so Windows asks it for the
-  // mannequin.
+  // What characters and creatures are painted over.
   function posePicture(kind, build) {
     if (kind === 'prop') return;
     if (kind === 'creature') return readFileSync(script(`creature/pose-${creatureBuilds[build]}.png`));
-    const path = `${meshModels}/mannequin/pose-open.png`;
-    return windows ? execFileSync('wsl.exe', ['-e', 'cat', path], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }) : readFileSync(path);
+    return host.read('mannequin/pose-open.png');
   }
 
   async function riggedPreview(job, work, fbx) {

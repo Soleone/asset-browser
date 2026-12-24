@@ -1,8 +1,7 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+import { modelHost } from './model-host.js';
 import { nativePath } from './windows.js';
 
 // What can draw a reference image and build a mesh. folder is where mesh/make.py looks for it under meshModels; takes is
@@ -27,14 +26,6 @@ const motionModels = {
 };
 const groups = { image: imageModels, mesh: meshModels, motion: motionModels };
 
-// Only WSL can read the models folder, so Windows asks it.
-function installedFolders(root) {
-  if (!root) return [];
-  if (process.platform !== 'win32') return readdirSync(root).filter(name => !existsSync(join(root, name, '.installing')));
-  const names = execFileSync('wsl.exe', ['-e', 'sh', '-c', 'cd "$1" && ls -d * */.installing 2>/dev/null; true', 'sh', root], { encoding: 'utf8', windowsHide: true }).split('\n');
-  return names.filter(name => !names.includes(`${name}/.installing`));
-}
-
 // Which models there are, which of them are offered, installing more, and where their files are. python(name, args) is
 // how to run a script of mesh/.
 export function modelLibrary(db, root, python) {
@@ -44,7 +35,7 @@ export function modelLibrary(db, root, python) {
   const failures = {};
 
   function list() {
-    folders ??= installedFolders(root);
+    folders ??= root ? modelHost(root).installed() : [];
     const hidden = db.prepare('SELECT id FROM hidden_models').all().map(({ id }) => id);
     return Object.fromEntries(Object.entries(groups).map(([type, models]) => [type, Object.entries(models).map(([id, { folder, ...model }]) => {
       const installed = !folder || folders.includes(folder);
@@ -64,8 +55,8 @@ export function modelLibrary(db, root, python) {
     if (!root) throw new Error('Set meshModels in the Supplydrop config first');
     if (current) throw new Error(current.id === 'move' ? 'Wait until the models have moved' : 'Wait for the other model to finish installing');
     delete failures[id];
-    const [cmd, argv] = python(script, args);
-    const child = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const [cmd, argv, env] = python(script, args);
+    const child = spawn(cmd, argv, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const started = current = { id, child, progress: 'Starting', stderr: '' };
     child.stdin.on('error', () => {});
     child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
@@ -116,8 +107,8 @@ export function modelLibrary(db, root, python) {
     /** Which folder downloads go to, what is free there, and the size of each model and whether it is somewhere else. */
     async files(command = 'show') {
       if (!root) throw new Error('Set meshModels in the Supplydrop config first');
-      const [cmd, args] = python('model_files.py', [command]);
-      const files = JSON.parse((await promisify(execFile)(cmd, args, { windowsHide: true })).stdout);
+      const [cmd, args, env] = python('model_files.py', [command]);
+      const files = JSON.parse((await promisify(execFile)(cmd, args, { env, windowsHide: true })).stdout);
       return { ...files, folder: nativePath(files.folder) };
     },
     /** The one a new asset starts with. */
