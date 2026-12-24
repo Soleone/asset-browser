@@ -40,6 +40,16 @@ class TonesTest(unittest.TestCase):
         self.assertGreater(fixed.mean(), mesh.mean() + .1)
         self.assertGreater(fixed[points[:, 0] > 0][0, 0], fixed[points[:, 0] > 0][0, 2])
 
+    def test_a_picture_with_more_grey_in_view_does_not_wash_out_the_rest(self):
+        points = np.random.default_rng(0).uniform(-1, 1, (100_000, 3)) * [1, .1, .1]
+        orange, grey = [.8, .4, .1], [.4, .4, .4]
+        mesh = np.where(points[:, :1] > -.6, orange, grey)
+        picture = np.zeros((400, 400, 4))
+        picture[:, 180:220] = [*grey, 1]
+        picture[:80, 180:220] = [*orange, 1]
+        fixed = oklab(matching(points, mesh, picture)(mesh))
+        self.assertGreater(np.quantile(np.hypot(*fixed[:, 1:].T), .9), .9 * np.hypot(*oklab(np.array(orange))[1:]))
+
     def test_glowing_eyes_are_a_color_to_choose_but_bright_bone_is_not(self):
         armor = np.random.default_rng(0).normal([.4, .35, .3], .04, (1_000_000, 3))
         self.assertEqual(standout(armor, palette(armor)), [])

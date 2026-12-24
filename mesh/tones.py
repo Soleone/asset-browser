@@ -38,6 +38,10 @@ def average(cells, values):
     return sums / np.maximum(count, 1)[:, None], count > 0
 
 
+def chroma(lab):
+    return np.hypot(*lab[:, 1:].T)
+
+
 def framed(picture):
     """A cutout (0 to 1, RGBA, top row first) on the same grid: the color of every cell, and which cells it covers."""
     rows, columns = np.nonzero(picture[:, :, 3] > .8)
@@ -84,9 +88,12 @@ def matching(points, mesh, picture):
     light = np.concatenate([[0], np.cumsum(slope)])
     light += (target - np.interp(dark, knots, light)).mean()
 
-    # Then color: how far each one is from what it lands on in the picture, as far as they line up.
-    strength = np.clip(np.hypot(*theirs[:, 1:].T).mean() / max(np.hypot(*ours[:, 1:].T).mean(), 1e-3), .6, 1.6)
+    # Then color: how far each one is from what it lands on in the picture, as far as they line up. Where they don't,
+    # they show other parts, whose averages say nothing. The most vivid color is about the same in both.
     trust = np.clip((overlap - .7) / .15, 0, 1)
+    average_strength = chroma(theirs).mean() / max(chroma(ours).mean(), 1e-3)
+    vivid = [np.quantile(chroma(some), .95) for some in (oklab(picture[picture[:, :, 3] > .8][:, :3]), lab)]
+    strength = np.clip(trust * average_strength + (1 - trust) * vivid[0] / max(vivid[1], 1e-3), .6, 1.6)
 
     def shift(lab):
         near = np.exp(-(((lab[:, None] - ours) * [1, 2, 2]) ** 2).sum(2) / (2 * .035 ** 2))
