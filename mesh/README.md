@@ -119,15 +119,21 @@ from there had all their legs, and none of three from 30 degrees up. TRELLIS oft
 which `insect.py` cuts off. `glass.py` gives the wings a material of their own (`_Wings`), see-through between the veins,
 which it finds as thin dark lines in the picture. `import_generated.py` gives it a translucent material in Unreal.
 
-Birds, bats and wyverns: `perch.py` finds the wings, the two legs, the neck and the tail; `flyer.py` rigs them and makes the
-clips. `wing.py` is the wing itself, used by everything below too: an arm with four fingers and a fan at the elbow, found from
-the outline of the wing. It searches for the way to fold both wings that keeps them closest to the body without going into
-it. Bats and wyverns are drawn upright and nearly from the front: drawn level, every wyvern got hind legs as well as wings. A mesh that
+Wings of feathers or skin are built, not taken from the mesh: TRELLIS makes them one lumpy sheet that tears at the shoulder and
+crumples when it folds. The old wings only give their length and their colors. `plumage.py` builds 28 long feathers per wing with
+three rows of shorter ones on top and one below, or an arm, four fingers and the skin between them. `wing_paint.py` paints
+both and puts that beside the body's own textures, which become twice as wide. `wing.py` is the rig: feathers turn in small groups
+and slide over each other, and skin sinks between the fingers when they close and fills with air when they beat. It searches for the
+way to fold both wings that keeps them closest to the body without going into it. Two wings add about 5,000 triangles with
+feathers and 9,000 with skin.
+
+Birds, bats and wyverns: `perch.py` finds the wings, the two legs, the neck and the tail, and cuts the wings off; `flyer.py` gives
+it new ones, a rig and the clips. Bats and wyverns are drawn upright and nearly from the front: drawn level, every wyvern got hind legs as well as wings. A mesh that
 leans back onto its tail is tipped forward until it stands on its feet, and small scraps that float beside the body are removed.
 
 Griffins, pegasi and dragons take the four-legged way with two steps more. `pluck.py` cuts the wings off before `prep.py`
-looks for the legs, and `graft.py` sews them back on along the same cut, hangs them from the spine joint that holds the skin
-there, folds them in the clips on the ground and adds the clips in the air. A mesh with a wing on its rump is refused. In their pose
+looks for the legs and presses what is left of them onto the back. `graft.py` hangs new ones from the spine joint between the
+shoulders, folds them in the clips on the ground and adds the clips in the air. A mesh with a wing on its rump is refused. In their pose
 pictures the tail lies on the middle line, in full view beside the hind legs: a tail hidden behind a wing gets painted a second
 time, and TRELLIS mirrors a tail that curves to one side into two. `pluck.py` removes such a twin when it still
 happens, mostly on griffins.

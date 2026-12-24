@@ -3,7 +3,7 @@ blender -b -P perch.py -- in.glb folder. Writes shape.blend, shape.npz and spine
 import sys, numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
-from body import load, save, without_scraps
+from body import cut, load, marked, save, without_scraps
 from fit import clusters, surface_points
 from gate import torn
 from insect import CELL, SIZE, facing, tree_of
@@ -238,6 +238,10 @@ if __name__ == '__main__':
         if reason := torn(v, f):
             raise Reject(reason)
         v, parts = stand(v, f)
+        body.data.vertices.foreach_set('co', v.astype(np.float32).ravel())
+        # flyer.py gives it new wings of the same size and colors
+        wings = marked(tree_of(parts['p']), parts['LeftWing'] | parts['RightWing'], v, f)
+        v, f = cut(body, wings, np.zeros(len(f), bool))
         save(body, v, out + '/shape.blend')
         np.savez(out + '/shape.npz', v=v, f=f)
         np.savez(out + '/spine.npz', head=parts['neck_joints'][0])

@@ -1,7 +1,7 @@
-"""Rig and animate a bird, bat or wyvern that perch.py stood on its feet: blender -b -P flyer.py -- folder bird|bat|wyvern.
-Writes rigged.npz, one file per clip (M: joint matrices, P: skin, per frame) and clips.json.
+"""Give a bird, bat or wyvern that perch.py stood on its feet new wings, a rig and its clips: blender -b -P flyer.py -- folder bird|bat|wyvern.
+Adds the wings to mouth.blend. Writes rigged.npz, one file per clip (M: joint matrices, P: skin, per frame) and clips.json.
 Units: degrees, lengths of one wing for the body and of a leg for the feet. The creature faces -Y, so its left is +X."""
-import sys, json, numpy as np
+import bpy, sys, json, numpy as np
 from pathlib import Path
 from mathutils.kdtree import KDTree
 sys.path.insert(0, str(Path(__file__).parent))
@@ -9,9 +9,10 @@ from plant import strain
 from reptile import about, bend_leg, keyed, turn, unit
 from straighten import Reject
 from weights import along as bone_shares, step
-from wing import BONES, Wing, fold_alike
+from wing import Wing, fold_alike
+from wing_paint import grow
 FPS = 24
-SIDES = ('Left', 'Right')
+SIDES = {'Left': 1, 'Right': -1}
 WINGS = {'bird': 'feathers', 'bat': 'skin', 'wyvern': 'skin'}
 # frames one beat of the wings takes; every clip in the air lasts whole beats
 BEAT = {'bird': 12, 'bat': 8, 'wyvern': 24}
@@ -76,10 +77,10 @@ class Rig:
         tree.balance()
         near = np.array([[i for _, i, _ in tree.find_n(x, 6)] for x in self.v])
         legs = {s: d[s + 'Leg'] for s in SIDES}
-        self.wings = {s: Wing(p[d[s + 'Wing']], sign, float(d[s + 'WingFrom']), WINGS[kind]) for s, sign in (('Left', 1), ('Right', -1))}
-        self.long = np.mean([w.long for w in self.wings.values()])
         self.hip = np.mean([j[0] for j in legs.values()], 0)
-        shoulder = np.mean([w.shoulder for w in self.wings.values()], 0)
+        self.wings = self.roots(p, d)
+        self.long = self.wings['Left'].long
+        shoulder = self.wings['Left'].shoulder
         bind = np.tile(np.eye(4), (2, 1, 1))
         bind[1, :3, 3] = (0, *(0.5 * (self.hip + shoulder))[1:])
         self.names, self.par, binds = (['Root', 'Body'], [-1, 0], list(bind))
@@ -114,7 +115,7 @@ class Rig:
         self.wing_bones = {}
         for s, wing in self.wings.items():
             self.wing_bones[s] = first = len(self.names)
-            for name, m, hold in zip(BONES, *wing.bind()):
+            for (name, *_), m, hold in zip(wing.bones, *wing.bind()):
                 self.names.append(s + name)
                 self.par.append(1 if hold < 0 else first + hold)
                 binds.append(m)
@@ -135,24 +136,58 @@ class Rig:
             flat = np.hypot(wide + self.stance[s] * long - abs(j[0][0]), j[3][1] - j[0][1])
             self.sink = max(self.sink, j[0][2] - j[3][2] - np.sqrt((0.93 * long) ** 2 - flat ** 2))
         self.weigh(d, near, mesh['jaw'])
+        own, self.count = (self.w, len(self.v))
+        self.v, self.f, held = grow(bpy.data.objects['Creature'], list(self.wings.values()), self.edges())
+        self.w = np.zeros((len(self.v), len(self.names)))
+        self.w[:self.count] = own
+        for (ids, share), b in zip(held, self.wing_bones.values()):
+            self.w[ids, 1] = share[:, 0]
+            self.w[ids, b:b + share.shape[1] - 1] = share[:, 1:]
+        np.put_along_axis(self.w, np.argsort(self.w, 1)[:, :-4], 0, 1)
+        self.w /= self.w.sum(1, keepdims=True)
         only = lambda ids: self.w[:, ids].sum(1)
         self.trunk = np.flatnonzero(self.w[:, 1] > 0.9)[::2]
         self.front = np.flatnonzero(only([*self.neck, self.head, self.jaw]) > 0.6)[::2]
         self.rear = [np.flatnonzero(only([b]) > 0.5)[::2] for b in self.tail]
         self.ends = np.concatenate([self.front, *self.rear])
-        self.wing_ids = {s: np.flatnonzero(only(list(range(b, b + len(BONES)))) > 0.9)[::4] for s, b in self.wing_bones.items()}
+        self.wing_ids = {s: np.flatnonzero(only(list(range(b, b + len(self.wings[s].bones)))) > 0.9)[::4] for s, b in self.wing_bones.items()}
         self.toes = {s: np.flatnonzero(only([b + 3]) > 0.5) for s, b in self.leg_bones.items()}
         n = np.cross(self.v[self.f[:, 1]] - self.v[self.f[:, 0]], self.v[self.f[:, 2]] - self.v[self.f[:, 0]])
         normals = np.zeros_like(self.v)
         for k in range(3):
             np.add.at(normals, self.f[:, k], n)
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
-        body = np.flatnonzero(only([1, *self.neck, *self.tail, *(b for f in self.leg_bones.values() for b in (f, f + 1))]) > 0.8)[::3]
+        body = np.flatnonzero((np.arange(len(self.v)) < self.count) & (only([1, *self.neck, *self.tail, *(b for f in self.leg_bones.values() for b in (f, f + 1))]) > 0.8))[::3]
         costs = []
-        for s, wing in self.wings.items():
-            b = self.wing_bones[s]
-            costs.append(wing.folds(self.v, np.c_[1 - only(list(range(b, b + len(BONES)))), self.w[:, b:b + len(BONES)]], self.v[body], normals[body]))
+        for wing, (ids, share) in zip(self.wings.values(), held):
+            costs.append(wing.folds(self.v[ids], share, self.v[body], normals[body]))
         fold_alike(self.wings.values(), costs)
+
+    def roots(self, p, d):
+        """Both wings, where the ones that came with the mesh started and as long as those were."""
+        spine = unit((self.hip - d['neck_joints'][-1]) * [0, 1, 1])
+        trunk = p[~(d['LeftWing'] | d['RightWing'])]
+        spots = []
+        for s, sign in SIDES.items():
+            tree = KDTree(int(d[s + 'Wing'].sum()))
+            for i, x in enumerate(p[d[s + 'Wing']]):
+                tree.insert(x, i)
+            tree.balance()
+            seam = trunk[[tree.find(x)[2] < 0.02 for x in trunk]] * [sign, 1, 1]
+            along = seam @ spine
+            low, high = np.percentile(along, [5, 95])
+            spots.append(np.median(seam[along < low + 0.6 * (high - low)], 0))
+        spot = np.mean(spots, 0) * [0.8, 1, 1]
+        reach = [np.percentile(np.linalg.norm(p[d[s + 'Wing']] * [sign, 1, 1] - spot, axis=1), 99.5) for s, sign in SIDES.items()]
+        print('wing root', spot.round(3), np.round(spots, 3).tolist(), 'long', np.round(reach, 3))
+        return {s: Wing(spot * [sign, 1, 1], sign, float(np.mean(reach)), WINGS[self.kind]) for s, sign in SIDES.items()}
+
+    def edges(self):
+        """Where the skin of each wing ends at the body: from the shoulder down the flank."""
+        spot = self.wings['Left'].shoulder
+        ends = np.array([spot * [0.75, 1, 1], spot + 0.85 * (self.hip - spot)])
+        ends[1, 0] = 0.6 * spot[0]
+        return [ends * [sign, 1, 1] for sign in SIDES.values()]
 
     def weigh(self, d, near, jaw):
         v = self.v
@@ -179,12 +214,6 @@ class Rig:
             flat = step((joints[3][2] + 0.012 - v[:, 2]) / 0.02)[:, None]
             shares = shares * (1 - flat) + flat * [0, 0, 0, 1]
             w[:, b:b + 4] += on[:, None] * shares
-        for s, wing in self.wings.items():
-            on = np.flatnonzero(d[s + 'Wing'][near].mean(1) > 0.5)
-            share = wing.shares(v[on])
-            b = self.wing_bones[s]
-            w[on] *= share[:, :1]
-            w[on, b:b + len(BONES)] = share[:, 1:]
         self.soften(w)
         w[:, self.jaw] = w[:, self.head] * jaw
         w[:, self.head] *= 1 - jaw
@@ -234,7 +263,6 @@ class Rig:
             out, back, up, _ = steps[s] if steps else (0, 0, 0, 0)
             sign, long = (1 if s == 'Left' else -1, self.leg_long(j))
             place[s] = j[3] + np.array([sign * (out + self.stance[s]), back, up]) * long
-        self.beat_wings(A, c, beat)
         if c.get('hang'):
             feet = np.mean([A[1, :3, :3] @ (j[0] + self.leg_long(j) * np.array([0, 0, -c['leg'][1]])) + A[1, :3, 3] for j in self.legs.values()], 0)
             A[upper, :3, 3] -= feet
@@ -256,6 +284,7 @@ class Rig:
                 self.bend(A, c, lift, lifts)
             self.lay_tail(A, c, lift, lifts)
             A[upper, 2, 3] += max(-0.004 - self.skin(A, self.ends)[:, 2].min(), 0)
+        self.beat_wings(A, c, beat)
         miss = 0
         for s, j in self.legs.items():
             sign, b, long = (1 if s == 'Left' else -1, self.leg_bones[s], self.leg_long(j))
@@ -343,12 +372,19 @@ class Rig:
         fold = fold + 0.3 * min(flap / 40, 1) * max(-np.sin(beat), 0) * (1 - fold)
         twist -= 0.3 * flap * np.sin(beat)
         bend = -0.5 * flap * np.sin(beat)
+        # a back that stood up straight lies level in the air, but an open wing stays as it was
+        level = turn(-c['level'] * self.lean * (1 - fold) * (1 - c['limp']), 0, 0)
         for s, wing in self.wings.items():
             b = self.wing_bones[s]
-            for more in range(0, 90, 6):
-                A[b:b + len(BONES)] = A[1] @ np.array(wing.pose(up + more, back, twist, fold, bend))
-                if c.get('hang') or fold > 0.6 or self.skin(A, self.wing_ids[s])[:, 2].min() > -0.01:
+            # one that is limp falls until it lies on the ground
+            for more in np.arange(-70 * c['limp'], 90, 6):
+                A[b:b + len(self.wings[s].bones)] = A[1] @ np.array(wing.pose(up + more, back, twist, fold, bend, level, c['limp']))
+                low = self.skin(A, self.wing_ids[s])[:, 2].min()
+                if c.get('hang') or fold > 0.6 or low > -0.01:
                     break
+            if not c.get('hang'):
+                # a folded one is lifted out of the ground
+                A[b:b + len(wing.bones), 2, 3] += max(-0.004 - low, 0)
 
     def leg_long(self, j):
         return np.linalg.norm(j[1] - j[0]) + np.linalg.norm(j[2] - j[1]) + np.linalg.norm(j[3] - j[2])
@@ -438,17 +474,21 @@ def animate(rig):
 LOOPS = ('Idle', 'Walk', 'Eat', 'Hover', 'Fly', 'Glide', 'Hang')
 
 def main(folder, kind):
+    bpy.ops.wm.open_mainfile(filepath=str(folder / 'mouth.blend'))
     rig = Rig(folder, kind)
     d = dict(names=np.array(rig.names), parents=np.array(rig.par), bind=rig.bind, skin_v=rig.v, skin_f=rig.f, skin_w=rig.w, fused=np.zeros((0, 3), int))
     np.savez(folder / 'rigged.npz', **d)
+    # the skin of a wing is meant to stretch
+    rest = dict(d, skin_f=rig.f[(rig.f < rig.count).all(1)])
     report = {}
     for name, (A, P, speed, off) in animate(rig).items():
         P = np.array(P)
         np.savez(folder / f'{name}.npz', M=np.array(A) @ rig.bind, P=P)
         report[name] = dict(frames=len(P), loops=name in LOOPS, metres_per_second=round(float(speed), 3),
-            slip_mm=round(float(off) * 1000, 2), stretched=round(strain(d, P), 4), lowest_mm=round(float(P[..., 2].min()) * 1000, 1))
+            slip_mm=round(float(off) * 1000, 2), stretched=round(strain(rest, P), 4), lowest_mm=round(float(P[..., 2].min()) * 1000, 1))
         print(name, report[name])
     (folder / 'clips.json').write_text(json.dumps(report))
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / 'mouth.blend'))
 
 if __name__ == '__main__':
     folder, kind = sys.argv[sys.argv.index('--') + 1:]

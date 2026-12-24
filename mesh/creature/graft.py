@@ -1,15 +1,15 @@
-"""Puts the wings back on a four-legged creature that can already walk and fight, and teaches it to fly.
+"""Gives a four-legged creature that can already walk and fight new wings, and teaches it to fly.
 blender -b -P graft.py -- folder feathers|skin paws|hooves. Adds to mouth.blend, rigged.npz, the clips and clips.json."""
-import bpy, bmesh, sys, json, numpy as np
+import bpy, sys, json, numpy as np
 from pathlib import Path
-from mathutils.kdtree import KDTree
 sys.path.insert(0, str(Path(__file__).parent))
 import clips as ground
-from fit import surface_points
+from body import arrays
 from plant import strain
 from walk import curve
 from weights import step
-from wing import BONES, Wing, fold_alike
+from wing import Wing, fold_alike
+from wing_paint import grow
 SIDES = {'Left': 1, 'Right': -1}
 BEAT = 24
 # how high it flies, in hip heights
@@ -49,137 +49,76 @@ def beat(k, up, back, twist, fold, flap):
     fold += 0.3 * min(flap / 40, 1) * max(-np.sin(a), 0) * (1 - fold)
     return (up + flap * np.cos(a), back, twist - 0.3 * flap * np.sin(a), fold, -0.5 * flap * np.sin(a)), np.cos(a)
 
-def join():
-    """Sews the wings back on where they were cut off. Returns the old number of each vertex, wings after the body."""
-    body, wings = (bpy.data.objects[n] for n in ('Creature', 'Wings'))
-    n = len(body.data.vertices)
-    extra = [m for m in body.data.materials if m]
-    bm = bmesh.new()
-    bm.from_mesh(body.data)
-    slot = len(extra)
-    old = len(bm.faces)
-    bm.from_mesh(wings.data)
-    bm.verts.index_update()
-    bm.verts.ensure_lookup_table()
-    bm.faces.ensure_lookup_table()
-    for face in bm.faces[old:]:
-        face.material_index = 0
-    tag = bm.verts.layers.int.new('was')
-    for x in bm.verts:
-        x[tag] = x.index
-    tree = KDTree(n)
-    for x in bm.verts[:n]:
-        if x.is_boundary:
-            tree.insert(x.co, x.index)
-    tree.balance()
-    sewn = {}
-    for x in bm.verts[n:]:
-        if x.is_boundary and (hit := tree.find(x.co))[1] is not None and hit[2] < 1e-4:
-            sewn[x] = bm.verts[hit[1]]
-    bmesh.ops.weld_verts(bm, targetmap=sewn)
-    bm.to_mesh(body.data)
-    was = np.array([x[tag] for x in bm.verts])
-    bm.free()
-    bpy.data.objects.remove(wings)
-    body.data.calc_loop_triangles()
-    print('sewn', len(sewn))
-    return body, was, n
-
 class Winged:
 
     def __init__(self, folder, kind):
         d = dict(np.load(folder / 'rigged.npz'))
         self.old = d
-        body, was, n = join()
-        v = np.array([x.co for x in body.data.vertices], float)
-        f = np.array([t.vertices[:] for t in body.data.loop_triangles])
+        body = bpy.data.objects['Creature']
+        own, triangles = arrays(body)
         names, par, bind = (list(d['names']), list(d['parents']), list(d['bind'].astype(float)))
-        count = len(names)
-        mine = was < n
-        w = np.zeros((len(v), count + 2 * len(BONES)))
-        w[mine, :count] = d['skin_w'][was[mine]]
-        near = KDTree(n)
-        for i in np.flatnonzero(mine):
-            near.insert(v[i], i)
-        near.balance()
-        p = surface_points(v, f[~mine[f].any(1)], 40000)
-        held = np.zeros(count)
-        rest = np.flatnonzero(~mine)
-        close = {i: near.find_n(v[i], 6) for i in rest}
-        seam = [i for i in rest if close[i][0][2] < 0.06]
-        for i in seam:
-            held += w[close[i][0][1], :count]
-        # the part of the back they grow from
-        self.chest = int(held[2:5].argmax()) + 2
-        middle = np.median(v[mine, 0])
-        self.wings = {}
-        for side, sign in SIDES.items():
-            on = rest[sign * (v[rest, 0] - middle) > 0]
-            q = p[sign * (p[:, 0] - middle) > 0] - [middle, 0, 0]
-            wing = Wing(q, sign, float(np.percentile(sign * q[:, 0], 0.5)), kind)
-            share = wing.shares(v[on] - [middle, 0, 0])
-            wing.shoulder[0] += middle
-            first = len(names)
-            for name, m, hold in zip(BONES, *wing.bind()):
+        self.count = len(names)
+        middle, shoulder, tail, long = self.back(own, d['bind'])
+        # it lives in the ribs, behind the front legs
+        near = np.linalg.norm(own - [middle, *shoulder[1:]], axis=1)
+        self.chest = int(d['skin_w'][np.argsort(near)[:200]].sum(0)[2:5].argmax()) + 2
+        mirror = lambda at, sign: np.array([middle + sign * at[0], *at[1:]])
+        wings = [Wing(mirror(shoulder, sign), sign, long, kind) for sign in SIDES.values()]
+        v, f, held = grow(body, wings, [np.array([mirror(shoulder * [0.75, 1, 1], sign), mirror(tail, sign)]) for sign in SIDES.values()])
+        each = len(wings[0].bones)
+        w = np.zeros((len(v), self.count + 2 * each))
+        w[:len(own), :self.count] = d['skin_w']
+        for (side, wing), (on, share) in zip(zip(SIDES, wings), held):
+            wing.first, wing.on = (len(names), on)
+            for (name, *_), m, hold in zip(wing.bones, *wing.bind()):
                 names.append(side + name)
-                par.append(self.chest if hold < 0 else first + hold)
+                par.append(self.chest if hold < 0 else wing.first + hold)
                 bind.append(m)
-            w[on, first:first + len(BONES)] = share[:, 1:]
-            for k, i in enumerate(on):
-                # what does not move with the wing moves like the skin beside it
-                skin = np.average([w[j, :count] for _, j, _ in close[i]], axis=0, weights=[1 / (r + 1e-3) for *_, r in close[i]])
-                w[i, :count] = share[k, 0] * skin / skin.sum()
-            wing.first, wing.on = (first, on)
-            self.wings[side] = wing
-        self.soften(v, f, w, rest)
+            w[on, self.chest] = share[:, 0]
+            w[on, wing.first:wing.first + each] = share[:, 1:]
         np.put_along_axis(w, np.argsort(w, 1)[:, :-4], 0, 1)
         self.w = w / w.sum(1, keepdims=True)
-        self.v, self.f, self.count = (v, f, count)
-        self.bind = np.array(bind)
-        self.d = dict(names=np.array([str(x) for x in names]), parents=np.array(par), bind=self.bind, skin_v=v, skin_f=f, skin_w=self.w, fused=self.kept(d['fused'], was))
-        cross = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
-        normals = np.zeros_like(v)
+        self.wings, self.v, self.f, self.bind = (wings, v, f, np.array(bind))
+        self.d = dict(names=np.array([str(x) for x in names]), parents=np.array(par), bind=self.bind, skin_v=v, skin_f=f, skin_w=self.w, fused=d['fused'])
+        normals = np.zeros_like(own)
         for k in range(3):
-            np.add.at(normals, f[:, k], cross)
+            np.add.at(normals, triangles[:, k], np.cross(own[triangles[:, 1]] - own[triangles[:, 0]], own[triangles[:, 2]] - own[triangles[:, 0]]))
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
-        trunk = np.flatnonzero(mine & (v[:, 2] > 0.35 * v[mine, 2].max()))[::4]
+        trunk = np.flatnonzero(own[:, 2] > 0.35 * own[:, 2].max())[::4]
         costs = []
-        for wing in self.wings.values():
-            b = wing.first
+        for wing, (on, share) in zip(wings, held):
             wing.shoulder[0] -= middle
-            costs.append(wing.folds(v[wing.on] - [middle, 0, 0], np.c_[1 - self.w[wing.on, b:b + len(BONES)].sum(1), self.w[wing.on, b:b + len(BONES)]], v[trunk] - [middle, 0, 0], normals[trunk]))
+            costs.append(wing.folds(v[on] - [middle, 0, 0], share, own[trunk] - [middle, 0, 0], normals[trunk]))
             wing.shoulder[0] += middle
-        fold_alike(self.wings.values(), costs)
+        fold_alike(wings, costs)
 
-    def kept(self, faces, was):
-        now = {x: i for i, x in enumerate(was)}
-        return np.array([[now[x] for x in t] for t in faces.tolist()], int).reshape(-1, 3)
-
-    def soften(self, v, f, w, rest):
-        _, ids = np.unique(v.round(5), axis=0, return_inverse=True)
-        ids = ids.ravel()
-        e = ids[np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])]
-        n = ids.max() + 1
-        spot = np.zeros((n, w.shape[1]))
-        spot[ids] = w
-        free = np.zeros((n, 1))
-        free[ids[rest]] = 0.5
-        count = np.maximum(np.bincount(e.ravel(), minlength=n), 1)[:, None]
-        for _ in range(4):
-            total = np.zeros_like(spot)
-            np.add.at(total, e[:, 0], spot[e[:, 1]])
-            np.add.at(total, e[:, 1], spot[e[:, 0]])
-            spot = (1 - free) * spot + free * total / count
-        w[:] = spot[ids]
+    def back(self, own, bind):
+        """The middle of the body, where the left wing starts and its skin ends, measured from that middle, and how long a wing is."""
+        front, hind = (np.mean([bind[ground.LEGS[x][0], :3, 3] for x in pair], 0) for pair in (('FL', 'FR'), ('HL', 'HR')))
+        trunk = hind[1] - front[1]
+        def side(y, share):
+            """A point on the left flank, that share of the way down from the back to the belly."""
+            cut = own[(abs(own[:, 1] - y) < 0.05 * trunk) & (abs(own[:, 0] - front[0]) < 0.35 * trunk) & (own[:, 2] > 0.75 * front[2])]
+            top, low = np.percentile(cut[:, 2], [97, 3])
+            z = top - share * (top - low)
+            return np.array([np.percentile(abs(cut[abs(cut[:, 2] - z) < 0.12 * (top - low), 0] - front[0]), 80), y, z])
+        shoulder = side(front[1] + 0.10 * trunk, 0.30)
+        shoulder[0] = 0.62 * side(shoulder[1], 0.5)[0]
+        tail = side(front[1] + 0.75 * trunk, 0.12)
+        tail[0] *= 0.6
+        old = np.array([x.co for x in bpy.data.objects['Wings'].data.vertices])
+        reach = np.percentile(np.linalg.norm(old - [front[0], *shoulder[1:]], axis=1), 99.5)
+        print('trunk', trunk.round(3), 'old wings', reach.round(3), 'shoulder', shoulder.round(3))
+        return front[0], shoulder, tail, np.clip(reach, 1.45 * trunk, 1.9 * trunk)
 
     def dropped(self, M):
         """How far each wing points up when it lies on the ground, limp, beside a fallen body."""
         chest = M[self.chest] @ np.linalg.inv(self.bind[self.chest])
         out = []
-        for wing in self.wings.values():
+        for wing in self.wings:
             heights = {}
             for up in range(-80, 141, 10):
-                z = self.wing_skin(wing, chest, (up, 10, 0, 0.3, 0))[1]
+                z = self.wing_skin(wing, chest, (up, 10, 0, 0.3, 0, 1))[1]
                 if z.min() > -0.01:
                     heights[z.mean()] = up
             out.append(heights[min(heights)] if heights else 90)
@@ -187,9 +126,9 @@ class Winged:
 
     def wing_skin(self, wing, chest, c):
         """The joints of a wing, and how high its skin is."""
-        A = chest @ np.array(wing.pose(*c))
+        A = chest @ np.array(wing.pose(*c[:5], limp=c[5] if len(c) > 5 else 0))
         ids = wing.on[::5]
-        w = self.w[ids, wing.first:wing.first + len(BONES)]
+        w = self.w[ids, wing.first:wing.first + len(wing.bones)]
         ids, w = ids[w.sum(1) > 0.9], w[w.sum(1) > 0.9]
         return A, np.einsum('vj,jb,vb->v', w, A[:, 2], np.c_[self.v[ids], np.ones(len(ids))])
 
@@ -203,16 +142,17 @@ class Winged:
         P = []
         for f, c in enumerate(wings):
             chest = M[f, self.chest] @ inv[self.chest]
-            for wing, low in zip(self.wings.values(), dropped):
+            for wing, low in zip(self.wings, dropped):
                 b, up = (wing.first, c[0])
                 if limp is not None:
                     up += limp[f] * (low - up)
                 for more in range(0, 100, 7):
                     # a wing never goes into the ground
-                    A, z = self.wing_skin(wing, chest, (up + more, *c[1:]))
+                    A, z = self.wing_skin(wing, chest, (up + more, *c[1:], 0 if limp is None else limp[f]))
                     if c[3] > 0.7 or z.min() > -0.01:
                         break
-                out[f, b:b + len(BONES)] = A @ self.bind[b:b + len(BONES)]
+                A[:, 2, 3] += max(-0.004 - z.min(), 0)
+                out[f, b:b + len(wing.bones)] = A @ self.bind[b:b + len(wing.bones)]
             T = out[f] @ inv
             P.append(np.einsum('vj,jab,vb->va', self.w, T[:, :3], np.c_[self.v, np.ones(len(self.v))], optimize=True))
         return out, np.array(P)

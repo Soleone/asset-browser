@@ -1,6 +1,6 @@
 """Getting a generated mesh in and out of Blender."""
 import bmesh, bpy, numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 from mathutils.kdtree import KDTree
 
 def load(src):
@@ -56,6 +56,68 @@ def without_scraps(body):
         b.to_mesh(body.data)
         b.free()
     return (body, *arrays(body))
+
+def marked(tree, on, v, f):
+    """The triangles that belong to the marked points."""
+    return np.array([on[[i for _, i, _ in tree.find_n(x, 5)]].mean() > 0.5 for x in v])[f].all(1)
+
+def cut(body, gone, more):
+    """Moves these triangles of the body into an object of their own, called Wings, and removes more of them. Closes the holes. Returns what is left."""
+    other = body.copy()
+    other.data = body.data.copy()
+    other.name = 'Wings'
+    bpy.context.scene.collection.objects.link(other)
+    for thing, drop in ((body, gone | more), (other, ~gone)):
+        bm = bmesh.new()
+        bm.from_mesh(thing.data)
+        bmesh.ops.triangulate(bm, faces=bm.faces)
+        bm.faces.ensure_lookup_table()
+        lost = [bm.faces[i] for i in np.flatnonzero(drop)]
+        if thing is body:
+            # the mesh is split along the seams of its texture, which are no holes
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+            lost = [x for x in lost if x.is_valid]
+        rim = {v for x in lost for v in x.verts}
+        bmesh.ops.delete(bm, geom=lost, context='FACES')
+        if thing is body:
+            close(bm, {v for v in rim if v.is_valid})
+        bm.to_mesh(thing.data)
+        bm.free()
+    return arrays(body)
+
+def close(bm, rim):
+    """Closes the holes between these points with skin of the same color, and evens out their ragged edges."""
+    open_ = lambda: [e for e in {e for v in rim for e in v.link_edges} if e.is_boundary and rim.issuperset(e.verts)]
+    new = set(bmesh.ops.triangulate(bm, faces=bmesh.ops.holes_fill(bm, edges=open_())['faces'])['faces'])
+    # what is not a clean ring gets a point in its middle
+    left = set(open_())
+    while left:
+        ring, todo = [], [left.pop()]
+        while todo:
+            e = todo.pop()
+            ring.append(e)
+            more = {x for v in e.verts for x in v.link_edges} & left
+            left -= more
+            todo += more
+        verts = {v for e in ring for v in e.verts}
+        middle = bm.verts.new(sum((v.co for v in verts), Vector()) / len(verts))
+        for e in ring:
+            loop = e.link_loops[0]
+            new.add(bm.faces.new((loop.link_loop_next.vert, loop.vert, middle)))
+        rim.add(middle)
+    uv = bm.loops.layers.uv.active
+    for face in new:
+        face.smooth = True
+        # one color each: its corners are far apart on the texture
+        spot = next((l[uv].uv.copy() for loop in face.loops for l in loop.vert.link_loops if l.face not in new), None)
+        if spot:
+            for loop in face.loops:
+                loop[uv].uv = spot
+    around = set(rim)
+    for _ in range(3):
+        around |= {e.other_vert(v) for v in around for e in v.link_edges}
+    for verts in [list(around)] * 16 + [list(rim)] * 8:
+        bmesh.ops.smooth_vert(bm, verts=verts, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
 
 def save(body, v, file):
     """Moves the vertices to v and saves the scene with its textures inside."""
