@@ -149,7 +149,9 @@ export const AssetCard = memo(function AssetCard({
         onAddToProject={
           !SHOWCASE && canAddToProject(asset) ? () => handlers.addToProject(asset) : undefined
         }
-        onRemoveFromProject={asset.inProject ? () => handlers.removeFromProject(asset) : undefined}
+        onRemoveFromProject={
+          !SHOWCASE && asset.inProject ? () => handlers.removeFromProject(asset) : undefined
+        }
       />
     </div>
   );

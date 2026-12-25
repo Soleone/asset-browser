@@ -1,4 +1,13 @@
-import type { Asset, Catalog, Fitting, PickList, Scene } from "../api";
+import type {
+  Asset,
+  Catalog,
+  Fitting,
+  PickList,
+  ProjectGroup,
+  ProjectScan,
+  Projects,
+  Scene,
+} from "../api";
 import { type ReplayRun, createReplay } from "./replay";
 
 /** What scripts/export-showcase.mjs writes about an asset. Its files are next to the catalog. */
@@ -6,6 +15,13 @@ export type ShowcaseAsset = Pick<
   Asset,
   "pack" | "path" | "name" | "kind" | "metadata" | "facts" | "text" | "previews" | "media"
 > & { rig: "ue5" | null };
+
+/** The sample game. Its groups and labels name assets by their place in the catalog. */
+export type ShowcaseProject = {
+  name: string;
+  groups: (Omit<ProjectGroup, "assets"> & { assets: number[] })[];
+  labels: Record<string, string>;
+};
 
 const PAGE = 60;
 const LISTS_KEY = "showcaseLists";
@@ -26,21 +42,28 @@ function matchesFilter(value: string, choice: string | null) {
 }
 
 /** Answers the requests the demo's interface makes, without ever falling through to a server. */
-export function createShowcase(rows: ShowcaseAsset[], runs: ReplayRun[], base: string) {
+export function createShowcase(
+  rows: ShowcaseAsset[],
+  runs: ReplayRun[],
+  project: ShowcaseProject,
+  base: string,
+) {
   const replay = createReplay(runs);
-  const assets = rows.map(({ rig, previews, media, ...row }) => ({
+  const assets = rows.map(({ rig, previews, media, ...row }, i) => ({
     rig,
     asset: {
       ...row,
       caption: null,
       aiTags: [],
       userTags: [],
-      labels: [],
+      labels: project.labels[i]
+        ? [{ project: project.name, label: project.labels[i], labeledAt: "" }]
+        : [],
       analyzer: null,
       steps: {},
       previews: previews.map((file) => base + file),
       media: media.map((entry) => ({ ...entry, file: base + entry.file })),
-    } satisfies Asset,
+    } as Asset,
     fields: {
       name: words(row.name),
       source: words(
@@ -50,6 +73,20 @@ export function createShowcase(rows: ShowcaseAsset[], runs: ReplayRun[], base: s
   }));
   type Entry = (typeof assets)[number];
   const title = (pack: string) => pack.slice(pack.lastIndexOf("/") + 1);
+
+  const groups = new Map(
+    project.groups.map(({ id, assets: members }) => [id, new Set(members.map((i) => assets[i]))]),
+  );
+  const inProject = new Set([...groups.values()].flatMap((members) => [...members]));
+  const scan: ProjectScan = {
+    revision: "sample",
+    assets: inProject.size,
+    uncataloged: 0,
+    groups: project.groups.map((group) => ({ ...group, assets: group.assets.length })),
+  };
+  const labels = () => [
+    ...new Set(assets.flatMap(({ asset }) => asset.labels.map(({ label }) => label))),
+  ];
 
   const saved = localStorage.getItem(LISTS_KEY);
   const lists = new Map<string, { pack: string; path: string }[]>(
@@ -83,8 +120,13 @@ export function createShowcase(rows: ShowcaseAsset[], runs: ReplayRun[], base: s
       phrases.every((phrase) =>
         texts.some((text) => text.some((_, i) => phrase.every((word, j) => text[i + j] === word))),
       );
-    const matches = assets.filter(({ rig, asset, fields }) => {
+    const group = params.get("group");
+    const matches = assets.filter((entry) => {
+      const { rig, asset, fields } = entry;
       if (
+        (params.get("onlyProject") && !inProject.has(entry)) ||
+        (group && !groups.get(group)?.has(entry)) ||
+        (params.get("labeled") && !asset.labels.length) ||
         !matchesFilter(asset.pack, params.get("pack")) ||
         (params.get("skeleton") && `${rig}-mannequin` !== params.get("skeleton")) ||
         (list && !listed(list, asset))
@@ -105,7 +147,13 @@ export function createShowcase(rows: ShowcaseAsset[], runs: ReplayRun[], base: s
     const offset = Number(params.get("offset") ?? 0);
     const end = offset + Number(params.get("limit") ?? PAGE);
     return {
-      results: ranked.slice(offset, end).map(({ asset }) => asset),
+      results: ranked
+        .slice(offset, end)
+        .map((entry) =>
+          params.get("project") && inProject.has(entry)
+            ? { ...entry.asset, inProject: true }
+            : entry.asset,
+        ),
       nextOffset: end < ranked.length ? end : null,
       kindCounts,
     };
@@ -138,6 +186,17 @@ export function createShowcase(rows: ShowcaseAsset[], runs: ReplayRun[], base: s
 
   function change(route: string, body: Record<string, unknown>) {
     if (route === "/api/drafts") return replay.act(body);
+    if (route === "/api/projects/scan") return scan;
+    if (route === "/api/labels") {
+      const results = (body.assets as { pack: string; path: string; label: string }[]).map(
+        ({ pack, path, label }) => {
+          const { asset } = find(new URLSearchParams({ pack, path }));
+          asset.labels = label ? [{ project: project.name, label, labeledAt: "" }] : [];
+          return asset;
+        },
+      );
+      return { labels: labels(), results };
+    }
     const list = body.list as string;
     const picks = lists.get(list) ?? [];
     if (route === "/api/lists") {
@@ -170,7 +229,7 @@ export function createShowcase(rows: ShowcaseAsset[], runs: ReplayRun[], base: s
         kinds: [...new Set(assets.map(({ asset }) => asset.kind))].sort(),
         lists: pickLists(),
         tags: [],
-        labels: [],
+        labels: labels(),
         generatedRoot: "generated",
       } satisfies Catalog;
     if (route === "/api/search") return search(params);
@@ -182,6 +241,16 @@ export function createShowcase(rows: ShowcaseAsset[], runs: ReplayRun[], base: s
         ),
       };
     if (route === "/api/drafts") return replay.snapshot();
+    if (route === "/api/projects")
+      return {
+        projects: [{ name: project.name, file: "", engine: null }],
+        canApply: false,
+      } satisfies Projects;
+    if (route === "/api/projects/scan") return { scan };
+    if (route === "/api/projects/groups") {
+      const entry = find(params);
+      return { groups: [...groups].flatMap(([id, members]) => (members.has(entry) ? [id] : [])) };
+    }
     if (route === "/api/mannequin") return { model: null };
     if (route === "/api/asset") return find(params).asset;
     if (route === "/api/links")
@@ -198,8 +267,16 @@ let showcase: Promise<ReturnType<typeof createShowcase>> | undefined;
 export async function showcaseRequest(path: string, body?: unknown) {
   showcase ??= fetch(`${LIBRARY}catalog.json`)
     .then((response) => response.json())
-    .then(({ assets, examples }: { assets: ShowcaseAsset[]; examples: ReplayRun[] }) =>
-      createShowcase(assets, examples, LIBRARY),
+    .then(
+      ({
+        assets,
+        examples,
+        project,
+      }: {
+        assets: ShowcaseAsset[];
+        examples: ReplayRun[];
+        project: ShowcaseProject;
+      }) => createShowcase(assets, examples, project, LIBRARY),
     );
   return (await showcase)(path, body);
 }

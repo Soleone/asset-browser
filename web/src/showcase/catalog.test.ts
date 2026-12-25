@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import type { Asset, Catalog, Fitting, PickList, Scene } from "../api";
-import { type ShowcaseAsset, createShowcase } from "./catalog";
+import type { Asset, Catalog, Fitting, PickList, ProjectScan, Scene } from "../api";
+import { type ShowcaseAsset, type ShowcaseProject, createShowcase } from "./catalog";
 
 const row = (
   pack: string,
@@ -33,6 +33,16 @@ const rows = [
   row("Sounds", "bat_1", "sound", "a bat screeches"),
 ];
 
+const project: ShowcaseProject = {
+  name: "Game",
+  groups: [
+    { id: "area.keep", label: "Keep", name: "Keep", assets: [1, 3] },
+    { id: "area.keep/hall", label: "Hall", name: "Keep / Hall", assets: [3] },
+    { id: "enemy", label: "Enemies", name: "Enemies", assets: [1] },
+  ],
+  labels: { 1: "First boss" },
+};
+
 const kept = new Map<string, string>();
 beforeEach(() => {
   kept.clear();
@@ -42,7 +52,7 @@ beforeEach(() => {
   });
 });
 const open = (assets = rows) => {
-  const request = createShowcase(assets, [], "/library/");
+  const request = createShowcase(assets, [], project, "/library/");
   const search = (query: Record<string, string> = {}) =>
     request(`/api/search?${new URLSearchParams(query)}`) as {
       results: Asset[];
@@ -135,8 +145,29 @@ test("showcase.lists: stars and lists last in this browser and filter the grid",
 });
 const rowAt = (i: number) => ({ pack: rows[i].pack, path: rows[i].path });
 
+test("showcase.project: the sample game has places, an inventory and labels to browse by", () => {
+  const { request, search, names } = open();
+  const { scan } = request("/api/projects/scan?project=Game") as { scan: ProjectScan };
+  expect([scan.assets, scan.groups.map(({ assets }) => assets)]).toEqual([2, [2, 1, 1]]);
+  expect(names({ project: "Game", onlyProject: "1" })).toEqual(["knight_1", "oak-chest_1"]);
+  expect(names({ project: "Game", onlyProject: "1", group: "area.keep/hall" })).toEqual([
+    "oak-chest_1",
+  ]);
+  expect(search({ project: "Game" }).results.filter(({ inProject }) => inProject)).toHaveLength(2);
+  expect(request(`/api/projects/groups?${at(rowAt(1))}`)).toEqual({
+    groups: ["area.keep", "enemy"],
+  });
+
+  expect(names({ labeled: "1" })).toEqual(["knight_1"]);
+  request("/api/labels", { project: "Game", assets: [{ ...rowAt(3), label: "Holds a key" }] });
+  request("/api/labels", { project: "Game", assets: [{ ...rowAt(1), label: "" }] });
+  expect(search({ labeled: "1" }).results.map(({ labels }) => labels[0].label)).toEqual([
+    "Holds a key",
+  ]);
+});
+
 test("showcase.isolated: what needs a computer behind it is not answered", () => {
   const { request } = open();
-  expect(() => request("/api/projects")).toThrow("Unavailable in the demo");
+  expect(() => request("/api/setup")).toThrow("Unavailable in the demo");
   expect(() => request("/api/import/start", {})).toThrow("Unavailable in the demo");
 });

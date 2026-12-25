@@ -155,7 +155,7 @@ export function App() {
     in: params.get("in") ?? "",
     tag: params.get("tag") ?? "",
     ids: params.get("ids") ?? "",
-    labeled: SHOWCASE ? "" : (params.get("labeled") ?? ""),
+    labeled: params.get("labeled") ?? "",
   });
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
@@ -184,7 +184,7 @@ export function App() {
     params.get("project") ?? localStorage.project ?? "",
   );
   const [personas, setPersonas] = useState<Personas>({ revision: 0, active: "", records: [] });
-  const [showProject, setShowProject] = useState(!SHOWCASE && params.has("project"));
+  const [showProject, setShowProject] = useState(params.has("project"));
   const [group, setGroup] = useState(params.get("group") ?? "");
   const [scan, setScan] = useState<(ProjectScan & { project: string }) | null>(null);
   const [managing, setManaging] = useState(false);
@@ -411,13 +411,13 @@ export function App() {
     return () => request.abort();
   }, [refreshPicks]);
   useEffect(() => {
-    if (SHOWCASE) return;
     void loadProjects().then((next) => {
       setProjects(next);
+      if (SHOWCASE) setProject((chosen) => chosen || next.projects[0].name);
       // A linked project may have been removed from the list.
       if (!next.projects.some((p) => p.name === params.get("project"))) setShowProject(false);
     });
-    void openPersonas().then(setPersonas);
+    if (!SHOWCASE) void openPersonas().then(setPersonas);
   }, []);
   useEffect(() => {
     // The whole catalog would flash by before the project has been read.
@@ -695,7 +695,7 @@ export function App() {
   const projectItems = [
     { value: NO_PROJECT, label: "No project" },
     ...projects.projects.map((p) => ({ value: p.name, label: p.name })),
-    { value: MANAGE_PROJECTS, label: "Manage projects…" },
+    ...(SHOWCASE ? [] : [{ value: MANAGE_PROJECTS, label: "Manage projects…" }]),
   ];
   const highlighted = box?.keys ?? selection.keys;
   const cardHandlers = useCardHandlers({
@@ -780,13 +780,11 @@ export function App() {
           aria-label="Asset filters"
           className={`min-w-0 flex-1 flex-wrap items-center gap-2 max-md:order-last max-md:w-full max-md:flex-none ${browsing ? "flex" : "hidden"}`}
         >
-          {!SHOWCASE && (
-            <div className="sm:hidden">
-              <IconButton label="Show the sidebar" aria-expanded={sidebar} onClick={toggleSidebar}>
-                <PanelLeft />
-              </IconButton>
-            </div>
-          )}
+          <div className="sm:hidden">
+            <IconButton label="Show the sidebar" aria-expanded={sidebar} onClick={toggleSidebar}>
+              <PanelLeft />
+            </IconButton>
+          </div>
           <ButtonGroup className="min-w-40 flex-1 sm:max-w-96" aria-label="Asset search">
             <Input
               ref={search}
@@ -997,7 +995,7 @@ export function App() {
       )}
       {!SHOWCASE && <FetchActivity jobs={jobs} open={fetchOpen} onOpenChange={setFetchOpen} />}
       <div className="flex flex-1">
-        {!SHOWCASE && browsing && (
+        {browsing && (
           // In a narrow window the results keep the room of the closed sidebar, and on phones all of it.
           <div className={`w-12 shrink-0 max-sm:w-0 ${sidebar ? "lg:w-60" : ""}`}>
             {sidebar && (

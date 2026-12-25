@@ -130,7 +130,23 @@ async function named(file, size, name, read = readFile) {
   return name;
 }
 
+// The sample game: assets in its places and inventory, and what some are for. Picks name them by how their names start.
+const startingWith = start => {
+  const found = assets.flatMap(({ name }, i) => name.startsWith(start) ? [i] : []);
+  if (!found.length) throw new Error(`No asset in the demo is called ${start}`);
+  return found;
+};
+function project({ name, groups, labels }) {
+  return { name, labels: Object.fromEntries(Object.entries(labels).flatMap(([start, label]) => startingWith(start).map(i => [i, label]))),
+    groups: groups.flatMap(({ id, label, names = [], parts = {} }) => {
+      const within = Object.entries(parts).map(([part, starts]) => ({ id: `${id}/${part.toLowerCase().replace(/ /g, '-')}`, label: part,
+        name: `${label} / ${part}`, assets: [...new Set(starts.flatMap(startingWith))] }));
+      const all = new Set([...names.flatMap(startingWith), ...within.flatMap(part => part.assets)]);
+      return [{ id, label, name: label, assets: [...all] }, ...within];
+    }) };
+}
+
 const examples = await Promise.all(picks.examples.map(example));
-await writeFile(join(out, 'catalog.json'), JSON.stringify({ assets, examples }));
+await writeFile(join(out, 'catalog.json'), JSON.stringify({ assets, examples, project: project(picks.project) }));
 const bytes = assets.flatMap(({ media }) => media).reduce((sum, entry) => sum + entry.bytes, 0);
 console.log(`${assets.length} assets, ${(bytes / 1e6).toFixed(1)} MB of models and sounds`);

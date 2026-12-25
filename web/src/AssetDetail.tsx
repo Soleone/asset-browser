@@ -239,7 +239,7 @@ export function AssetDetail({
                     <FolderPlus />
                   </IconButton>
                 )}
-                {asset.inProject && (
+                {!SHOWCASE && asset.inProject && (
                   <IconButton
                     label={`Remove from ${project}…`}
                     onClick={() => onRemoveFromProject(asset)}
@@ -337,19 +337,17 @@ export function AssetDetail({
                     }
                   />
                 )}
-                {!SHOWCASE && (
-                  <LabelSection
-                    asset={asset}
-                    project={project}
-                    projectItems={projectItems}
-                    onProject={onProject}
-                    known={labels}
-                    onChange={onLabel}
-                    // Back to the panel, so the arrow keys go on to the next asset.
-                    onSaved={() => popup.current?.focus()}
-                    inputRef={labelInput}
-                  />
-                )}
+                <LabelSection
+                  asset={asset}
+                  project={project}
+                  projectItems={projectItems}
+                  onProject={onProject}
+                  known={labels}
+                  onChange={onLabel}
+                  // Back to the panel, so the arrow keys go on to the next asset.
+                  onSaved={() => popup.current?.focus()}
+                  inputRef={labelInput}
+                />
                 {groups.length > 0 && (
                   <UsedIn
                     key={assetKey(asset) + "groups"}
