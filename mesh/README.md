@@ -16,7 +16,7 @@ The Generate page and `supplydrop draft` turn a description into a game-ready me
    Bulky coats stay on the body when an arm lifts, while wide sleeves and shoulder plates follow the arm.
    `clothing_vertices` in the rig JSON counts what was moved off the arms. A sleeve the mesh model fused to the coat still stretches.
    Where a hand has four or five separate fingers, they are moved onto the mannequin's joints and bend with animations;
-   `fingers` counts them. Their weights are smoothed less than the rest, or they could not close. On other hands, and on those of half-human creatures, `mitten.py` lets all fingers but the thumb close
+   `fingers` counts them. Their weights are smoothed less than the rest, or they could not close. On other hands `mitten.py` lets all fingers but the thumb close
    as one. A hand whose fingers point every which way stays stiff.
 
 A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over the retained picture, the retained cutout lends its outline, and TRELLIS.2's texture stage paints the retained surface. Its shape encoder reads that surface in, so the mesh itself never changes.
@@ -169,7 +169,8 @@ A crab is an insect with claws at the end of its arms and a gait to the side. A 
 
 Centaurs, nagas and arachnes: `waist.py` finds the hands and the shoulders between them, cuts the human off at the
 narrowest place below, and closes the cut. The rest is rigged like a horse, a snake or a spider. `human.py` joins the two again
-and adds the joints and clips of the human half. A mesh whose arms or hair have grown together with the body is refused.
+and adds the joints and clips of the human half. Five separate fingers get three joints each, with the mannequin's names (`digits` in
+`mitten.py`); other hands close as one. A mesh whose arms or hair have grown together with the body is refused.
 
 `heads.py` runs last, on any of these with a neck: it copies the neck and head with their joints, leans the copies apart until
 there is room for all, and lets every head act a little later than the first.

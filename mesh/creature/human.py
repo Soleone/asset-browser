@@ -6,7 +6,7 @@ from mathutils.kdtree import KDTree
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).parent))
 from body import arrays
-from mitten import mitten
+from mitten import FINGERS, digits, mitten
 from plant import strain
 from reptile import turn, unit
 from walk import curve
@@ -14,7 +14,8 @@ from weights import soften, step
 SIDES = {'Left': 1, 'Right': -1}
 TRUNK = ('Waist', 'Chest', 'Neck', 'Head')
 ARM = ('UpperArm', 'LowerArm', 'Hand')
-FINGERS = ('Fingers1', 'Fingers2', 'Fingers3')
+# A hand has either five fingers, with the names of Unreal's mannequin, or all but the thumb in one.
+BONES = {5: lambda s: [[f'{finger}_0{i}_{s[0].lower()}' for i in (1, 2, 3)] for finger in FINGERS], 1: lambda s: [[f'{s}Fingers{i}' for i in (1, 2, 3)]]}
 # waist, chest, neck, head: degrees, as (nose down, to its left, onto its left side). left, right: where the upper arm and the
 # forearm point, each as (out, forward, up), seen from the chest. upright: how much of the animal's tilt it does not follow.
 # limp: how far it has fallen.
@@ -150,32 +151,38 @@ class Human:
         tree.balance()
         near = np.array([[i for _, i, _ in tree.find_n(x, 6)] for x in was[~old]])
         far = {s: away[near].mean(1) / float(w['span']) for s, away in zip(SIDES, w['away'])}
-        hands = {s: self.fingers(np.flatnonzero(~old)[far[s] < 0.11], was, w[s][2], 1.7 / float(w['span'])) for s in SIDES}
+        # how far past the wrist: the tips of spread fingers are far from each other along the skin
+        past = {s: np.where(far[s] < 0.19, (was[~old] - w[s][2]) @ unit(w[s][2] - w[s][1]) / float(w['span']), -1) for s in SIDES}
+        hands = {s: self.fingers(np.flatnonzero(~old)[past[s] > -0.02], was, w[s][2], 1.7 / float(w['span'])) for s in SIDES}
         for s, hand in hands.items():
             if hand:
-                hold, J = self.bones[s + 'Hand'], place(hand[1])
-                for name, at, end in zip(FINGERS, J, J[1:]):
-                    hold = add(s + name, hold, at, end)
+                for names_of, J in zip(BONES[len(hand[1])](s), hand[1]):
+                    hold, J = self.bones[s + 'Hand'], place(J)
+                    for name, at, end in zip(names_of, J, J[1:]):
+                        hold = add(name, hold, at, end)
+        self.digits = {s: [self.bones[n] for n in sum(BONES[len(hand[1])](s), [])] if hand else [] for s, hand in hands.items()}
         W = np.c_[W, np.zeros((len(v), len(names) - self.count))]
-        self.weigh(W, w, was, old, height, aside, far, hands)
+        self.weigh(W, w, was, old, height, aside, far, past, hands)
         self.w, self.bind = W, np.array(bind)
         self.d = dict(d, names=np.array([str(x) for x in names]), parents=np.array(par), bind=self.bind, skin_v=self.v, skin_f=f, skin_w=W)
         self.arms = {s: [self.bones[s + n] for n in ARM] for s in SIDES}
-        self.digits = {s: [self.bones[s + n] for n in FINGERS if s + n in self.bones] for s in SIDES}
         self.trunk = [self.bones[n] for n in TRUNK]
         self.on = {k: np.flatnonzero(W[:, b].sum(1) > 0.5)[::3] for k, b in (('trunk', self.trunk), *self.arms.items())}
         self.straight = {s: [self.turned.T @ unit(x) for x in np.diff(place(w[s]), axis=0)[:2]] for s in SIDES}
         print('scale', round(self.scale, 3), 'held by', names[self.hold], 'human vertices', int((~old).sum()), 'of', len(v))
 
     def fingers(self, ids, was, wrist, human_size):
-        """Which points of a hand follow its fingers, their joints and the shares, or None."""
+        """Which points of a hand follow its fingers, the joints of each and the shares, or None."""
         numbers = np.full(len(was), -1)
         numbers[ids] = np.arange(len(ids))
         f = numbers[self.f]
-        found = mitten(was[ids] * human_size, f[(f >= 0).all(1)], wrist * human_size)
-        return found and (ids, found[0] / human_size, found[1])
+        hand = was[ids] * human_size, f[(f >= 0).all(1)], wrist * human_size
+        if found := digits(*hand, np.array([0, -1, 0])):
+            return ids, found[0] / human_size, found[1]
+        found = mitten(*hand)
+        return found and (ids, found[0][None] / human_size, found[1])
 
-    def weigh(self, W, w, was, old, height, aside, far, hands):
+    def weigh(self, W, w, was, old, height, aside, far, past, hands):
         b, size, human = self.bones, self.size, ~old
         # up the trunk: how wide the skin bends around each joint
         z, T = was[human, 2], w['trunk'][:, 2]
@@ -185,7 +192,7 @@ class Human:
         for k, name in enumerate(TRUNK):
             share[:, b[name]] = np.maximum(up[k] - up[k + 1], 0)
         for s in SIDES:
-            on, fore, hand = (step((a - far[s]) / k + 0.5) for a, k in ((0.375, 0.07), (0.215, 0.045), (0.09, 0.03)))
+            on, fore, hand = (step(x + 0.5) for x in ((0.375 - far[s]) / 0.07, (0.215 - far[s]) / 0.045, past[s] / 0.03))
             share *= 1 - on[:, None]
             for name, x in zip(ARM, (1 - fore, fore * (1 - hand), fore * hand)):
                 share[:, b[s + name]] += on * x
@@ -196,7 +203,7 @@ class Human:
                 ids, _, shares = hand
                 whole = W[ids, b[s + 'Hand']]
                 W[ids, b[s + 'Hand']] = whole * (1 - shares.sum(1))
-                W[np.ix_(ids, [b[s + n] for n in FINGERS])] = shares * whole[:, None]
+                W[np.ix_(ids, self.digits[s])] = shares * whole[:, None]
         # around the waist the skin goes over from one half to the other
         waist = np.zeros(W.shape[1])
         waist[b['Waist']] = 1
