@@ -456,7 +456,17 @@ def find_fingers(points, triangles, side):
             finger = touching[0]
         return finger[2]
 
-    fingers = [(follow(finger, range(middle - 1, -1, -1)), follow(finger, range(middle + 1, len(cuts)))) for finger in cuts[middle]]
+    def ends(finger, cut):
+        return follow(finger, range(cut - 1, -1, -1)), follow(finger, range(cut + 1, len(cuts)))
+
+    fingers = [ends(finger, middle) for finger in cuts[middle]]
+    if len(fingers) == 4:
+        # A short thumb ends before the others part from each other.
+        beside = [i for i in range(first) if len(cuts[i]) > 1 and cuts[i][0][1] < cuts[middle][0][0]
+                  and cuts[i][0][1] - cuts[i][0][0] < .5 * (cuts[i][1][1] - cuts[i][1][0])]
+        if len(beside) > 4:
+            thumb = beside[len(beside) // 2]
+            fingers.insert(0, ends(cuts[thumb][0], thumb))
     # A fist around a handle also comes apart into pieces for a cut or two.
     if min(np.linalg.norm(tip - gap) for gap, tip in fingers) < .01:
         return {}
