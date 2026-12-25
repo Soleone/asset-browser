@@ -34,6 +34,7 @@ type Pack = {
   id: string;
   title: string;
   assets: number;
+  bytes?: number | null;
   steps: StepCounts;
   fab?: {
     state: string;
@@ -272,6 +273,7 @@ export const ImportPacks = memo(function ImportPacks({
       id: p.listingId,
       title: p.title,
       assets: p.assets,
+      bytes: p.bytes,
       steps: p.steps,
       fab: {
         state: p.state,
@@ -404,6 +406,7 @@ export const ImportPacks = memo(function ImportPacks({
                   <li key={pack.id}>
                     <PackCard
                       title={pack.title}
+                      bytes={pack.bytes}
                       pill={
                         <StagePill
                           pack={{ ...pack.fab, finished: status === "done" }}

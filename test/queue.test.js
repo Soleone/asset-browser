@@ -512,6 +512,18 @@ test('import.queue: a pack that gains a usable format, such as fbx, joins the qu
   assert.equal(packQueue(db).find(pack => pack.id === project).error, null);
 });
 
+test('import.pack-card: an imported pack keeps its size for the next download', async t => {
+  const { db, ids } = await queueCatalog(t);
+  const add = db.prepare('INSERT INTO packages (pack, package, bytes) VALUES (?, ?, ?)');
+  add.run(ids[0], '/Game/A', 300);
+  add.run(ids[0], '/Game/B', 200);
+  db.prepare("UPDATE fab_queue SET state = 'imported' WHERE id = ?").run(ids[0]);
+  initQueue(db);
+  db.prepare("UPDATE fab_queue SET state = 'listed' WHERE id = ?").run(ids[0]);
+  const sizes = Object.fromEntries(packQueue(db).map(({ id, bytes }) => [id, bytes]));
+  assert.deepEqual([sizes[ids[0]], sizes[ids[2]]], [500, null]);
+});
+
 test('import.pack-actions: a pack goes first, tries again, is left out or deletes what it kept', async t => {
   const { db, scratch, kept, ids, project, phases } = await queueCatalog(t);
   // A move pins the pack and those before it, and only a waiting pack no editor has can move.

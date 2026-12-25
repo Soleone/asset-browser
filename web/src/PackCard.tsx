@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { PackPhase, StageProgress } from "@/api";
+import { size } from "@/FetchActivity";
 import { Clipped, IconButton } from "@/Tip";
 import { Button } from "@/components/ui/button";
 
@@ -173,6 +174,7 @@ export function PackCard({
   title,
   pill,
   note,
+  bytes,
   lead,
   actions,
   details,
@@ -180,6 +182,7 @@ export function PackCard({
   title: string;
   pill: ReactNode;
   note?: ReactNode;
+  bytes?: number | null;
   lead?: ReactNode;
   actions?: ReactNode;
   details?: ReactNode;
@@ -202,6 +205,9 @@ export function PackCard({
             {note && <span className="truncate">{note}</span>}
           </span>
         </div>
+        {bytes && (
+          <span className="shrink-0 text-muted-foreground tabular-nums">{size(bytes)}</span>
+        )}
         {actions}
         {details && (
           <Button

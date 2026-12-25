@@ -1050,6 +1050,8 @@ export type QueuePack = {
   fabUrl: string;
   phase: PackPhase;
   error: string | null;
+  /** Its size when it was last imported, unknown before that. */
+  bytes: number | null;
   /** It keeps a download or export in scratch, which its next try uses. */
   kept: boolean;
   /** The step it is at, for every pack not imported and importable. */
@@ -1072,6 +1074,7 @@ export type ImportOverview = {
     state: string;
     phase: PackPhase;
     error: string | null;
+    bytes: number | null;
     assets: number;
     steps: StepCounts;
     /** Where a pack being downloaded and exported is; exported and total once its export has finished an asset. */

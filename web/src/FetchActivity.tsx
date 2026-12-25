@@ -67,7 +67,7 @@ export function elapsed(start: number, now: number) {
 }
 
 const sizeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-function size(bytes: number) {
+export function size(bytes: number) {
   return bytes >= 1e9
     ? `${sizeFormat.format(bytes / 1e9)} GB`
     : `${sizeFormat.format(bytes / 1e6)} MB`;

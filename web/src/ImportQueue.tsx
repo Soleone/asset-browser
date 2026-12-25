@@ -154,6 +154,7 @@ export function ImportQueue({
               <li key={live.id}>
                 <PackCard
                   title={live.title ?? ""}
+                  bytes={byId.get(live.id!)?.bytes}
                   pill={
                     <StagePill
                       // The queue reads a pack's step from its files; the catalog having it says more.
@@ -223,6 +224,7 @@ export function ImportQueue({
                 {(grip) => (
                   <PackCard
                     title={pack.title}
+                    bytes={pack.bytes}
                     pill={<StagePill pack={pack} />}
                     note={pack.phase === "interrupted" && "Interrupted"}
                     lead={
@@ -283,6 +285,7 @@ export function ImportQueue({
                 <li key={pack.id}>
                   <PackCard
                     title={pack.title}
+                    bytes={pack.bytes}
                     pill={<StagePill pack={pack} />}
                     note={pack.error}
                     actions={
@@ -349,6 +352,7 @@ export function ImportRetry({
                 <li key={pack.id}>
                   <PackCard
                     title={pack.title}
+                    bytes={pack.bytes}
                     pill={<StagePill pack={pack} />}
                     note={failure(pack.error ?? "")}
                     details={details(pack)}
@@ -377,6 +381,7 @@ export function ImportRetry({
               <li key={pack.id}>
                 <PackCard
                   title={pack.title}
+                  bytes={pack.bytes}
                   pill={<StagePill pack={pack} />}
                   note={leftOutWhy(pack)}
                   details={details(pack)}

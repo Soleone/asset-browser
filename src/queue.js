@@ -35,6 +35,9 @@ function channelMapLabel({ kind, source }) {
 }
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 
+// Fab says no size before a download, so the next one goes by what the pack's files took up in the last import.
+const packSize = 'estimatedBytes = coalesce((SELECT sum(bytes) FROM packages WHERE pack = fab_queue.id), 0)';
+
 export function initQueue(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS fab_queue (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, engine TEXT NOT NULL,
@@ -46,7 +49,9 @@ export function initQueue(db) {
   -- indexed (in the catalog, workspace still on disk), imported (workspace removed), unavailable (Fab no longer has it),
   -- crashed (crashed Unreal on export) and skipped (left out from the page). packPhase names them for the page.
   -- Catalogs before imported said evicted.
-  UPDATE fab_queue SET state = 'imported' WHERE state = 'evicted';`);
+  UPDATE fab_queue SET state = 'imported' WHERE state = 'evicted';
+  -- Catalogs before kept no size of an imported pack.
+  UPDATE fab_queue SET ${packSize} WHERE estimatedBytes = 0 AND state = 'imported';`);
 }
 
 export function queueAdd(db, inventory) {
@@ -110,8 +115,8 @@ const queueOrder = `error IS NOT NULL, ${redoneFirst('fab_queue.id')}, CASE stat
 
 // Every Fab pack and its phase, those in line first and in the order import takes them.
 export function packQueue(db) {
-  return db.prepare(`SELECT id, title, url, state, error, workspace FROM fab_queue ORDER BY ${queued} DESC, ${queueOrder}`).all()
-    .map(row => ({ id: row.id, title: row.title, fabUrl: row.url, phase: packPhase(row), error: row.error, kept: Boolean(row.workspace),
+  return db.prepare(`SELECT id, title, url, state, error, workspace, estimatedBytes FROM fab_queue ORDER BY ${queued} DESC, ${queueOrder}`).all()
+    .map(row => ({ id: row.id, title: row.title, fabUrl: row.url, phase: packPhase(row), error: row.error, bytes: row.estimatedBytes || null, kept: Boolean(row.workspace),
       ...(!['imported', 'listing-only'].includes(row.state) && { stage: stageOf(row) }) }));
 }
 
@@ -177,7 +182,7 @@ function stageProgress(workspace) {
 export function queueStatus(db, analyzers, embedder) {
   const done = `${stateOf('label')} = 'done'`;
   const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
-    q.state, q.workspace, q.error, count(a.id) AS assets,
+    q.state, q.workspace, q.error, nullif(q.estimatedBytes, 0) AS bytes, count(a.id) AS assets,
     count(a.id) FILTER (WHERE a.previewKey <> '') AS withPreviews,
     coalesce(sum((SELECT sum(m.value ->> 'bytes') FROM json_each(a.media) m)), 0) AS mediaBytes,
     count(a.id) FILTER (WHERE ${done} AND a.caption <> '') AS analyzed,
@@ -366,7 +371,7 @@ async function importPack(db, row, workspace, options) {
   progress('clearing scratch');
   db.prepare("UPDATE fab_queue SET state = 'indexed', error = NULL WHERE id = ?").run(row.id);
   rmSync(workspace, { recursive: true, force: true });
-  db.prepare("UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL WHERE id = ?").run(row.id);
+  db.prepare(`UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL, ${packSize} WHERE id = ?`).run(row.id);
 }
 
 // Picks up to six unclaimed previews for one lane, from a redone pack or else the pack with the fewest left, so packs finish one by one. Previews another analyzer already labeled are copied, and
