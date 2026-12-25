@@ -13,7 +13,6 @@ import { setPackPreference } from './pack-management.js';
 import { discardRetainedPack, fabId, packRevision, pruneRetainedPacks, retainPack, retainedPack, touchRetainedPack } from './retained-packs.js';
 import { connectPython } from './unreal-mcp.js';
 import { media } from './direction.js';
-import { socketsOf } from './gear/sockets.js';
 import { reviewUpdate, updateGenerated } from './mesh-update.js';
 import { modelHost } from './model-host.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -55,12 +54,12 @@ const sharedMaterial = (folder = '/Game') => `${folder}/Generated/M_Generated`;
 // A motion has no FBX until it is added.
 function planGenerated(db, chosen, project, content, nanite, keepExisting) {
   const { packsFolder: folder, characterSkeleton, characterPostProcess } = projectSettings(project);
-  const get = db.prepare('SELECT kind, source, media FROM assets WHERE pack = ? AND path = ?');
+  const get = db.prepare('SELECT kind, source FROM assets WHERE pack = ? AND path = ?');
   const blockers = [];
   const conflicts = [];
   const picks = keepExisting ? chosen.filter(({ pack, path }) => !existsSync(join(content, relative(generatedFolder(folder, pack, path))))) : chosen;
   const items = picks.map(({ pack, path }) => {
-    const { kind, source, media } = get.get(pack, path);
+    const { kind, source } = get.get(pack, path);
     const { file, generated } = JSON.parse(source);
     const assembly = generated.delivery?.assembly;
     const isMetahuman = assembly === 'metahuman-garment';
@@ -94,7 +93,6 @@ function planGenerated(db, chosen, project, content, nanite, keepExisting) {
     }
     return { pack, path, kind, fbx, to, material: sharedMaterial(folder), sha256: generated.delivery?.sha256, masterId: generated.master?.id, glow: generated.delivery?.glow?.strength, glass: generated.delivery?.glass || undefined,
       triangles: generated.delivery?.triangles, route: generated.delivery?.route,
-      ...(!isMetahuman && { preview: JSON.parse(media).find(entry => entry.role === 'model')?.file }),
       ...(kind === 'static-mesh' && { nanite }),
       ...(generated.kind === 'creature' && { clips: Object.keys(generated.clips) }),
       ...(generated.kind === 'character' && !isMetahuman && { skeleton: characterSkeleton, postProcess: characterPostProcess }),
@@ -399,7 +397,7 @@ async function importGenerated(plan, { onPhase, ...options }) {
 }
 
 async function runImport(editor, generated) {
-  const items = generated.map(({ fbx, sound, material, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, glass, assembly, handsFbx, textures, metahuman, poses, clips, sockets }) => ({
+  const items = generated.map(({ fbx, sound, material, to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, glass, assembly, handsFbx, textures, metahuman, poses, clips }) => ({
     ...(fbx && { fbx: windowsPath(nativePath(fbx)) }), ...(sound && { sound: windowsPath(nativePath(sound)) }), to, kind, skeleton, postProcess, nanite, sha256, masterId, glow, glass, material,
     ...(assembly && { assembly }),
     ...(handsFbx && { handsFbx: windowsPath(nativePath(handsFbx)) }),
@@ -407,7 +405,6 @@ async function runImport(editor, generated) {
     ...(metahuman && { metahuman }),
     ...(poses && { poses: windowsPath(poses) }),
     ...(clips && { clips }),
-    ...(sockets && { sockets }),
   }));
   const script = readFileSync(importScript, 'utf8') + `\nrun(${JSON.stringify(items)})\n`;
   return (await editor.python(script, 30 * 60_000)).imported;
@@ -418,9 +415,6 @@ async function runImport(editor, generated) {
 export async function applyFetch(plan, options) {
   options.signal?.throwIfAborted();
   if (plan.blockers.length) throw new Error(`Fetch blocked: ${plan.blockers.join('; ')}`);
-  for (const item of plan.generated ?? []) {
-    if (item.preview) item.sockets = await socketsOf(join(`${options.catalog}.previews`, item.preview), item.kind, basename(item.path, '.glb'));
-  }
   if (plan.update) return updateGenerated(plan, options, windowsPath);
   const copied = plan.packs?.length || plan.download ? await applyPacks(plan, options) : { project: plan.project, copied: [] };
   if (!plan.generated) return copied;

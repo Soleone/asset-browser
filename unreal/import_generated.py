@@ -1,7 +1,7 @@
 """Imports generated meshes, motions and sounds into the open editor, ready to place.
 
 fetch sends this file with a call to run(items) appended; each item is {"fbx", "to", "kind"} plus "material", the
-shared material's path, and "sockets" for meshes, "skeleton" and "postProcess" for characters, "clips" for creatures, or "skeleton" and
+shared material's path, for meshes, "skeleton" and "postProcess" for characters, "clips" for creatures, or "skeleton" and
 "poses" for motions. A sound has "sound", its WAV, instead of "fbx". Runs inside the project's editor through MCP and saves what it imports.
 """
 from contextlib import contextmanager
@@ -466,26 +466,6 @@ def import_metahuman_garment(item):
     return {"to": to, "assets": imported, "nanite": False, "warnings": warnings}
 
 
-def add_sockets(mesh, sockets):
-    """Where a character wears and holds things, or how an item is worn and held."""
-    maths = unreal.MathLibrary
-    for socket in sockets:
-        place = unreal.Transform(unreal.Vector(*socket["at"]), maths.make_rot_from_zx(unreal.Vector(*socket["up"]), unreal.Vector(*socket["out"])),
-                                 unreal.Vector(*[socket["scale"]] * 3))
-        if "bone" in socket:
-            editor = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
-            bone = editor.get_reference_pose_bone_transform(mesh, socket["bone"], True)
-            editor.add_socket(mesh, socket["name"], socket["bone"], maths.make_relative_transform(place, bone))
-            continue
-        made = unreal.new_object(unreal.StaticMeshSocket, mesh)
-        # Python can't set the name directly: it is read-only outside C++.
-        unreal.SystemLibrary.get_default_object().call_method("SetNamePropertyByName", (made, "SocketName", socket["name"]))
-        made.set_editor_property("relative_location", place.translation)
-        made.set_editor_property("relative_rotation", place.rotation.rotator())
-        made.set_editor_property("relative_scale", place.scale3d)
-        mesh.add_socket(made)
-
-
 def import_one(item):
     paths = unreal.Paths
     folder = Path(paths.convert_relative_path_to_full(paths.project_content_dir())) / item['to'].removeprefix('/Game/')
@@ -556,7 +536,6 @@ def import_one(item):
         # Imported meshes get no post-process graph, so wrist rolls in clips twist the forearms into a ribbon.
         post = unreal.load_asset(item["postProcess"]).generated_class()
         mesh.set_editor_property("post_process_anim_blueprint", post)
-    add_sockets(mesh, item.get("sockets") or [])
     if not unreal.EditorAssetLibrary.save_directory(item["to"]):
         raise RuntimeError(f"Could not save {item['to']}")
     if item["kind"] == "skeletal-mesh":

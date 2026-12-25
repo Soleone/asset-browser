@@ -14,8 +14,6 @@ execSync(`pnpm --dir ${backend} --config.node-linker=hoisted install --prod --fr
 for (const variant of ['win-arm64', 'win-x64-cuda', 'win-x64-cuda-ext', 'win-x64-vulkan']) {
   rmSync(`${backend}/node_modules/@node-llama-cpp/${variant}`, { recursive: true, force: true });
 }
-// Only its math is used.
-for (const part of ['examples', 'src']) rmSync(`${backend}/node_modules/three/${part}`, { recursive: true, force: true });
 for (const directory of ['audio', 'mesh', 'motion', 'src', 'unreal', 'web/dist']) cpSync(directory, `${backend}/${directory}`, { recursive: true });
 for (const file of ['pnpm-lock.yaml', 'pnpm-workspace.yaml']) rmSync(`${backend}/${file}`, { recursive: true });
 copyFileSync(process.execPath, `${backend}/node.exe`);
