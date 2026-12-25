@@ -85,7 +85,7 @@ async function texture(input) {
 
 // A generated mesh is rendered as a sheet of four views on a plain background, for its checks. Its front is the lower
 // right one, shown alone and without the empty space around it.
-async function meshFront(input) {
+export async function meshFront(input) {
   const { width, height } = await sharp(input).metadata();
   const [w, h] = [width >> 1, height >> 1];
   const front = await sharp(input).removeAlpha().extract({ left: w, top: h, width: w, height: h }).png().toBuffer();
