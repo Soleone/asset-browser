@@ -9,7 +9,8 @@ import { modelLibrary } from '../src/generation-models.js';
 
 const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
 
-// uv is a stand-in, so install.py runs for real without downloading anything.
+// uv is a stand-in, so install.py runs for real without downloading anything. The size of -5 GB cancels the 5 GB that
+// install.py keeps free, so a full disk doesn't matter.
 function library(t, { uv = 'exit 0' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'supplydrop-models-'));
   const root = join(directory, 'models');
@@ -17,7 +18,7 @@ function library(t, { uv = 'exit 0' } = {}) {
   writeFileSync(join(directory, 'bin/uv'), `#!/bin/sh\n${uv}\n`, { mode: 0o755 });
   const db = openCatalog(join(directory, 'catalog.sqlite'));
   const open = () => modelLibrary(db, root, (name, args) => ['env', [`PATH=${join(directory, 'bin')}:${process.env.PATH}`, `MESH_MODELS=${root}`, 'python3', script(name),
-    ...(name === 'install.py' ? [args[0], '0'] : args)]]);
+    ...(name === 'install.py' ? [args[0], '-5'] : args)]]);
   const models = open();
   t.after(async () => { await models.shutdown(); db.close(); rmSync(directory, { recursive: true, force: true }); });
   const named = id => Object.values(models.list()).flat().find(model => model.id === id);
@@ -76,7 +77,7 @@ test('generate.model-install: the next model starts when the one before it is do
 test('generate.model-install: cancelling ends the download and keeps what is there', async t => {
   const { root, models, named } = library(t, { uv: 'echo $$ > "$MESH_MODELS/pid"; sleep 60' });
   await models.change('install', 'flux3');
-  while (!existsSync(join(root, 'pid'))) await new Promise(done => setTimeout(done, 50));
+  while (!existsSync(join(root, 'pid')) && named('flux3').progress) await new Promise(done => setTimeout(done, 50));
   const started = Date.now();
   await models.change('cancel', 'flux3');
   assert.ok(Date.now() - started < 10_000);
