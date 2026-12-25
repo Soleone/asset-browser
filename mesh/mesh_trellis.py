@@ -33,6 +33,7 @@ import numpy as np
 import torch
 import trimesh
 from PIL import Image
+from offload import waits_in_place
 
 PIXAL = sys.argv[1:] == ["pixal3d"]
 MODEL = "TencentARC/Pixal3D" if PIXAL else "microsoft/TRELLIS.2-4B"
@@ -61,10 +62,13 @@ else:
         for name in fills:
             setattr(torch.nn.init, name, lambda tensor, *args, **kwargs: tensor)
         try:
-            return Trellis2ImageTo3DPipeline.from_pretrained(MODEL)
+            pipeline = Trellis2ImageTo3DPipeline.from_pretrained(MODEL)
         finally:
             for name, fill in fills.items():
                 setattr(torch.nn.init, name, fill)
+        for holder in (pipeline.image_cond_model, pipeline.rembg_model):
+            waits_in_place(holder.model)
+        return pipeline
 
     # TRELLIS takes one picture. Shown the front and the back in turns, one per step, it puts each on its own side.
     follow_one = ClassifierFreeGuidanceSamplerMixin._inference_model
@@ -272,6 +276,8 @@ def make_skin(skin_of, image, out, seed):
 
 started = time.perf_counter()
 pipeline = load()
+for part in pipeline.models.values():
+    waits_in_place(part)
 load_seconds = time.perf_counter() - started
 answer({"ready": MODEL})
 for line in sys.stdin:

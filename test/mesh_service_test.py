@@ -172,7 +172,8 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.loads(), 'kp')
         self.ask('load', 'trellis2')
         draw('beside')
-        self.ask('load', 'trellis2')
+        self.mesh()
+        draw('still beside')
         self.assertEqual(self.loads(), 'kpxp')
 
     def test_errors_leave_the_service_running(self):

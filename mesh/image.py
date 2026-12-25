@@ -15,15 +15,23 @@ from pathlib import Path
 import torch
 from PIL import Image
 
+from offload import waits_in_place
+
 
 def pictures(pose, examples):
     return [Image.open(path).convert("RGB") for path in [pose, *examples] if path] or None
+
+
+waiting = []  # parts that leave the GPU between requests, for a mesh model that takes turns with this one
 
 
 # Each loads a model and returns how to get ready for a request, which returns how to draw one picture of it.
 def flux2(folder):
     from diffusers import Flux2KleinPipeline
     pipe = Flux2KleinPipeline.from_pretrained("black-forest-labs/FLUX.2-klein-4B", torch_dtype=torch.bfloat16)
+    for part in (pipe.text_encoder, pipe.transformer):
+        waits_in_place(part)
+    waiting.append(pipe.transformer)
     # The files are only mapped so far, and read when first used, which can take minutes: that is loading, not drawing.
     # Reading them here copies nothing, so FLUX.2 still fits in system memory beside a waiting TRELLIS.
     pipe.text_encoder.to("cuda")
@@ -33,13 +41,11 @@ def flux2(folder):
 
     def prepare(prompts, pose, examples):
         # The text encoder and transformer (~16 GB) don't fit together beside the Windows desktop, so they take turns:
-        # every prompt is encoded first, then the transformer stays on the GPU.
-        pipe.transformer.to("cpu")
-        torch.cuda.empty_cache()
+        # every prompt is encoded first, then the transformer stays on the GPU until the last picture.
         pipe.text_encoder.to("cuda")
         with torch.no_grad():
             embeds = {prompt: pipe.encode_prompt(prompt=prompt, device="cuda")[0] for prompt in prompts}
-        pipe.text_encoder.to("cpu")
+        pipe.text_encoder.cpu()
         torch.cuda.empty_cache()
         pipe.transformer.to("cuda")
         image = pictures(pose, examples)
@@ -154,5 +160,7 @@ for line in sys.stdin:
             "peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
         }, indent=2))
         print(f"drawn: {stem.with_suffix('.png')}", file=answers, flush=True)
+    for part in waiting:
+        part.cpu()
     torch.cuda.empty_cache()
     answer()

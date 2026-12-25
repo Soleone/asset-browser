@@ -165,13 +165,14 @@ def free_gigabytes():
 
 class LoadedModel:
     """A model in its own process, started on first use and kept for later jobs. After a crash the next request starts a
-    new one. Asking for another model ends the first, so only one is in memory."""
+    new one. Asking for another model ends the first, and with it the one kept beside it."""
 
-    def __init__(self, announce=print):
+    def __init__(self, announce=print, beside=None):
         self.worker = None
         self.name = None
         self.free = None
         self.announce = announce
+        self.beside = beside
 
     def load(self, name):
         if self.worker and self.name == name:
@@ -187,6 +188,8 @@ class LoadedModel:
         self.announce(f"model: ready {name}", flush=True)
 
     def close(self):
+        if self.beside:
+            self.beside.close()
         if not self.worker:
             return
         self.worker.stdin.close()
@@ -217,6 +220,8 @@ class LoadedModel:
             self.request(name, on_line, request)
         except ModelStopped as problem:
             print(f"{problem}. Trying once more", file=sys.stderr, flush=True)
+            if self.beside:
+                self.beside.close()
             self.request(name, on_line, request)
 
     def request(self, name, on_line, request):
@@ -236,7 +241,7 @@ def worker_of(name):
     return "mesh", [python_of(TRELLIS / "env"), HERE / "mesh_trellis.py"], trellis_env()
 
 
-loaded = LoadedModel()
+loaded = LoadedModel(beside=LoadedModel(announce=lambda *_, **__: None))
 
 
 def step(text):
@@ -266,16 +271,10 @@ def original(master, *names):
 
 
 def draw(model, **request):
-    """Draws with a kept model. FLUX.2 klein fits beside a mesh model, which waits in system memory: swapping them for
+    """Draws with a kept model. FLUX.2 klein stays beside a mesh model, both waiting in system memory: swapping them for
     every asset would load both each time."""
-    if model == "flux2" and loaded.name in MESH_MODELS:
-        painter = LoadedModel(announce=lambda *_, **__: None)
-        try:
-            painter.ask(model, **request)
-        finally:
-            painter.close()
-    else:
-        loaded.ask(model, **request)
+    painter = loaded.beside if model == "flux2" and loaded.name in MESH_MODELS else loaded
+    painter.ask(model, **request)
 
 
 def free_gpu():
