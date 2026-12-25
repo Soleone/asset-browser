@@ -72,6 +72,9 @@ fn open(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .title("Supplydrop")
         .inner_size(1360.0, 900.0)
         .min_inner_size(720.0, 480.0)
+        // Windows would open it wherever its last window was, which can put the lower edge behind the taskbar.
+        .center()
+        .prevent_overflow()
         .menu(menu)
         // The loopback UI has no native IPC permissions. External links belong in the browser.
         .on_navigation(move |url| url.origin() == origin)
