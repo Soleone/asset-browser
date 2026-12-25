@@ -22,13 +22,19 @@ The showcase is read-only and uses original sample meshes, textures, hand-writte
 
 On Windows x64, run the `-setup.exe` installer from [GitHub Releases](https://github.com/Soleone/supplydrop/releases), or [build it locally](docs/desktop.md#build-locally). Then launch **Supplydrop** from Start. The installer is per-user and includes Node.js, so you do not need Node, pnpm, or a source checkout. Builds from GitHub check for signed updates at launch and offer **Update and Restart**. You can also use **Help → Check for Updates**.
 
-[Generate sound effects](docs/supplydrop-guide.md#generate-sounds) with a local Stable Audio 3 Medium setup, and save the WAVs in custom packs you can play and search in Browse.
+The first time, it asks whether to bring in assets you have, from your Fab library or any folder, or to make new ones. **Settings** changes everything it asked, later.
+
+## Make new assets
+
+On Windows with an NVIDIA graphics card, choose **Generate**, pick what you want to make and let it download the models. Then describe a prop, a character, a creature, a motion or a sound, and it is made on your computer. Characters come rigged, creatures also animated. **A set** plans several that belong together, such as "everything on a smuggler's table", and makes them one after the other. Props, characters and creatures need 24 GB of video memory. See [generating props, characters and creatures](docs/supplydrop-guide.md#generate-props-and-characters) and [sounds](docs/supplydrop-guide.md#generate-sounds).
+
+## Settings and data
 
 The desktop app uses the same Windows settings and SQLite catalog as `supplydrop serve`. Close any other Supplydrop server using that catalog or port before launching it. Nothing is copied or migrated. Unreal, Fab sign-in and optional media and labeling tools are still separate. See [desktop setup and release notes](docs/desktop.md) for paths and build instructions.
 
 ## Ask an agent about your assets
 
-**Agent** in the bottom right opens a chat that searches your catalog and sees what you have selected, so you can ask "which of these suits a pirate dock?" and open its suggestions with a click. It runs [Claude Code](https://claude.com/claude-code) or Pi, whichever you have installed and signed in, and what you ask and what it looks up goes to that provider. It can also tag assets, fill pick lists and show its suggestions in the grid. When something is missing, it can propose props, characters, motions or sounds to generate, and only you can start them. That is all it can do: it has no shell and can't touch your files.
+**Agent** in the bottom right opens a chat that searches your catalog and sees what you have selected, so you can ask "which of these suits a pirate dock?" and open its suggestions with a click. It runs [Claude Code](https://claude.com/claude-code) or Pi, whichever you have installed and signed in, and what you ask and what it looks up goes to that provider. It can also tag assets, fill pick lists and show its suggestions in the grid. When something is missing, it can propose props, characters, creatures, motions or sounds to generate, and only you can start them. That is all it can do: it has no shell and can't touch your files.
 
 ## Use your own catalog
 

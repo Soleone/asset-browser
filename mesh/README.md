@@ -204,7 +204,7 @@ address, built for RTX 40 and 50 cards. They have only run on an RTX 4090. Chara
    weights:
 
    ```sh
-   export MESH_MODELS=~/.local/share/asset-gen HF_HOME=/mnt/d/workspace/asset-browser-live/audio-models/hf
+   export MESH_MODELS=~/.local/share/asset-gen HF_HOME=/mnt/d/audio-models/hf
    ```
 
 2. Unpack [Blender](https://www.blender.org/download/) 5.x for Linux into `$MESH_MODELS` and link its binary as
