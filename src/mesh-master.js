@@ -11,9 +11,9 @@ const json = file => JSON.parse(readFileSync(file, 'utf8'));
 const remove = dir => rmSync(dir, { recursive: true, force: true });
 const key = ({ requestedTriangles, route }) => `v1-${route}-${requestedTriangles}`;
 
-function copy(source, dest) {
+function copy(source, dest, knownDigest) {
   copyFileSync(source, dest, constants.COPYFILE_EXCL);
-  const digest = hash(source);
+  const digest = knownDigest ?? hash(source);
   if (!lstatSync(dest).size || hash(dest) !== digest) throw new Error('Mesh copy failed verification');
   return digest;
 }
@@ -79,7 +79,7 @@ export function previewSource(db, packs, job) {
 }
 
 // The GLB is always the original lightweight preview. Only switch the active delivery and its receipt.
-function switchDelivery(db, job, asset, mesh, delivery) {
+function switchDelivery(db, job, asset, mesh, delivery, currentFbxHash) {
   const { fbx, sidecar, meta } = asset;
   const pending = join(asset.dir, 'pending');
   const next = `${fbx}.${job.id}`;
@@ -87,13 +87,14 @@ function switchDelivery(db, job, asset, mesh, delivery) {
   db.exec('BEGIN IMMEDIATE');
   let staged = false;
   try {
-    if (hash(fbx) !== meta.delivery.sha256 || hash(sidecar) !== asset.receiptHash) throw new Error('Delivery changed during export');
-    if (copy(mesh, next) !== delivery.sha256) throw new Error('Cached delivery checksum mismatch');
+    const fbxHash = currentFbxHash ?? hash(fbx);
+    if (fbxHash !== meta.delivery.sha256 || hash(sidecar) !== asset.receiptHash) throw new Error('Delivery changed during export');
+    if (copy(mesh, next, delivery.sha256) !== delivery.sha256) throw new Error('Cached delivery checksum mismatch');
     writeFileSync(receipt, JSON.stringify({ ...meta, delivery }, null, 2) + '\n', { flag: 'wx' });
     mkdirSync(pending);
     staged = true;
-    copy(fbx, join(pending, 'old'));
-    copy(sidecar, join(pending, 'receipt'));
+    copy(fbx, join(pending, 'old'), fbxHash);
+    copy(sidecar, join(pending, 'receipt'), asset.receiptHash);
     writeFileSync(join(pending, 'hashes'), JSON.stringify({ before: meta.delivery.sha256, after: delivery.sha256 }));
     renameSync(join(pending, 'hashes'), join(pending, 'ready'));
     renameSync(next, fbx);
@@ -171,7 +172,8 @@ export async function masterAction(db, packs, job, build) {
   const mesh = join(destination, 'mesh');
   if (delivery.requestedTriangles !== target || delivery.route !== job.route || hash(mesh) !== delivery.sha256) throw new Error('Cached delivery checksum mismatch');
   if (locate(db, packs, job).file !== file) throw new Error('Pack moved during export');
-  if (key(meta.delivery) !== key(delivery) || hash(fbx) !== delivery.sha256) switchDelivery(db, job, asset, mesh, delivery);
+  const currentFbxHash = hash(fbx);
+  if (key(meta.delivery) !== key(delivery) || currentFbxHash !== delivery.sha256) switchDelivery(db, job, asset, mesh, delivery, currentFbxHash);
   return { ...result, delivery, reused, warnings: delivery.warnings, bytes: diskBytes(dir) };
 }
 

@@ -7,7 +7,6 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createGzip, gzip as gzipCb } from 'node:zlib';
-import { catalogAgent } from './agent.js';
 import { addList, addPicks, assetAt, changeTags, coverage, describeFacts, embedAssets, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
   setLabels, setPick, similar, tagCounts, usedLabels, workRevision } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
@@ -135,7 +134,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   // browser ask before a cross-site POST, which this server never allows.
   if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return sendJson(res, 403, { error: 'Forbidden host' });
   if (req.method === 'POST' && req.headers['content-type'] !== 'application/json') return sendJson(res, 415, { error: 'Send JSON' });
-  if (agent && url.pathname.startsWith('/api/agent/')) return agent.handle('/api/agent/', req, res);
+  if (agent && url.pathname.startsWith('/api/agent/')) return (await agent()).handle('/api/agent/', req, res);
   const preview = url.pathname.match(/^\/previews\/([0-9a-f]{64})(\.png|\.jpe?g|\.webp|\.glb|\.ogg)$/);
   const asset = url.pathname === '/' ? 'index.html' : url.pathname.match(/^\/((?:assets\/)?[\w.-]+)$/)?.[1];
   if (req.method === 'GET' && asset && siteTypes[extname(asset)] && existsSync(join(site, asset))) {
@@ -594,7 +593,10 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
       embeddedRevision = rev;
     })().catch(error => console.error(`supplydrop: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
   };
-  const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, { packs: sounds, sounds: generation, meshes }, soundSettings.file);
+  let agentInstance;
+  let agentPromise;
+  const agent = soundSettings && (() => agentPromise ??= import('./agent.js').then(({ catalogAgent }) =>
+    agentInstance = catalogAgent(db, previewDir, embedder, selection, { packs: sounds, sounds: generation, meshes }, soundSettings.file)));
   const busy = () => Boolean(imports?.busy() || generation?.busy() || meshes?.busy() || adds.list().jobs.some(job => !job.endedAt));
   // Takes effect at once, so that models can be set up during an import, which has none of them open.
   const useModels = async folder => {
@@ -635,7 +637,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
         server.once('close', () => clearInterval(timer));
       }
       done(Object.assign(server, { imports, busy, stopFetch: adds.shutdown, // Together, since they wait in the same line.
-        stopGeneration: () => Promise.all([meshes?.shutdown(), generation?.shutdown()]), stopInstalling: () => meshes?.stopInstalling(), stopAgent: () => agent?.stop() }));
+        stopGeneration: () => Promise.all([meshes?.shutdown(), generation?.shutdown()]), stopInstalling: () => meshes?.stopInstalling(), stopAgent: () => agentInstance?.stop() }));
     });
   });
 }

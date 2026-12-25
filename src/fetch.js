@@ -516,11 +516,15 @@ function retainedClosure(db, pack, directory, picked) {
 }
 
 async function copyFiles(files, from, to, signal) {
-  for (const file of files) {
-    signal?.throwIfAborted();
-    await mkdir(dirname(join(to, file)), { recursive: true });
-    await copyFile(join(from, file), join(to, file), constants.COPYFILE_EXCL);
-  }
+  const dirs = new Set(files.map(file => dirname(join(to, file))));
+  await Promise.all([...dirs].map(dir => mkdir(dir, { recursive: true })));
+  const queue = files.values();
+  await Promise.all(Array.from({ length: Math.min(16, files.length) }, async () => {
+    for (const file of queue) {
+      signal?.throwIfAborted();
+      await copyFile(join(from, file), join(to, file), constants.COPYFILE_EXCL);
+    }
+  }));
   signal?.throwIfAborted();
 }
 

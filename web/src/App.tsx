@@ -77,7 +77,7 @@ import { Facet } from "@/Facet";
 import { FetchActivity, useFetchActivity } from "@/FetchActivity";
 import { FloatingBar } from "@/FloatingBar";
 import { GroupParts } from "@/GroupParts";
-import type { NewLabel } from "@/Labels";
+import { LabelsDialog, type NewLabel } from "@/Labels";
 import { ListControl, ListMenu } from "@/ListControl";
 import { partsOf } from "@/project-nav";
 import type { GeneratePlace } from "@/Generate";
@@ -90,7 +90,7 @@ import { Sidebar } from "@/Sidebar";
 import type { SettingsTab } from "@/Settings";
 import { useImportFeed, useImportSummary } from "@/import-job";
 import { ViewMenu } from "@/ViewMenu";
-import { TagFilter } from "@/Tags";
+import { TagFilter, TagsDialog } from "@/Tags";
 import { IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 
@@ -107,8 +107,6 @@ const Generate = lazy(() => import("@/Generate").then((m) => ({ default: m.Gener
 const ImportDialog = lazy(() => import("@/Import").then((m) => ({ default: m.ImportDialog })));
 const Settings = lazy(() => import("@/Settings").then((m) => ({ default: m.Settings })));
 const Welcome = lazy(() => import("@/Welcome").then((m) => ({ default: m.Welcome })));
-const TagsDialog = lazy(() => import("@/Tags").then((m) => ({ default: m.TagsDialog })));
-const LabelsDialog = lazy(() => import("@/Labels").then((m) => ({ default: m.LabelsDialog })));
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -984,27 +982,23 @@ export function App() {
             </Suspense>
           )}
           {tagging && (
-            <Suspense fallback={null}>
-              <TagsDialog
-                assets={selectedAssets}
-                known={catalog.tags}
-                open={tagging}
-                onOpenChange={setTagging}
-                onChange={(change) => retag(selectedAssets, change)}
-              />
-            </Suspense>
+            <TagsDialog
+              assets={selectedAssets}
+              known={catalog.tags}
+              open={tagging}
+              onOpenChange={setTagging}
+              onChange={(change) => retag(selectedAssets, change)}
+            />
           )}
           {labeling && (
-            <Suspense fallback={null}>
-              <LabelsDialog
-                assets={selectedAssets}
-                project={activeProject}
-                known={catalog.labels}
-                open={labeling}
-                onOpenChange={setLabeling}
-                onChange={relabel}
-              />
-            </Suspense>
+            <LabelsDialog
+              assets={selectedAssets}
+              project={activeProject}
+              known={catalog.labels}
+              open={labeling}
+              onOpenChange={setLabeling}
+              onChange={relabel}
+            />
           )}
         </>
       )}

@@ -1,5 +1,3 @@
-import { NodeIO } from '@gltf-transform/core';
-
 // Blender's FBX import turns every bone but the root by the same quarter turn about X, and measures in centimetres
 // while the mesh is already in metres. Undoing both gives Unreal's bone axes, so mannequin animations play on the
 // character. It keeps the pose the character was bound in, which rig.py fits to its own limbs.
@@ -8,6 +6,7 @@ const unturned = ([x, y, z, w]) => [x + w, y + z, z - y, w - x].map(n => n * Mat
 const toMetres = v => v.map(n => n / 100);
 
 export async function useUnrealBones(file) {
+  const { NodeIO } = await import('@gltf-transform/core');
   const io = new NodeIO();
   const doc = await io.read(file);
   const root = doc.getRoot();

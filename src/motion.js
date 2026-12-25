@@ -1,9 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Logger, NodeIO, PropertyType } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { MeshoptDecoder } from 'meshoptimizer';
 import { mannequin } from './catalog.js';
 import { indexFolderGlb } from './folders.js';
 import { publishTake } from './generate.js';
@@ -15,6 +12,10 @@ const uuid = /^[a-f0-9-]{36}$/;
 
 // Only the skeleton and its clip are kept, not the licensed body the generator previews them on.
 export async function clipOnly(bytes) {
+  const [{ Logger, NodeIO, PropertyType }, { prune }] = await Promise.all([
+    import('@gltf-transform/core'),
+    import('@gltf-transform/functions'),
+  ]);
   const io = new NodeIO().setLogger(new Logger(Logger.Verbosity.ERROR));
   const doc = await io.readBinary(bytes).catch(() => { throw new Error('Expected a GLB file'); });
   const root = doc.getRoot();
@@ -24,7 +25,6 @@ export async function clipOnly(bytes) {
   for (const mesh of root.listMeshes()) mesh.dispose();
   // Without this the body's vertices would stay in the file, unused.
   const { PRIMITIVE, PRIMITIVE_TARGET, MATERIAL, TEXTURE, ACCESSOR } = PropertyType;
-  const { prune } = await import('@gltf-transform/functions');
   await doc.transform(prune({ propertyTypes: [PRIMITIVE, PRIMITIVE_TARGET, MATERIAL, TEXTURE, ACCESSOR] }));
   return io.writeBinary(doc);
 }
@@ -34,6 +34,12 @@ const multiply = (a, b) => a.map((_, i) => [0, 1, 2, 3].reduce((sum, k) => sum +
 // Writes the library's Manny as Blender can read it: takes are fitted on his body.
 export async function writeManny(db, previews, file) {
   const model = mannequin(db, previews);
+  const [{ NodeIO }, { ALL_EXTENSIONS }, { dequantize }, { MeshoptDecoder }] = await Promise.all([
+    import('@gltf-transform/core'),
+    import('@gltf-transform/extensions'),
+    import('@gltf-transform/functions'),
+    import('meshoptimizer'),
+  ]);
   await MeshoptDecoder.ready;
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
   const doc = model && await io.read(model);
@@ -48,7 +54,6 @@ export async function writeManny(db, previews, file) {
   const unscale = [1 / scale[0], 0, 0, 0, 0, 1 / scale[1], 0, 0, 0, 0, 1 / scale[2], 0, ...move.map((n, i) => -n / scale[i]), 1];
   for (const material of root.listMaterials()) material.dispose();
   for (const extension of root.listExtensionsUsed()) if (extension.extensionName === 'EXT_meshopt_compression') extension.dispose();
-  const { dequantize } = await import('@gltf-transform/functions');
   await doc.transform(dequantize());
   joints.forEach((_, i) => binds.setElement(i, multiply(binds.getElement(i, []), unscale)));
   for (const position of new Set(root.listMeshes().flatMap(mesh => mesh.listPrimitives().map(part => part.getAttribute('POSITION'))))) {

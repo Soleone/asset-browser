@@ -5,8 +5,10 @@ import {
   AnimationMixer,
   Box3,
   type Bone,
+  type Mesh,
   type Object3D,
   type PerspectiveCamera,
+  type Texture,
   Vector3,
 } from "three";
 import { type Scene, loadScene } from "@/api";
@@ -20,12 +22,14 @@ import {
   plain,
 } from "@/viewers/ModelView";
 
-// What the render page hands the driver (src/render.js), as PNGs with a transparent background: one picture, and for
-// an animation a sheet of poses and how far it moves on the ground in meters. Or why it drew nothing.
+// What the render page hands the driver (src/render.js), as WebPs (or PNG fallback) with a transparent background:
+// one picture, and for an animation a sheet of poses and how far it moves on the ground in meters. Or why it drew nothing.
 type Rendered = { still: string; poses?: string; travel?: number } | { skipped: string };
+type Target = { pack: string; path: string };
 declare global {
   interface Window {
     rendered?: Rendered;
+    renderNext?: (target: Target) => void;
   }
 }
 
@@ -37,27 +41,58 @@ const ROWS = 2;
 // A 3/4 view from a little above, like Unreal's thumbnails.
 const VIEW = new Vector3(Math.sin(Math.PI / 6), 0.35, Math.cos(Math.PI / 6)).normalize();
 
-// Opened by the driver as /?render&pack=...&path=..., one asset per page load.
-export function Render({ pack, path }: { pack: string; path: string }) {
-  const [scene, setScene] = useState<Scene | null>(null);
+// Opened by the driver as /?render&pack=...&path=..., then driven via window.renderNext to reuse the WebGL context and studio lights.
+export function Render({ pack, path }: Target) {
+  const [target, setTarget] = useState<Target>({ pack, path });
+  const [scene, setScene] = useState<{ key: string; data: Scene } | null>(null);
+  const [studioReady, setStudioReady] = useState(false);
+
   useEffect(() => {
-    void loadScene({ pack, path }, null).then(
+    window.renderNext = (next) => {
+      window.rendered = undefined;
+      setScene(null);
+      setTarget(next);
+    };
+    return () => {
+      delete window.renderNext;
+    };
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    const key = `${target.pack}\0${target.path}`;
+    void loadScene(target, null).then(
       (found) => {
+        if (!current) return;
         const sphere = !found.model && !found.animation;
         if (sphere && plain(found)) window.rendered = { skipped: "a material without textures" };
-        else setScene(found);
+        else setScene({ key, data: found });
       },
-      (error: Error) => (window.rendered = { skipped: error.message }),
+      (error: Error) => {
+        if (current) window.rendered = { skipped: error.message };
+      },
     );
-  }, [pack, path]);
+    return () => {
+      current = false;
+    };
+  }, [target]);
+
   return (
     // size-128 is SIZE px.
     <div className="size-128">
-      <Canvas camera={{ fov: 35 }} dpr={2} gl={{ preserveDrawingBuffer: true, alpha: true }}>
+      <Canvas frameloop="demand" camera={{ fov: 35 }} dpr={1} gl={{ alpha: true }}>
         {scene && (
           <Suspense fallback={null}>
-            <WithMaterials scene={scene}>
-              {(materials) => <Shoot scene={scene} materials={materials} />}
+            <WithMaterials scene={scene.data}>
+              {(materials) => (
+                <Shoot
+                  key={scene.key}
+                  scene={scene.data}
+                  materials={materials}
+                  studioReady={studioReady}
+                  onStudioReady={() => setStudioReady(true)}
+                />
+              )}
             </WithMaterials>
           </Suspense>
         )}
@@ -67,12 +102,28 @@ export function Render({ pack, path }: { pack: string; path: string }) {
   );
 }
 
-function Shoot({ scene, materials }: { scene: Scene; materials: Materials }) {
+function Shoot({
+  scene,
+  materials,
+  studioReady,
+  onStudioReady,
+}: {
+  scene: Scene;
+  materials: Materials;
+  studioReady: boolean;
+  onStudioReady: () => void;
+}) {
   const url = scene.model ?? scene.animation;
   return url ? (
-    <Posed url={url} clipUrl={scene.animation ?? url} materials={materials} />
+    <Posed
+      url={url}
+      clipUrl={scene.animation ?? url}
+      materials={materials}
+      studioReady={studioReady}
+      onStudioReady={onStudioReady}
+    />
   ) : (
-    <Still>
+    <Still studioReady={studioReady} onStudioReady={onStudioReady}>
       <mesh material={Object.values(materials)[0]}>
         <sphereGeometry args={[0.5, 64, 32]} />
       </mesh>
@@ -80,24 +131,54 @@ function Shoot({ scene, materials }: { scene: Scene; materials: Materials }) {
   );
 }
 
-function Still({ children }: { children: React.ReactNode }) {
+function Still({
+  children,
+  studioReady,
+  onStudioReady,
+}: {
+  children: React.ReactNode;
+  studioReady: boolean;
+  onStudioReady: () => void;
+}) {
   const group = useRef<Object3D>(null);
   useShots(
     () => (group.current ? [0] : []),
     () => {},
     group,
+    studioReady,
+    onStudioReady,
   );
   return <group ref={group}>{children}</group>;
+}
+
+function disposeObject(scene: Object3D) {
+  scene.traverse((object) => {
+    const mesh = object as Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry?.dispose();
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of list) {
+      if (!mat) continue;
+      for (const value of Object.values(mat)) {
+        if ((value as Texture | null)?.isTexture) (value as Texture).dispose();
+      }
+      mat.dispose();
+    }
+  });
 }
 
 function Posed({
   url,
   clipUrl,
   materials,
+  studioReady,
+  onStudioReady,
 }: {
   url: string;
   clipUrl: string;
   materials: Materials;
+  studioReady: boolean;
+  onStudioReady: () => void;
 }) {
   const file = useGLTF(url, false, true);
   const { scene } = file;
@@ -112,6 +193,17 @@ function Posed({
     dress(scene, materials);
     if (clip) mixer.clipAction(clip).play();
   }, [scene, materials, mixer, clip]);
+  useEffect(
+    () => () => {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(scene);
+      helper?.dispose();
+      useGLTF.clear(url);
+      if (clipUrl !== url) useGLTF.clear(clipUrl);
+      disposeObject(scene);
+    },
+    [url, clipUrl, scene, mixer, helper],
+  );
   const group = useRef<Object3D>(null);
   useShots(
     () =>
@@ -123,6 +215,8 @@ function Posed({
         : [0],
     (time) => mixer.setTime(time),
     group,
+    studioReady,
+    onStudioReady,
   );
   return (
     <group ref={group}>
@@ -132,17 +226,30 @@ function Posed({
   );
 }
 
-// Waits a few frames for the studio lights, poses the model at each time and frames all poses with one camera, so
-// movement shows as travel across the sheet.
+// Waits a few frames on the first render for the studio lights, then poses the model at each time and frames all poses
+// with one camera, so movement shows as travel across the sheet.
 function useShots(
   times: () => number[],
   pose: (time: number) => void,
   group: React.RefObject<Object3D | null>,
+  studioReady: boolean,
+  onStudioReady: () => void,
 ) {
-  const { gl, scene, camera } = useThree();
+  const { gl, scene, camera, invalidate } = useThree();
   const frames = useRef(0);
+  const needed = studioReady ? 1 : 4;
+  useEffect(() => {
+    frames.current = 0;
+    invalidate();
+  }, [invalidate]);
   useFrame(() => {
-    if (++frames.current !== 4 || !group.current) return;
+    if (frames.current >= needed) return;
+    if (++frames.current < needed) {
+      invalidate();
+      return;
+    }
+    if (!group.current) return;
+    if (!studioReady) onStudioReady();
     const at = times();
     const boxes = at.map((time) => {
       pose(time);
@@ -175,8 +282,8 @@ function useShots(
   });
 }
 
-// Lays shots out in a grid of square cells as a PNG. The camera frames the bounding box; cropping to what was drawn
-// makes the asset fill its cell. All shots share one crop, so movement still shows.
+// Lays shots out in a grid of square cells as a WebP (or PNG fallback). The camera frames the bounding box; cropping to
+// what was drawn makes the asset fill its cell. All shots share one crop, so movement still shows.
 function layout(shots: HTMLCanvasElement[], columns: number, cell: number) {
   const drawn = shots.map(opaque).reduce((sum, rect) => ({
     left: Math.min(sum.left, rect.left),
@@ -205,7 +312,7 @@ function layout(shots: HTMLCanvasElement[], columns: number, cell: number) {
       cell,
     ),
   );
-  return sheet.toDataURL("image/png");
+  return sheet.toDataURL("image/webp", 0.9);
 }
 
 // Moves the camera along VIEW until every corner of the box is inside the picture with a small margin. A bounding

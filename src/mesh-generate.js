@@ -146,7 +146,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   const motions = motionStore(packs.motionRoot);
   const briefs = briefStore(db, packs.briefRoot);
   const unfinished = unfinishedJobs(db);
-  addMissingSizes(db);
+  const sizeScan = setImmediate(() => {
+    if (closing.signal.aborted) return;
+    try { addMissingSizes(db); }
+    catch { /* Catalog closed before deferred size backfill ran. */ }
+  });
+  sizeScan.unref?.();
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
   function python(name, args, env) {
@@ -823,6 +828,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       if (job === onGpu && job.action !== 'metahuman-preview') void unload();
     },
     async shutdown() {
+      clearImmediate(sizeScan);
       closing.abort();
       unfinished.save([...recent.values()].filter(job => job.action && (job.draft || job.motion) && !job.endedAt && !saving.has(job) && job.state !== 'stopping'));
       for (const job of recent.values()) if (!job.endedAt && !saving.has(job)) halt(job);

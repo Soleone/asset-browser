@@ -26,10 +26,18 @@ function finite(glb) {
   return Buffer.concat([header, chunk, rest]);
 }
 
+let cachedIo;
+async function gltfIo() {
+  if (!cachedIo) {
+    await MeshoptEncoder.ready;
+    cachedIo = new NodeIO().setLogger(new Logger(Logger.Verbosity.ERROR)).registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
+  }
+  return cachedIo;
+}
+
 async function gltf(input, change) {
-  await MeshoptEncoder.ready;
-  const io = new NodeIO().setLogger(new Logger(Logger.Verbosity.ERROR)).registerExtensions(ALL_EXTENSIONS)
-    .registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
+  const io = await gltfIo();
   const doc = await io.readBinary(finite(await readFile(input)));
   await change(doc);
   await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
@@ -72,14 +80,18 @@ const fit = image => image.resize(1024, 1024, { fit: 'inside', withoutEnlargemen
 async function texture(input) {
   const [source, options] = input.endsWith('.bmp') ? readBmp(await readFile(input)) : [input, {}];
   const open = () => sharp(source, { ...options, limitInputPixels: false });
-  const plane = async pick => {
-    const { data, info } = await pick(open()).raw({ depth: 'uchar' }).toBuffer({ resolveWithObject: true });
-    const raw = { width: info.width, height: info.height, channels: info.channels };
-    const out = await fit(sharp(data, { raw })).raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await open().raw({ depth: 'uchar' }).toBuffer({ resolveWithObject: true });
+  const raw = { width: info.width, height: info.height, channels: info.channels };
+  if (info.channels !== 4 && info.channels !== 2) return fit(sharp(data, { raw })).webp({ quality: 85 }).toBuffer();
+  const alphaChannel = info.channels - 1;
+  const resizePlane = async pick => {
+    const out = await fit(pick(sharp(data, { raw }))).raw().toBuffer({ resolveWithObject: true });
     return [out.data, { raw: { width: out.info.width, height: out.info.height, channels: out.info.channels } }];
   };
-  if (!(await open().metadata()).hasAlpha) return fit(open()).webp({ quality: 85 }).toBuffer();
-  const [color, alpha] = await Promise.all([plane(image => image.removeAlpha()), plane(image => image.extractChannel(3).toColourspace('b-w'))]);
+  const [color, alpha] = await Promise.all([
+    resizePlane(image => image.removeAlpha()),
+    resizePlane(image => image.extractChannel(alphaChannel).toColourspace('b-w')),
+  ]);
   return sharp(...color).joinChannel(...alpha).webp({ quality: 85, exact: true }).toBuffer();
 }
 
@@ -88,11 +100,13 @@ async function texture(input) {
 export async function meshFront(input) {
   const { width, height } = await sharp(input).metadata();
   const [w, h] = [width >> 1, height >> 1];
-  const front = await sharp(input).removeAlpha().extract({ left: w, top: h, width: w, height: h }).png().toBuffer();
-  const [r, g, b] = await sharp(front).extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer();
-  const background = { r, g, b };
-  const mesh = await sharp(front).trim({ background }).png().toBuffer();
-  return sharp(mesh).resize(480, 480, { fit: 'contain', background })
+  const { data, info } = await sharp(input).removeAlpha().extract({ left: w, top: h, width: w, height: h })
+    .raw().toBuffer({ resolveWithObject: true });
+  const background = { r: data[0], g: data[1], b: data[2] };
+  const raw = { width: info.width, height: info.height, channels: info.channels };
+  const trimmed = await sharp(data, { raw }).trim({ background }).raw().toBuffer({ resolveWithObject: true });
+  return sharp(trimmed.data, { raw: { width: trimmed.info.width, height: trimmed.info.height, channels: trimmed.info.channels } })
+    .resize(480, 480, { fit: 'contain', background })
     .extend({ top: 16, bottom: 16, left: 16, right: 16, background }).webp({ quality: 85 }).toBuffer();
 }
 

@@ -2,7 +2,8 @@ import { agentClient, emptyAgent, type AgentEngine } from "@soleone/agent-host/c
 import { Suspense, lazy, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import type { Asset, MeshSnapshot, TagCount } from "@/api";
 import type { Proposal } from "@/agent/GenerationCard";
-import { AgentSessionSwitcher, AgentSidebar } from "@/components/soleone/agent";
+import { AgentSessionSwitcher } from "@/components/soleone/agent/agent-sessions";
+import { AgentSidebar } from "@/components/soleone/agent/agent-sidebar";
 import type { Library } from "@/direction";
 
 const AgentDockPanel = lazy(() => import("@/agent/AgentDockPanel"));

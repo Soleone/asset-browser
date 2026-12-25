@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { readFile, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -266,13 +267,17 @@ async function importStage(db, previewDir, row, workspace, onStatus) {
   if (indexed !== assets.length) throw new Error('Retained asset count differs from staged inventory');
 }
 
-function verifyRetained(db, previewDir, listingId) {
+async function verifyRetained(db, previewDir, listingId) {
   const retained = db.prepare('SELECT previews, media FROM assets WHERE pack = ?').all(listingId);
   if (!retained.length) throw new Error('No retained asset inventory');
-  for (const name of new Set(retained.flatMap(asset => [...JSON.parse(asset.previews), ...JSON.parse(asset.media).map(entry => entry.file)]))) {
-    const hash = createHash('sha256').update(readFileSync(join(previewDir, name))).digest('hex');
-    if (hash !== name.split('.')[0]) throw new Error(`Retained preview failed verification: ${name}`);
-  }
+  const names = [...new Set(retained.flatMap(asset => [...JSON.parse(asset.previews), ...JSON.parse(asset.media).map(entry => entry.file)]))];
+  const queue = names.values();
+  await Promise.all(Array.from({ length: Math.min(16, names.length) }, async () => {
+    for (const name of queue) {
+      const hash = createHash('sha256').update(await readFile(join(previewDir, name))).digest('hex');
+      if (hash !== name.split('.')[0]) throw new Error(`Retained preview failed verification: ${name}`);
+    }
+  }));
 }
 
 // What a worker said when it failed, without its progress.
@@ -363,14 +368,14 @@ async function importPack(db, row, workspace, options) {
   if (row.state !== 'indexed') await importStage(db, options.previewDir, row, workspace, progress);
   discardRetainedPack(db, options.scratch, row.id, { staleOnly: true });
   progress('verifying retained files');
-  verifyRetained(db, options.previewDir, row.id);
+  await verifyRetained(db, options.previewDir, row.id);
   if (row.state !== 'indexed') {
     timings.push(`verification ${minutes(Date.now() - changedAt)}`);
     log(`imported ${row.title} in ${minutes(Date.now() - started)} (${timings.join(', ')})`);
   }
   progress('clearing scratch');
   db.prepare("UPDATE fab_queue SET state = 'indexed', error = NULL WHERE id = ?").run(row.id);
-  rmSync(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true });
   db.prepare(`UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL, ${packSize} WHERE id = ?`).run(row.id);
 }
 

@@ -14,7 +14,11 @@ export async function openRenderer(site, executablePath) {
     // Without a usable GPU, as in WSL, Chromium draws WebGL in software.
     args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ viewport: { width: 512, height: 512 } });
-  const png = dataUrl => dataUrl && Buffer.from(dataUrl.split(',')[1], 'base64');
+  const decode = dataUrl => dataUrl && {
+    webp: dataUrl.startsWith('data:image/webp;'),
+    bytes: Buffer.from(dataUrl.split(',')[1], 'base64'),
+  };
+  let mounted = false;
   return {
     async render({ pack, path }) {
       let onError;
@@ -22,10 +26,22 @@ export async function openRenderer(site, executablePath) {
       // An error while the page loads arrives before the race below listens.
       crashed.catch(() => {});
       try {
-        await page.goto(`${site}/?${new URLSearchParams({ render: '', pack, path })}`);
+        // Reuse the mounted WebGL context and studio environment across assets instead of reloading the page each time.
+        const reused = mounted && await page.evaluate(target => {
+          if (typeof window.renderNext !== 'function') return false;
+          window.renderNext(target);
+          return true;
+        }, { pack, path }).catch(() => false);
+        if (!reused) {
+          await page.goto(`${site}/?${new URLSearchParams({ render: '', pack, path })}`);
+          mounted = true;
+        }
         const handle = await Promise.race([page.waitForFunction(() => window.rendered, null, { timeout: 60_000 }), crashed]);
         const { still, poses, ...rest } = await handle.jsonValue();
-        return { ...rest, still: png(still), poses: png(poses) };
+        return { ...rest, still: decode(still), poses: decode(poses) };
+      } catch (error) {
+        mounted = false;
+        throw error;
       } finally {
         page.off('pageerror', onError);
       }
@@ -77,13 +93,13 @@ export async function renderAssets(db, previewDir, { pack, limit, executablePath
       try {
         const shot = await renderer.render(asset);
         if (shot.skipped) throw new Error(shot.skipped);
-        const entry = async (role, png) => {
-          const bytes = await sharp(png).webp({ quality: 90 }).toBuffer();
+        const entry = async (role, shotImage) => {
+          const bytes = shotImage.webp ? shotImage.bytes : await sharp(shotImage.bytes).webp({ quality: 90 }).toBuffer();
           return { role, file: store(previewDir, bytes, '.webp'), bytes: bytes.length };
         };
         const entries = [await entry('render', shot.still), ...shot.poses ? [{ ...await entry('poses', shot.poses), travel: shot.travel }] : []];
         const thumbnail = JSON.parse(asset.previews)[0];
-        const shown = asset.kind === 'animation' || !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still));
+        const shown = asset.kind === 'animation' || !thumbnail || missesMaterial(await colorfulness(join(previewDir, thumbnail)), await colorfulness(shot.still.bytes));
         if (saveRenders(db, asset, entries, shown)) {
           done.rendered++;
           onRendered?.();
