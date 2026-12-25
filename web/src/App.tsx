@@ -942,6 +942,7 @@ export function App() {
               />
             </>
           )}
+          <ThemePicker />
           {!SHOWCASE && (
             <Tip label="Settings">
               <Button
@@ -955,7 +956,6 @@ export function App() {
               </Button>
             </Tip>
           )}
-          <ThemePicker />
         </div>
       </header>
       {!SHOWCASE && (

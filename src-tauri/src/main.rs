@@ -4,7 +4,6 @@ mod backend;
 mod update;
 
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     webview::NewWindowResponse,
     Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
@@ -45,11 +44,6 @@ fn main() {
             });
             Ok(())
         })
-        .on_menu_event(|app, event| {
-            if event.id().as_ref() == "updates" {
-                update::check(app, true);
-            }
-        })
         .build(context)
         .expect("could not initialize Supplydrop")
         .run(|app, event| {
@@ -62,12 +56,6 @@ fn main() {
 fn open(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let url = app.state::<backend::Backend>().start(app)?;
     let origin = url.origin();
-    let updates = MenuItem::with_id(app, "updates", "Check for Updates…", true, None::<&str>)?;
-    let version = format!("Version {}", app.package_info().version);
-    let version = MenuItem::new(app, version, false, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let help = Submenu::with_items(app, "Help", true, &[&updates, &separator, &version])?;
-    let menu = Menu::with_items(app, &[&help])?;
     let opener = app.clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
         .title("Supplydrop")
@@ -76,7 +64,6 @@ fn open(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         // Windows would open it wherever its last window was, which can put the lower edge behind the taskbar.
         .center()
         .prevent_overflow()
-        .menu(menu)
         // The loopback UI has no native IPC permissions. External links belong in the browser.
         .on_navigation(move |url| url.origin() == origin)
         .on_new_window(move |url, _| {

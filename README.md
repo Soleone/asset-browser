@@ -20,7 +20,7 @@ The showcase is read-only and uses original sample meshes, textures, hand-writte
 
 ## Windows desktop app
 
-On Windows x64, run the `-setup.exe` installer from [GitHub Releases](https://github.com/Soleone/supplydrop/releases), or [build it locally](docs/desktop.md#build-locally). Then launch **Supplydrop** from Start. The installer is per-user and includes Node.js, so you do not need Node, pnpm, or a source checkout. Builds from GitHub check for signed updates at launch and offer **Update and Restart**. You can also use **Help → Check for Updates**.
+On Windows x64, run the `-setup.exe` installer from [GitHub Releases](https://github.com/Soleone/supplydrop/releases), or [build it locally](docs/desktop.md#build-locally). Then launch **Supplydrop** from Start. The installer is per-user and includes Node.js, so you do not need Node, pnpm, or a source checkout. Builds from GitHub check for signed updates at launch and offer **Update and Restart**. You can also use **Check for updates** at the bottom of Settings.
 
 The first time, it asks whether to bring in assets you have, from your Fab library or any folder, or to make new ones. **Settings** changes everything it asked, later.
 
