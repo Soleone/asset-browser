@@ -192,9 +192,10 @@ def fit(v, f, tail=None):
         c = np.c_[np.interp(p[:, 2], t[:, 0], t[:, 1]), np.interp(p[:, 2], t[:, 0], t[:, 2])]
         r = 0.75 * np.maximum(np.interp(p[:, 2], t[:, 0], t[:, 3]), np.interp(p[:, 2], t[:, 0], t[:, 4]))
         keep &= ~((np.linalg.norm(p[:, :2] - c, axis=1) < r) & (p[:, 2] < t[-1, 0] + 0.03 * H))
-    # nor is a thick thigh, which bulges out behind its leg: below the rump a tail hangs near the middle
+    # nor is a thick thigh, which bulges out behind its leg: below the rump a tail hangs near the middle, until it is well
+    # behind the legs, where it can curve to a side
     apart = np.ptp([np.median(t[:, 1]) for t in T[2:]])
-    keep &= (p[:, 2] > rump[2]) | (abs(p[:, 0] - rump[0]) < 0.25 * apart)
+    keep &= (p[:, 2] > rump[2]) | (abs(p[:, 0] - rump[0]) < 0.25 * apart) | (p[:, 1] > hy + 0.4 * L)
     tl = p[keep]
     far = tl[np.argmax(np.linalg.norm(tl - rump, axis=1))] if tail is None else \
         p[np.argmin(np.linalg.norm(p - tail + [0, 0, z0], axis=1))]
