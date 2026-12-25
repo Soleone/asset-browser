@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ImportJob, QueuePack, UsageWindow } from "@/api";
+import type { ImportJob, ImportLive, QueuePack, UsageWindow } from "@/api";
 import { type Shown, elapsed, shownPhase, workingIds } from "@/ImportQueue";
 import { UsageRing } from "@/components/soleone/usage-ring/usage-ring";
 
@@ -96,9 +96,25 @@ export function UsageRings({ quota }: { quota: Record<string, UsageWindow[] | nu
   });
 }
 
+/** What this run brought into the catalog so far. */
+export function broughtIn({
+  imported,
+  folders: { files, waiting, failed },
+}: Pick<ImportLive, "imported" | "folders">) {
+  if (!files) return `, ${count(imported)} packs imported`;
+  return [
+    imported && `${count(imported)} packs imported`,
+    `${count(files - waiting - failed)} of ${count(files)} files in your folders ready`,
+    failed && `${count(failed)} left out`,
+  ]
+    .filter(Boolean)
+    .map((text) => `, ${text}`)
+    .join("");
+}
+
 function headline(job: ImportJob | null, now: number): [string, string] {
   if (!job) return ["Not running", "Start runs every step still missing."];
-  const imported = job.live ? `, ${count(job.live.imported)} packs imported` : "";
+  const imported = job.live ? broughtIn(job.live) : "";
   if (job.state === "running")
     return [
       "Importing",
@@ -189,6 +205,12 @@ export function ImportStatus({
             {count(live.embedded)} searchable. Describing {count(live.perMinute)} a minute,{" "}
             {count(live.labelsWaiting)} waiting.
           </p>
+          {live.embedding && (
+            <p>
+              Making assets searchable by meaning. The first time, this also downloads the model for
+              it. You can close this and browse meanwhile.
+            </p>
+          )}
           {[...idle, ...stalled].map((text) => (
             <p key={text}>{text}</p>
           ))}

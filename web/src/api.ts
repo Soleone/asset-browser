@@ -801,6 +801,7 @@ type SetupAgent = {
   small: string;
   smart: string;
   url: string;
+  installed: boolean;
   ready: boolean;
   /** Why it isn't ready. */
   problem?: string;
@@ -1005,6 +1006,10 @@ export type ImportLive = {
   rendered: number;
   renderFailed: number;
   embedded: number;
+  /** Whether new assets are being made searchable by meaning right now. */
+  embedding: boolean;
+  /** The files in folders from outside Fab. */
+  folders: { files: number; waiting: number; failed: number };
   lanes: { provider: string; text: string }[];
   quota: Record<string, UsageWindow[]>;
 };

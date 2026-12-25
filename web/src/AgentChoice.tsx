@@ -37,7 +37,7 @@ export function AgentChoice({
         onValueChange={(value) => choose(value as string)}
       >
         <SettingList>
-          {computer.agents.map(({ id, label, ready, problem, url }) => (
+          {computer.agents.map(({ id, label, installed, ready, problem, url }) => (
             <SettingRow
               key={id}
               title={<label htmlFor={`agent-${id}`}>{label}</label>}
@@ -51,7 +51,7 @@ export function AgentChoice({
                     rel="noreferrer"
                     className="underline underline-offset-4"
                   >
-                    Get it
+                    {installed ? "How to sign in" : "Get it"}
                   </a>
                 )
               }

@@ -574,7 +574,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       return { imported: stagedInRun, waiting: fresh, retries: n - fresh, eta: eta(now, fresh),
         editors: [...slots].map(([editor, pack]) => ({ editor, ...phase(pack) })), catalog: [...importing].map(phase),
         labeled: labeledInRun, perMinute: Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000)), labelsWaiting,
-        rendered: rendered.rendered, renderFailed: rendered.failed, embedded,
+        rendered: rendered.rendered, renderFailed: rendered.failed, embedded, embedding: Boolean(embedding),
+        folders: { files: scanned.files, waiting: scanned.toConvert - scanned.converted - scanned.failed, failed: scanned.failed },
         lanes: visions.map(spec => ({ provider: spec.provider, text: laneText(spec) })), quota };
     };
     const publish = () => onStatus?.({ lines: status(), live: live(), fab });
