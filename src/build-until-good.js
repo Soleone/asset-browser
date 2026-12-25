@@ -1,5 +1,6 @@
 import { judgeGlow, judgeMesh, judgePictures } from './checks.js';
 import { wanted } from './drafts.js';
+import { meshModels } from './generation-models.js';
 
 // How often a design is tried before it is left for the user: rounds of pictures, meshes from one picture, meshes in all.
 const most = { rounds: 3, meshesPerPicture: 2, meshes: 4 };
@@ -60,7 +61,15 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
     const failed = draft.takes.mesh.filter(take => take.review || draft.takes.finish.some(({ from, review }) => from === take.id && review));
     const failedFrom = take => failed.filter(({ from }) => cutoutOf.get(from) === take.id).length;
     if (failed.length >= most.meshes) throw new Error(`No mesh passed the check. The last one: ${rejected?.reason}`);
-    if (rejected && failedFrom(image) < most.meshesPerPicture) { await build(draft, 'mesh'); continue; }
+    if (rejected && failedFrom(image) < most.meshesPerPicture) {
+      // Most of what is wrong with a prop is on the side the picture doesn't show, such as a second lock, and comes back
+      // with every seed. So the next mesh is shown the back as well.
+      const { back, meshModel } = draft.settings;
+      const turned = kind === 'prop' && !back && !draft.skinOf && meshModels[meshModel].back;
+      if (turned) await post({ action: 'set', id: draft.id, back: true });
+      await build(draft, turned ? 'cutout' : 'mesh');
+      continue;
+    }
     if (item.approved) throw new Error(`No mesh of this picture passed the check. The last one: ${rejected?.reason}`);
     const fresh = draft.takes.image.filter(take => !take.review);
     if (fresh.length) {

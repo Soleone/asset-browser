@@ -125,14 +125,14 @@ test('collection: the underside in the plan is painted, and the game mesh is onl
   assert.deepEqual(await finish(''), ['plain planks', undefined]);
 });
 
-test('collection: meshes that never pass are given up after four, from two pictures', async t => {
+test('collection: after a rejected mesh the back is drawn too, and four meshes from two pictures are the end', async t => {
   const { directory, packs, meshes } = fixture(t);
   const [api, picture] = collectionServer(() => meshes, packs);
   const state = await collection(keys, directory, 4318, api, picture, { decide: judge({ mesh: () => false }), poll: 5 });
   assert.match(state.items[0].error, /No mesh passed.*a hole/);
   const [draft] = meshes.drafts().drafts;
   assert.equal(draft.takes.mesh.length, 4);
-  assert.equal(draft.takes.cutout.length, 2);
+  assert.deepEqual(draft.takes.cutout.map(({ back }) => Boolean(back)), [false, true, true]);
   assert.deepEqual(savedMeshes(packs, 'Keys'), []);
 });
 
