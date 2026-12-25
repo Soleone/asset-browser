@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { askFirst, chosenLlms, defaultLlms } from '../src/labelers.js';
+import { openCatalog } from '../src/catalog.js';
+import { serve } from '../src/server.js';
 import { editedSettings } from '../src/setup.js';
 import { agentCommand } from '../src/windows.js';
 
@@ -47,6 +49,21 @@ test('settings.save: a change is kept in the settings file and takes effect on t
   await change({ vision: null });
   assert.equal((await reopened(after.startedAt)).settings.vision, undefined);
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8'))), ['scratch', 'cache']);
+});
+
+test('settings.save: no model goes to the old folder while a new one waits for what is running', async t => {
+  const dir = folder(t);
+  const before = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = dir;
+  t.after(() => { if (before === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = before; });
+  const file = join(dir, 'catalog.sqlite');
+  const db = openCatalog(file);
+  // Never idle, so it never opens anew.
+  const server = await serve(db, `${file}.previews`, 0, null, null, null, { file, meshModels: join(dir, 'old') }, () => {});
+  t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); });
+  const post = async (path, body) => (await fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  await post('setup', { meshModels: join(dir, 'new') });
+  assert.match((await post('models', { action: 'install', id: 'hidream' })).error, /take effect when what is running now is done/);
 });
 
 test('settings.unreal: a version folder and a project folder are enough', t => {

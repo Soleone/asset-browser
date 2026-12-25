@@ -335,6 +335,8 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (meshes && req.method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, await meshes.modelFiles());
   if (meshes && req.method === 'POST' && url.pathname === '/api/models') {
     const { action, id } = await readJson(req);
+    // It would download to the folder that was just replaced.
+    if (action === 'install' && setup?.changed) throw new Error('The new settings take effect when what is running now is done. Try again then');
     return sendJson(res, 200, { models: await meshes.changeModel(action, id) });
   }
   if (meshes && url.pathname === '/api/drafts') {
@@ -451,6 +453,7 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (setup && url.pathname === '/api/setup') {
     if (req.method === 'POST') {
       changeConfig(configFile(), editedSettings(await readJson(req)));
+      setup.changed = true;
       setup.reopen();
     }
     return sendJson(res, 200, { version: appVersion, desktop: process.env.SUPPLYDROP_DESKTOP === '1', startedAt: setup.startedAt, waiting: setup.busy(),
