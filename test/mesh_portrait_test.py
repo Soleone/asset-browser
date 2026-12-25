@@ -44,6 +44,13 @@ with tempfile.TemporaryDirectory() as folder:
     assert (made_materials[made[:, 2] < neck - .1] == 0).all() and made[:, 0].max() > .29, 'the body is as it was'
     assert triangles.max() < len(made)
 
+    # A new neck that bulges to the front keeps its front.
+    bulge = points[bust] - [0, .055, 0] * np.exp(-((points[bust, 2:] - .66) / .05) ** 2) * (points[bust, 1:2] < 0)
+    (made, triangles, *_), *_ = portrait.join((points, faces, colors, materials), (bulge @ turn.T * 2.2, *head[1:]), picture, picture)
+    front = made[triangles].mean(1)
+    front = front[(abs(front[:, 0]) < .03) & (abs(front[:, 2] - .66) < .01)]
+    assert front[:, 1].min() < -.082, 'eased onto the old neck, but not cut off at 1.3 times its width'
+
     ball = trimesh.creation.icosphere(4)
     other = (np.asarray(ball.vertices) * [1, .1, .3], np.asarray(ball.faces), np.full((len(ball.vertices), 3), .5), np.zeros((len(ball.vertices), 2), np.uint8))
     assert portrait.join((points, faces, colors, materials), other, picture, picture) is None, 'something else is not a head'

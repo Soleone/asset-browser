@@ -135,6 +135,13 @@ def join(body, head, body_cutout, head_cutout):
     ours = head[1][above_neck(placed, head[1], neck - .12 * size)]
     reach = 1.3 * np.median(np.linalg.norm(ring[:, :2] - middle, axis=1))
     beside = lambda spots: np.linalg.norm(spots[:, :2] - middle, axis=1) > reach
+    # The new neck can be wider than the old one, or lean to a side. What lies under its upper part is still neck.
+    upper = placed[np.unique(ours)] - [*middle, neck]
+    upper = upper[(upper[:, 2] > .1 * size) & (upper[:, 2] < .15 * size)]
+    side = lambda spots: ((np.arctan2(spots[:, 1], spots[:, 0]) / np.pi + 1) * 12).astype(int) % 24
+    wide = np.full(24, reach)
+    np.maximum.at(wide, side(upper), 1.1 * np.linalg.norm(upper[:, :2], axis=1))
+    wide = np.minimum(wide, 1.5 * reach)
     # The new neck eases onto the old one toward the cut, not onto a chin that hung lower. Past the cut, each of the two
     # goes on inside the other: edge to edge they would leave a line of gaps.
     low = np.unique(ours)
@@ -144,7 +151,9 @@ def join(body, head, body_cutout, head_cutout):
     step = trunk[near].mean(1) - placed[low]
     step = step[cKDTree(placed[low]).query(placed[low], k=150, workers=4)[1]].mean(1)  # keeps scales and folds as they are
     down = np.clip((neck + .23 * size - placed[low, 2]) / (.15 * size), 0, 1)
-    weight = down * down * (3 - 2 * down) * np.clip(2 - away[:, 0] / (.08 * size), 0, 1)
+    # It reaches further at the cut, where there is no chin to pull down.
+    far = .08 + .1 * np.clip((neck + .12 * size - placed[low, 2]) / (.1 * size), 0, 1)
+    weight = down * down * (3 - 2 * down) * np.clip(2 - away[:, 0] / (far * size), 0, 1)
     inward = lambda spots, past: (np.r_[middle, 0] - spots) * [1, 1, 0] * np.clip(past / (.06 * size), 0, 1)[:, None] * .25
     moved = placed.copy()
     moved[low] += (step + inward(placed[low] + step, neck - placed[low, 2])) * weight[:, None]
@@ -152,7 +161,10 @@ def join(body, head, body_cutout, head_cutout):
     # and nothing that this cuts loose.
     spots = placed[ours].mean(1)
     away, near = cKDTree(points).query(spots, workers=4)
-    ours = ours[~beside(spots) | (spots[:, 2] > neck + .03 * size) & old[near] & (away < .03 * size + .35 * (spots[:, 2] - neck))]
+    around = spots[:, :2] - middle
+    within = np.linalg.norm(around, axis=1) < wide[side(around)]
+    ours = ours[within | (spots[:, 2] > neck + .03 * size) & old[near] &
+                (away < .03 * size + .35 * (spots[:, 2] - neck))]
     piece = pieces(ours, len(placed))[ours[:, 0]]
     ours = ours[(np.bincount(piece)[piece] > .02 * len(ours)) | (placed[ours].mean(1)[:, 2] > neck + .3 * size)]
     low = np.intersect1d(low, ours)
