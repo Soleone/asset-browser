@@ -47,10 +47,12 @@ test("settings.agent: new models keep how hard the same agent thinks", () => {
   });
 });
 
-test("settings.agent: only the smart model gets the chosen effort", () => {
-  expect(agentSettings("codex", "small", "smart", { vision: ["codex:old:low"] }, "high")).toEqual({
-    vision: ["codex:small:low"],
-    llms: { small: ["codex:small:low"], smart: ["codex:smart:high"] },
+test("settings.agent: each model gets the effort chosen for it", () => {
+  const before = { vision: ["codex:old:low"] };
+  const efforts = { small: "max", smart: "high" };
+  expect(agentSettings("codex", "small", "smart", before, efforts)).toEqual({
+    vision: ["codex:small:max"],
+    llms: { small: ["codex:small:max"], smart: ["codex:smart:high"] },
   });
 });
 

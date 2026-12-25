@@ -40,22 +40,22 @@ export function readSpec(spec: string | undefined): Spec | undefined {
 export const effortOf = (efforts: string[], before: string) =>
   [before, "medium"].find((effort) => efforts.includes(effort)) ?? efforts[0] ?? "medium";
 
-/** What one agent does everything with, keeping how hard it was told to think unless the smart model gets an effort. */
+/** What one agent does everything with, keeping how hard it was told to think unless told anew. */
 export function agentSettings(
   agent: string,
   small: string,
   smart: string,
   before: Setup["settings"],
-  effort?: string,
+  efforts: { small?: string; smart?: string } = {},
 ) {
-  const spec = (model: string, old: string | undefined, effort?: string) => {
+  const spec = (model: string, old: string | undefined, effort: string | undefined) => {
     const last = readSpec(old);
     return `${agent}:${model}:${effort ?? (last?.agent === agent ? last.effort : "medium")}`;
   };
-  const fast = spec(small, before.llms?.small?.[0] ?? before.vision?.[0]);
+  const fast = spec(small, before.llms?.small?.[0] ?? before.vision?.[0], efforts.small);
   return {
     vision: [fast],
-    llms: { small: [fast], smart: [spec(smart, before.llms?.smart?.[0], effort)] },
+    llms: { small: [fast], smart: [spec(smart, before.llms?.smart?.[0], efforts.smart)] },
   };
 }
 

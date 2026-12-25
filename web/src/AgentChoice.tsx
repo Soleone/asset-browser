@@ -89,12 +89,16 @@ export function AgentChoice({
         <AgentModels
           key={agent.id}
           agent={agent.id}
-          small={small?.agent === agent.id ? small.model : agent.small}
-          smart={smart?.agent === agent.id ? smart.model : agent.smart}
-          effort={smart?.agent === agent.id ? smart.effort : "medium"}
+          small={small?.agent === agent.id ? small : { model: agent.small, effort: "medium" }}
+          smart={smart?.agent === agent.id ? smart : { model: agent.smart, effort: "medium" }}
           saving={saving}
-          onSave={(fast, clever, effort) =>
-            void save(agentSettings(agent.id, fast, clever, settings, effort))
+          onSave={(fast, clever) =>
+            void save(
+              agentSettings(agent.id, fast.model, clever.model, settings, {
+                small: fast.effort,
+                smart: clever.effort,
+              }),
+            )
           }
         />
       )}
@@ -108,6 +112,7 @@ export function AgentChoice({
   );
 }
 
+type Choice = { model: string; effort: string };
 type Model = { id: string; label: string; efforts: string[] };
 
 const EFFORTS: Record<string, string> = {
@@ -133,20 +138,18 @@ function AgentModels({
   agent,
   small,
   smart,
-  effort,
   saving,
   onSave,
 }: {
   agent: string;
-  small: string;
-  smart: string;
-  effort: string;
+  small: Choice;
+  smart: Choice;
   saving: boolean;
-  onSave: (small: string, smart: string, effort: string) => void;
+  onSave: (small: Choice, smart: Choice) => void;
 }) {
   const [models, setModels] = useState<Model[]>();
   const [problem, setProblem] = useState("");
-  const [picked, setPicked] = useState({ small, smart, effort });
+  const [picked, setPicked] = useState({ small, smart });
   useEffect(() => {
     // Saving opens the server anew, which would cut the question off.
     if (saving) return;
@@ -167,129 +170,127 @@ function AgentModels({
     const next = { ...picked, ...change };
     setPicked(next);
     // Pi has no usual models, so both have to be picked before there is anything to save.
-    if (next.small && next.smart) onSave(next.small, next.smart, next.effort);
+    if (next.small.model && next.smart.model) onSave(next.small, next.smart);
   };
   if (problem)
     return <SetupProblem>{`Could not ask which models there are. ${problem}`}</SetupProblem>;
   if (!models) return <Looking>Asking which models there are</Looking>;
-  const effortsOf = (id: string) => models.find((model) => model.id === id)?.efforts ?? [];
-  const efforts = effortsOf(picked.smart);
+  const thinks = [picked.small, picked.smart].some(({ model }) => effortsOf(models, model).length);
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <ModelPicker
-        label="Fast model"
-        note="For the many small jobs, such as describing pictures"
-        models={models}
-        value={picked.small}
-        disabled={saving}
-        onChange={(id) => pick({ small: id })}
-      />
-      <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
+      <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        <ModelPicker
+          label="Fast model"
+          note="For the many small jobs, such as describing pictures"
+          models={models}
+          value={picked.small}
+          disabled={saving}
+          onChange={(choice) => pick({ small: choice })}
+        />
         <ModelPicker
           label="Smart model"
           note="For plans and decisions"
           models={models}
           value={picked.smart}
           disabled={saving}
-          onChange={(id) => pick({ smart: id, effort: effortOf(effortsOf(id), picked.effort) })}
+          onChange={(choice) => pick({ smart: choice })}
         />
-        {efforts.length > 0 && (
-          <EffortPicker
-            efforts={efforts}
-            value={picked.effort}
-            disabled={saving}
-            onChange={(next) => pick({ effort: next })}
-          />
-        )}
       </div>
+      {thinks && (
+        <p className="text-sm text-muted-foreground">
+          Higher effort takes longer and uses more of your plan. For the fast model that adds up
+          with every asset it describes.
+        </p>
+      )}
     </div>
   );
 }
 
-function EffortPicker({
-  efforts,
-  value,
-  disabled,
-  onChange,
-}: {
-  efforts: string[];
-  value: string;
-  disabled: boolean;
-  onChange: (effort: string) => void;
-}) {
-  const items = efforts.map((effort) => ({ value: effort, label: EFFORTS[effort] ?? effort }));
-  return (
-    <div className="flex flex-col gap-1.5 text-sm">
-      <span className="font-medium">Effort</span>
-      <Select
-        items={items}
-        value={value}
-        disabled={disabled}
-        onValueChange={(next) => next && onChange(next)}
-      >
-        <FixedSelectTrigger aria-label="Effort of the smart model" className="w-full">
-          <SelectValue />
-        </FixedSelectTrigger>
-        <AnchoredSelectContent>
-          <SelectGroup>
-            {items.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </AnchoredSelectContent>
-      </Select>
-      <span className="text-muted-foreground">Higher takes longer and uses more of your plan</span>
-    </div>
-  );
-}
+const effortsOf = (models: Model[], id: string) =>
+  models.find((model) => model.id === id)?.efforts ?? [];
 
 function ModelPicker({
   label,
   note,
   models,
-  value,
+  value: { model, effort },
   disabled,
   onChange,
 }: {
   label: string;
   note: string;
   models: Model[];
-  value: string;
+  value: Choice;
   disabled: boolean;
-  onChange: (id: string) => void;
+  onChange: (choice: Choice) => void;
 }) {
-  const chosen = models.find(({ id }) => id === value);
+  const chosen = models.find(({ id }) => id === model);
+  const efforts = effortsOf(models, model).map((level) => ({
+    value: level,
+    label: EFFORTS[level] ?? level,
+  }));
   return (
     <div className="flex flex-col gap-1.5 text-sm">
-      <span className="font-medium">{label}</span>
-      <Combobox
-        items={models}
-        value={chosen ?? null}
-        isItemEqualToValue={(a: Model, b: Model) => a.id === b.id}
-        onValueChange={(next: Model | null) => next && onChange(next.id)}
-      >
-        <ComboboxTrigger
-          render={<Button variant="outline" className="justify-between" />}
-          aria-label={label}
-          disabled={disabled}
-        >
-          {/* The settings file can name one the agent doesn't list. */}
-          <span className="truncate">{chosen?.label ?? (value || "Choose a model")}</span>
-        </ComboboxTrigger>
-        <WideComboboxContent>
-          <ComboboxInput showTrigger={false} placeholder="Type to filter models" />
-          <ComboboxEmpty>No models match.</ComboboxEmpty>
-          <ComboboxList>
-            {(model: Model) => (
-              <ComboboxItem key={model.id} value={model}>
-                <span className="wrap-anywhere">{model.label}</span>
-              </ComboboxItem>
-            )}
-          </ComboboxList>
-        </WideComboboxContent>
-      </Combobox>
+      <div className="flex gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <span className="font-medium">{label}</span>
+          <Combobox
+            items={models}
+            value={chosen ?? null}
+            isItemEqualToValue={(a: Model, b: Model) => a.id === b.id}
+            onValueChange={(next: Model | null) =>
+              next && onChange({ model: next.id, effort: effortOf(next.efforts, effort) })
+            }
+          >
+            <ComboboxTrigger
+              render={<Button variant="outline" className="justify-between" />}
+              aria-label={label}
+              disabled={disabled}
+            >
+              {/* The settings file can name one the agent doesn't list. */}
+              <span className="truncate">{chosen?.label ?? (model || "Choose a model")}</span>
+            </ComboboxTrigger>
+            <WideComboboxContent>
+              <ComboboxInput showTrigger={false} placeholder="Type to filter models" />
+              <ComboboxEmpty>No models match.</ComboboxEmpty>
+              <ComboboxList>
+                {(item: Model) => (
+                  <ComboboxItem key={item.id} value={item}>
+                    <span className="wrap-anywhere">{item.label}</span>
+                  </ComboboxItem>
+                )}
+              </ComboboxList>
+            </WideComboboxContent>
+          </Combobox>
+        </div>
+        {efforts.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="font-medium">Effort</span>
+            <Select
+              items={efforts}
+              value={effort}
+              disabled={disabled}
+              onValueChange={(next) => next && onChange({ model, effort: next })}
+            >
+              <FixedSelectTrigger
+                aria-label={`Effort of the ${label.toLowerCase()}`}
+                className="w-32"
+              >
+                <SelectValue />
+              </FixedSelectTrigger>
+              <AnchoredSelectContent>
+                <SelectGroup>
+                  {efforts.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </AnchoredSelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
       <span className="text-muted-foreground">{note}</span>
     </div>
   );
