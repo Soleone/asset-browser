@@ -183,7 +183,8 @@ naga` builds it once more: FLUX sharpens a close-up of the cutout and TRELLIS bu
 that no paint gets right, so it makes four, each painted twice, and `likeness.py` keeps the one whose face is closest to the
 close-up: in tint, and in lights and darks around the eyes and mouth. `portrait.py` lays that over the head the body already
 has, gives both the tints of the picture and joins them at the bottom of the neck. The pictures therefore show a bare neck and
-hair tied up. A head that doesn't fit is left out. Test them with `$MESH_MODELS/trellis2/env/bin/python
+hair tied up. A head that doesn't fit is left out. All eight stay beside the mesh in `<stem>-heads`, as pictures and as TRELLIS's own
+latents, with the body as it was without them (about 45 MB). `--head-of <stem> --head 5` puts another one on. Test them with `$MESH_MODELS/trellis2/env/bin/python
 test/mesh_portrait_test.py` and `mesh_likeness_test.py`.
 
 Centaurs, nagas and arachnes: `waist.py` finds the hands and the shoulders between them, cuts the human off at the

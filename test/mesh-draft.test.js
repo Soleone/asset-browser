@@ -432,6 +432,25 @@ test('generate.steps: a failed step says where, and running again goes on from t
   await assert.rejects(meshes.draft({ action: 'delete', id: '../x' }), /no longer exists/);
 });
 
+test('generate.head: another of the heads built for a half-human goes on the same body, as another take', async t => {
+  const { meshes } = fixture(t);
+  const asset = () => meshes.drafts().drafts[0];
+  const { id } = await meshes.draft({ action: 'new', kind: 'creature', build: 'naga', prompt: 'a naga', size: 4, imageModel: 'flux2', takes: 1, auto: true });
+  await meshes.wait();
+  const swap = async head => { await meshes.draft({ action: 'head', id, head }); await meshes.wait(); return asset(); };
+  const { mesh: body, finish } = asset().pick;
+  assert.ok(existsSync(meshes.draftHeadFile(id, body, '7')) && existsSync(meshes.draftHeadFile(id, body, 'picture')));
+  assert.equal(meshes.draftHeadFile(id, body, '8'), undefined);
+
+  const swapped = (await swap(5)).pick;
+  assert.equal(swapped.finish, null);
+  await swap(6);
+  assert.deepEqual(asset().takes.mesh.map(({ head, headOf }) => [head, headOf]), [[2, undefined], [5, body], [6, body]]);
+  assert.equal((await swap(5)).pick.mesh, swapped.mesh);
+  assert.deepEqual([(await swap(2)).pick.finish, asset().takes.mesh.length], [finish, 3]);
+  await assert.rejects(meshes.draft({ action: 'head', id, head: 8 }), /Choose one of its 8 heads/);
+});
+
 test('generate.direction: a changed description keeps the notes of its brief and drops wording edited by hand', async t => {
   const { meshes } = fixture(t);
   const make = async effective => {

@@ -6,9 +6,11 @@ one JSON line; make.py keeps it running between jobs.
 "kind"} builds one take.
 {"skin_of": <high.ply>, "image": <cutout>, "out": <stem>, "seed"} paints an earlier take's surface to match a new
 picture and writes the same files, except the low meshes. TRELLIS only.
-{"head_of": <stem>, "image": <cutout>, "head_image": <cutout of a close-up>, "face": [left, top, size], "out": <stem>, "seed",
-"lows", "low_resolution"} builds the head of an earlier take several times from a close-up and puts the one most like it on, unless
-it doesn't fit. face is where the face is in the close-up, in shares of its width. TRELLIS only.
+{"head_of": <stem>, "image": <cutout>, "kept": <folder>, "face": [left, top, size], "out": <stem>, "seed",
+"lows", "low_resolution"} builds the head of an earlier take several times from the close-up kept/picture.png and puts the one
+most like it on, unless it doesn't fit. face is where the face is in the close-up, in shares of its width. Every head stays in
+kept: <n>.png shows it, and shape-<n>.npz is what the model made of it. With "head": <n> instead of face and seed, that one is
+put on. "head" in the .json says which one it has. TRELLIS only.
 
 Writes <stem>.ply (vertex base color), <stem>.material.npy
 (roughness and metallic in PLY vertex order), <stem>.grid.npz (the model's own color grid, which has more detail than
@@ -31,6 +33,7 @@ from pathlib import Path
 
 import cumesh
 import full_color
+import tones
 from creature import likeness, portrait
 from simplify import drop_hidden, remesh, save_preview, simplify
 import numpy as np
@@ -214,20 +217,28 @@ def make_take(image, back, out, seed, type, lows, low_resolution, kind, build=No
     ply.with_suffix(".json").write_text(json.dumps(stats, indent=2))
 
 
+def show_head(points, colors, view, kept, number):
+    """Draws a head with the tints it gets once it is put on."""
+    match = tones.tinting(points.cpu().numpy(), colors.cpu().numpy(), np.asarray(Image.open(kept / "picture.png").convert("RGBA")) / 255)
+    shown, covered = (part.cpu().numpy() for part in likeness.seen(points, colors, view, 512))
+    rgba = np.dstack([match(shown.reshape(-1, 3)).reshape(shown.shape), covered]) * 255
+    Image.fromarray(rgba.clip(0, 255).round().astype(np.uint8)).save(kept / f"{number}.png")
+
+
 @torch.no_grad()
-def closest_head(image, face, seed):
-    """Builds a head several times and returns the one that looks most like its picture."""
+def closest_head(kept, face, seed):
+    """Builds a head several times. Returns the one that looks most like its picture, and its number."""
     pipeline.cuda()
-    picture = pipeline.preprocess_image(Image.open(image))
+    picture = pipeline.preprocess_image(Image.open(kept / "picture.png"))
     coarse, fine = (pipeline.get_cond([picture], resolution) for resolution in (512, 1024))
     wanted = torch.tensor(np.asarray(picture), dtype=torch.float32, device="cuda") / 255
-    models, closest, least = pipeline.models, None, np.inf
-    for shape_seed in range(seed, seed + HEAD_SHAPES):
-        torch.manual_seed(shape_seed)
+    models, closest, least, number = pipeline.models, None, np.inf, None
+    for i in range(HEAD_SHAPES):
+        torch.manual_seed(seed + i)
         shape, resolution = pipeline.sample_shape_slat_cascade(
             coarse, fine, models["shape_slat_flow_model_512"], models["shape_slat_flow_model_1024"], 512, 1024,
             pipeline.sample_sparse_structure(coarse, 32))
-        view = None
+        view, latents = None, {"coords": shape.coords, "shape": shape.feats}
         for paint in range(HEAD_PAINTS):
             texture = pipeline.sample_tex_slat(fine, models["tex_slat_flow_model_1024"], shape, TRELLIS_FOLLOW)
             mesh = pipeline.decode_latent(shape, texture, resolution)[0]
@@ -235,18 +246,44 @@ def closest_head(image, face, seed):
             colors = mesh.attrs[:, pipeline.pbr_attr_layout["base_color"]].clamp(0, 1)
             view = view or likeness.find_view(points, colors, wanted)
             off = likeness.difference(points, colors, view, wanted, face)
-            print(f"head: shape {shape_seed}, paint {paint}: off by {off:.2f}", file=sys.stderr)
+            made = i * HEAD_PAINTS + paint
+            print(f"head {made}: off by {off:.2f}", file=sys.stderr)
+            show_head(points, colors, view, kept, made)
+            latents[f"paint_{paint}"] = texture.feats
             if off < least:
-                closest, least = mesh, off
+                closest, least, number = mesh, off, made
             del mesh, points, colors, texture
             torch.cuda.empty_cache()
-    return closest
+        # Half precision is far finer than what can be seen.
+        np.savez(kept / f"shape-{i}.npz", resolution=resolution, **{
+            name: values.cpu().numpy().astype(np.int32 if name == "coords" else np.float16) for name, values in latents.items()})
+    return closest, number
 
 
-def make_head(head_of, image, head_image, face, out, seed, lows, low_resolution):
-    """Builds the head of the take head_of from a close-up of its picture, and puts it on."""
-    make_take(head_image, None, out, seed, "1024_cascade", [], low_resolution, "creature",
-              lambda: closest_head(head_image, face, seed))
+@torch.no_grad()
+def kept_head(kept, number):
+    from trellis2.modules.sparse import SparseTensor
+    pipeline.cuda()
+    i, paint = divmod(number, HEAD_PAINTS)
+    with np.load(kept / f"shape-{i}.npz") as latents:
+        coords = torch.tensor(latents["coords"], device="cuda")
+        shape, texture = (SparseTensor(feats=torch.tensor(latents[name], dtype=torch.float32, device="cuda"), coords=coords)
+                          for name in ("shape", f"paint_{paint}"))
+        return pipeline.decode_latent(shape, texture, int(latents["resolution"]))[0]
+
+
+def make_head(head_of, image, kept, out, lows, low_resolution, seed=None, face=None, head=None):
+    """Builds the head of the take head_of from a close-up of its picture, or takes one built before, and puts it on."""
+    head_image = kept / "picture.png"
+
+    def build():
+        nonlocal head
+        if head is not None:
+            return kept_head(kept, head)
+        mesh, head = closest_head(kept, face, seed)
+        return mesh
+
+    make_take(head_image, None, out, seed, "1024_cascade", [], low_resolution, "creature", build)
     started = time.perf_counter()
 
     def load(stem):
@@ -269,7 +306,7 @@ def make_head(head_of, image, head_image, face, out, seed, lows, low_resolution)
                               ((vertices, torch.float32), (faces, torch.int32), (color, torch.float32)))
     save_preview(ply.with_suffix(".glb"), vertices, faces, color)
     stats |= make_lows(head_of, vertices, faces, lows, low_resolution, "creature")
-    stats |= {"faces": len(faces), "vertices": len(vertices),
+    stats |= {"faces": len(faces), "vertices": len(vertices), "head": head,
               "head_seconds": round(time.perf_counter() - started, 2), **checksums(ply)}
     notes.write_text(json.dumps(stats, indent=2))
 
@@ -341,7 +378,7 @@ for line in sys.stdin:
     request = json.loads(line)
     request["out"] = Path(request["out"])
     if "head_of" in request:
-        make_head(**{**request, "head_of": Path(request["head_of"])})
+        make_head(**{**request, "head_of": Path(request["head_of"]), "kept": Path(request["kept"])})
     else:
         (make_skin if "skin_of" in request else make_take)(**request)
     torch.cuda.empty_cache()

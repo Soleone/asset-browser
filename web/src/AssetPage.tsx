@@ -29,11 +29,13 @@ import {
   runDraft,
   saveDraft,
   stopMesh,
+  swapHead,
   touchMesh,
   takeUrl,
   giveCutout,
 } from "@/api";
 import { BuildField } from "@/BuildField";
+import { HeadChoices } from "@/HeadChoices";
 import { HeadsField } from "@/HeadsField";
 import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
@@ -426,6 +428,14 @@ export function AssetPage({
                     </li>
                   ))}
                 </ul>
+              )}
+              {step === "mesh" && current && (
+                <HeadChoices
+                  draft={draft}
+                  current={current}
+                  disabled={locked}
+                  onChoose={(head) => void act(() => swapHead(draft.id, head))}
+                />
               )}
             </>
           )}
@@ -1236,6 +1246,7 @@ function takeLabels(takes: DraftTake[], step: DraftStep, state: MeshSnapshot) {
   return takes.map((take, index) =>
     [
       step === "mesh" && `Take ${index + 1}`,
+      take.head !== undefined && `head ${take.head + 1}`,
       take.changes?.at(-1) ?? (varies("model") && madeWith({ ...take, quality: undefined }, state)),
       take.touched && `spot ${take.touched.at(-1) === "remove" ? "removed" : "smoothed"}`,
       varies("quality") && take.quality && `${details[take.quality].toLowerCase()} detail`,

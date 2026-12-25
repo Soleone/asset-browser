@@ -147,6 +147,7 @@ supplydrop draft new "A lantern that fits this room" --kind prop --images openai
 supplydrop draft new "A lantern that fits this room" --kind prop --images openai --reference ./room.png   # props only
 supplydrop draft pick <id> image <take>      # ids are in the JSON each command prints
 supplydrop draft run <id>                    # cutout and mesh; again for the game mesh
+supplydrop draft head <id> 5                 # puts another of the 8 heads built for a centaur, naga or arachne on its mesh
 supplydrop draft set <id> --triangles 20000 && supplydrop draft run <id> --step finish
 supplydrop draft set <id> --glow 3 && supplydrop draft run <id> --step finish   # the brightest parts; 0 turns it off
 supplydrop draft set <id> --glow 3 --glow-colors '#41b4a8,#43cab9'                 # colors from the take's "palette"

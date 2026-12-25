@@ -15,7 +15,7 @@ import { drawWithOpenAI, pictureBrief } from './openai-images.js';
 import { planAssets, worldOf } from './asset-plan.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { judgeMesh, judgePictures, judgeSize } from './checks.js';
-import { creatureBuilds, draftStore, foxBodies, headCounts, medium, oneHeaded, steps, wanted } from './drafts.js';
+import { creatureBuilds, draftStore, foxBodies, halfHuman, headCounts, medium, oneHeaded, steps, wanted } from './drafts.js';
 import { finishedNote } from './finished-note.js';
 import { soundModel } from './generate.js';
 import { generationQueue, onlineQueue } from './generation-queue.js';
@@ -282,7 +282,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   async function runDraft(job, work) {
     const run = async args => {
       const [step] = args;
-      queue.next(job, madeBy(drafts.get(job.draft))[step]().filter(({ id }) => id === step).slice(0, 1));
+      queue.next(job, madeBy(drafts.get(job.draft), job)[step]().filter(({ id }) => id === step).slice(0, 1));
       const results = await useGpu(job, () => { queue.reach(job, step); return make(job, args); }, modelOf(args));
       const mapPaths = value => typeof value === 'string' ? nativePath(value)
         : value && typeof value === 'object' && !Array.isArray(value)
@@ -318,7 +318,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       return back;
     };
     if (job.step !== 'save') {
-      const tools = { run, draw, drawBack, change: job.change, touch: job.touch, estimateSize: (draft, picture) => estimateSize(job, draft, picture), onStep: step => { job.step = step; } };
+      const tools = { run, draw, drawBack, change: job.change, touch: job.touch, head: job.head, estimateSize: (draft, picture) => estimateSize(job, draft, picture), onStep: step => { job.step = step; } };
       if (job.check && job.auto) await buildChecked(job, tools);
       else {
         await drafts.run(job.draft, job.step, job.auto, tools);
@@ -540,7 +540,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       await useGpu(job, () => runOnGpu(job, work), job.action === 'motion' ? 'kimodo' : undefined);
     } catch (error) {
       if (job.state !== 'stopping') job.error = error.message;
-      if (job.draft && job.error) drafts.note(job.draft, { error: { step: job.step, message: job.error, auto: job.auto, pack: job.pack, change: job.change, touch: job.touch } });
+      if (job.draft && job.error) drafts.note(job.draft, { error: { step: job.step, message: job.error, auto: job.auto, pack: job.pack, change: job.change, touch: job.touch, head: job.head } });
       // A job the server's end interrupts goes on from where it is.
       if (job.action === 'draft' && !closing.signal.aborted) backToFinished(job);
       if (job.motion && job.error) motions.note(job.motion, { error: job.error });
@@ -599,14 +599,15 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   const saveStep = kind => ({ id: 'save', name: 'Save to the pack', turn: 'save', time: `save ${kind}` });
 
   // What each step of a draft takes on this machine.
-  function madeBy({ kind, size, skinOf, settings: { imageModel, takes, meshModel, quality, underside, assembly, back, pivot } }) {
+  function madeBy({ kind, size, skinOf, settings: { imageModel, takes, meshModel, quality, underside, assembly, back, pivot, build } }, { head } = {}) {
     const cutout = { id: 'cutout', name: 'Cut it out', turn: 'cutout', time: 'cutout' };
     const sized = assembly === 'metahuman-garment' || (size && (kind !== 'prop' || pivot));
     return {
       image: () => pictureSteps(imageModel, takes),
       cutout: () => [cutout, ...(back && !skinOf && meshModelInfo[meshModel].back ? [backStep(imageModel), { ...cutout, name: 'Cut out its back' }] : [])],
       mesh: () => [skinOf ? { id: 'mesh', name: 'Paint the mesh', turn: 'mesh', time: 'skin', model: 'trellis2' }
-        : { id: 'mesh', name: 'Build the mesh', turn: 'mesh', time: `mesh ${meshModel} ${quality}`, model: meshModel }],
+        : head !== undefined ? { id: 'mesh', name: 'Put on another head', turn: 'mesh', time: 'head', model: 'trellis2' }
+        : { id: 'mesh', name: 'Build the mesh', turn: 'mesh', time: `mesh ${meshModel} ${quality}${halfHuman.includes(build) ? ' heads' : ''}`, model: meshModel }],
       touch: () => [{ id: 'touch', name: 'Touch up the mesh', turn: 'mesh', time: 'touch' }],
       finish: () => [...(sized ? [] : [sizeStep]),
         { id: 'finish', name: 'Make the game mesh', turn: 'finish', time: ['finish', kind, assembly, underside && 'underside'].filter(Boolean).join(' ') }],
@@ -621,7 +622,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     if (job.action !== 'draft') return [];
     const draft = drafts.get(job.draft);
     if (job.touch) return madeBy(draft).touch();
-    const made = madeBy(job.change ? { ...draft, settings: { ...draft.settings, takes: 1 } } : draft);
+    const made = madeBy(job.change ? { ...draft, settings: { ...draft.settings, takes: 1 } } : draft, job);
     const checked = job.check && job.auto;
     const steps = step === 'save' ? [] : drafts.ahead(draft, step, job.auto)
       .flatMap(name => [...made[name](), ...(checked && (name === 'finish' || (name === 'image' && !job.change)) ? [checkStep] : [])]);
@@ -642,12 +643,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     return job;
   }
 
-  function startDraft(id, { step, auto, pack, change, touch }) {
+  function startDraft(id, { step, auto, pack, change, touch, head }) {
     const missing = setup();
     if (missing) throw new Error(missing);
     const { prompt, kind, skinOf, settings, pick } = drafts.get(id);
     // A skin is painted over a shape that is known to be right.
-    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, from: step, before: pick, auto, pack, change, touch, check: settings.check && !skinOf, prompt, kind });
+    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, from: step, before: pick, auto, pack, change, touch, head, check: settings.check && !skinOf, prompt, kind });
   }
 
   // Everything but the look comes from the mesh. A skin of a skin belongs to the same original.
@@ -665,7 +666,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   }
 
   // Everything the page and the CLI can do with an asset in progress.
-  async function draft({ action, id, step, take, auto, ok, reason, colors, change, mode, marks, partOf, project, persona, ...input }) {
+  async function draft({ action, id, step, take, auto, ok, reason, colors, change, head, mode, marks, partOf, project, persona, ...input }) {
     const pack = input.pack === undefined ? undefined : packs.target(input.pack).pack;
     if (pack && !auto && action !== 'save') throw new Error('Choose the pack when saving, or when nothing stops before it');
     if (action === 'new' && input.skinOf) {
@@ -726,6 +727,18 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       startDraft(id, { step: 'mesh', touch: { mode, marks } });
       return drafts.get(id);
     }
+    // Puts another of the heads that were built for a half-human on its picked mesh, as another take.
+    if (action === 'head') {
+      const { takes: { mesh: meshes }, pick } = drafts.get(id);
+      const current = meshes.find(take => take.id === pick.mesh);
+      const body = meshes.find(take => take.id === (current?.headOf ?? pick.mesh));
+      if (!body?.headChoices) throw new Error('Only the mesh of a half-human has other heads');
+      if (!Number.isInteger(head) || head < 0 || head >= body.headChoices) throw new Error(`Choose one of its ${body.headChoices} heads`);
+      const made = meshes.find(take => (take.headOf ?? take.id) === body.id && take.head === head);
+      if (made) return drafts.pick(id, 'mesh', made.id);
+      startDraft(id, { step: 'mesh', head });
+      return drafts.get(id);
+    }
     if (action === 'run') {
       const before = steps.slice(0, step ? steps.indexOf(step) : 0).find(earlier => !drafts.get(id).pick[earlier]);
       if (before) throw new Error(`The ${before} step comes first`);
@@ -756,7 +769,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
         preset, hair, hairColor, motion, prompt: currentDraft.prompt, kind: currentDraft.kind });
       return drafts.get(id);
     }
-    throw new Error('Choose what to do: new, run, retry, change, fix, touch, cutout, pick, review, set, save, metahuman-preview or delete');
+    throw new Error('Choose what to do: new, run, retry, change, fix, touch, head, cutout, pick, review, set, save, metahuman-preview or delete');
   }
 
   // The designs of a set, for someone to read before any is made.
@@ -802,6 +815,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     motion,
     motionFile: motions.file,
     draftFile: drafts.file,
+    draftHeadFile: drafts.headFile,
     draftReferenceFile: drafts.referenceFile,
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,

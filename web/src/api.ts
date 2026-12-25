@@ -307,6 +307,12 @@ export type DraftTake = {
   build?: string;
   /** How many heads it has, when more than one. */
   heads?: number;
+  /** Which of the heads built for a half-human's mesh it has, from 0. None when it didn't fit. */
+  head?: number;
+  /** How many heads were built for it. */
+  headChoices?: number;
+  /** The mesh whose body it has, when its head was swapped. */
+  headOf?: string;
   /** The animations in its file. */
   clips?: string[];
   /** Latest Unreal 5.9 MetaHuman preview rendered for an MH Garment take. */
@@ -474,6 +480,8 @@ export const createPart = (partOf: string, prompt: string) =>
   draftAction({ action: "new", partOf, prompt });
 export const giveCutout = (id: string, imageData: string) =>
   draftAction({ action: "cutout", id, imageData });
+/** Puts another of the heads built for a half-human on its picked mesh. */
+export const swapHead = (id: string, head: number) => draftAction({ action: "head", id, head });
 export const saveDraft = (id: string, pack: string) => draftAction({ action: "save", id, pack });
 export const previewMetahuman = (
   id: string,
@@ -486,6 +494,8 @@ export const takeUrl = (draft: string, take: string, file: "picture" | "scene" |
   SHOWCASE
     ? `/library/files/${take}.${file === "scene" ? "glb" : "webp"}`
     : `/api/drafts/${draft}/${take}/${file}`;
+export const headUrl = (draft: string, take: string, head: number | "picture") =>
+  `/api/drafts/${draft}/${take}/heads/${head}`;
 export const referenceUrl = (draft: string) => `/api/drafts/${draft}/reference`;
 export const metahumanPreviewUrl = (
   draft: string,

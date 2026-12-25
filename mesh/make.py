@@ -366,8 +366,37 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles, back, animal
                low_resolution=rebuild_grid(kind, triangles, animal), kind=kind)
     if animal in HALF_HUMAN:
         build_head(cutout, stem, seed, triangles, animal)
+    tell_mesh(stem, triangles)
+
+
+def tell_mesh(stem, triangles):
     notes = json.loads(stem.with_name(f"{stem.name}.json").read_text())
-    print(json.dumps({"open_edges": notes["open_edges"][str(triangles)]}), flush=True)
+    print(json.dumps({"open_edges": notes["open_edges"][str(triangles)], **({"head": notes["head"]} if "head" in notes else {})}), flush=True)
+
+
+def heads_of(stem):
+    """Where the heads built for a mesh stay, with the body as it was before it got one."""
+    return stem.with_name(f"{stem.name}-heads")
+
+
+def copy_mesh(source, target):
+    for part in (".ply", ".material.npy", ".grid.npz", ".json"):
+        shutil.copyfile(source.with_name(source.name + part), target.with_name(target.name + part))
+
+
+def change_head(cutout, stem, triangles, build, head_of, head):
+    triangles = triangles or KINDS["creature"]["tris"]
+    check_triangles("creature", triangles)
+    loaded.load("trellis2")
+    step("Putting on another head")
+    kept = heads_of(head_of)
+    copy_mesh(kept / "body", stem)
+    with tempfile.TemporaryDirectory() as folder:
+        loaded.ask("trellis2", head_of=stem, image=cutout, kept=kept, head=head, out=Path(folder) / "head", lows=[triangles],
+                   low_resolution=rebuild_grid("creature", triangles, build))
+    if "head" not in json.loads(stem.with_name(f"{stem.name}.json").read_text()):
+        raise ValueError("That head doesn't fit the body. Choose another one.")
+    tell_mesh(stem, triangles)
 
 
 def touch_up(stem, out, mode, marks):
@@ -381,14 +410,17 @@ def touch_up(stem, out, mode, marks):
 
 def build_head(cutout, stem, seed, triangles, build):
     step("Drawing its head up close")
+    kept = heads_of(stem)
+    kept.mkdir()
+    copy_mesh(stem, kept / "body")
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         run(python_of(TRELLIS / "env"), HERE / "creature/portrait.py", cutout, folder / "crop.png", *CLOSE_UPS[build])
         draw("flux2", out=folder, seeds=[seed], pose=folder / "crop.png", prompts={"close": ("" if build == "naga" else TIDY) + CLOSE_UP})
-        cut_out(folder / f"close-{seed}.png", folder / "cutout.png", None)
+        cut_out(folder / f"close-{seed}.png", kept / "picture.png", None)
         loaded.load("trellis2")
         step("Building its head several times")
-        loaded.ask("trellis2", head_of=stem, image=cutout, head_image=folder / "cutout.png", face=FACES[build],
+        loaded.ask("trellis2", head_of=stem, image=cutout, kept=kept, face=FACES[build],
                    out=folder / "head", seed=seed, lows=[triangles], low_resolution=rebuild_grid("creature", triangles, build))
 
 
@@ -702,6 +734,8 @@ def execute(argv):
         cut_out(args.image, args.out, args.skin_of)
     elif args.step == "mesh" and args.skin_of:
         build_skin(args.cutout, args.stem, args.seed, args.skin_of)
+    elif args.step == "mesh" and args.head_of:
+        change_head(args.cutout, args.stem, args.triangles, args.build, args.head_of, args.head)
     elif args.step == "mesh":
         build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles, args.back, args.build)
     elif args.step == "finish":
@@ -765,6 +799,8 @@ p.add_argument("--seed", type=int, required=True)
 p.add_argument("--triangles", type=int)
 p.add_argument("--back", type=Path)
 p.add_argument("--build", choices=HALF_HUMAN, help="builds the head of a half-human once more from a close-up")
+p.add_argument("--head-of", type=Path, help="an earlier mesh of a half-human: this one gets the same body")
+p.add_argument("--head", type=int, help="with --head-of, which of the heads built for it to put on, from 0")
 p.add_argument("--skin-of", type=Path)
 p = sub.add_parser("finish")
 p.add_argument("kind", choices=KINDS)

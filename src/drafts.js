@@ -14,6 +14,8 @@ export const steps = ['image', 'cutout', 'mesh', 'finish'];
 // These two need someone's eye. The others follow from them.
 const stops = ['image', 'mesh'];
 const referenceName = 'reference.png';
+// How many heads mesh_trellis.py builds for a half-human.
+const headChoices = 8;
 const seeds = [42, 1, 2, 3, 4, 5];
 const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
@@ -28,7 +30,7 @@ const humanAssemblies = ['freeform', 'metahuman-garment'];
 export const creatureBuilds = { wolf: 'hanging', lion: 'hanging', bear: 'heavy', horse: 'hanging', deer: 'legs', bull: 'heavy', boar: 'heavy', badger: 'heavy', rat: 'legs', lizard: 'lizard', snake: 'snake', spider: 'spider', scorpion: 'scorpion', crab: 'crab', ant: 'ant', beetle: 'beetle', wasp: 'wasp', dragonfly: 'dragonfly', moth: 'moth', bird: 'bird', bat: 'bat', wyvern: 'wyvern', griffin: 'griffin', pegasus: 'pegasus', dragon: 'dragon', raptor: 'raptor', rex: 'rex', ostrich: 'ostrich', triceratops: 'triceratops', stegosaurus: 'stegosaurus', sauropod: 'sauropod', hydra: 'hydra', centaur: 'centaur', naga: 'naga', arachne: 'arachne' };
 // A creature is drawn with one head. More are copied from it when the game mesh is made, which takes a neck.
 export const headCounts = [1, 2, 3, 5];
-const halfHuman = ['centaur', 'naga', 'arachne'];
+export const halfHuman = ['centaur', 'naga', 'arachne'];
 export const oneHeaded = ['spider', 'scorpion', 'crab', 'ant', 'beetle', 'wasp', 'dragonfly', 'moth', ...halfHuman];
 // The bodies whose skeleton and first animations come from the Khronos Fox, so they carry its credit.
 export const foxBodies = ['legs', 'hanging', 'heavy', 'griffin', 'pegasus', 'dragon', 'triceratops', 'stegosaurus', 'sauropod', 'hydra', 'centaur'];
@@ -213,15 +215,23 @@ export function draftStore(root) {
       await run(['cutout', drawn, join(dir, 'cutout', `${id}-back.png`)]);
       return [{ ...take, back: `cutout/${id}-back.png` }];
     },
-    async mesh(draft, dir, { run, through, touch }) {
+    async mesh(draft, dir, { run, through, touch, head }) {
       if (touch) {
-        const { warnings, seconds, touched = [], ...before } = picked(draft, 'mesh');
+        const { warnings, seconds, touched = [], headChoices, headOf, head: _, ...before } = picked(draft, 'mesh');
         const id = randomUUID();
         await run(['touch', join(dir, 'mesh', before.id), join(dir, 'mesh', id), touch.mode, JSON.stringify(touch.marks)]);
         return [{ ...before, id, scene: `mesh/${id}.glb`, touched: [...touched, touch.mode], review: undefined }];
       }
       const cutout = picked(draft, 'cutout');
       const { meshModel, triangles, build } = draft.settings;
+      const warned = openEdges => openEdges > ragged(triangles) && { warnings: [`${openEdges.toLocaleString('en')} open edges. Look for holes and ragged rims.`] };
+      if (head !== undefined) {
+        const { headOf, ...before } = picked(draft, 'mesh');
+        const [id, body] = [randomUUID(), headOf ?? before.id];
+        const [{ open_edges: openEdges }] = await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', before.seed,
+          '--triangles', triangles, '--build', build, '--head-of', join(dir, 'mesh', body), '--head', head]);
+        return [{ id, from: before.from, model: before.model, quality: before.quality, seed: before.seed, scene: `mesh/${id}.glb`, headOf: body, head, openEdges, ...warned(openEdges) }];
+      }
       const quality = draft.skinOf ? undefined : draft.settings.quality;
       const same = draft.takes.mesh.filter(take => !take.touched && take.from === cutout.id && take.model === meshModel && take.quality === quality);
       const built = [];
@@ -230,11 +240,11 @@ export function draftStore(root) {
         const seed = seeds[number] ?? number;
         const id = randomUUID();
         const started = Date.now();
-        const [{ open_edges: openEdges } = {}] = await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
+        const [{ open_edges: openEdges, head: closest } = {}] = await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
           ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles, ...(halfHuman.includes(build) ? ['--build', build] : []), ...(cutout.back && meshModels[meshModel].back ? ['--back', join(dir, cutout.back)] : [])])]);
-        const holes = openEdges > ragged(triangles);
+        const holes = warned(openEdges);
         built.push({ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb`,
-          openEdges, ...(holes && { warnings: [`${openEdges.toLocaleString('en')} open edges. Look for holes and ragged rims.`] }) });
+          openEdges, ...(halfHuman.includes(build) && !draft.skinOf && { head: closest, headChoices }), ...holes });
         // Nobody looks at it before the game mesh, so the most closed of a few goes on.
         if (!through || !holes || built.length === mostBuilds) return built.sort((a, b) => a.openEdges - b.openEdges);
       }
@@ -366,6 +376,11 @@ export function draftStore(root) {
     file(id, take, type) {
       const found = Object.values(get(id).takes).flat().find(entry => entry.id === take)?.[oneOf('a file', type, ['picture', 'scene', 'back'])];
       return found && join(folder(id), found);
+    },
+    /** One of the heads built for a mesh, or "picture" for what they were built from. */
+    headFile(id, take, name) {
+      const made = get(id).takes.mesh.find(entry => entry.id === take);
+      return made?.headChoices && (name === 'picture' || name < made.headChoices) ? join(folder(id), 'mesh', `${take}-heads`, `${name}.png`) : undefined;
     },
     referenceFile: id => get(id).reference && join(folder(id), referenceName),
     metahumanFile(id, take, view) {
