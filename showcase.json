@@ -7,7 +7,7 @@
   "stage": "prototype",
   "year": 2026,
   "repo": "https://github.com/Soleone/supplydrop",
-  "live": "https://supplydrop.soleone.xyz",
+  "live": "https://demo.supplydrop.soleone.xyz",
   "brand": { "icon": "web/public/favicon.svg" },
   "media": {
     "motion": "docs/media/showcase.webp",

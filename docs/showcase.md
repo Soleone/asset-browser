@@ -23,7 +23,7 @@ With Chrome for `agent-browser`, FFmpeg, curl and Python 3 available, `showcase 
 
 ## Published showcase
 
-The [public demo](https://supplydrop.soleone.xyz) is a static build. The [public source](https://github.com/Soleone/supplydrop) starts from a reviewed snapshot rather than the private development history.
+The [public demo](https://demo.supplydrop.soleone.xyz) is a static build. The [public source](https://github.com/Soleone/supplydrop) starts from a reviewed snapshot rather than the private development history.
 
 Maintainers can rebuild and deploy just the static files:
 

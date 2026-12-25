@@ -2,7 +2,7 @@
 
 Call in the assets your game needs. Find the right prop in an Unreal asset library by what it looks like, generate meshes, sounds, and motions, collect picks for your game or coding agent, and bring them straight into Unreal.
 
-[Try it in your browser](https://supplydrop.soleone.xyz)
+[Try it in your browser](https://demo.supplydrop.soleone.xyz)
 
 ![Supplydrop showcase: browsing two sample packs, searching for a jar, and inspecting its 3D preview](docs/media/showcase.webp)
 
