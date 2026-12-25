@@ -51,6 +51,7 @@ if PIXAL:
 else:
     from trellis2.pipelines import Trellis2ImageTo3DPipeline, rembg
     from trellis2.pipelines.samplers.classifier_free_guidance_mixin import ClassifierFreeGuidanceSamplerMixin
+    from trellis2.representations.mesh.base import Mesh
     TURN = None
     # The checkpoint names briaai/RMBG-2.0 (non-commercial) for background removal; BiRefNet's own weights are MIT.
     _BiRefNet = rembg.BiRefNet
@@ -69,6 +70,17 @@ else:
         for holder in (pipeline.image_cond_model, pipeline.rembg_model):
             waits_in_place(holder.model)
         return pipeline
+
+    # make_take fills the holes once the model has left the GPU. A big surface doesn't fit beside it.
+    Mesh.fill_holes = lambda self: None
+    decode_colors = Trellis2ImageTo3DPipeline.decode_tex_slat
+
+    def decode_colors_alone(self, *args):
+        # The shape's decoder left the GPU full of memory it no longer uses, and the driver fails before torch frees it.
+        torch.cuda.empty_cache()
+        return decode_colors(self, *args)
+
+    Trellis2ImageTo3DPipeline.decode_tex_slat = decode_colors_alone
 
     # TRELLIS takes one picture. Shown the front and the back in turns, one per step, it puts each on its own side.
     follow_one = ClassifierFreeGuidanceSamplerMixin._inference_model
@@ -160,15 +172,15 @@ def make_take(image, back, out, seed, type, lows, low_resolution, kind):
     raw_vertices, raw_faces_t = raw.read()
     del raw  # its connectivity buffers for 14M faces would sit beside the simplify below
     resolution = round(1 / mesh.voxel_size)  # TRELLIS meshes live in the unit cube around the origin
-    surface = remesh(raw_vertices, raw_faces_t, resolution, torch.zeros(3, device="cuda"), 1.0)
-    rebuilt_faces = surface.num_faces
-    if rebuilt_faces > MAX_REBUILT_FACES:
-        # Seeds come out at 27M to 46M faces; simplifying more than about 20M runs out of memory on a 24 GB card.
+    # Rebuilt at full detail, large surfaces come out with 1.6 to 2 times the faces, up to 46M. That fills a 24 GB card,
+    # as does simplifying much more than 20M.
+    expected_faces = 1.7 * len(raw_faces_t)
+    if expected_faces > MAX_REBUILT_FACES:
         # CuMesh halves the grid until it is <= 32 and needs an even number at every step.
         multiple = 32 if type == "1024_cascade" else 64
-        resolution = int(resolution * (MAX_REBUILT_FACES / rebuilt_faces) ** 0.5) // multiple * multiple
-        del surface
-        surface = remesh(raw_vertices, raw_faces_t, resolution, torch.zeros(3, device="cuda"), 1.0)
+        resolution = int(resolution * (MAX_REBUILT_FACES / expected_faces) ** 0.5) // multiple * multiple
+    surface = remesh(raw_vertices, raw_faces_t, resolution, torch.zeros(3, device="cuda"), 1.0)
+    rebuilt_faces = surface.num_faces
     vertices, faces = simplify(surface, MASTER_FACES)
     attrs = mesh.query_attrs(on_surface(vertices, raw_vertices, raw_faces_t)).clamp(0, 1)
     color = attrs[:, pipeline.pbr_attr_layout["base_color"]]
