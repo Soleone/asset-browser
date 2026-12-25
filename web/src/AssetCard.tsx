@@ -101,7 +101,7 @@ export const AssetCard = memo(function AssetCard({
         onPointerLeave={() => handlers.hover(null)}
         onMouseEnter={() => handlers.playSound(asset)}
         onMouseLeave={() => handlers.stopSound()}
-        className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? `flex items-center gap-3 p-2 pr-28` : ""}`}
+        className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? `flex items-center gap-3 p-2 pr-28` : "block"}`}
       >
         <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
           <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />
@@ -111,14 +111,21 @@ export const AssetCard = memo(function AssetCard({
             </span>
           )}
         </span>
-        <div className={view === "list" ? "w-16 shrink-0 overflow-hidden rounded-md" : undefined}>
+        <div className={view === "list" ? "w-16 shrink-0 overflow-hidden rounded-md" : "relative"}>
           <BrowseThumb asset={asset} />
+          {view === "grid" && (
+            // On the picture, so a label never makes its card taller than the others.
+            <CardLabel
+              asset={asset}
+              project={project}
+              className="absolute bottom-1.5 left-1.5 z-10 max-w-[calc(100%-0.75rem)] rounded bg-background/80 px-1 py-0.5"
+            />
+          )}
         </div>
         {view === "grid" ? (
           <>
             <Clipped text={asset.name} className="block px-2 pt-1.5 text-sm" />
             <div className="truncate px-2 pb-2 text-xs text-muted-foreground">{origin}</div>
-            <CardLabel asset={asset} project={project} className="px-2 pb-2" />
           </>
         ) : (
           <>
