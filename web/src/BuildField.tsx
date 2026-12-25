@@ -17,7 +17,7 @@ export function BuildField({
         label="Built like a"
         value={value}
         onChange={onChange}
-        items={builds.map((build) => ({
+        items={builds.toSorted().map((build) => ({
           value: build,
           label: build[0].toUpperCase() + build.slice(1),
         }))}
