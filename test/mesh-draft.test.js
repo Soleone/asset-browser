@@ -280,6 +280,19 @@ test('generate.fix: another mesh of a right picture is judged by what was wrong,
   assert.deepEqual([takes.image.length, takes.image[1].changes, pick.image], [2, ['a flatter lid'], takes.image[1].id]);
   assert.equal(pick.finish, takes.finish[3].id);
   assert.ok(meshes.list().jobs[0].steps.every(({ endedAt }) => endedAt), 'nothing it planned is left over');
+
+  // Without a new game mesh, the one there was is shown again, and trying again starts over.
+  await meshes.draft({ action: 'set', id, check: false, underside: 'fail' });
+  for (const [input, step] of [[{ action: 'change', auto: true }, 'image'], [{ action: 'fix' }, 'mesh']]) {
+    await meshes.draft({ ...input, id, change: 'silver bands' });
+    await meshes.wait();
+    assert.deepEqual([asset().pick, asset().error.step], [pick, step]);
+  }
+  await meshes.draft({ action: 'set', id, underside: '' });
+  await meshes.draft({ action: 'retry', id });
+  await meshes.wait();
+  assert.equal(asset().error, undefined);
+  assert.equal(asset().pick.finish, asset().takes.finish[4].id);
 });
 
 test('generate.part: a part of a picture becomes an asset of its own, in the size and style of the whole', async t => {

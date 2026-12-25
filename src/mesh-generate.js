@@ -518,6 +518,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     return [{ pack, path, file: glb, fbx: glb.replace(/\.glb$/, '.fbx'), kind: assetAt(db, pack, path, previews).kind, master: metadata.master, warnings: metadata.delivery?.warnings }];
   }
 
+  // A finished asset whose new mesh came to nothing shows the one it had. Trying again starts from there too.
+  function backToFinished({ draft: id, before, from }) {
+    const { pick, error } = drafts.get(id);
+    if (before?.finish && !pick.finish) drafts.note(id, { pick: before, error: error && { ...error, step: from } });
+  }
+
   async function run(job) {
     let work;
     try {
@@ -527,6 +533,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     } catch (error) {
       if (job.state !== 'stopping') job.error = error.message;
       if (job.draft && job.error) drafts.note(job.draft, { error: { step: job.step, message: job.error, auto: job.auto, pack: job.pack, change: job.change } });
+      // A job the server's end interrupts goes on from where it is.
+      if (job.action === 'draft' && !closing.signal.aborted) backToFinished(job);
       if (job.motion && job.error) motions.note(job.motion, { error: job.error });
     } finally {
       if (work) rmSync(work, { recursive: true, force: true });
@@ -627,9 +635,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   function startDraft(id, { step, auto, pack, change }) {
     const missing = setup();
     if (missing) throw new Error(missing);
-    const { prompt, kind, skinOf, settings } = drafts.get(id);
+    const { prompt, kind, skinOf, settings, pick } = drafts.get(id);
     // A skin is painted over a shape that is known to be right.
-    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, auto, pack, change, check: settings.check && !skinOf, prompt, kind });
+    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, from: step, before: pick, auto, pack, change, check: settings.check && !skinOf, prompt, kind });
   }
 
   // Everything but the look comes from the mesh. A skin of a skin belongs to the same original.

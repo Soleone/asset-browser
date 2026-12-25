@@ -91,6 +91,7 @@ async function execute([step, kind, out, ...rest]) {
     }
   } else {
     const [image] = rest;
+    if (rest.includes('--underside=fail')) throw new Error('Fake finish failure');
     console.log('step: Building the game mesh');
     const low = join(out, 'fake_5000');
     writeFileSync(`${low}.glb`, process.env.FAKE_INVALID_GLB ? 'invalid' : await scene());
