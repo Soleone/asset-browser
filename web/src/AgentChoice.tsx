@@ -10,9 +10,11 @@ import {
   ComboboxTrigger,
 } from "@/components/ui/combobox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Select, SelectGroup, SelectItem, SelectValue } from "@/components/ui/select";
 import { WideComboboxContent } from "@/components/variants/combobox";
+import { AnchoredSelectContent, FixedSelectTrigger } from "@/components/variants/select";
 import { Looking, SettingList, SettingRow, SetupProblem } from "@/SettingRows";
-import { type UseSetup, agentSettings, readSpec } from "@/setup";
+import { type UseSetup, agentSettings, effortOf, readSpec } from "@/setup";
 
 const NOBODY = "nobody";
 
@@ -89,8 +91,11 @@ export function AgentChoice({
           agent={agent.id}
           small={small?.agent === agent.id ? small.model : agent.small}
           smart={smart?.agent === agent.id ? smart.model : agent.smart}
+          effort={smart?.agent === agent.id ? smart.effort : "medium"}
           saving={saving}
-          onSave={(fast, clever) => void save(agentSettings(agent.id, fast, clever, settings))}
+          onSave={(fast, clever, effort) =>
+            void save(agentSettings(agent.id, fast, clever, settings, effort))
+          }
         />
       )}
       {lanes.length > 1 && (
@@ -103,7 +108,17 @@ export function AgentChoice({
   );
 }
 
-type Model = { id: string; label: string };
+type Model = { id: string; label: string; efforts: string[] };
+
+const EFFORTS: Record<string, string> = {
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Maximum",
+};
 
 // An agent takes seconds to list its models, and they don't change while the page is open.
 const listed = new Map<string, Promise<Model[]>>();
@@ -118,18 +133,20 @@ function AgentModels({
   agent,
   small,
   smart,
+  effort,
   saving,
   onSave,
 }: {
   agent: string;
   small: string;
   smart: string;
+  effort: string;
   saving: boolean;
-  onSave: (small: string, smart: string) => void;
+  onSave: (small: string, smart: string, effort: string) => void;
 }) {
   const [models, setModels] = useState<Model[]>();
   const [problem, setProblem] = useState("");
-  const [picked, setPicked] = useState({ small, smart });
+  const [picked, setPicked] = useState({ small, smart, effort });
   useEffect(() => {
     // Saving opens the server anew, which would cut the question off.
     if (saving) return;
@@ -150,11 +167,13 @@ function AgentModels({
     const next = { ...picked, ...change };
     setPicked(next);
     // Pi has no usual models, so both have to be picked before there is anything to save.
-    if (next.small && next.smart) onSave(next.small, next.smart);
+    if (next.small && next.smart) onSave(next.small, next.smart, next.effort);
   };
   if (problem)
     return <SetupProblem>{`Could not ask which models there are. ${problem}`}</SetupProblem>;
   if (!models) return <Looking>Asking which models there are</Looking>;
+  const effortsOf = (id: string) => models.find((model) => model.id === id)?.efforts ?? [];
+  const efforts = effortsOf(picked.smart);
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <ModelPicker
@@ -165,14 +184,63 @@ function AgentModels({
         disabled={saving}
         onChange={(id) => pick({ small: id })}
       />
-      <ModelPicker
-        label="Smart model"
-        note="For plans and decisions"
-        models={models}
-        value={picked.smart}
-        disabled={saving}
-        onChange={(id) => pick({ smart: id })}
-      />
+      <div className="flex flex-col gap-3">
+        <ModelPicker
+          label="Smart model"
+          note="For plans and decisions"
+          models={models}
+          value={picked.smart}
+          disabled={saving}
+          onChange={(id) => pick({ smart: id, effort: effortOf(effortsOf(id), picked.effort) })}
+        />
+        {efforts.length > 0 && (
+          <EffortPicker
+            efforts={efforts}
+            value={picked.effort}
+            disabled={saving}
+            onChange={(next) => pick({ effort: next })}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function EffortPicker({
+  efforts,
+  value,
+  disabled,
+  onChange,
+}: {
+  efforts: string[];
+  value: string;
+  disabled: boolean;
+  onChange: (effort: string) => void;
+}) {
+  const items = efforts.map((effort) => ({ value: effort, label: EFFORTS[effort] ?? effort }));
+  return (
+    <div className="flex flex-col gap-1.5 text-sm">
+      <span className="font-medium">Effort</span>
+      <Select
+        items={items}
+        value={value}
+        disabled={disabled}
+        onValueChange={(next) => next && onChange(next)}
+      >
+        <FixedSelectTrigger aria-label="Effort of the smart model" className="w-full">
+          <SelectValue />
+        </FixedSelectTrigger>
+        <AnchoredSelectContent>
+          <SelectGroup>
+            {items.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </AnchoredSelectContent>
+      </Select>
+      <span className="text-muted-foreground">Higher takes longer and uses more of your plan</span>
     </div>
   );
 }

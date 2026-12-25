@@ -826,9 +826,9 @@ export const loadComputer = () => api<Computer>("/api/setup/computer");
 export type SettingChanges = { [Key in keyof Settings]: Settings[Key] | null } & {
   storage?: string;
 };
-/** The models an agent has, as it lists them itself. */
+/** The models an agent has, as it lists them itself, with the efforts each supports. */
 export const loadAgentModels = (agent: string) =>
-  api<{ models: { id: string; label: string }[] }>(
+  api<{ models: { id: string; label: string; efforts: string[] }[] }>(
     `/api/setup/models?${new URLSearchParams({ agent })}`,
   );
 export const changeSettings = (changes: SettingChanges) => api<Setup>("/api/setup", changes);

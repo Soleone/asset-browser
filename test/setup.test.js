@@ -128,16 +128,33 @@ test('settings.agent: the models are the ones the agent lists, by their full nam
   const claude = join(dir, 'claude.mjs');
   writeFileSync(claude, `#!${process.execPath}
 process.stdin.once('data', () => console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', response: { models: [
-  { value: 'default', resolvedModel: 'claude-opus-9', displayName: 'Default' }, { value: 'opus', resolvedModel: 'claude-opus-9', displayName: 'Opus 9' },
+  { value: 'default', resolvedModel: 'claude-opus-9', displayName: 'Default' }, { value: 'opus', resolvedModel: 'claude-opus-9', displayName: 'Opus 9', supportedEffortLevels: ['low', 'medium', 'max'] },
   { value: 'claude-old-1', displayName: 'Old 1' }] } } })));
 setTimeout(() => {}, 10_000);
 `, { mode: 0o700 });
   process.env.SUPPLYDROP_CLAUDE = claude;
   t.after(() => { delete process.env.SUPPLYDROP_CLAUDE; });
-  assert.deepEqual(await agentModels('claude'), [{ id: 'claude-opus-9', label: 'Opus 9' }, { id: 'claude-old-1', label: 'Old 1' }]);
+  assert.deepEqual(await agentModels('claude'), [{ id: 'claude-opus-9', label: 'Opus 9', efforts: ['low', 'medium', 'max'] }, { id: 'claude-old-1', label: 'Old 1', efforts: [] }]);
   process.env.SUPPLYDROP_CLAUDE = join(dir, 'missing');
   await assert.rejects(agentModels('claude'), /isn't installed/);
   await assert.rejects(agentModels('constructor'), /Unknown agent/);
+});
+
+test('settings.agent: only efforts that fit a single answer are offered, as far as the model supports them', async t => {
+  const dir = folder(t);
+  const agent = (name, answer) => {
+    const file = join(dir, name);
+    writeFileSync(file, `#!${process.execPath}\nprocess.stdin.once('data', () => console.log(${JSON.stringify(JSON.stringify(answer))}));\nsetTimeout(() => {}, 10_000);\n`, { mode: 0o700 });
+    process.env[`SUPPLYDROP_${name.toUpperCase()}`] = file;
+    t.after(() => { delete process.env[`SUPPLYDROP_${name.toUpperCase()}`]; });
+  };
+  const efforts = async name => (await agentModels(name)).map(model => model.efforts);
+  agent('codex', { id: 2, result: { data: [{ model: 'a', displayName: 'A', supportedReasoningEfforts: ['low', 'max', 'ultra'].map(reasoningEffort => ({ reasoningEffort })) }] } });
+  assert.deepEqual(await efforts('codex'), [['low', 'max']]);
+  const pi = model => ({ provider: 'x', id: 'y', name: 'Y', input: ['image'], ...model });
+  agent('pi', { type: 'response', command: 'get_available_models', data: { models: [
+    pi({ reasoning: false }), pi({ reasoning: true }), pi({ reasoning: true, thinkingLevelMap: { off: null, minimal: null, max: 'max' } })] } });
+  assert.deepEqual(await efforts('pi'), [[], ['off', 'minimal', 'low', 'medium', 'high'], ['low', 'medium', 'high', 'max']]);
 });
 
 test('settings.agent: nothing is asked of an agent nobody chose', async () => {

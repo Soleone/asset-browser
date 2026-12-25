@@ -21,6 +21,13 @@ async function ask(executable, args, requests, found) {
   try { return await Promise.race([answer, failed]); } finally { child.kill(); }
 }
 
+// The levels that make sense for a single answer. Codex has more, which hand work to other agents or go on for hours.
+const levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const known = (efforts = []) => levels.filter(level => efforts.includes(level));
+// Pi names the levels it treats differently: null for one the model lacks. The top two are only there when named.
+const piEfforts = ({ reasoning, thinkingLevelMap: named = {} }) => reasoning
+  ? levels.filter(level => ['xhigh', 'max'].includes(level) ? named[level] : named[level] !== null) : [];
+
 const lists = {
   async codex() {
     const { result, error } = await ask(codexExecutable(), ['app-server'], [
@@ -29,7 +36,7 @@ const lists = {
     ], ({ id }) => id === 2);
     if (error) throw new Error(error.message);
     return result.data.filter(({ hidden, inputModalities = ['image'] }) => !hidden && inputModalities.includes('image'))
-      .map(({ model, displayName }) => ({ id: model, label: displayName }));
+      .map(({ model, displayName, supportedReasoningEfforts }) => ({ id: model, label: displayName, efforts: known(supportedReasoningEfforts?.map(({ reasoningEffort }) => reasoningEffort)) }));
   },
   // The full id behind a name like opus, so what described an asset stays known when that name moves on to a newer model.
   async claude() {
@@ -37,17 +44,17 @@ const lists = {
       [{ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }], ({ type }) => type === 'control_response');
     if (response.subtype !== 'success') throw new Error(response.error);
     return response.response.models.filter(({ value }) => value !== 'default')
-      .map(({ value, resolvedModel = value, displayName }) => ({ id: resolvedModel, label: displayName }));
+      .map(({ value, resolvedModel = value, displayName, supportedEffortLevels }) => ({ id: resolvedModel, label: displayName, efforts: known(supportedEffortLevels) }));
   },
   async pi() {
     const { data } = await ask(piExecutable(), ['--mode', 'rpc', '--no-session', '--offline', '--no-extensions'],
       [{ type: 'get_available_models' }], ({ type, command }) => type === 'response' && command === 'get_available_models');
     return data.models.filter(({ input }) => input.includes('image'))
-      .map(({ provider, id, name }) => ({ id: `${provider}/${id}`, label: `${name} (${provider})` }));
+      .map(model => ({ id: `${model.provider}/${model.id}`, label: `${model.name} (${model.provider})`, efforts: piEfforts(model) }));
   },
 };
 
-/** The models an agent can look at pictures with, as it lists them itself. */
+/** The models an agent can look at pictures with, as it lists them itself, and how hard each can be told to think. */
 export async function agentModels(agent) {
   if (!Object.hasOwn(lists, agent ?? '')) throw new Error(`Unknown agent: ${agent}`);
   return lists[agent]();

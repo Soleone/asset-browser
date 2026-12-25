@@ -401,6 +401,21 @@ test('settings.agent: turning the agent off during an import ends what is being 
   assert.doesNotMatch(await log(), /vision /);
 });
 
+test('settings.agent: another effort for the smart model leaves the describing of an import alone', async t => {
+  const f = await fixture(t);
+  const server = f.start(['serve', '--port', '0', ...f.runArgs.slice(1)], { TEST_CODEX_DELAY: '1000' }, ['ignore', 'pipe', 'ignore']);
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const post = async (path, body) => (await fetch(new URL(`/api/${path}`, url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const log = () => readFile(f.log, 'utf8').catch(() => '');
+  await post('import/start', { stage: true });
+  while (!(await log()).includes('started')) await sleep(50);
+  await post('setup', { vision: ['codex:gpt-6-luna:medium'], llms: { small: ['codex:gpt-6-luna:medium'], smart: ['codex:gpt-6.2-sol:high'] } });
+  while ((await post('setup', {})).waiting) await sleep(100);
+  assert.equal((await log()).split('started').length - 1, 1);
+  assert.match(await log(), /vision /);
+});
+
 test('nothing is sent for labeling until a provider is chosen', async t => {
   const f = await fixture(t);
   const result = await f.invoke(f.runArgs, { XDG_CONFIG_HOME: join(f.root, 'no-config') });

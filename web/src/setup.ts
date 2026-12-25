@@ -36,19 +36,27 @@ export function readSpec(spec: string | undefined): Spec | undefined {
   return agent ? { agent, model, effort } : undefined;
 }
 
-/** What one agent does everything with, keeping how hard it was told to think. */
+/** The effort for a model that supports these: the one before, or else medium. */
+export const effortOf = (efforts: string[], before: string) =>
+  [before, "medium"].find((effort) => efforts.includes(effort)) ?? efforts[0] ?? "medium";
+
+/** What one agent does everything with, keeping how hard it was told to think unless the smart model gets an effort. */
 export function agentSettings(
   agent: string,
   small: string,
   smart: string,
   before: Setup["settings"],
+  effort?: string,
 ) {
-  const spec = (model: string, old: string | undefined) => {
+  const spec = (model: string, old: string | undefined, effort?: string) => {
     const last = readSpec(old);
-    return `${agent}:${model}:${last?.agent === agent ? last.effort : "medium"}`;
+    return `${agent}:${model}:${effort ?? (last?.agent === agent ? last.effort : "medium")}`;
   };
   const fast = spec(small, before.llms?.small?.[0] ?? before.vision?.[0]);
-  return { vision: [fast], llms: { small: [fast], smart: [spec(smart, before.llms?.smart?.[0])] } };
+  return {
+    vision: [fast],
+    llms: { small: [fast], smart: [spec(smart, before.llms?.smart?.[0], effort)] },
+  };
 }
 
 // Looking the computer over takes seconds, so every view shares one look.

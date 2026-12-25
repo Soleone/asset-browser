@@ -107,9 +107,10 @@ async function inBatchDirectory(images, run) {
   }
 }
 
-async function run(executable, args, { cwd, signal, provider }) {
+async function run(executable, args, { cwd, signal, provider, effort }) {
   try {
-    const attempt = exec(executable, args, { cwd, timeout: 240_000, maxBuffer: 4 * 1024 * 1024, signal });
+    const minutes = ['high', 'xhigh', 'max'].includes(effort) ? 20 : 4;
+    const attempt = exec(executable, args, { cwd, timeout: minutes * 60_000, maxBuffer: 4 * 1024 * 1024, signal });
     attempt.child.stdin.end();
     return await attempt;
   } catch (error) {
@@ -144,7 +145,7 @@ function codexAsker({ model, effort, signal }) {
       await writeFile(join(cwd, 'schema.json'), JSON.stringify(answerSchema));
       const { stdout } = await run(executable, [...codexExec, '--ephemeral', '-m', model, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
         '--output-schema', 'schema.json', '-o', 'answer.json', ...codexImages(filenames), '--', question],
-      { cwd, signal, provider: 'Codex' });
+      { cwd, signal, effort, provider: 'Codex' });
       for (const line of stdout.split('\n')) {
         const event = line.startsWith('{') && JSON.parse(line);
         if (event?.type === 'turn.completed' && event.usage) onUsage?.(event.usage);
@@ -168,7 +169,7 @@ function claudeAsker({ model, effort, signal }) {
       const { stdout } = await run(executable, ['-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', 'Read',
         '--allowedTools', 'Read', '--permission-mode', 'dontAsk', '--no-session-persistence', '--model', model, '--effort', effort,
         '--output-format', 'json', '--json-schema', JSON.stringify(answerSchema),
-        `${filenames.length ? `Read ${filenames.join(', ')} in the current directory. ` : ''}${question}`], { cwd, signal, provider: 'Claude' });
+        `${filenames.length ? `Read ${filenames.join(', ')} in the current directory. ` : ''}${question}`], { cwd, signal, effort, provider: 'Claude' });
       const result = JSON.parse(stdout);
       if (result.is_error) throw usageLimit('Claude', { stdout }) ?? new Error(`Claude failed: ${String(result.result).slice(0, 300)}`);
       if (result.usage) onUsage?.(result.usage);
@@ -200,7 +201,7 @@ function piAsker({ model, effort, signal }) {
       const { stdout } = await run(executable, ['-p', '--mode', 'text', '--offline', '--no-session', '--no-tools', '--no-mcp', '--no-extensions', '--no-skills',
         '--no-prompt-templates', '--no-context-files', '--no-themes', '--no-approve', '--model', model, '--thinking', effort,
         '--system-prompt', 'Reply only with the requested JSON.', '--', ...filenames.map(name => `@${name}`),
-        `${question}\n\nReply only with JSON that fits this schema: ${JSON.stringify(answerSchema)}`], { cwd, signal, provider: 'Pi' });
+        `${question}\n\nReply only with JSON that fits this schema: ${JSON.stringify(answerSchema)}`], { cwd, signal, effort, provider: 'Pi' });
       let answer;
       try { answer = JSON.parse(stdout.slice(stdout.indexOf('{'), stdout.lastIndexOf('}') + 1)); } catch { /* fails the check below */ }
       if (!fits(answerSchema, answer)) throw new Error(`${model} didn't answer in the form asked for`);

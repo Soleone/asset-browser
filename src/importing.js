@@ -59,6 +59,8 @@ export function importJob(db, embedder, settings) {
   const snapshot = () => frame('snapshot', { job: view(), canStage: Boolean(settings.stage), describes: settings.visions.length > 0, log: logTail(`${settings.file}.queue.log`) });
   return {
     useAgents(visions) {
+      // Another smart model or effort is no reason to stop describing.
+      if (String(visions.map(vision => vision.analyzer)) === String(settings.visions.map(vision => vision.analyzer))) return;
       settings.visions = visions;
       describing.abort();
       describing = new AbortController();

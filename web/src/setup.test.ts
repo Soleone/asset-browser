@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { agentSettings, applySettings } from "@/setup";
+import { agentSettings, applySettings, effortOf } from "@/setup";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,4 +45,18 @@ test("settings.agent: new models keep how hard the same agent thinks", () => {
     vision: ["codex:small:low"],
     llms: { small: ["codex:small:low"], smart: ["codex:smart:medium"] },
   });
+});
+
+test("settings.agent: only the smart model gets the chosen effort", () => {
+  expect(agentSettings("codex", "small", "smart", { vision: ["codex:old:low"] }, "high")).toEqual({
+    vision: ["codex:small:low"],
+    llms: { small: ["codex:small:low"], smart: ["codex:smart:high"] },
+  });
+});
+
+test("settings.agent: another model keeps the effort if it supports it", () => {
+  expect(effortOf(["low", "medium", "max"], "max")).toBe("max");
+  expect(effortOf(["low", "medium"], "max")).toBe("medium");
+  expect(effortOf(["high"], "low")).toBe("high");
+  expect(effortOf([], "max")).toBe("medium");
 });
