@@ -555,7 +555,7 @@ export function masterLimits(asset: Pick<Asset, "kind" | "metadata">) {
   if (asset.kind === "skeletal-mesh" && meta?.kind === "character")
     return { min: 30000, max: 120000 };
   if (asset.kind === "skeletal-mesh" && meta?.kind === "creature")
-    return { min: 10000, max: 40000 };
+    return { min: 20000, max: 120000 };
   return null;
 }
 

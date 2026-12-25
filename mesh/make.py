@@ -115,12 +115,13 @@ def metahuman_base_paths():
         )
     return head, body
 
-# Props keep thin walls solid on a coarse grid and need few triangles; characters need a fine grid, 30k triangles and
-# 4K textures for faces to survive up close. Characters are this tall unless --size says otherwise.
+# Props keep thin walls solid on a coarse grid and need few triangles. Fingers and toes fuse on it however many triangles
+# there are, so characters and creatures get a fine one. Characters also need 30k triangles and 4K textures for faces to
+# survive up close, and are this tall unless --size says otherwise.
 KINDS = {
     "prop": {"tris": 5000, "max_tris": 75000, "low_resolution": 192, "texture": 2048},
     "character": {"tris": 30000, "max_tris": 120000, "low_resolution": 512, "texture": 4096, "height": 1.8},
-    "creature": {"tris": 10000, "max_tris": 40000, "low_resolution": 192, "texture": 2048},
+    "creature": {"tris": 20000, "max_tris": 120000, "low_resolution": 512, "texture": 2048},
 }
 # A prop with enough triangles to show it is rebuilt finer, which keeps carved grooves and straps clean up close.
 FINE_PROP = {"tris": 20000, "low_resolution": 384}

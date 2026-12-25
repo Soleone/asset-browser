@@ -87,7 +87,7 @@ test("generate.creature: a saved creature can be exported and added to a project
     kind: "skeletal-mesh",
     metadata: { file: "a.glb", generated: { kind: "creature" } },
   };
-  expect(masterLimits(creature)).toEqual({ min: 10000, max: 40000 });
+  expect(masterLimits(creature)).toEqual({ min: 20000, max: 120000 });
   expect(canAddToProject(creature)).toBe(true);
 });
 

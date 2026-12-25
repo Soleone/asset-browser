@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { nativePath } from './windows.js';
 
 // The triangles a build or an export can have; the first number is also what a build gets by default.
-export const triangleLimits = { prop: [5000, 75000], character: [30000, 120000], creature: [10000, 40000] };
+export const triangleLimits = { prop: [5000, 75000], character: [30000, 120000], creature: [20000, 120000] };
 
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const json = file => JSON.parse(readFileSync(file, 'utf8'));

@@ -30,10 +30,11 @@ kind are in the `KINDS` table:
 | --- | ---: | ---: | ---: |
 | Prop | 5,000 | 192 | 2048 |
 | Character | 30,000 | 512 | 4096 |
-| Creature | 10,000 | 192 | 2048 |
+| Creature | 20,000 | 512 | 2048 |
 
 Props stay low because the baked normal map carries the detail. Characters need more triangles and a finer grid,
-or faces turn to mush up close.
+or faces turn to mush up close. Creatures need the finer grid as well: at 192 a wolf's toes and a centaur's fingers fuse,
+and more triangles don't bring them back.
 
 The rebuild wraps both sides of every wall, so a closed object gets a second layer inside that nobody can see.
 For props, `drop_hidden` in `simplify.py` removes what no ray from outside reaches, before simplifying. That nearly doubles the
