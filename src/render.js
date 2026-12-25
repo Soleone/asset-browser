@@ -1,4 +1,3 @@
-import { chromium } from 'playwright-core';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { renderTargets, saveRenders, scene, store } from './catalog.js';
@@ -9,6 +8,8 @@ import { serve } from './server.js';
 // (the page's ?render mode), so assets get pictures with their real materials and animations a sheet of poses,
 // without Unreal. Windows has Edge; elsewhere executablePath names a Chromium.
 export async function openRenderer(site, executablePath) {
+  // Loading Playwright takes longer than an import with nothing to draw.
+  const { chromium } = await import('playwright-core');
   const browser = await chromium.launch({ executablePath, channel: executablePath ? undefined : 'msedge',
     // Without a usable GPU, as in WSL, Chromium draws WebGL in software.
     args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
