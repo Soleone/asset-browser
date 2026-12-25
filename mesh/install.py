@@ -1,7 +1,7 @@
 """Installs one model in its folder of MESH_MODELS: python3 install.py trellis2|flux2|flux3|hidream|pixal3d|kimodo|stable-audio <GB on disk>
-Windows needs nothing beforehand but uv; what TRELLIS.2, Pixal3D and Kimodo would compile comes ready-made from
-SUPPLYDROP_WHEELS, a folder or web address. On Linux mesh/setup.sh installs TRELLIS.2, motion/README.md and
-audio/README.md say how to get Kimodo and Stable Audio, and Pixal3D compiles.
+Windows needs nothing beforehand but uv; what TRELLIS.2, Pixal3D and Kimodo would compile comes ready-made (see
+windows/README.md), or from SUPPLYDROP_WHEELS, a folder with builds of your own. On Linux mesh/setup.sh installs
+TRELLIS.2, motion/README.md and audio/README.md say how to get Kimodo and Stable Audio, and Pixal3D compiles.
 Prints "step: ..." lines, and ends with everything it started when stdin closes. Run it again to go on where it stopped:
 until it has finished, the folder holds .installing. The versions are the ones each model was tried with."""
 import hashlib, os, shutil, subprocess, sys, tempfile, urllib.request, zipfile
@@ -19,7 +19,16 @@ PY = python_of(ENV)
 UV = MODELS / "uv.exe" if WINDOWS else shutil.which("uv") or str(Path.home() / ".local/bin/uv")
 # On Windows PyPI only has PyTorch for the processor.
 TORCH = ["--index-url", "https://download.pytorch.org/whl/cu132"] if WINDOWS else []
-WHEELS = os.environ.get("SUPPLYDROP_WHEELS")
+WHEELS = "https://github.com/Soleone/supplydrop/releases/download/windows-wheels-1/"
+WHEEL_FILES = {
+    "coacd": "coacd-1.0.14-cp313-abi3-win_amd64.whl#sha256=d4532ad782e5828a2e104c9b1f3b7a38eb5595e1afa716682f570ca1af01f33b",
+    "cumesh": "cumesh-0.0.1-cp311-cp311-win_amd64.whl#sha256=3e6b5af3015a7de4d23e910f3d1f91d5ee505eb29a053fd82d8d452aa3c21ed1",
+    "flex_gemm": "flex_gemm-1.0.0-cp311-cp311-win_amd64.whl#sha256=d90a13fe02925d098d500566b2756739a529f125c2b4de9dd009254dc6e447b5",
+    "kimodo": "kimodo-1.0.0-cp311-cp311-win_amd64.whl#sha256=0227262a06d6769f51f259e06da857870521835306205e84f583834e2e10cbef",
+    "natten": "natten-0.21.0-cp311-cp311-win_amd64.whl#sha256=7c315bf3b269d3882d880d353f3496aa94f89a008c19574bf60d04630781f135",
+    "o_voxel": "o_voxel-0.0.1-cp311-cp311-win_amd64.whl#sha256=e041bf41f6b5340b0491d58b754409a5521539c4749528c719d118438e4475c6",
+    "py-soma-x": "py_soma_x-0.3.6-py3-none-any.whl#sha256=419d4283f1d9915aa5976a975f5c53e1887aba6e6239adf442990324f01ce32e",
+}
 DIFFUSERS = "https://github.com/huggingface/diffusers/archive/a83cd629b88fae29b533e7eb52909a3a669ae506.zip"
 BLENDER = ("https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip",
            "7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005")
@@ -41,9 +50,10 @@ def pip(*packages, python=PY, **env):
 
 def wheels(*names, python=PY):
     """Builds of our own, for this Python."""
-    if not WHEELS:
-        sys.exit("The parts of this model for Windows aren't published yet")
-    pip("--no-index", "--no-deps", "--find-links", WHEELS, *names, python=python)
+    if own := os.environ.get("SUPPLYDROP_WHEELS"):
+        pip("--no-index", "--no-deps", "--find-links", own, *names, python=python)
+    else:
+        pip("--no-deps", *(WHEELS + WHEEL_FILES[name] for name in names), python=python)
 
 
 def unpack(url, target, sha256=None):

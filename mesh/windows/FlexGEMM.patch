@@ -1,0 +1,13 @@
+diff --git a/flex_gemm/kernels/cuda/spconv/sparse_neighbor_map.cu b/flex_gemm/kernels/cuda/spconv/sparse_neighbor_map.cu
+index d1346bb..37c31d3 100644
+--- a/flex_gemm/kernels/cuda/spconv/sparse_neighbor_map.cu
++++ b/flex_gemm/kernels/cuda/spconv/sparse_neighbor_map.cu
+@@ -324,7 +324,7 @@ torch::Tensor expand_unique_build_sparse_conv_out_coords(
+             Dw, Dh, Dd,
+             in_coords.data_ptr<int32_t>(),
+             expanded_start.data_ptr<int64_t>(),
+-            expanded_keys.data_ptr<T>(),
++            expanded_keys.template data_ptr<T>(),
+             serialize_func
+         );
+ 

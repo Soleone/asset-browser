@@ -1,0 +1,116 @@
+diff --git a/csrc/CMakeLists.txt b/csrc/CMakeLists.txt
+index 2945a65..bc52a05 100644
+--- a/csrc/CMakeLists.txt
++++ b/csrc/CMakeLists.txt
+@@ -70,7 +70,11 @@ endif()
+ 
+ set(CMAKE_C_FLAGS    "${CMAKE_C_FLAGS}")
+ set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -std=c++17")
+-set(CMAKE_CUDA_FLAGS "-Xcompiler -Wall -ldl")
++if(NATTEN_IS_WINDOWS)
++  set(CMAKE_CUDA_FLAGS "-Xcompiler /W0")
++else()
++  set(CMAKE_CUDA_FLAGS "-Xcompiler -Wall -ldl")
++endif()
+ 
+ set(CMAKE_C_FLAGS_DEBUG    "${CMAKE_C_FLAGS_DEBUG}    -Wall -O0")
+ set(CMAKE_CXX_FLAGS_DEBUG  "${CMAKE_CXX_FLAGS_DEBUG}  -Wall -O0")
+@@ -79,8 +83,10 @@ set(CMAKE_CUDA_FLAGS_DEBUG "-O0 -G -Xcompiler -Wall")
+ set(CMAKE_CXX_STANDARD "${CXX_STD}")
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
+-set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Xcompiler=-Wconversion")
+-set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Xcompiler=-fno-strict-aliasing")
++if(NOT NATTEN_IS_WINDOWS)
++  set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Xcompiler=-Wconversion")
++  set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Xcompiler=-fno-strict-aliasing")
++endif()
+ set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --use_fast_math")
+ set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --extended-lambda")
+ set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -ftemplate-backtrace-limit=0")
+@@ -97,12 +103,12 @@ set(CMAKE_CUDA_FLAGS_RELEASE "${CMAKE_CUDA_FLAGS_RELEASE} --use_fast_math")
+ 
+ if(${NATTEN_IS_WINDOWS})
+   # Copied from xformers
+-  set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} /MP /Zc:lambda /Zc:preprocessor")
+-  set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Xcompiler /Zc:lambda -Xcompiler /Zc:preprocessor")
+-  set(CMAKE_CXX_FLAGS_DEBUG  "${CMAKE_CXX_FLAGS_DEBUG} /MP /Zc:lambda /Zc:preprocessor")
+-  set(CMAKE_CUDA_FLAGS_DEBUG "-Xcompiler /Zc:lambda -Xcompiler /Zc:preprocessor")
+-  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /MP /Zc:lambda /Zc:preprocessor")
+-  set(CMAKE_CUDA_FLAGS_RELEASE "${CMAKE_CUDA_FLAGS_RELEASE} -Xcompiler /Zc:lambda -Xcompiler /Zc:preprocessor")
++  set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} /MP /Zc:lambda /Zc:preprocessor /Zc:__cplusplus")
++  set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Xcompiler /Zc:lambda -Xcompiler /Zc:preprocessor -Xcompiler /Zc:__cplusplus")
++  set(CMAKE_CXX_FLAGS_DEBUG  "${CMAKE_CXX_FLAGS_DEBUG} /MP /Zc:lambda /Zc:preprocessor /Zc:__cplusplus")
++  set(CMAKE_CUDA_FLAGS_DEBUG "-Xcompiler /Zc:lambda -Xcompiler /Zc:preprocessor -Xcompiler /Zc:__cplusplus")
++  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /MP /Zc:lambda /Zc:preprocessor /Zc:__cplusplus")
++  set(CMAKE_CUDA_FLAGS_RELEASE "${CMAKE_CUDA_FLAGS_RELEASE} -Xcompiler /Zc:lambda -Xcompiler /Zc:preprocessor -Xcompiler /Zc:__cplusplus")
+ 
+   # TODO: MSVC can't build without /bigobj since FNA-backward
+   # Those lambda expressions we use for handling memory planning
+diff --git a/csrc/include/natten/cuda/fmha_blackwell/kernel/sm100_fmha_bwd_kernel_tma_warpspecialized.hpp b/csrc/include/natten/cuda/fmha_blackwell/kernel/sm100_fmha_bwd_kernel_tma_warpspecialized.hpp
+index 6580e65..c0741d0 100644
+--- a/csrc/include/natten/cuda/fmha_blackwell/kernel/sm100_fmha_bwd_kernel_tma_warpspecialized.hpp
++++ b/csrc/include/natten/cuda/fmha_blackwell/kernel/sm100_fmha_bwd_kernel_tma_warpspecialized.hpp
+@@ -233,6 +233,9 @@ struct Sm100FmhaBwdKernelTmaWarpSpecialized {
+   using PipelineMmaComputeDKDV = PipelineUmmaAsync<2>;
+   static constexpr int kStagesReduceTmaStore = 2;
+   using PipelineReduceTmaStore = PipelineTmaStore<kStagesReduceTmaStore>;
++  // MSVC can't name these in the parameters of reduce.
++  using ReduceDQState = typename PipelineMmaReduceDQ::PipelineState;
++  using ReduceStoreState = cutlass::PipelineState<kStagesReduceTmaStore>;
+ 
+   struct PipelineStorage {
+     alignas(16) typename PipelineLoadMmaQ::SharedStorage load_mma_q;
+@@ -1545,10 +1548,10 @@ struct Sm100FmhaBwdKernelTmaWarpSpecialized {
+       MainloopParams const& mainloop_params,
+       TensorStorage& shared_tensors,
+       PipelineMmaReduceDQ& pipeline_mma_reduce_dq,
+-      typename PipelineMmaReduceDQ::PipelineState&
++      ReduceDQState&
+           pipeline_mma_reduce_dq_consumer_state,
+       PipelineReduceTmaStore& pipeline_reduce_tma_store,
+-      typename PipelineReduceTmaStore::PipelineState&
++      ReduceStoreState&
+           pipeline_reduce_tma_store_producer_state) {
+     using X = Underscore;
+ 
+diff --git a/csrc/include/natten/cuda/fna_blackwell/kernel/sm100_fna_bwd_kernel_tma_warpspecialized.hpp b/csrc/include/natten/cuda/fna_blackwell/kernel/sm100_fna_bwd_kernel_tma_warpspecialized.hpp
+index 143ce48..f6d7dd8 100644
+--- a/csrc/include/natten/cuda/fna_blackwell/kernel/sm100_fna_bwd_kernel_tma_warpspecialized.hpp
++++ b/csrc/include/natten/cuda/fna_blackwell/kernel/sm100_fna_bwd_kernel_tma_warpspecialized.hpp
+@@ -251,6 +251,9 @@ struct Sm100FnaBwdKernelTmaWarpSpecialized {
+   using PipelineMmaComputeDKDV = PipelineUmmaAsync<2>;
+   static constexpr int kStagesReduceTmaStore = 2;
+   using PipelineReduceTmaStore = PipelineTmaStore<kStagesReduceTmaStore>;
++  // MSVC can't name these in the parameters of reduce.
++  using ReduceDQState = typename PipelineMmaReduceDQ::PipelineState;
++  using ReduceStoreState = cutlass::PipelineState<kStagesReduceTmaStore>;
+ 
+   struct PipelineStorage {
+     alignas(16) typename PipelineLoadMmaQ::SharedStorage load_mma_q;
+@@ -1638,10 +1641,10 @@ struct Sm100FnaBwdKernelTmaWarpSpecialized {
+       MainloopParams const& mainloop_params,
+       TensorStorage& shared_tensors,
+       PipelineMmaReduceDQ& pipeline_mma_reduce_dq,
+-      typename PipelineMmaReduceDQ::PipelineState&
++      ReduceDQState&
+           pipeline_mma_reduce_dq_consumer_state,
+       PipelineReduceTmaStore& pipeline_reduce_tma_store,
+-      typename PipelineReduceTmaStore::PipelineState&
++      ReduceStoreState&
+           pipeline_reduce_tma_store_producer_state) {
+     using X = Underscore;
+ 
+diff --git a/csrc/include/natten/helpers.h b/csrc/include/natten/helpers.h
+index 06042c9..e495d43 100644
+--- a/csrc/include/natten/helpers.h
++++ b/csrc/include/natten/helpers.h
+@@ -25,7 +25,7 @@
+ #include <ATen/ATen.h>
+ 
+ #define CHECK_CONTIGUOUS(x)                                     \
+-  TORCH_CHECK(not x.is_sparse(), #x " must be a dense tensor"); \
++  TORCH_CHECK(!x.is_sparse(), #x " must be a dense tensor"); \
+   TORCH_CHECK(x.is_contiguous(), #x " must be contiguous");
+ 
+ #define CHECK_CUDA(x) \

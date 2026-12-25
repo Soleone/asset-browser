@@ -1,0 +1,317 @@
+diff --git a/include/cpu/api_cpu.h b/include/cpu/api_cpu.h
+index 4283e79..86c726c 100644
+--- a/include/cpu/api_cpu.h
++++ b/include/cpu/api_cpu.h
+@@ -15,7 +15,7 @@
+ 
+ namespace py = pybind11;
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ static py::array_t<int> fill_holes(
+     py::array_t<float, py::array::c_style | py::array::forcecast> vertices,
+diff --git a/include/cpu/decimation.h b/include/cpu/decimation.h
+index 82d5936..5f569b2 100644
+--- a/include/cpu/decimation.h
++++ b/include/cpu/decimation.h
+@@ -13,7 +13,7 @@
+ 
+ #include <Eigen/Dense>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ namespace cpu {
+ namespace qd {
+ 
+diff --git a/include/cpu/fill_holes.h b/include/cpu/fill_holes.h
+index 78f0500..903d6fb 100644
+--- a/include/cpu/fill_holes.h
++++ b/include/cpu/fill_holes.h
+@@ -11,7 +11,7 @@
+ 
+ #include <Eigen/Dense>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ namespace cpu {
+ 
+ using Vec3f = Eigen::Vector3f;
+diff --git a/include/cpu/hashtable.h b/include/cpu/hashtable.h
+index 85cf928..e853f6c 100644
+--- a/include/cpu/hashtable.h
++++ b/include/cpu/hashtable.h
+@@ -4,7 +4,7 @@
+ #include <vector>
+ #include <algorithm>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ // --- N-dim integer static hash table (CPU) ---
+ // This mirrors the CUDA version in include/gpu/hashtable.cuh, but operates on host memory.
+diff --git a/include/cpu/merge_vertices.h b/include/cpu/merge_vertices.h
+index 2e5a160..fb5d7d6 100644
+--- a/include/cpu/merge_vertices.h
++++ b/include/cpu/merge_vertices.h
+@@ -11,7 +11,7 @@
+ 
+ #include <Eigen/Dense>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ namespace cpu {
+ 
+ using Vec3f = Eigen::Vector3f;
+diff --git a/include/cpu/spmc.h b/include/cpu/spmc.h
+index 0b74ba2..a13f674 100644
+--- a/include/cpu/spmc.h
++++ b/include/cpu/spmc.h
+@@ -11,7 +11,7 @@
+ // CPU implementation of the same sparse marching cubes algorithm
+ // as include/cubvh/spcumc.cuh, but using standard C++ containers.
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ namespace cpu {
+ 
+ // Types mirroring CUDA version
+diff --git a/include/gpu/api_gpu.h b/include/gpu/api_gpu.h
+index 7dee8a2..b9998eb 100644
+--- a/include/gpu/api_gpu.h
++++ b/include/gpu/api_gpu.h
+@@ -13,7 +13,7 @@ using namespace Eigen;
+ using Verts = Matrix<float, Dynamic, 3, RowMajor>;
+ using Trigs = Matrix<uint32_t, Dynamic, 3, RowMajor>;
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ // abstract class of raytracer
+ class cuBVH {
+diff --git a/include/gpu/bounding_box.cuh b/include/gpu/bounding_box.cuh
+index 0cce8bc..9d34863 100644
+--- a/include/gpu/bounding_box.cuh
++++ b/include/gpu/bounding_box.cuh
+@@ -3,7 +3,7 @@
+ #include <gpu/common.h>
+ #include <gpu/triangle.cuh>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ // POD layout (min, max) is a serialization contract; do not reorder.
+ struct BoundingBox {
+diff --git a/include/gpu/bvh.cuh b/include/gpu/bvh.cuh
+index bafa5b1..8a8204b 100644
+--- a/include/gpu/bvh.cuh
++++ b/include/gpu/bvh.cuh
+@@ -12,7 +12,7 @@
+ 
+ #include <torch/torch.h>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ // Node encoding (a serialization contract: previously saved node arrays
+ // must keep loading and traversing identically):
+diff --git a/include/gpu/common.h b/include/gpu/common.h
+index 7141896..a1fa9a8 100644
+--- a/include/gpu/common.h
++++ b/include/gpu/common.h
+@@ -14,7 +14,7 @@
+ 
+ #include <Eigen/Dense>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ constexpr float PI = 3.14159265358979323846f;
+ constexpr float SQRT2 = 1.41421356237309504880f;
+diff --git a/include/gpu/gpu_memory.h b/include/gpu/gpu_memory.h
+index 8510da5..dddbd0c 100644
+--- a/include/gpu/gpu_memory.h
++++ b/include/gpu/gpu_memory.h
+@@ -47,7 +47,7 @@
+     } while(0)
+ 
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ #define DEBUG_GUARD_SIZE 0
+ 
+diff --git a/include/gpu/hashtable.cuh b/include/gpu/hashtable.cuh
+index 3fd2d25..ef1c496 100644
+--- a/include/gpu/hashtable.cuh
++++ b/include/gpu/hashtable.cuh
+@@ -3,7 +3,7 @@
+ #include <gpu/common.h>
+ #include <gpu/gpu_memory.h>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ // --- N-dim integer static hash table ---
+ // This module implements a minimal open-addressed hash table for integer ND coordinates on CUDA.
+diff --git a/include/gpu/pcg32.h b/include/gpu/pcg32.h
+index a135ce1..1b8c56b 100644
+--- a/include/gpu/pcg32.h
++++ b/include/gpu/pcg32.h
+@@ -38,7 +38,7 @@
+ #include <cassert>
+ 
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ /// PCG32 Pseudorandom number generator
+ struct pcg32 {
+diff --git a/include/gpu/triangle.cuh b/include/gpu/triangle.cuh
+index bc673e7..836bb0e 100644
+--- a/include/gpu/triangle.cuh
++++ b/include/gpu/triangle.cuh
+@@ -2,7 +2,7 @@
+ 
+ #include <gpu/common.h>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ // POD layout (a, b, c, id) is a serialization contract; do not reorder.
+ struct Triangle {
+diff --git a/src/api_gpu.cu b/src/api_gpu.cu
+index a561efa..71ce619 100644
+--- a/src/api_gpu.cu
++++ b/src/api_gpu.cu
+@@ -18,7 +18,7 @@ using namespace Eigen;
+ using Verts = Matrix<float, Dynamic, 3, RowMajor>;
+ using Trigs = Matrix<uint32_t, Dynamic, 3, RowMajor>;
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ class cuBVHImpl : public cuBVH {
+ public:
+diff --git a/src/bindings.cpp b/src/bindings.cpp
+index fb82446..6510332 100644
+--- a/src/bindings.cpp
++++ b/src/bindings.cpp
+@@ -9,7 +9,7 @@
+ 
+ 
+ namespace py = pybind11;
+-using namespace cubvh;
++using namespace cumesh::cubvh;
+ 
+ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+ 
+diff --git a/src/bvh.cu b/src/bvh.cu
+index 1328066..6244d6a 100644
+--- a/src/bvh.cu
++++ b/src/bvh.cu
+@@ -2,10 +2,11 @@
+ #include <gpu/pcg32.h>
+ 
+ #include <algorithm>
++#include <future>
+ #include <utility>
+ #include <vector>
+ 
+-namespace cubvh {
++namespace cumesh::cubvh {
+ 
+ using namespace Eigen;
+ 
+@@ -31,9 +32,10 @@ public:
+     // variance, giving 4 contiguous sub-ranges of the (reordered) triangle
+     // vector. Children occupy contiguous node slots.
+     void build(std::vector<Triangle>& triangles, uint32_t n_primitives_per_leaf) override {
++        order(triangles.begin(), triangles.end(), n_primitives_per_leaf, std::max<ptrdiff_t>(triangles.size() / 32, 50000));
++
+         m_nodes.clear();
+         m_nodes.emplace_back();
+-        m_nodes.front().bb = BoundingBox(triangles.begin(), triangles.end());
+ 
+         struct SplitJob {
+             int node;
+@@ -50,9 +52,9 @@ public:
+             TriIt cut[FANOUT + 1];
+             cut[0] = job.begin;
+             cut[4] = job.end;
+-            cut[2] = median_split(cut[0], cut[4]);
+-            cut[1] = median_split(cut[0], cut[2]);
+-            cut[3] = median_split(cut[2], cut[4]);
++            cut[2] = middle(cut[0], cut[4]);
++            cut[1] = middle(cut[0], cut[2]);
++            cut[3] = middle(cut[2], cut[4]);
+ 
+             const int first_child = (int)m_nodes.size();
+             m_nodes[job.node].left_idx = first_child;
+@@ -60,8 +62,8 @@ public:
+ 
+             for (int k = 0; k < FANOUT; ++k) {
+                 TriangleBvhNode child;
+-                child.bb = BoundingBox(cut[k], cut[k + 1]);
+                 if ((uint32_t)(cut[k + 1] - cut[k]) <= n_primitives_per_leaf) {
++                    child.bb = BoundingBox(cut[k], cut[k + 1]);
+                     child.left_idx = -(int)(cut[k] - triangles.begin()) - 1;
+                     child.right_idx = -(int)(cut[k + 1] - triangles.begin()) - 1;
+                 } else {
+@@ -71,6 +73,14 @@ public:
+             }
+         }
+ 
++        // children come after their parent, so going backwards theirs are known first
++        for (auto node = m_nodes.rbegin(); node != m_nodes.rend(); ++node) {
++            for (int c = node->left_idx; c >= 0 && c < node->right_idx; ++c) {
++                node->bb.enlarge(m_nodes[c].bb.min);
++                node->bb.enlarge(m_nodes[c].bb.max);
++            }
++        }
++
+         link_escapes(0, -1);
+     }
+ 
+@@ -362,6 +372,32 @@ public:
+ private:
+     using TriIt = std::vector<Triangle>::iterator;
+ 
++    static TriIt middle(TriIt begin, TriIt end) {
++        return begin + (end - begin) / 2;
++    }
++
++    // Orders the triangles of an inner node and of everything below it. Halves
++    // of over n_parallel triangles get a thread of their own.
++    static void order(TriIt begin, TriIt end, uint32_t n_primitives_per_leaf, ptrdiff_t n_parallel) {
++        const TriIt half = median_split(begin, end);
++        const auto below = [=](TriIt from, TriIt to) {
++            const TriIt quarter = median_split(from, to);
++            for (const auto& [first, last] : {std::make_pair(from, quarter), std::make_pair(quarter, to)}) {
++                if ((uint32_t)(last - first) > n_primitives_per_leaf) {
++                    order(first, last, n_primitives_per_leaf, n_parallel);
++                }
++            }
++        };
++        std::future<void> other;
++        if (half - begin > n_parallel) {
++            other = std::async(std::launch::async, below, begin, half);
++        } else {
++            below(begin, half);
++        }
++        below(half, end);
++        if (other.valid()) other.get();
++    }
++
+     // Partition [begin, end) around the centroid median on the axis of
+     // maximum centroid variance; returns the median iterator.
+     static TriIt median_split(TriIt begin, TriIt end) {
+@@ -380,7 +416,7 @@ private:
+         int axis = 0;
+         variance.maxCoeff(&axis);
+ 
+-        const TriIt median = begin + (end - begin) / 2;
++        const TriIt median = middle(begin, end);
+         std::nth_element(begin, median, end, [axis](const Triangle& lhs, const Triangle& rhs) {
+             return lhs.centroid(axis) < rhs.centroid(axis);
+         });

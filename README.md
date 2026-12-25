@@ -26,7 +26,7 @@ The first time, it asks whether to bring in assets you have, from your Fab libra
 
 ## Make new assets
 
-On Windows with an NVIDIA graphics card, choose **Generate**, pick what you want to make and let it download the models. Then describe a prop, a character, a creature, a motion or a sound, and it is made on your computer. Characters come rigged, creatures also animated. **A set** plans several that belong together, such as "everything on a smuggler's table", and makes them one after the other. Props, characters and creatures need 24 GB of video memory. See [generating props, characters and creatures](docs/supplydrop-guide.md#generate-props-and-characters) and [sounds](docs/supplydrop-guide.md#generate-sounds).
+On Windows with an NVIDIA graphics card, choose **Generate**, pick what you want to make and let it download the models. Then describe a prop, a character, a creature, a motion or a sound, and it is made on your computer. Characters come rigged, creatures also animated. **A set** plans several that belong together, such as "everything on a smuggler's table", and makes them one after the other. Props, characters and creatures need 24 GB of video memory. Some parts of these models have no Windows version, so Supplydrop downloads ones we built; you can also [build your own](mesh/windows/README.md), for example when a new version comes out. See [generating props, characters and creatures](docs/supplydrop-guide.md#generate-props-and-characters) and [sounds](docs/supplydrop-guide.md#generate-sounds).
 
 ## Settings and data
 

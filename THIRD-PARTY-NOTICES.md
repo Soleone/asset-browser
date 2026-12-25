@@ -16,6 +16,10 @@ Supplydrop is under the [MIT License](LICENSE). It includes or builds on the wor
 - The server's packages: a license file in each folder of `node_modules`.
 - Node.js: `NODE-LICENSE.txt`.
 
+## Downloaded when a model is installed on Windows
+
+[Libraries we built for Windows](mesh/windows/README.md): CoACD, CuMesh with cuBVH, FlexGEMM, o_voxel from TRELLIS.2, NATTEN, Kimodo and SOMA-X. Their licenses, and those of the code inside them, are in `licenses.zip` beside [the files](https://github.com/Soleone/supplydrop/releases/tag/windows-wheels-1).
+
 ## Not included
 
 AI models, Blender, ffmpeg, Unreal Engine and Fab content are separate downloads under their own licenses. See the model licenses for [images and meshes](mesh/README.md#licenses), [motion](motion/README.md) and [sound](audio/README.md#model-licenses).
