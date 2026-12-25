@@ -2,20 +2,34 @@ import {
   Activity,
   AudioLines,
   Box,
+  Download,
   FolderDown,
+  Import,
   PawPrint,
   PersonStanding,
   Waves,
   X,
 } from "lucide-react";
 import { useState } from "react";
-import { type MeshSnapshot, changeLoaded, stopFetch, stopGeneration, stopMesh } from "@/api";
+import {
+  type FetchJob,
+  type GenerationJob,
+  type MeshSnapshot,
+  SHOWCASE,
+  changeLoaded,
+  changeModel,
+  stopFetch,
+  stopGeneration,
+  stopImport,
+  stopMesh,
+} from "@/api";
 import { AssetPicture } from "@/AssetGrid";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { elapsed } from "@/FetchActivity";
-import { type ActivityEntry, type activity, byModel } from "@/activity";
+import { type ActivityEntry, activity, byModel, isGeneration } from "@/activity";
 import { Switch } from "@/components/ui/switch";
+import { useImportJob } from "@/import-job";
 import { JobLine, JobSteps, Ticking } from "@/JobProgress";
 import { jobTime, roughly, thisTurn, timeLeft, timeTaken, waitText } from "@/job-time";
 import { modelLabel, usualLoad } from "@/loaded-model";
@@ -28,30 +42,41 @@ const icons = {
   motion: Waves,
   sound: AudioLines,
   fetch: FolderDown,
+  import: Import,
+  model: Download,
 };
-const stops = { sound: stopGeneration, fetch: stopFetch };
+const stops = {
+  sound: stopGeneration,
+  fetch: stopFetch,
+  import: () => stopImport(),
+  model: (id: string) => changeModel("cancel", id.slice("model:".length)),
+};
 
-/** What is being generated or fetched, what comes next and what is ready, from anywhere in the app. */
+/** What is running, queued or recently finished across the app. */
 export function ActivityPanel({
-  jobs: { running, queued, finished },
   state,
+  sounds,
+  fetches,
   onOpen,
   refresh,
 }: {
-  jobs: ReturnType<typeof activity>;
   state: MeshSnapshot | null;
+  sounds: GenerationJob[];
+  fetches: FetchJob[];
   onOpen: (target: NonNullable<ActivityEntry["opens"]>) => Promise<void> | void;
   refresh: () => Promise<void>;
 }) {
+  const importJob = useImportJob(!SHOWCASE);
+  const { running, queued, finished } = activity(state, sounds, fetches, importJob);
   const [open, setOpen] = useState(false);
   const [seenAt, setSeenAt] = useState(() => Number(localStorage.getItem("activitySeenAt") ?? 0));
   const [error, setError] = useState("");
   const working = running.length + queued.length;
   const isNew = ({ endedAt = 0 }: ActivityEntry) => endedAt > seenAt;
   const fresh = finished.filter(isNew).length;
-  // Drawing online, adding and downloading don't need the GPU, so what waits for it only depends on this one.
+  // Drawing online, adding, importing and downloading don't need the GPU, so what waits for it only depends on this one.
   const generating = running.find(({ id }) => id === state?.loaded.running);
-  const shown = generating ?? running.find(({ medium }) => medium !== "fetch");
+  const shown = generating ?? running.find(isGeneration);
 
   const change = (next: boolean) => {
     setOpen(next);
@@ -79,9 +104,9 @@ export function ActivityPanel({
   const stopAll = async () => {
     setError("");
     try {
-      for (const { id, medium, state } of [...queued, ...running])
-        if (medium !== "fetch" && state !== "stopping")
-          await (medium === "sound" ? stopGeneration : stopMesh)(id);
+      for (const entry of [...queued, ...running])
+        if (isGeneration(entry) && entry.state !== "stopping")
+          await (entry.medium === "sound" ? stopGeneration : stopMesh)(entry.id);
     } catch (problem) {
       setError((problem as Error).message);
     } finally {
@@ -141,7 +166,8 @@ export function ActivityPanel({
         )}
         {!working && !finished.length && (
           <p className="p-1.5 text-muted-foreground">
-            Nothing is running. What you generate, add to a project or download shows up here.
+            Nothing is running. What you generate, import, add to a project or download shows up
+            here.
           </p>
         )}
         <ActivityGroup title="Working" note={<AllDone entries={[...running, ...queued]} />}>
@@ -163,7 +189,7 @@ export function ActivityPanel({
               ]
             : queued.map(row)}
         </ActivityGroup>
-        {[...running, ...queued].filter(({ medium }) => medium !== "fetch").length > 1 && (
+        {[...running, ...queued].filter(isGeneration).length > 1 && (
           <Button variant="outline" size="sm" onClick={() => void stopAll()}>
             Stop everything that is generated
           </Button>
@@ -176,7 +202,7 @@ export function ActivityPanel({
 
 /** When everything that is generated is done, unless that can't be told. */
 function AllDone({ entries }: { entries: ActivityEntry[] }) {
-  const jobs = entries.filter(({ medium }) => medium !== "fetch");
+  const jobs = entries.filter(isGeneration);
   if (jobs.length < 2) return null;
   return (
     <Ticking>
@@ -297,7 +323,7 @@ function ActivityRow({
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate font-medium">{entry.title}</span>
-            {entry.state === "running" && entry.medium !== "fetch" && !entry.waits ? (
+            {entry.state === "running" && isGeneration(entry) && !entry.waits ? (
               <span className="text-xs">
                 <JobLine {...entry} />
               </span>
@@ -334,10 +360,10 @@ function ActivityRow({
 }
 
 function EntryStatus({ entry, generating }: { entry: ActivityEntry; generating?: ActivityEntry }) {
-  const { state, medium, status, steps, waits, startedAt, endedAt } = entry;
+  const { state, status, steps, waits, startedAt, endedAt } = entry;
   if (state === "done" && steps?.some((step) => step.endedAt))
     return `${status} · ${timeTaken(steps)}`;
-  if ((state === "queued" || (state === "running" && waits)) && medium !== "fetch")
+  if ((state === "queued" || (state === "running" && waits)) && isGeneration(entry))
     return (
       <Ticking>
         {(now) => waitText(generating && jobTime(thisTurn(generating.steps), now), entry) ?? status}

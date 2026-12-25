@@ -5,7 +5,6 @@ import {
   FolderMinus,
   Import,
   Layers,
-  LoaderCircle,
   NotebookPen,
   Package,
   PanelLeft,
@@ -81,7 +80,6 @@ import { LabelsDialog, type NewLabel } from "@/Labels";
 import { ListControl, ListMenu } from "@/ListControl";
 import { partsOf } from "@/project-nav";
 import type { GeneratePlace } from "@/Generate";
-import { activity } from "@/activity";
 import { ActivityPanel } from "@/ActivityPanel";
 import { useMeshJobs } from "@/mesh-jobs";
 import { useSoundJobs } from "@/sound-jobs";
@@ -917,25 +915,21 @@ export function App() {
                     setImportOpen(true);
                   }}
                 >
-                  {importSummary.active ? (
-                    <LoaderCircle
-                      data-icon="inline-start"
-                      className="motion-safe:animate-spin"
-                      aria-hidden
-                    />
-                  ) : (
-                    <Import data-icon="inline-start" />
-                  )}
-                  <span className={importSummary.active ? "" : "max-2xl:hidden"}>
-                    {importSummary.active ? "Importing" : "Import"}
-                  </span>
+                  <Import data-icon="inline-start" />
+                  <span className="max-2xl:hidden">Import</span>
                 </Button>
               </Tip>
               <ActivityPanel
-                jobs={activity(meshes.state, sounds.state?.jobs ?? [], jobs)}
                 state={meshes.state}
+                sounds={sounds.state?.jobs ?? []}
+                fetches={jobs}
                 onOpen={async (target) => {
                   if (target === "fetches") return setFetchOpen(true);
+                  if (target === "import") {
+                    importSeenWhenOpened.current = { brought, endedAt: importEnded };
+                    return setImportOpen(true);
+                  }
+                  if (target === "models") return openSettings("generation");
                   if ("pack" in target) return setOpen(await loadAsset(target.pack, target.path));
                   openGenerate({ asset: undefined, ...target });
                 }}
@@ -1138,7 +1132,12 @@ export function App() {
             )}
           {settings && (
             <Suspense fallback={null}>
-              <Settings tab={settingsTab} meshes={meshes} onChange={refreshSettings} />
+              <Settings
+                tab={settingsTab}
+                onTab={setSettingsTab}
+                meshes={meshes}
+                onChange={refreshSettings}
+              />
             </Suspense>
           )}
           {welcome && browsing && (

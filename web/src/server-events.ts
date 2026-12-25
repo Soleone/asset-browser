@@ -4,6 +4,7 @@ import {
   type FetchJob,
   type GenerationJob,
   type GenerationSnapshot,
+  type ImportJob,
   type ImportSnapshot,
 } from "@/api";
 
@@ -11,7 +12,6 @@ export type ImportFeed = ImportSnapshot & { connected: boolean };
 type ImportSummary = {
   connected: boolean;
   describes: boolean;
-  active: boolean;
   imported: number;
   folderFiles: number;
   endedAt: number | undefined;
@@ -28,7 +28,6 @@ const EMPTY_IMPORT: ImportFeed = {
 const EMPTY_IMPORT_SUMMARY: ImportSummary = {
   connected: false,
   describes: false,
-  active: false,
   imported: 0,
   folderFiles: 0,
   endedAt: undefined,
@@ -42,6 +41,7 @@ let soundFeed = EMPTY_SOUND;
 
 const fetchListeners = new Set<() => void>();
 const importListeners = new Set<() => void>();
+const importJobListeners = new Set<() => void>();
 const importSummaryListeners = new Set<() => void>();
 const soundListeners = new Set<() => void>();
 
@@ -54,14 +54,12 @@ function notify(listeners: Set<() => void>) {
 
 function summarizeImport(feed: ImportFeed): ImportSummary {
   const { job } = feed;
-  const active = job?.state === "running" || job?.state === "stopping";
   const imported = job?.live?.imported ?? 0;
   const folderFiles = job?.live ? job.live.folders.files - job.live.folders.waiting : 0;
   const endedAt = job?.endedAt;
   if (
     importSummary.connected === feed.connected &&
     importSummary.describes === feed.describes &&
-    importSummary.active === active &&
     importSummary.imported === imported &&
     importSummary.folderFiles === folderFiles &&
     importSummary.endedAt === endedAt
@@ -71,16 +69,16 @@ function summarizeImport(feed: ImportFeed): ImportSummary {
   return {
     connected: feed.connected,
     describes: feed.describes,
-    active,
     imported,
     folderFiles,
     endedAt,
   };
 }
 
-function updateImport(next: ImportFeed) {
+function updateImport(next: ImportFeed, jobChanged = false) {
   importFeed = next;
   notify(importListeners);
+  if (jobChanged) notify(importJobListeners);
   const nextSummary = summarizeImport(next);
   if (nextSummary !== importSummary) {
     importSummary = nextSummary;
@@ -105,11 +103,11 @@ function connect() {
     notify(fetchListeners);
   });
   events.addEventListener("import:snapshot", (event: MessageEvent<string>) => {
-    updateImport({ ...JSON.parse(event.data), connected: true });
+    updateImport({ ...JSON.parse(event.data), connected: true }, true);
   });
   events.addEventListener("import:job", (event: MessageEvent<string>) => {
     const job = JSON.parse(event.data);
-    updateImport({ ...importFeed, job });
+    updateImport({ ...importFeed, job }, true);
   });
   events.addEventListener("import:log", (event: MessageEvent<string>) => {
     const line = JSON.parse(event.data);
@@ -167,6 +165,13 @@ export function useImportFeed(enabled = true) {
   return useSyncExternalStore(
     useCallback((listener) => subscribeChannel(importListeners, enabled)(listener), [enabled]),
     () => (enabled ? importFeed : EMPTY_IMPORT),
+  );
+}
+
+export function useImportJob(enabled = true): ImportJob | null {
+  return useSyncExternalStore(
+    useCallback((listener) => subscribeChannel(importJobListeners, enabled)(listener), [enabled]),
+    () => (enabled ? importFeed.job : null),
   );
 }
 

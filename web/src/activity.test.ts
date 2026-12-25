@@ -1,6 +1,14 @@
 import { expect, test } from "vite-plus/test";
-import type { Draft, FetchJob, GenerationJob, LoadedState, MeshJob, MeshSnapshot } from "@/api";
-import { activity, byModel } from "@/activity";
+import type {
+  Draft,
+  FetchJob,
+  GenerationJob,
+  ImportJob,
+  LoadedState,
+  MeshJob,
+  MeshSnapshot,
+} from "@/api";
+import { activity, byModel, isGeneration } from "@/activity";
 
 const draft = (id: string) =>
   ({
@@ -117,5 +125,102 @@ test("generate.queue: waiting jobs show in the order the server runs them, by th
     [0, 95],
     [90, undefined],
     [undefined, 5],
+  ]);
+});
+
+test("generate.activity: imports and model downloads show with their state and open their details", () => {
+  const models = {
+    image: [{ id: "flux2", label: "FLUX.2", progress: "Downloading 2.4 / 12 GB" }],
+    mesh: [{ id: "trellis2", label: "TRELLIS.2", progress: "Waiting for the others" }],
+    motion: [],
+  };
+  const state = {
+    ...snapshot([]),
+    models,
+    move: { progress: "Moving 1 of 2" },
+  } as unknown as MeshSnapshot;
+  const importJob = {
+    state: "running",
+    stage: true,
+    listing: false,
+    startedAt: 10,
+    status: [],
+    live: {
+      imported: 1,
+      waiting: 2,
+      retries: 0,
+      eta: null,
+      editors: [{ editor: 1, title: "Medieval Village", step: "Downloading" }],
+      catalog: [],
+      labeled: 0,
+      perMinute: 0,
+      labelsWaiting: 0,
+      rendered: 0,
+      renderFailed: 0,
+      embedded: 0,
+      embedding: false,
+      folders: { files: 0, waiting: 0, failed: 0 },
+      lanes: [],
+      quota: {},
+    },
+  } as unknown as ImportJob;
+
+  const { running, queued } = activity(state, [], [], importJob);
+  expect(running.map(({ id, status, opens }) => [id, status, opens])).toEqual([
+    ["import:10", "Medieval Village: Downloading", "import"],
+    ["model:flux2", "Downloading 2.4 / 12 GB", "models"],
+    ["model:move", "Moving 1 of 2", "models"],
+  ]);
+  expect(queued.map(({ id, status, opens }) => [id, status, opens])).toEqual([
+    ["model:trellis2", "Waiting for the others", "models"],
+  ]);
+  expect([...running, ...queued].some(isGeneration)).toBe(false);
+});
+
+test("generate.activity-open: finished import and Fab library listing lead to Import", () => {
+  const doneImport = {
+    state: "done",
+    stage: true,
+    listing: false,
+    startedAt: 1,
+    endedAt: 5,
+    status: [],
+    live: {
+      imported: 2,
+      waiting: 0,
+      retries: 0,
+      eta: null,
+      editors: [],
+      catalog: [],
+      labeled: 0,
+      perMinute: 0,
+      labelsWaiting: 0,
+      rendered: 0,
+      renderFailed: 0,
+      embedded: 0,
+      embedding: false,
+      folders: { files: 0, waiting: 0, failed: 0 },
+      lanes: [],
+      quota: {},
+    },
+  } as unknown as ImportJob;
+  const listing = {
+    state: "running",
+    stage: false,
+    listing: true,
+    startedAt: 2,
+    status: [],
+  } as unknown as ImportJob;
+
+  expect(activity(null, [], [], doneImport).finished).toMatchObject([
+    { id: "import:1", title: "Import", status: "2 packs imported", opens: "import" },
+  ]);
+  expect(activity(null, [], [], listing).running).toMatchObject([
+    {
+      id: "import:2",
+      title: "Fab library",
+      status: "Looking through your Fab library",
+      opens: "import",
+    },
   ]);
 });

@@ -1,4 +1,13 @@
-import type { Draft, FetchJob, GenerationJob, JobStep, MeshJob, MeshSnapshot } from "@/api";
+import type {
+  Draft,
+  FetchJob,
+  GenerationJob,
+  ImportJob,
+  ImportLive,
+  JobStep,
+  MeshJob,
+  MeshSnapshot,
+} from "@/api";
 import { fetchSummary } from "@/FetchActivity";
 import type { GeneratePlace } from "@/Generate";
 import { usualTotal } from "@/job-time";
@@ -7,7 +16,7 @@ import { draftState, draftStatus, draftTitle, motionStatus } from "@/mesh-jobs";
 /** One line of the Activity panel. */
 export type ActivityEntry = {
   id: string;
-  medium: "prop" | "character" | "creature" | "motion" | "sound" | "fetch";
+  medium: "prop" | "character" | "creature" | "motion" | "sound" | "fetch" | "import" | "model";
   title: string;
   /** Its progress, or once ended what it needs from the user. */
   status: string;
@@ -25,9 +34,13 @@ export type ActivityEntry = {
   ahead?: number;
   takes?: number;
   draft?: Draft;
-  /** Where its result is: a place in Generate, an asset in a pack, or the details of fetches. */
-  opens?: Partial<GeneratePlace> | { pack: string; path: string } | "fetches";
+  /** Where its result is: a place in Generate, an asset in a pack, or a details view. */
+  opens?: Partial<GeneratePlace> | { pack: string; path: string } | "fetches" | "import" | "models";
 };
+
+/** Generation jobs share the GPU queue, its ETA and "Stop everything that is generated". */
+export const isGeneration = ({ medium }: Pick<ActivityEntry, "medium">) =>
+  medium !== "fetch" && medium !== "import" && medium !== "model";
 
 const RECENT = 10;
 
@@ -100,11 +113,103 @@ function fetchEntry(job: FetchJob): ActivityEntry {
   };
 }
 
-/** Everything the server works on by where it stands. Fetches wait in a line of their own, newest first, after the rest. */
+function importRunningStatus(live: ImportLive | undefined): string {
+  if (!live) return "Importing";
+  const working = [...live.editors, ...live.catalog].filter((pack) => pack.title);
+  if (working.length === 1) return `${working[0]!.title}: ${working[0]!.step}`;
+  if (working.length > 1) return `${working[0]!.title} and ${working.length - 1} more`;
+  if (live.embedding) return "Making assets searchable";
+  if (live.labelsWaiting) {
+    return `${live.labeled.toLocaleString()} described, ${live.labelsWaiting.toLocaleString()} waiting`;
+  }
+  if (live.folders.waiting) {
+    const ready = live.folders.files - live.folders.waiting;
+    return `${ready.toLocaleString()} of ${live.folders.files.toLocaleString()} files ready`;
+  }
+  if (live.imported) {
+    return `${live.imported.toLocaleString()} ${live.imported === 1 ? "pack" : "packs"} imported`;
+  }
+  return "Importing";
+}
+
+function importDoneStatus(live: ImportLive | undefined): string {
+  if (!live) return "Finished";
+  const parts = [
+    live.imported &&
+      `${live.imported.toLocaleString()} ${live.imported === 1 ? "pack" : "packs"} imported`,
+    live.folders.files &&
+      `${(live.folders.files - live.folders.waiting - live.folders.failed).toLocaleString()} of ${live.folders.files.toLocaleString()} files ready`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "Finished";
+}
+
+function importEntry(job: ImportJob): ActivityEntry {
+  const status =
+    job.state === "failed"
+      ? (job.error ?? "Failed")
+      : job.state === "stopping"
+        ? "Stopping"
+        : job.listing
+          ? job.state === "done"
+            ? "Listed"
+            : job.state === "stopped"
+              ? "Stopped"
+              : "Looking through your Fab library"
+          : job.state === "running"
+            ? importRunningStatus(job.live)
+            : job.state === "stopped"
+              ? "Stopped"
+              : importDoneStatus(job.live);
+  return {
+    id: `import:${job.startedAt}`,
+    medium: "import",
+    title: job.listing ? "Fab library" : "Import",
+    status,
+    state: job.state,
+    startedAt: job.startedAt,
+    endedAt: job.endedAt,
+    opens: "import",
+  };
+}
+
+function modelEntries(meshes: MeshSnapshot | null): ActivityEntry[] {
+  if (!meshes) return [];
+  const entries: ActivityEntry[] = [];
+  for (const model of Object.values(meshes.models ?? {}).flat()) {
+    if (!model.progress) continue;
+    entries.push({
+      id: `model:${model.id}`,
+      medium: "model",
+      title: model.label,
+      status: model.progress,
+      state:
+        model.progress === "Waiting for the others"
+          ? "queued"
+          : model.progress === "Stopping"
+            ? "stopping"
+            : "running",
+      opens: "models",
+    });
+  }
+  if (meshes.move?.progress) {
+    entries.push({
+      id: "model:move",
+      medium: "model",
+      title: "Move models",
+      status: meshes.move.progress,
+      state: meshes.move.progress === "Stopping" ? "stopping" : "running",
+      opens: "models",
+    });
+  }
+  return entries;
+}
+
+/** Everything the server works on by where it stands. Fetches, imports and model downloads run in their own lanes. */
 export function activity(
   meshes: MeshSnapshot | null,
   sounds: GenerationJob[],
   fetches: FetchJob[],
+  importJob: ImportJob | null = null,
 ) {
   const entries = [
     ...sounds.map(soundEntry),
@@ -113,6 +218,8 @@ export function activity(
       .filter(({ action }) => action !== "inspect")
       .flatMap((job) => meshEntry(job, meshes!) ?? []),
     ...fetches.toReversed().map(fetchEntry),
+    ...(importJob ? [importEntry(importJob)] : []),
+    ...modelEntries(meshes),
   ];
   const active = entries.filter(({ endedAt }) => !endedAt);
   let ahead: number | undefined = 0;
@@ -126,7 +233,11 @@ export function activity(
   );
   const at = ({ id }: ActivityEntry) => order.get(id)?.at ?? Infinity;
   const queued = active
-    .filter(({ state, startedAt }) => state === "queued" || (state === "stopping" && !startedAt))
+    .filter(
+      (entry) =>
+        entry.state === "queued" ||
+        (entry.state === "stopping" && !entry.startedAt && isGeneration(entry)),
+    )
     .map((entry) => ({ takes: usualTotal(entry.steps), ...entry, ...order.get(entry.id) }))
     .sort((a, b) => at(a) - at(b) || (a.queuedAt ?? Infinity) - (b.queuedAt ?? Infinity) || 0);
   // An asset or motion counts once: by the job that works on it, otherwise by its last one.

@@ -25,10 +25,12 @@ export type SettingsTab = "agent" | "unreal" | "generation" | "files";
 /** Everything that differs between computers and people, in place of the settings file. */
 export function Settings({
   tab,
+  onTab,
   meshes,
   onChange,
 }: {
   tab: SettingsTab;
+  onTab: (tab: SettingsTab) => void;
   meshes: { state: MeshSnapshot | null; refresh: () => Promise<void> };
   /** Settings changed, and with them what the other views can do. */
   onChange: () => void;
@@ -46,7 +48,7 @@ export function Settings({
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 p-4 py-8">
       <h1 className="text-2xl font-semibold">Settings</h1>
-      <Tabs defaultValue={tab}>
+      <Tabs value={tab} onValueChange={(next) => onTab(next as SettingsTab)}>
         <TabsList aria-label="Settings">
           <TabsTrigger value="agent">Agent</TabsTrigger>
           <TabsTrigger value="unreal">Unreal and Fab</TabsTrigger>
