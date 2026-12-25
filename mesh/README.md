@@ -34,7 +34,18 @@ kind are in the `KINDS` table:
 
 Props stay low because the baked normal map carries the detail. Characters need more triangles and a finer grid,
 or faces turn to mush up close. Creatures need the finer grid as well: at 192 a wolf's toes and a centaur's fingers fuse,
-and more triangles don't bring them back.
+and more triangles don't bring them back. The page starts creatures at 40,000: the rig replaces the generated wings, which
+take about half of a dragon's.
+
+What that costs in a game, measured with 24 running wolves at 1440p on an RTX 4090, in GPU ms per frame (empty room 4.02):
+
+| Triangles | 20k | 40k | 60k | 120k |
+| --- | ---: | ---: | ---: | ---: |
+| Normal mesh | 4.63 | 4.79 | 4.88 | 5.20 |
+| Nanite | 5.04 | 5.16 | 5.30 | 5.59 |
+
+Nanite also took about 820 MB more video memory, so creatures are normal meshes. Part of that is a fixed cost that a game already
+using Nanite has paid. A finer grid doesn't help small props: with the normal map 192 and 512 look alike, and 384 tore holes in thin soil.
 
 The rebuild wraps both sides of every wall, so a closed object gets a second layer inside that nobody can see.
 For props, `drop_hidden` in `simplify.py` removes what no ray from outside reaches, before simplifying. That nearly doubles the
@@ -96,7 +107,7 @@ one two-sided material per project, `Generated/M_Generated`, whose texture param
 imported instance sets. It is made once and never overwritten, so edits to it show on all generated assets. After changing the exporter or importer,
 check the saved parent graph and linear scalar maps in a fresh project. On characters, check that the imported
 bone tree starts at `root`, not `pelvis`, and includes `ik_foot_root` and `ik_hand_root`. An assigned skeleton
-alone does not prove that Unreal merged the bone tree.
+alone does not prove that Unreal merged the bone tree. The importer leaves assets that exist alone, so import a changed rig under a new name.
 
 ## Creatures
 
@@ -169,8 +180,12 @@ A crab is an insect with claws at the end of its arms and a gait to the side. A 
 
 Centaurs, nagas and arachnes: `waist.py` finds the hands and the shoulders between them, cuts the human off at the
 narrowest place below, and closes the cut. The rest is rigged like a horse, a snake or a spider. `human.py` joins the two again
-and adds the joints and clips of the human half. Five separate fingers get three joints each, with the mannequin's names (`digits` in
-`mitten.py`); other hands close as one. A mesh whose arms or hair have grown together with the body is refused.
+and adds the joints and clips of the human half. A thumb and at least three
+separate fingers get three joints each, with the mannequin's names (`digits` in `mitten.py`); other hands close as one. These hands
+get four times the triangles, so bent fingers stay round. A mesh whose arms or hair have grown together with the body is refused.
+Good fingers start with the picture: over a guide with fists the image model drew four or six, and the mesh made eight of them. The guides now
+have open hands. A vision model shown a whole picture always counts five fingers, so `handFaults` in `src/checks.js` shows it each hand enlarged,
+and prefers pictures where both are right. If none is, the best one is still built.
 
 `heads.py` runs last, on any of these with a neck: it copies the neck and head with their joints, leans the copies apart until
 there is room for all, and lets every head act a little later than the first.
