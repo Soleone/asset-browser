@@ -295,6 +295,40 @@ test('generate.fix: another mesh of a right picture is judged by what was wrong,
   assert.equal(asset().pick.finish, asset().takes.finish[4].id);
 });
 
+test('generate.touch: marked spots are removed or smoothed as another mesh, which waits to be looked at', async t => {
+  const { meshes, pack } = fixture(t);
+  const asset = () => meshes.drafts().drafts[0];
+  const { id } = await meshes.draft({ ...lid, check: false, auto: true, pack: pack.pack });
+  await meshes.wait();
+  const { pick: finished } = asset();
+  const marks = [[0.1, 0.2, 0.3, 0.05]];
+  for (const wrong of [{ mode: 'paint', marks }, { mode: 'remove', marks: [] }, { mode: 'remove', marks: [[0, 0, 0, 0]] }]) {
+    await assert.rejects(meshes.draft({ action: 'touch', id, ...wrong }), /Choose what|Mark 1 to 100/);
+  }
+
+  await meshes.draft({ action: 'touch', id, mode: 'remove', marks });
+  await meshes.wait();
+  await meshes.draft({ action: 'touch', id, mode: 'smooth', marks });
+  await meshes.wait();
+  let { error, takes, pick } = asset();
+  assert.equal(error, undefined);
+  assert.deepEqual(takes.mesh.map(({ touched }) => touched), [undefined, ['remove'], ['remove', 'smooth']]);
+  assert.deepEqual([pick.mesh, pick.finish, takes.finish.length], [takes.mesh[2].id, null, 1]);
+  assert.ok(existsSync(meshes.draftFile(id, pick.mesh, 'scene')));
+  assert.ok(meshes.list().jobs[0].steps.every(({ endedAt }) => endedAt), 'nothing it planned is left over');
+
+  // One that fails leaves what there was, and trying again does the same.
+  await meshes.draft({ action: 'pick', id, step: 'mesh', take: finished.mesh });
+  assert.deepEqual(asset().pick, finished);
+  for (const action of ['touch', 'retry']) {
+    await meshes.draft({ action, id, ...(action === 'touch' && { mode: 'remove', marks: [[0, 0, 0, 9]] }) });
+    await meshes.wait();
+    ({ error, takes, pick } = asset());
+    assert.match(error.message, /most of the mesh/);
+    assert.deepEqual([pick, takes.mesh.length], [finished, 3]);
+  }
+});
+
 test('generate.part: a part of a picture becomes an asset of its own, in the size and style of the whole', async t => {
   const { directory, meshes } = fixture(t);
   await fakeCodex(t, directory);

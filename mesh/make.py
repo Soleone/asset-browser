@@ -340,6 +340,15 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles, back):
     print(json.dumps({"open_edges": notes["open_edges"][str(triangles)]}), flush=True)
 
 
+def touch_up(stem, out, mode, marks):
+    free_gpu()
+    step({"remove": "Removing the marked spots", "smooth": "Smoothing the marked spots"}[mode])
+    made = subprocess.run([str(part) for part in (python_of(TRELLIS / "env"), HERE / "touch_up.py", f"{stem}.ply", f"{out}.ply", mode, marks)],
+                          stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=subprocess.PIPE, text=True)
+    if made.returncode:
+        raise ValueError(made.stderr.strip().rsplit("\n", 1)[-1])
+
+
 def paint_underside(mesh, look):
     step("Painting the underside")
     folder = mesh.parent / "underside"
@@ -656,6 +665,8 @@ def execute(argv):
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
                     {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
                     args.assembly, args.match, args.pivot, args.build, args.heads)
+    elif args.step == "touch":
+        touch_up(args.stem, args.out, args.mode, args.marks)
     elif args.step == "preview":
         step("Preparing animation preview")
         blender("preview.py", args.fbx)
@@ -727,6 +738,11 @@ p.add_argument("--pivot", choices=["stands", "hangs", "wall", "door", "lid"], de
 p.add_argument("--assembly", choices=HUMAN_ASSEMBLIES, default="freeform")
 p.add_argument("--build", choices=(*BUILDS, *REPTILES, *BUGS, *FLYERS, *RUNNERS, "naga", "arachne"), help="the animal a creature is built like")
 p.add_argument("--heads", type=int, choices=(1, 2, 3, 5), default=1, help="how many heads a creature gets, copied from its own")
+p = sub.add_parser("touch")
+p.add_argument("stem", type=Path)
+p.add_argument("out", type=Path)
+p.add_argument("mode", choices=["remove", "smooth"])
+p.add_argument("marks", help="JSON, a list of [x, y, z, radius] in the coordinates of the mesh's .glb")
 p = sub.add_parser("motion")
 p.add_argument("out", type=Path)
 p.add_argument("body", type=Path)

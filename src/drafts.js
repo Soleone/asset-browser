@@ -213,11 +213,17 @@ export function draftStore(root) {
       await run(['cutout', drawn, join(dir, 'cutout', `${id}-back.png`)]);
       return [{ ...take, back: `cutout/${id}-back.png` }];
     },
-    async mesh(draft, dir, { run, through }) {
+    async mesh(draft, dir, { run, through, touch }) {
+      if (touch) {
+        const { warnings, seconds, touched = [], ...before } = picked(draft, 'mesh');
+        const id = randomUUID();
+        await run(['touch', join(dir, 'mesh', before.id), join(dir, 'mesh', id), touch.mode, JSON.stringify(touch.marks)]);
+        return [{ ...before, id, scene: `mesh/${id}.glb`, touched: [...touched, touch.mode], review: undefined }];
+      }
       const cutout = picked(draft, 'cutout');
       const { meshModel, triangles } = draft.settings;
       const quality = draft.skinOf ? undefined : draft.settings.quality;
-      const same = draft.takes.mesh.filter(take => take.from === cutout.id && take.model === meshModel && take.quality === quality);
+      const same = draft.takes.mesh.filter(take => !take.touched && take.from === cutout.id && take.model === meshModel && take.quality === quality);
       const built = [];
       for (;;) {
         const number = same.length + built.length;

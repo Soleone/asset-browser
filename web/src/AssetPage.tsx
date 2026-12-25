@@ -6,12 +6,14 @@ import {
   type DraftStep,
   type DraftTake,
   type Glow,
+  type Mark,
   type MeshQuality,
   type MeshSnapshot,
   type MetahumanOptions,
   type MetahumanPreview,
   type MetahumanPreviewView,
   type Pivot,
+  type TouchMode,
   SHOWCASE,
   changeDraft,
   changePicture,
@@ -27,6 +29,7 @@ import {
   runDraft,
   saveDraft,
   stopMesh,
+  touchMesh,
   takeUrl,
   giveCutout,
 } from "@/api";
@@ -36,6 +39,7 @@ import { CheckResult } from "@/CheckResult";
 import { Button } from "@/components/ui/button";
 import { DirectionProvenance } from "@/DirectionBar";
 import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { elapsed } from "@/FetchActivity";
@@ -126,6 +130,9 @@ export function AssetPage({
   const [sending, setSending] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [previewMode, setPreviewMode] = useState<"unreal" | "motion" | "garment" | null>(null);
+  // The spots marked on a mesh, with the take they are on.
+  const [marked, setMarked] = useState<{ take: string; marks: Mark[] } | null>(null);
+  const [markSize, setMarkSize] = useState(4);
   const step = chosen ?? working ?? reachedStep(draft);
   const form = { ...draft, ...draft.settings, ...edits };
   const change = (next: Partial<typeof form>) => setEdits((previous) => ({ ...previous, ...next }));
@@ -165,6 +172,7 @@ export function AssetPage({
   const takes = draft.takes[step];
   const current = pickedTake(draft, step);
   // Takes made from an earlier pick aren't choices now; picking that one again brings them back.
+  const marks = step === "mesh" && marked && marked.take === current?.id ? marked.marks : undefined;
   const before = draftSteps[draftSteps.indexOf(step) - 1];
   const choices = before ? takes.filter((take) => take.from === draft.pick[before]) : takes;
   const after = draftSteps[draftSteps.indexOf(step) + 1];
@@ -369,6 +377,16 @@ export function AssetPage({
                           key={current.id}
                           url={takeUrl(draft.id, current.id, "scene")}
                           clips={current.clips}
+                          marking={
+                            marks && !locked
+                              ? {
+                                  marks,
+                                  radius: markSize / 100,
+                                  onMark: (mark) =>
+                                    setMarked({ take: current.id, marks: [...marks, mark] }),
+                                }
+                              : undefined
+                          }
                         />
                       </Suspense>
                     )
@@ -497,6 +515,24 @@ export function AssetPage({
               </div>
             )}
 
+            {step === "finish" && draft.pick.mesh && (
+              <div className="flex flex-col gap-2 rounded-xl border bg-card p-4">
+                <Button
+                  variant="outline"
+                  disabled={locked}
+                  onClick={() => {
+                    setMarked({ take: draft.pick.mesh!, marks: [] });
+                    setChosen("mesh");
+                  }}
+                >
+                  Mark a bad spot
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  Removes or smooths only that, such as a lump or a torn tip. Everything else stays
+                  as it is.
+                </p>
+              </div>
+            )}
             {step === "finish" && current && !SHOWCASE && (
               <FixForm
                 key={current.id}
@@ -507,6 +543,21 @@ export function AssetPage({
                   void act(() =>
                     inPicture ? changePicture(draft.id, text, true) : fixMesh(draft.id, text),
                   )
+                }
+              />
+            )}
+            {step === "mesh" && current && (
+              <TouchUp
+                marks={marks}
+                size={markSize}
+                disabled={locked}
+                onSize={setMarkSize}
+                onMarks={(next) => setMarked(next && { take: current.id, marks: next })}
+                onSend={(mode) =>
+                  void act(async () => {
+                    await touchMesh(draft.id, mode, marks!);
+                    setChosen(null);
+                  })
                 }
               />
             )}
@@ -946,6 +997,88 @@ function FixForm({
   );
 }
 
+/** Marks spots on the mesh beside it, to remove or smooth only those. */
+function TouchUp({
+  marks,
+  size,
+  disabled,
+  onSize,
+  onMarks,
+  onSend,
+}: {
+  /** Undefined until the user wants to mark something. */
+  marks?: Mark[];
+  size: number;
+  disabled: boolean;
+  onSize: (size: number) => void;
+  onMarks: (marks: Mark[] | null) => void;
+  onSend: (mode: TouchMode) => void;
+}) {
+  const [mode, setMode] = useState<TouchMode>("remove");
+  if (!marks)
+    return (
+      <div className="flex flex-col gap-2 rounded-xl border bg-card p-4">
+        <Button variant="outline" disabled={disabled} onClick={() => onMarks([])}>
+          Mark a bad spot
+        </Button>
+      </div>
+    );
+  return (
+    <fieldset
+      disabled={disabled}
+      className="flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-4"
+    >
+      <p className="text-sm">Click the bad spot on the mesh. Drag to turn it, scroll to zoom.</p>
+      <div className="flex items-center gap-3 text-sm">
+        <span id="mark-size-label" className="font-medium">
+          Size
+        </span>
+        <Slider
+          aria-labelledby="mark-size-label"
+          className="flex-1"
+          min={1}
+          max={15}
+          step={0.5}
+          value={[size]}
+          onValueChange={(next) => onSize([next].flat()[0])}
+        />
+      </div>
+      <Segments
+        label="What to do with it"
+        items={[
+          { value: "remove", label: "Remove" },
+          { value: "smooth", label: "Smooth" },
+        ]}
+        value={mode}
+        onChange={setMode}
+      />
+      <p className="text-xs text-muted-foreground">
+        {mode === "remove"
+          ? "Cuts out what is red and closes the hole. What it cuts loose goes too, so for a whole part, mark only where it is attached."
+          : "Flattens bumps smaller than the mark."}
+      </p>
+      <div className="flex gap-2">
+        <Button className="flex-1" disabled={!marks.length} onClick={() => onSend(mode)}>
+          {mode === "remove" ? "Remove it" : "Smooth it"}
+        </Button>
+        <Button
+          variant="outline"
+          disabled={!marks.length}
+          onClick={() => onMarks(marks.slice(0, -1))}
+        >
+          Undo
+        </Button>
+        <Button variant="ghost" onClick={() => onMarks(null)}>
+          Cancel
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        The result is another take, so this one stays.
+      </p>
+    </fieldset>
+  );
+}
+
 function MetahumanPreviewPanel({
   options,
   current,
@@ -1103,6 +1236,7 @@ function takeLabels(takes: DraftTake[], step: DraftStep, state: MeshSnapshot) {
     [
       step === "mesh" && `Take ${index + 1}`,
       take.changes?.at(-1) ?? (varies("model") && madeWith({ ...take, quality: undefined }, state)),
+      take.touched && `spot ${take.touched.at(-1) === "remove" ? "removed" : "smoothed"}`,
       varies("quality") && take.quality && `${details[take.quality].toLowerCase()} detail`,
     ]
       .filter(Boolean)

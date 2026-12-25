@@ -70,6 +70,12 @@ async function execute([step, kind, out, ...rest]) {
     process.env.FAKE_OPEN_EDGES = later.join();
     return console.log(JSON.stringify({ open_edges: Number(edges) }));
   }
+  if (step === 'touch') {
+    readFileSync(`${kind}.glb`);
+    if (JSON.parse(rest[1])[0][3] === 9) throw new Error('That would remove most of the mesh. Mark a smaller spot.');
+    console.log('step: Touching it up');
+    return writeFileSync(`${out}.glb`, await scene());
+  }
   mkdirSync(out, { recursive: true });
   if (step === 'images') {
     const [description] = rest;

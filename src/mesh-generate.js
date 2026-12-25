@@ -310,7 +310,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       return back;
     };
     if (job.step !== 'save') {
-      const tools = { run, draw, drawBack, change: job.change, estimateSize: (draft, picture) => estimateSize(job, draft, picture), onStep: step => { job.step = step; } };
+      const tools = { run, draw, drawBack, change: job.change, touch: job.touch, estimateSize: (draft, picture) => estimateSize(job, draft, picture), onStep: step => { job.step = step; } };
       if (job.check && job.auto) await buildChecked(job, tools);
       else {
         await drafts.run(job.draft, job.step, job.auto, tools);
@@ -532,7 +532,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       await useGpu(job, () => runOnGpu(job, work), job.action === 'motion' ? 'kimodo' : undefined);
     } catch (error) {
       if (job.state !== 'stopping') job.error = error.message;
-      if (job.draft && job.error) drafts.note(job.draft, { error: { step: job.step, message: job.error, auto: job.auto, pack: job.pack, change: job.change } });
+      if (job.draft && job.error) drafts.note(job.draft, { error: { step: job.step, message: job.error, auto: job.auto, pack: job.pack, change: job.change, touch: job.touch } });
       // A job the server's end interrupts goes on from where it is.
       if (job.action === 'draft' && !closing.signal.aborted) backToFinished(job);
       if (job.motion && job.error) motions.note(job.motion, { error: job.error });
@@ -599,6 +599,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       cutout: () => [cutout, ...(back && !skinOf && meshModelInfo[meshModel].back ? [backStep(imageModel), { ...cutout, name: 'Cut out its back' }] : [])],
       mesh: () => [skinOf ? { id: 'mesh', name: 'Paint the mesh', turn: 'mesh', time: 'skin', model: 'trellis2' }
         : { id: 'mesh', name: 'Build the mesh', turn: 'mesh', time: `mesh ${meshModel} ${quality}`, model: meshModel }],
+      touch: () => [{ id: 'touch', name: 'Touch up the mesh', turn: 'mesh', time: 'touch' }],
       finish: () => [...(sized ? [] : [sizeStep]),
         { id: 'finish', name: 'Make the game mesh', turn: 'finish', time: ['finish', kind, assembly, underside && 'underside'].filter(Boolean).join(' ') }],
     };
@@ -611,6 +612,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       { id: 'fit', name: 'Put them on Manny', time: 'motion fit' }];
     if (job.action !== 'draft') return [];
     const draft = drafts.get(job.draft);
+    if (job.touch) return madeBy(draft).touch();
     const made = madeBy(job.change ? { ...draft, settings: { ...draft.settings, takes: 1 } } : draft);
     const checked = job.check && job.auto;
     const steps = step === 'save' ? [] : drafts.ahead(draft, step, job.auto)
@@ -632,12 +634,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     return job;
   }
 
-  function startDraft(id, { step, auto, pack, change }) {
+  function startDraft(id, { step, auto, pack, change, touch }) {
     const missing = setup();
     if (missing) throw new Error(missing);
     const { prompt, kind, skinOf, settings, pick } = drafts.get(id);
     // A skin is painted over a shape that is known to be right.
-    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, from: step, before: pick, auto, pack, change, check: settings.check && !skinOf, prompt, kind });
+    return enqueue({ id: randomUUID(), action: 'draft', draft: id, step, from: step, before: pick, auto, pack, change, touch, check: settings.check && !skinOf, prompt, kind });
   }
 
   // Everything but the look comes from the mesh. A skin of a skin belongs to the same original.
@@ -655,7 +657,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   }
 
   // Everything the page and the CLI can do with an asset in progress.
-  async function draft({ action, id, step, take, auto, ok, reason, colors, change, partOf, project, persona, ...input }) {
+  async function draft({ action, id, step, take, auto, ok, reason, colors, change, mode, marks, partOf, project, persona, ...input }) {
     const pack = input.pack === undefined ? undefined : packs.target(input.pack).pack;
     if (pack && !auto && action !== 'save') throw new Error('Choose the pack when saving, or when nothing stops before it');
     if (action === 'new' && input.skinOf) {
@@ -707,6 +709,15 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       startDraft(id, { step: 'mesh', auto: true, pack });
       return drafts.get(id);
     }
+    // A small fault goes without building another mesh. The result is a take to look at.
+    if (action === 'touch') {
+      if (!drafts.get(id).pick.mesh) throw new Error('The mesh comes first');
+      if (!['remove', 'smooth'].includes(mode)) throw new Error('Choose what to do with the marked spots: remove or smooth');
+      if (!Array.isArray(marks) || !marks.length || marks.length > 100
+        || !marks.every(mark => Array.isArray(mark) && mark.length === 4 && mark.every(Number.isFinite) && mark[3] > 0)) throw new Error('Mark 1 to 100 spots, each as x, y, z and radius');
+      startDraft(id, { step: 'mesh', touch: { mode, marks } });
+      return drafts.get(id);
+    }
     if (action === 'run') {
       const before = steps.slice(0, step ? steps.indexOf(step) : 0).find(earlier => !drafts.get(id).pick[earlier]);
       if (before) throw new Error(`The ${before} step comes first`);
@@ -717,7 +728,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     if (action === 'retry') {
       const asset = drafts.get(id);
       const { error } = asset;
-      const rejected = (drafts.picked(asset, 'finish') ?? drafts.picked(asset, 'mesh'))?.review?.ok === false;
+      const rejected = !error?.touch && (drafts.picked(asset, 'finish') ?? drafts.picked(asset, 'mesh'))?.review?.ok === false;
       if (!rejected && !error) throw new Error('Nothing went wrong with that asset');
       startDraft(id, rejected ? { step: 'mesh', auto: true, pack: error?.pack } : error);
       return drafts.get(id);
@@ -737,7 +748,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
         preset, hair, hairColor, motion, prompt: currentDraft.prompt, kind: currentDraft.kind });
       return drafts.get(id);
     }
-    throw new Error('Choose what to do: new, run, retry, change, fix, cutout, pick, review, set, save, metahuman-preview or delete');
+    throw new Error('Choose what to do: new, run, retry, change, fix, touch, cutout, pick, review, set, save, metahuman-preview or delete');
   }
 
   // The designs of a set, for someone to read before any is made.

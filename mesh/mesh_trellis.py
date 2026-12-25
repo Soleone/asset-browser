@@ -22,13 +22,13 @@ os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 # TRELLIS prints notices to stdout. Keep the real one for answers.
 answers = os.fdopen(os.dup(1), "w")
 os.dup2(2, 1)
-import itertools, json, struct, time
+import itertools, json, time
 from hashlib import sha256
 from pathlib import Path
 
 import cumesh
 import full_color
-from simplify import drop_hidden, remesh, simplify
+from simplify import drop_hidden, remesh, save_preview, simplify
 import numpy as np
 import torch
 import trimesh
@@ -40,7 +40,6 @@ MODEL = "TencentARC/Pixal3D" if PIXAL else "microsoft/TRELLIS.2-4B"
 # Reducing to 1M takes as long as reducing to 100k, and keeps detail for the bakes and later exports.
 MASTER_FACES = 1_000_000
 MAX_REBUILT_FACES = 20_000_000
-PREVIEW_FACES = 150_000
 # How closely the colors follow the picture. TRELLIS's own setting is weak and only for part of the way, which left orcs
 # orange and crystals white. Without the rescale dark things lose their accents.
 FOLLOW_PICTURE = {"guidance_strength": 3.0, "guidance_rescale": 0.7, "guidance_interval": [0.0, 1.0]}
@@ -108,39 +107,6 @@ else:
 
 def answer(value):
     print(json.dumps({**value, "gb": round(torch.cuda.memory_reserved() / 2**30, 1)}), file=answers, flush=True)
-
-
-def save_preview(path, vertices, faces, color):
-    """A colored GLB of the detailed surface, light enough for a browser. glTF wants linear colors and Y up."""
-    detailed, detailed_faces = vertices, faces
-    preview = cumesh.CuMesh()
-    preview.init(vertices, faces)
-    vertices, faces = simplify(preview, PREVIEW_FACES)
-    _, face_id, uvw = cumesh.cuBVH(detailed, detailed_faces).unsigned_distance(vertices, return_uvw=True)
-    color = (color[detailed_faces[face_id.long()].long()] * uvw.unsqueeze(-1)).sum(1).clamp(0, 1)
-    linear = torch.where(color <= 0.04045, color / 12.92, ((color + 0.055) / 1.055) ** 2.4)
-    rgba = (torch.cat([linear, torch.ones_like(linear[:, :1])], 1) * 65535).round().cpu().numpy().astype(np.uint16)
-    points = (vertices @ torch.tensor([[1., 0, 0], [0, 0, -1], [0, 1, 0]], device=vertices.device)).cpu().numpy()
-    triangles = faces.cpu().numpy().astype(np.uint32)
-    views, accessors, data = [], [], b""
-    for array, kind, target in ((points.astype(np.float32), "VEC3", 34962), (rgba, "VEC4", 34962),
-                                (triangles.reshape(-1), "SCALAR", 34963)):
-        raw = array.tobytes()
-        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(raw), "target": target})
-        accessors.append({"bufferView": len(views) - 1, "count": len(array), "type": kind,
-                          "componentType": {"float32": 5126, "uint16": 5123, "uint32": 5125}[str(array.dtype)]})
-        data += raw
-    accessors[0] |= {"min": points.min(0).tolist(), "max": points.max(0).tolist()}
-    accessors[1]["normalized"] = True
-    scene = json.dumps({
-        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
-        "materials": [{"pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.8}, "doubleSided": True}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "COLOR_0": 1}, "indices": 2, "material": 0}]}],
-        "buffers": [{"byteLength": len(data)}], "bufferViews": views, "accessors": accessors}).encode()
-    scene += b" " * (-len(scene) % 4)
-    with open(path, "wb") as out:
-        out.write(struct.pack("<4sII", b"glTF", 2, 28 + len(scene) + len(data)))
-        out.write(struct.pack("<I4s", len(scene), b"JSON") + scene + struct.pack("<I4s", len(data), b"BIN\0") + data)
 
 
 def save_grid(path, coords, attrs, turned, moved):

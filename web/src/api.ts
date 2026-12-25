@@ -319,6 +319,8 @@ export type DraftTake = {
   prompt?: string;
   /** What was changed about the picture it was drawn over, oldest first. */
   changes?: string[];
+  /** What was done to marked spots of the mesh, oldest first. */
+  touched?: TouchMode[];
   /** What a check said about it. colors says what is off about them, if anything. */
   review?: {
     ok: boolean;
@@ -461,6 +463,12 @@ export const changePicture = (id: string, change: string, auto?: boolean) =>
   draftAction({ action: "change", id, change, auto });
 /** Builds another mesh from the same picture, that is checked for what was wrong. */
 export const fixMesh = (id: string, change: string) => draftAction({ action: "fix", id, change });
+/** A ball over the picked mesh, in the coordinates of its file: x, y, z and radius. */
+export type Mark = [x: number, y: number, z: number, radius: number];
+export type TouchMode = "remove" | "smooth";
+/** Removes or smooths marked spots of the picked mesh, as another take. */
+export const touchMesh = (id: string, mode: TouchMode, marks: Mark[]) =>
+  draftAction({ action: "touch", id, mode, marks });
 /** Draws one part of the picked picture as an asset of its own, that fits the others. */
 export const createPart = (partOf: string, prompt: string) =>
   draftAction({ action: "new", partOf, prompt });
