@@ -100,8 +100,19 @@ def carried(ways):
         out.append(unit(out[-1] - w * (out[-1] @ w)))
     return np.array(out[::-1])
 
-def along(p, line, flat, steep=False):
-    """For each point: how far along the line it is, and its offsets to the side and up. flat: only straighten in the ground plane."""
+def under(left, ways):
+    """What is up along the line below a human with that left side. Coils leave carried's answer turned against the human; the
+    steep part makes up for it."""
+    up = carried(ways)
+    side = np.cross(ways[0], up[0])
+    twist = np.arctan2(np.cross(side, left) @ ways[0], side @ left)
+    steep = ways[::-1, 2] ** 2
+    twist = (twist * np.cumsum(steep)[::-1] / steep.sum())[:, None]
+    return up * np.cos(twist) + np.cross(ways, up) * np.sin(twist)
+
+def along(p, line, flat, left=None):
+    """For each point: how far along the line it is, and its offsets to the side and up. flat: only straighten in the ground plane.
+    left: the left side of the human it carries, for a line that rises steeply."""
     c = line * [1, 1, 0] if flat else line
     q = p * [1, 1, 0] if flat else p
     t = np.diff(c, axis=0)
@@ -121,7 +132,7 @@ def along(p, line, flat, steep=False):
     at = np.clip(s, 0, u[-1])
     pick = lambda x: np.stack([np.interp(at, u, k) for k in x.T], 1)
     w = unit(pick(way))
-    side = unit(np.cross(w, pick(carried(way)) if steep else [0, 0, 1.0]))
+    side = unit(np.cross(w, pick(under(left, way)) if left is not None else [0, 0, 1.0]))
     off = q - pick(c)
     return (s, (off * side).sum(1), p[:, 2] if flat else (off * np.cross(side, w)).sum(1), u[-1])
 
@@ -202,7 +213,11 @@ def main(src, out, kind):
     body, v, f = load(src)
     if reason := torn(v, f):
         raise Reject(reason)
-    flat, steep = kind == 'lizard', kind == 'naga'
+    flat = kind == 'lizard'
+    left = None
+    if kind == 'naga':
+        human = np.load(out / 'waist.npz')
+        left = unit(human['Left'][0] - human['Right'][0])
     p = surface_points(v, f, 60000)
     line = centreline(p, flat)
     if flat:
@@ -227,22 +242,22 @@ def main(src, out, kind):
             line = resample(bend, len(line))
     for _ in range(0 if flat else 3):
         # move each point to the middle of the slice across it; legs reach out of the slice on both sides
-        s, x, z, whole = along(p, line, False, steep)
+        s, x, z, whole = along(p, line, False, left)
         u = np.linspace(0, whole, len(line))
         near = [abs(s - a) < 0.012 * whole for a in u]
         r = np.array([np.median(np.hypot(x[k], z[k])) if k.sum() > 8 else 0 for k in near])
         r = np.array([np.median(r[max(0, i - 12):i + 13]) for i in range(len(r))])
         w = unit(smooth(np.gradient(line, axis=0), 3))
-        side = unit(np.cross(w, carried(w) if steep else [0, 0, 1.0]))
+        side = unit(np.cross(w, under(left, w) if left is not None else [0, 0, 1.0]))
         up = np.cross(side, w)
         for i, k in enumerate(near):
             k = k & (np.hypot(x, z) < 2.2 * r[i])
             if k.sum() > 8:
                 line[i] += 0.7 * (np.percentile(x[k], [3, 97]).mean() * side[i] + np.percentile(z[k], [3, 97]).mean() * up[i])
         line = resample(smooth(line, 3), len(line))
-    if steep:
+    if left is not None:
         # its front stands up straight below the waist
-        waist = np.load(out / 'waist.npz')['at']
+        waist = human['at']
         below = line[np.linalg.norm(line - waist, axis=1) > 0.14]
         line = resample(smooth(np.r_[waist + np.outer(np.linspace(0, 0.1, 9), [0, 0, -1.0]), resample(below, 111)], 2), len(line))
     # the skull is one bone, so it keeps its shape
@@ -253,7 +268,7 @@ def main(src, out, kind):
     line[:n + 1] = c + ((line[:n + 1] - c) @ w)[:, None] * w
     line = resample(line, len(line))
     raised = (line[0, 2] - line[:, 2].min()) / np.linalg.norm(np.diff(line, axis=0), axis=1).sum()
-    s, x, z, whole = along(v, line, flat, steep)
+    s, x, z, whole = along(v, line, flat, left)
     k = LENGTH / np.ptp(s)
     was = v * k
     v = np.c_[x, s - s.min(), z] * k
