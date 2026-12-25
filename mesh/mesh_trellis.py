@@ -6,8 +6,9 @@ one JSON line; make.py keeps it running between jobs.
 "kind"} builds one take.
 {"skin_of": <high.ply>, "image": <cutout>, "out": <stem>, "seed"} paints an earlier take's surface to match a new
 picture and writes the same files, except the low meshes. TRELLIS only.
-{"head_of": <stem>, "image": <cutout>, "head_image": <cutout of a close-up>, "out": <stem>, "seed", "lows", "low_resolution"}
-builds the head of an earlier take once more from a close-up and puts it on, unless it doesn't fit. TRELLIS only.
+{"head_of": <stem>, "image": <cutout>, "head_image": <cutout of a close-up>, "face": [left, top, size], "out": <stem>, "seed",
+"lows", "low_resolution"} builds the head of an earlier take several times from a close-up and puts the one most like it on, unless
+it doesn't fit. face is where the face is in the close-up, in shares of its width. TRELLIS only.
 
 Writes <stem>.ply (vertex base color), <stem>.material.npy
 (roughness and metallic in PLY vertex order), <stem>.grid.npz (the model's own color grid, which has more detail than
@@ -30,7 +31,7 @@ from pathlib import Path
 
 import cumesh
 import full_color
-from creature import portrait
+from creature import likeness, portrait
 from simplify import drop_hidden, remesh, save_preview, simplify
 import numpy as np
 import torch
@@ -48,6 +49,8 @@ MAX_REBUILT_FACES = 20_000_000
 FOLLOW_PICTURE = {"guidance_strength": 3.0, "guidance_rescale": 0.7, "guidance_interval": [0.0, 1.0]}
 # On a close-up of a face, TRELLIS's own setting is cleaner.
 TRELLIS_FOLLOW = {"guidance_strength": 1.0, "guidance_rescale": 0.0, "guidance_interval": [0.6, 0.9]}
+# Heads built from one close-up: half of the shapes have eyes that no paint gets right, and some paints smear good ones.
+HEAD_SHAPES, HEAD_PAINTS = 4, 2
 # Painting time grows with the square of this. A slatted crate at full detail has 34k cells: two minutes and 18 GB.
 MAX_SKIN_CELLS = 20_000
 if PIXAL:
@@ -96,13 +99,13 @@ else:
 
     ClassifierFreeGuidanceSamplerMixin._inference_model = follow_in_turns
 
-    def reconstruct(pipeline, image, back, seed, type, follow=FOLLOW_PICTURE):
+    def reconstruct(pipeline, image, back, seed, type):
         pipeline.cuda()
         views = [pipeline.preprocess_image(Image.open(view)) for view in (image, back) if view]
         pipeline.get_cond = lambda _, resolution: Trellis2ImageTo3DPipeline.get_cond(pipeline, views, resolution)
         try:
             return pipeline.run(views[0], seed=seed, pipeline_type=type, preprocess_image=False,
-                                tex_slat_sampler_params=follow)[0]
+                                tex_slat_sampler_params=FOLLOW_PICTURE)[0]
         finally:
             del pipeline.get_cond
 
@@ -153,11 +156,12 @@ def make_lows(out, vertices, faces, lows, low_resolution, kind):
     return {"open_edges": open_edges, "grids": {tris: low_resolution for tris in lows}}
 
 
-def make_take(image, back, out, seed, type, lows, low_resolution, kind, follow=None):
-    """Everything one take allocates on the GPU lives in here, so it is freed before the next take starts."""
+def make_take(image, back, out, seed, type, lows, low_resolution, kind, build=None):
+    """Everything one take allocates on the GPU lives in here, so it is freed before the next take starts.
+    build makes the raw surface where the picture alone doesn't."""
     torch.cuda.reset_peak_memory_stats()
     started = time.perf_counter()
-    mesh = reconstruct(pipeline, image, back, seed, type, *([follow] if follow else []))
+    mesh = build() if build else reconstruct(pipeline, image, back, seed, type)
     generate_seconds = time.perf_counter() - started
     # Rebuilding the 14M-face raw surface needs most of a 24 GB card (keeping more than 1M faces pages for minutes),
     # and cumesh allocates outside torch's pool: park the model in RAM and hand back what generation reserved.
@@ -210,9 +214,39 @@ def make_take(image, back, out, seed, type, lows, low_resolution, kind, follow=N
     ply.with_suffix(".json").write_text(json.dumps(stats, indent=2))
 
 
-def make_head(head_of, image, head_image, out, seed, lows, low_resolution):
+@torch.no_grad()
+def closest_head(image, face, seed):
+    """Builds a head several times and returns the one that looks most like its picture."""
+    pipeline.cuda()
+    picture = pipeline.preprocess_image(Image.open(image))
+    coarse, fine = (pipeline.get_cond([picture], resolution) for resolution in (512, 1024))
+    wanted = torch.tensor(np.asarray(picture), dtype=torch.float32, device="cuda") / 255
+    models, closest, least = pipeline.models, None, np.inf
+    for shape_seed in range(seed, seed + HEAD_SHAPES):
+        torch.manual_seed(shape_seed)
+        shape, resolution = pipeline.sample_shape_slat_cascade(
+            coarse, fine, models["shape_slat_flow_model_512"], models["shape_slat_flow_model_1024"], 512, 1024,
+            pipeline.sample_sparse_structure(coarse, 32))
+        view = None
+        for paint in range(HEAD_PAINTS):
+            texture = pipeline.sample_tex_slat(fine, models["tex_slat_flow_model_1024"], shape, TRELLIS_FOLLOW)
+            mesh = pipeline.decode_latent(shape, texture, resolution)[0]
+            points = (mesh.coords + .5) * mesh.voxel_size - .5
+            colors = mesh.attrs[:, pipeline.pbr_attr_layout["base_color"]].clamp(0, 1)
+            view = view or likeness.find_view(points, colors, wanted)
+            off = likeness.difference(points, colors, view, wanted, face)
+            print(f"head: shape {shape_seed}, paint {paint}: off by {off:.2f}", file=sys.stderr)
+            if off < least:
+                closest, least = mesh, off
+            del mesh, points, colors, texture
+            torch.cuda.empty_cache()
+    return closest
+
+
+def make_head(head_of, image, head_image, face, out, seed, lows, low_resolution):
     """Builds the head of the take head_of from a close-up of its picture, and puts it on."""
-    make_take(head_image, None, out, seed, "1024_cascade", [], low_resolution, "creature", TRELLIS_FOLLOW)
+    make_take(head_image, None, out, seed, "1024_cascade", [], low_resolution, "creature",
+              lambda: closest_head(head_image, face, seed))
     started = time.perf_counter()
 
     def load(stem):

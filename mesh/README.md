@@ -178,10 +178,13 @@ share its turns, so that it can coil up and strike. That goes for any animal, so
 
 A crab is an insect with claws at the end of its arms and a gait to the side. A moth's front and hind wing beat as one.
 
-The head of a half-human is a few percent of its mesh, too little for a mouth and eyelids. So `make.py mesh creature --build naga`
-builds it once more: FLUX sharpens a close-up of the cutout, TRELLIS builds that, and `portrait.py` lays it over the head the
-body already has, gives both the tints of the picture and joins them at the bottom of the neck. The pictures therefore show a bare
-neck and hair tied up. A head that doesn't fit is left out. Test it with `$MESH_MODELS/trellis2/env/bin/python test/mesh_portrait_test.py`.
+The head of a half-human is a few percent of its mesh, too little for a mouth and eyelids. So `make.py mesh creature --build
+naga` builds it once more: FLUX sharpens a close-up of the cutout and TRELLIS builds that. About half of its shapes have eyes
+that no paint gets right, so it makes four, each painted twice, and `likeness.py` keeps the one whose face is closest to the
+close-up: in tint, and in lights and darks around the eyes and mouth. `portrait.py` lays that over the head the body already
+has, gives both the tints of the picture and joins them at the bottom of the neck. The pictures therefore show a bare neck and
+hair tied up. A head that doesn't fit is left out. Test them with `$MESH_MODELS/trellis2/env/bin/python
+test/mesh_portrait_test.py` and `mesh_likeness_test.py`.
 
 Centaurs, nagas and arachnes: `waist.py` finds the hands and the shoulders between them, cuts the human off at the
 narrowest place below, and closes the cut. The rest is rigged like a horse, a snake or a spider. `human.py` joins the two again

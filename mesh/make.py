@@ -100,9 +100,11 @@ RUNNERS = {"raptor": "snout", "rex": "snout", "ostrich": "beak"}
 REPTILES = ("lizard", "snake")
 # A human upper body where the head of an animal would be.
 HALF_HUMAN = ("centaur", "naga", "arachne")
-# Where their head and shoulders are in every picture, since all are drawn over the same pose: left, top and size as
+# Where their head and neck are in every picture, since all are drawn over the same pose: left, top and size as
 # shares of its width. The head is then built once more from a close-up of that.
-CLOSE_UPS = {"centaur": (.37, .04, .26), "naga": (.22, .18, .26), "arachne": (.36, .045, .27)}
+CLOSE_UPS = {"centaur": (.414, .045, .19), "naga": (.255, .18, .195), "arachne": (.397, .045, .2)}
+# Where the face is in the close-up, the same way.
+FACES = {"centaur": (.17, .25, .56), "naga": (.2, .04, .58), "arachne": (.2, .35, .62)}
 # Saying more, even about the face, changes who it is.
 CLOSE_UP = ("Sharpen this blurry picture and add fine detail. Change nothing else: the same head, the same face, the same mouth "
             "line, the same colors, the same camera angle. Soft even light, no shiny highlights. Plain light grey background, "
@@ -385,9 +387,9 @@ def build_head(cutout, stem, seed, triangles, build):
         draw("flux2", out=folder, seeds=[seed], pose=folder / "crop.png", prompts={"close": ("" if build == "naga" else TIDY) + CLOSE_UP})
         cut_out(folder / f"close-{seed}.png", folder / "cutout.png", None)
         loaded.load("trellis2")
-        step("Building its head")
-        loaded.ask("trellis2", head_of=stem, image=cutout, head_image=folder / "cutout.png", out=folder / "head", seed=seed,
-                   lows=[triangles], low_resolution=rebuild_grid("creature", triangles, build))
+        step("Building its head several times")
+        loaded.ask("trellis2", head_of=stem, image=cutout, head_image=folder / "cutout.png", face=FACES[build],
+                   out=folder / "head", seed=seed, lows=[triangles], low_resolution=rebuild_grid("creature", triangles, build))
 
 
 def paint_underside(mesh, look):
