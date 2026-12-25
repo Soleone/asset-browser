@@ -33,7 +33,7 @@ const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
 const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.glb': 'model/gltf-binary', '.ogg': 'audio/ogg' };
 const siteTypes = { '.webp': 'image/webp', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2' };
+  '.woff2': 'font/woff2', '.glb': 'model/gltf-binary' };
 
 // The page gets preview URLs, not paths on this machine.
 const pageUrl = file => file && `/previews/${basename(file)}`;

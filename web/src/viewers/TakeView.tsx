@@ -19,7 +19,7 @@ export default function TakeView({ url, clips }: { url: string; clips?: string[]
         resize={{ offsetSize: true }}
       >
         <Suspense fallback={null}>
-          <Fit refit={url} still={!clip}>
+          <Fit refit={`${url}|${clip}`} still={!clip}>
             <Take url={url} clip={clip} wireframe={wireframe} />
           </Fit>
         </Suspense>

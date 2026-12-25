@@ -8,6 +8,7 @@ import {
   createDraft,
 } from "@/api";
 import { BuildField } from "@/BuildField";
+import { BuildPreview } from "@/BuildPreview";
 import { HeadsField } from "@/HeadsField";
 import { type AttachedPicture, readPicture } from "@/attached-picture";
 import { Button } from "@/components/ui/button";
@@ -319,14 +320,17 @@ export function AssetComposer({
         )}
 
         {kind === "creature" && (
-          <BuildField
-            builds={Object.keys(state.creatureBuilds)}
-            value={build}
-            onChange={(picked) => {
-              setBuild(picked);
-              setHeads(picked === "hydra" ? 3 : 1);
-            }}
-          />
+          <div className="flex flex-col gap-3">
+            <BuildField
+              builds={Object.keys(state.creatureBuilds)}
+              value={build}
+              onChange={(picked) => {
+                setBuild(picked);
+                setHeads(picked === "hydra" ? 3 : 1);
+              }}
+            />
+            <BuildPreview build={build} />
+          </div>
         )}
         {kind === "creature" && manyHeaded && (
           <HeadsField counts={state.headCounts} value={heads} onChange={setHeads} />

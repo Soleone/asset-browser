@@ -180,6 +180,9 @@ rig and animation by tomkranis, glTF conversion by AsoboStudio and scurest
 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). What is made from it needs that credit; it is saved with each
 creature on four upright legs; the others use none of it.
 
+The form for a new creature shows a grey one of the chosen build. When a build is added, or its shape or clips change, make its
+preview again from a finished creature: `node scripts/creature-preview.mjs wolf path/to/rigged.glb`.
+
 ## Timing
 
 Measured on an RTX 4090 with the Unreal editor closed, with the weights on WSL's own disk (setup step 6):

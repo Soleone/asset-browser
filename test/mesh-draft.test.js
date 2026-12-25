@@ -421,3 +421,12 @@ test('generate.picture: a picture brought along is built from as it is, and a br
   await assert.rejects(run(meshes, { ...input, imageData: 'a'.repeat(23_000_000) }), /16 MiB/);
   assert.equal(meshes.drafts().drafts.length, 1);
 });
+
+test('generate.build-preview: every build has a grey model that moves', () => {
+  const previews = join(import.meta.dirname, '../web/src/creature-previews');
+  const clips = JSON.parse(readFileSync(join(previews, 'clips.json'), 'utf8'));
+  for (const build of Object.keys(creatureBuilds)) {
+    assert.ok(existsSync(join(previews, `${build}.glb`)), build);
+    assert.ok(clips[build]?.length, build);
+  }
+});
