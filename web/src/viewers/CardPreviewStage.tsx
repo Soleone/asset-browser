@@ -85,17 +85,24 @@ function PreviewRegions({ main, hoverTarget, active, preload }: StageProps) {
   useLayoutEffect(() => hoverTarget?.connect(invalidate), [hoverTarget, invalidate]);
 
   // One transparent canvas composites each scene into its card's viewport. Priority 1 takes over rendering.
+  // Batch all layout reads before DOM attribute mutations to avoid forced synchronous reflows per card.
   useFrame(({ gl, size, scene }, delta) => {
-    gl.setScissorTest(false);
-    gl.clear();
-    gl.setScissorTest(true);
     const clipTop = header.current?.getBoundingClientRect().bottom ?? size.top;
     const canvasBottom = size.top + size.height;
     const canvasRight = size.left + size.width;
-    let animated = false;
+    const toDraw: {
+      target: HTMLElement;
+      view: CardView;
+      rect: DOMRect;
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+    }[] = [];
+    const toHide: HTMLElement[] = [];
     for (const [key, { target, view }] of views.current) {
       if (hoverTarget ? hoverTarget.key() !== key : !activeKeys.has(key)) {
-        target.removeAttribute("data-preview-ready");
+        toHide.push(target);
         continue;
       }
       const rect = target.getBoundingClientRect();
@@ -104,6 +111,13 @@ function PreviewRegions({ main, hoverTarget, active, preload }: StageProps) {
       const top = Math.max(size.top, clipTop, rect.top);
       const bottom = Math.min(canvasBottom, rect.bottom);
       if (right <= left || bottom <= top) continue;
+      toDraw.push({ target, view, rect, left, right, top, bottom });
+    }
+    gl.setScissorTest(false);
+    gl.clear();
+    gl.setScissorTest(true);
+    let animated = false;
+    for (const { view, rect, left, right, top, bottom } of toDraw) {
       if (view.advance) {
         view.advance(Math.min(delta, 0.1));
         animated = true;
@@ -112,9 +126,14 @@ function PreviewRegions({ main, hoverTarget, active, preload }: StageProps) {
       gl.setViewport(rect.left - size.left, canvasBottom - rect.bottom, rect.width, rect.height);
       gl.setScissor(left - size.left, canvasBottom - bottom, right - left, bottom - top);
       gl.render(view.scene, view.camera);
-      if (!target.hasAttribute("data-preview-ready")) target.setAttribute("data-preview-ready", "");
     }
     gl.setScissorTest(false);
+    for (const target of toHide) {
+      if (target.hasAttribute("data-preview-ready")) target.removeAttribute("data-preview-ready");
+    }
+    for (const { target } of toDraw) {
+      if (!target.hasAttribute("data-preview-ready")) target.setAttribute("data-preview-ready", "");
+    }
     if (animated) invalidate();
   }, 1);
 

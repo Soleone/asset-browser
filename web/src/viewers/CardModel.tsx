@@ -15,7 +15,7 @@ import {
 } from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { type Asset, assetKey } from "@/api";
-import { type Materials, WithMaterials, bareSkeleton, sceneOf } from "./ModelView";
+import { type Materials, WithMaterials, bareSkeleton, sceneOf, usePinGltf } from "./ModelView";
 import { fitClip, inView } from "@/viewers/fit-clip";
 
 export type CardView = {
@@ -72,6 +72,8 @@ function CardScene({
   const file = useGLTF(url, false, true);
   const { scene: source } = file;
   const clipFile = useGLTF(clipUrl ?? url, false, true);
+  usePinGltf(url, source);
+  usePinGltf(clipUrl ?? url, clipFile.scene);
   const clip = useMemo(
     () =>
       clipUrl && clipFile.animations[0]

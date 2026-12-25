@@ -1,5 +1,5 @@
 import { Grid, OrbitControls, useGLTF } from "@react-three/drei";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Pause, Play, Snail } from "lucide-react";
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -8,6 +8,7 @@ import {
   AnimationMixer,
   type Group,
   type Object3D,
+  type SkinnedMesh,
 } from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { type Asset } from "@/api";
@@ -29,6 +30,12 @@ export default function AuditionView({ character, steps }: { character: Asset; s
   const urls = useMemo(() => [...new Set(steps.map((step) => step.url))], [steps]);
   const files = useGLTF(urls, false, true);
   const body = useMemo(() => cloneSkinned(file.scene), [file]);
+  useEffect(
+    () => () => {
+      body.traverse((object) => (object as SkinnedMesh).skeleton?.dispose());
+    },
+    [body],
+  );
   const able = canAudition(body);
   const played = useMemo(() => {
     if (!able) return null;
@@ -68,6 +75,7 @@ export default function AuditionView({ character, steps }: { character: Asset; s
       <div className="relative">
         <Canvas
           className="aspect-square w-full rounded-lg bg-muted"
+          frameloop={paused ? "demand" : "always"}
           camera={{ fov: 35 }}
           resize={{ offsetSize: true }}
         >
@@ -78,6 +86,7 @@ export default function AuditionView({ character, steps }: { character: Asset; s
                 materials={materials}
                 played={played}
                 jump={jump}
+                paused={paused}
                 speed={paused ? 0 : slow ? 0.25 : 1}
                 onStep={setAt}
               />
@@ -156,6 +165,7 @@ function Performer({
   materials,
   played: { clips, order, cues, travel },
   jump,
+  paused,
   speed,
   onStep,
 }: {
@@ -163,6 +173,7 @@ function Performer({
   materials: Materials;
   played: ReturnType<typeof plan> & { clips: AnimationClip[]; order: number[] };
   jump: { cue: number };
+  paused: boolean;
   speed: number;
   onStep: (step: number) => void;
 }) {
@@ -170,19 +181,32 @@ function Performer({
   const actions = useRef<AnimationAction[]>([]);
   const step = useRef(-1);
   const time = useRef(0);
-  useEffect(() => void (time.current = jump.cue / FPS), [jump]);
-  useEffect(() => dress(body, materials), [body, materials]);
+  const dirty = useRef(true);
+  const invalidate = useThree((state) => state.invalidate);
+  useEffect(() => {
+    time.current = jump.cue / FPS;
+    dirty.current = true;
+    invalidate();
+  }, [jump, invalidate]);
+  useEffect(() => {
+    dress(body, materials);
+    invalidate();
+  }, [body, materials, invalidate]);
   useEffect(() => {
     const mixer = new AnimationMixer(body);
     actions.current = clips.map((clip) => mixer.clipAction(clip).play());
+    dirty.current = true;
+    invalidate();
     return () => {
       actions.current = [];
       mixer.stopAllAction();
       mixer.uncacheRoot(body);
     };
-  }, [body, clips]);
+  }, [body, clips, invalidate]);
   useFrame((_, delta) => {
     if (!actions.current.length || !floor.current) return;
+    if (speed === 0 && !dirty.current) return;
+    dirty.current = false;
     // A tab that was hidden goes on where it was.
     time.current += Math.min(delta, 0.1) * speed;
     const laps = Math.floor((time.current * FPS) / cues.length);
@@ -207,7 +231,7 @@ function Performer({
   return (
     // Seen from the side a little, where a sliding foot shows.
     <group rotation-y={Math.PI / 4}>
-      <Fit refit={body}>
+      <Fit refit={body} still={paused}>
         <primitive object={body} />
       </Fit>
       <group ref={floor}>

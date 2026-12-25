@@ -1,8 +1,15 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const BARS = 160;
+const MAX_PEAK_CACHE = 64;
+const peakCache = new Map<string, number[]>();
+let sharedAudioContext: AudioContext | null = null;
+
+function audioContext() {
+  return (sharedAudioContext ??= new AudioContext());
+}
 
 // A waveform of the whole sound; clicking it seeks and plays from there.
 export function SoundView({
@@ -16,49 +23,86 @@ export function SoundView({
 }) {
   const audio = useRef<HTMLAudioElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [peaks, setPeaks] = useState<number[] | null>(null);
+  const color = useRef("");
+  const [loaded, setLoaded] = useState<{ src: string; peaks: number[]; url?: string } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
 
+  const peaks = peakCache.get(src) ?? (loaded?.src === src ? loaded.peaks : null);
+  const audioSrc = loaded?.src === src && loaded.url ? loaded.url : src;
+
   useEffect(() => {
+    if (peakCache.has(src)) return;
     const request = new AbortController();
-    const context = new AudioContext();
+    let objectUrl: string | undefined;
     void fetch(src, { signal: request.signal })
-      .then((res) => res.arrayBuffer())
-      .then((bytes) => context.decodeAudioData(bytes))
-      .then((buffer) => !request.signal.aborted && setPeaks(peaksOf(buffer.getChannelData(0))))
+      .then((res) => res.blob())
+      .then(async (blob) => {
+        if (request.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        const buffer = await audioContext().decodeAudioData(await blob.arrayBuffer());
+        if (request.signal.aborted) return;
+        const computed = peaksOf(buffer.getChannelData(0));
+        peakCache.delete(src);
+        peakCache.set(src, computed);
+        if (peakCache.size > MAX_PEAK_CACHE) {
+          const oldest = peakCache.keys().next().value;
+          if (oldest) peakCache.delete(oldest);
+        }
+        setLoaded({ src, peaks: computed, url: objectUrl });
+      })
       .catch((error) => {
         if (!request.signal.aborted) throw error;
-      })
-      .finally(() => void context.close());
-    return () => request.abort();
+      });
+    return () => {
+      request.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
   }, [src]);
+
+  const draw = useCallback(() => {
+    const element = canvas.current;
+    const player = audio.current;
+    if (!element || !player || !peaks || !element.width || !element.height) return;
+    const context = element.getContext("2d");
+    if (!context) return;
+    context.clearRect(0, 0, element.width, element.height);
+    const played = player.duration ? player.currentTime / player.duration : 0;
+    const width = element.width / BARS;
+    // The bars take the canvas's text color, so they follow the theme.
+    context.fillStyle = color.current || getComputedStyle(element).color;
+    for (let i = 0; i < peaks.length; i++) {
+      const height = Math.max(1, peaks[i] * element.height);
+      context.globalAlpha = i / BARS < played ? 1 : 0.35;
+      context.fillRect(i * width, (element.height - height) / 2, width * 0.7, height);
+    }
+  }, [peaks]);
 
   useEffect(() => {
     const element = canvas.current;
-    const player = audio.current;
-    if (!element || !player || !peaks) return;
-    const draw = () => {
-      element.width = element.clientWidth * devicePixelRatio;
-      element.height = element.clientHeight * devicePixelRatio;
-      const context = element.getContext("2d");
-      if (!context) return;
-      const played = player.duration ? player.currentTime / player.duration : 0;
-      const width = element.width / BARS;
-      // The bars take the canvas's text color, so they follow the theme.
-      context.fillStyle = getComputedStyle(element).color;
-      peaks.forEach((peak, i) => {
-        const height = Math.max(1, peak * element.height);
-        context.globalAlpha = i / BARS < played ? 1 : 0.35;
-        context.fillRect(i * width, (element.height - height) / 2, width * 0.7, height);
-      });
+    if (!element) return;
+    const syncSize = () => {
+      const nextWidth = Math.round(element.clientWidth * devicePixelRatio);
+      const nextHeight = Math.round(element.clientHeight * devicePixelRatio);
+      if (element.width !== nextWidth) element.width = nextWidth;
+      if (element.height !== nextHeight) element.height = nextHeight;
+      color.current = getComputedStyle(element).color;
+      draw();
     };
+    syncSize();
+    const observer = new ResizeObserver(syncSize);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [draw]);
+
+  useEffect(() => {
+    if (!peaks) return;
     let frame = requestAnimationFrame(function loop() {
       draw();
       if (playing) frame = requestAnimationFrame(loop);
     });
     return () => cancelAnimationFrame(frame);
-  }, [peaks, playing, time]);
+  }, [peaks, playing, draw]);
 
   return (
     <div className="flex flex-col gap-2">
@@ -73,6 +117,7 @@ export function SoundView({
           if (!player?.duration) return;
           const box = event.currentTarget.getBoundingClientRect();
           player.currentTime = ((event.clientX - box.left) / box.width) * player.duration;
+          draw();
           void player.play();
         }}
       />
@@ -89,10 +134,14 @@ export function SoundView({
       </div>
       <audio
         ref={audio}
-        src={src}
+        src={audioSrc}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+        onSeeked={() => draw()}
+        onTimeUpdate={(event) => {
+          setTime(event.currentTarget.currentTime);
+          if (!playing) draw();
+        }}
       />
     </div>
   );

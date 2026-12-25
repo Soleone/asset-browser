@@ -92,6 +92,7 @@ export default function ModelView({
   const [clip, setClip] = useState<string>();
   const [wireframe, setWireframe] = useState(false);
   const [person, setPerson] = useState(false);
+  const [animated, setAnimated] = useState(false);
   // The mannequin's model once it has loaded; until then, or when no pack has one, a capsule stands in.
   const [mannequin, setMannequin] = useState<string | null>(null);
   useEffect(() => {
@@ -114,11 +115,13 @@ export default function ModelView({
   const bare = sphere && plain(shown);
   const url = shown?.model ?? shown?.animation;
   const ownClips = Object.keys(generatedMesh(asset)?.clips ?? {});
+  const moving = !sphere && animated;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="relative">
         <Canvas
           className={`aspect-square w-full rounded-lg bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
+          frameloop={moving ? "always" : "demand"}
           camera={{ fov: 35 }}
           // The popup grows in with a scale transform; layout sizes ignore it, so the canvas isn't sized mid-animation.
           resize={{ offsetSize: true }}
@@ -140,7 +143,7 @@ export default function ModelView({
           )}
           {shown && (
             <Suspense fallback={null}>
-              <Fit refit={`${url}|${shown.animation}|${person}|${mannequin}`}>
+              <Fit refit={`${url}|${shown.animation}|${person}|${mannequin}`} still={!moving}>
                 <WithMaterials scene={shown}>
                   {(materials) =>
                     sphere ? (
@@ -157,6 +160,7 @@ export default function ModelView({
                           wireframe={wireframe}
                           person={person}
                           mannequin={mannequin}
+                          onAnimated={setAnimated}
                         />
                       )
                     )
@@ -252,9 +256,74 @@ export function Studio({ resolution = 256 }: { resolution?: number } = {}) {
   );
 }
 
+const MAX_CACHED_URLS = 32;
+const pinnedUrls = new Map<string, number>();
+const lruGltf = new Map<string, Object3D>();
+const lruTexture = new Map<string, Texture>();
+
+function disposeScene(scene: Object3D) {
+  scene.traverse((object) => {
+    const mesh = object as Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry?.dispose();
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of list) {
+      if (!mat) continue;
+      for (const value of Object.values(mat)) {
+        if ((value as Texture | null)?.isTexture) (value as Texture).dispose();
+      }
+      mat.dispose();
+    }
+  });
+}
+
+function evictCaches() {
+  for (const [url, scene] of lruGltf) {
+    if (lruGltf.size <= MAX_CACHED_URLS) break;
+    if ((pinnedUrls.get(url) ?? 0) > 0) continue;
+    lruGltf.delete(url);
+    useGLTF.clear(url);
+    disposeScene(scene);
+  }
+  for (const [url, texture] of lruTexture) {
+    if (lruTexture.size <= MAX_CACHED_URLS * 3) break;
+    if ((pinnedUrls.get(url) ?? 0) > 0) continue;
+    lruTexture.delete(url);
+    useTexture.clear(url);
+    texture.dispose();
+  }
+}
+
+export function usePinGltf(url: string | null | undefined, scene?: Object3D) {
+  useEffect(() => {
+    if (!url) return;
+    pinnedUrls.set(url, (pinnedUrls.get(url) ?? 0) + 1);
+    if (scene) {
+      lruGltf.delete(url);
+      lruGltf.set(url, scene);
+    }
+    return () => {
+      const next = (pinnedUrls.get(url) ?? 1) - 1;
+      if (next <= 0) pinnedUrls.delete(url);
+      else pinnedUrls.set(url, next);
+      evictCaches();
+    };
+  }, [url, scene]);
+}
+
+function flipTopLeft(loaded: Texture | Texture[]) {
+  const list = Array.isArray(loaded) ? loaded : [loaded];
+  for (const texture of list) {
+    if (texture.flipY) {
+      texture.flipY = false;
+      texture.needsUpdate = true;
+    }
+  }
+}
+
 // Loads what a scene draws through the same cached loaders the model uses, so drawing it later doesn't wait.
 function Loaded({ scene, onLoaded }: { scene: Scene; onLoaded?: (scene: Scene) => void }) {
-  useTexture(textureUrls(scene));
+  useTexture(textureUrls(scene), flipTopLeft);
   useEffect(() => onLoaded?.(scene), [scene, onLoaded]);
   return [scene.model, scene.animation, ...bakedUrls(scene)].map(
     (url) => url && <Gltf key={url} url={url} />,
@@ -262,7 +331,8 @@ function Loaded({ scene, onLoaded }: { scene: Scene; onLoaded?: (scene: Scene) =
 }
 
 function Gltf({ url, onLoaded }: { url: string; onLoaded?: (url: string) => void }) {
-  useGLTF(url, false, true);
+  const { scene } = useGLTF(url, false, true);
+  usePinGltf(url, scene);
   useEffect(() => onLoaded?.(url), [url, onLoaded]);
   return null;
 }
@@ -313,6 +383,7 @@ export function Fit({
     controls.target.copy(sphere.center);
     controls.update();
     setFloor({ y: box.min.y, size: sphere.radius * 4 });
+    invalidate();
   });
   return (
     <>
@@ -338,21 +409,56 @@ export function WithMaterials({
   children: (materials: Materials) => React.ReactNode;
 }) {
   const urls = useMemo(() => textureUrls(scene), [scene]);
-  const textures = useTexture(urls);
+  const textures = useTexture(urls, flipTopLeft);
   const bakes = useMemo(() => bakedUrls(scene), [scene]);
   const baked = useGLTF(bakes, false, true);
-  const materials = useMemo(() => {
+  useEffect(() => {
+    for (let i = 0; i < urls.length; i++) {
+      const url = urls[i];
+      pinnedUrls.set(url, (pinnedUrls.get(url) ?? 0) + 1);
+      if (textures[i]) {
+        lruTexture.delete(url);
+        lruTexture.set(url, textures[i]);
+      }
+    }
+    for (let i = 0; i < bakes.length; i++) {
+      const url = bakes[i];
+      pinnedUrls.set(url, (pinnedUrls.get(url) ?? 0) + 1);
+      if (baked[i]?.scene) {
+        lruGltf.delete(url);
+        lruGltf.set(url, baked[i].scene);
+      }
+    }
+    return () => {
+      for (const url of [...urls, ...bakes]) {
+        const next = (pinnedUrls.get(url) ?? 1) - 1;
+        if (next <= 0) pinnedUrls.delete(url);
+        else pinnedUrls.set(url, next);
+      }
+      evictCaches();
+    };
+  }, [urls, textures, bakes, baked]);
+  const { materials, created } = useMemo(() => {
     const byUrl = new Map(urls.map((url, i) => [url, textures[i]]));
     const bakedByUrl = new Map(
       bakes.map((url, i) => [url, Object.values(baked[i].materials)[0] as MeshStandardMaterial]),
     );
-    return Object.fromEntries(
-      Object.entries(scene.materials).map(([name, maps]) => [
-        name,
-        (maps.material && bakedByUrl.get(maps.material)) || standard(maps, byUrl),
-      ]),
-    );
+    const owned: MeshStandardMaterial[] = [];
+    const entries = Object.entries(scene.materials).map(([name, maps]) => {
+      const fromBake = maps.material && bakedByUrl.get(maps.material);
+      if (fromBake) return [name, fromBake] as const;
+      const mat = standard(maps, byUrl);
+      owned.push(mat);
+      return [name, mat] as const;
+    });
+    return { materials: Object.fromEntries(entries), created: owned };
   }, [scene, urls, textures, bakes, baked]);
+  useEffect(
+    () => () => {
+      for (const mat of created) mat.dispose();
+    },
+    [created],
+  );
   return children(materials);
 }
 
@@ -419,6 +525,12 @@ function Mannequin({ url, beside }: { url: string; beside: Box3 }) {
     );
     return figure;
   }, [scene, beside]);
+  useEffect(
+    () => () => {
+      figure.traverse((object) => (object as SkinnedMesh).skeleton?.dispose());
+    },
+    [figure],
+  );
   return <primitive object={figure} />;
 }
 
@@ -430,6 +542,7 @@ function Model({
   wireframe,
   person,
   mannequin,
+  onAnimated,
 }: {
   url: string;
   clipUrl: string;
@@ -439,11 +552,15 @@ function Model({
   wireframe: boolean;
   person: boolean;
   mannequin: string | null;
+  onAnimated: (animated: boolean) => void;
 }) {
   const file = useGLTF(url, false, true);
   const { scene } = file;
   // An animation plays on its mesh; without one, clipUrl is url itself and the clip plays on the bare skeleton.
   const clipFile = useGLTF(clipUrl, false, true);
+  usePinGltf(url, scene);
+  usePinGltf(clipUrl, clipFile.scene);
+  const invalidate = useThree((state) => state.invalidate);
   // A new array on every render would make drei stop the clip on the next render.
   const clips = useMemo(() => {
     const { animations } = clipFile;
@@ -455,6 +572,7 @@ function Model({
   // Where the clip was when its character last changed, so the next one goes on from there.
   const left = useRef({ clipFile, time: 0 });
   useEffect(() => {
+    onAnimated(Boolean(clip));
     if (!clip) return;
     const action = mixer.clipAction(clip, scene).play();
     if (left.current.clipFile === clipFile) action.time = left.current.time;
@@ -462,9 +580,13 @@ function Model({
       left.current = { clipFile, time: action.time };
       mixer.stopAllAction();
     };
-  }, [mixer, clip, scene, clipFile]);
-  useEffect(() => dress(scene, materials, wireframe), [scene, materials, wireframe]);
+  }, [mixer, clip, scene, clipFile, onAnimated]);
+  useEffect(() => {
+    dress(scene, materials, wireframe);
+    invalidate();
+  }, [scene, materials, wireframe, invalidate]);
   const helper = useMemo(() => bareSkeleton(scene), [scene]);
+  useEffect(() => () => helper?.dispose(), [helper]);
   // Measured once the model has been drawn and posed, with precise bounds for the reason Fit gives.
   const bounds = useMemo(
     () => (person ? new Box3().setFromObject(scene, true) : null),
