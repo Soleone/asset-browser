@@ -372,21 +372,22 @@ def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside
             settings["low_resolution"], kind)
         notes.setdefault("grids", {})[str(settings["tris"])] = settings["low_resolution"]
         notes_file.write_text(json.dumps(notes, indent=2))
-    # clean and deliver expect the mesh inside their output folder.
+    # clean and deliver expect the mesh inside their output folder. The short name keeps its textures' paths within the
+    # 259 characters Windows allows.
     inputs = out / "mesh"
     inputs.mkdir(parents=True)
     for file in stem.parent.glob(f"{stem.name}[._]*"):
         if file.suffix != ".glb":
-            shutil.copyfile(file, inputs / file.name)
+            shutil.copyfile(file, inputs / f"winner{file.name.removeprefix(stem.name)}")
     if underside:
-        paint_underside(inputs / f"{stem.name}.ply", underside)
-    take = clean(kind, out, stem.name, cutout, measure, settings)
-    result = deliver(kind, out, stem.name, take, cutout, settings, "grid")
+        paint_underside(inputs / "winner.ply", underside)
+    take = clean(kind, out, "winner", cutout, measure, settings)
+    result = deliver(kind, out, "winner", take, cutout, settings, "grid")
     result["master"] = str(out / "winner.master")
     result["delivery"]["underside"] = underside
     settings["glow"] = result["delivery"]["glow"]
-    retain(out / "winner.master", inputs / f"{stem.name}.ply", image, cutout, kind, settings,
-           take["height"], json.loads((inputs / f"{stem.name}.json").read_text()))
+    retain(out / "winner.master", inputs / "winner.ply", image, cutout, kind, settings,
+           take["height"], json.loads((inputs / "winner.json").read_text()))
     shutil.rmtree(inputs)
     finish(out, "result", result)
 

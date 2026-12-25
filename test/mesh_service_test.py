@@ -140,6 +140,8 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual((result['open_edges'], result['delivery']['triangles']), (3, 20000))
         self.assertEqual(result['delivery']['sizeCm'], [100, 20, 50])
         self.assertTrue(Path(result['master']).exists())
+        # A take's id in these names makes paths too long for Windows.
+        self.assertNotIn(stem.name, str(Path(result['fbx']).relative_to(out)))
         self.assertTrue(stem.with_suffix('.ply').exists())
         self.assertFalse((out / 'mesh').exists())
 
