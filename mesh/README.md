@@ -16,7 +16,8 @@ The Generate page and `supplydrop draft` turn a description into a game-ready me
    Bulky coats stay on the body when an arm lifts, while wide sleeves and shoulder plates follow the arm.
    `clothing_vertices` in the rig JSON counts what was moved off the arms. A sleeve the mesh model fused to the coat still stretches.
    Where a hand has four or five separate fingers, they are moved onto the mannequin's joints and bend with animations;
-   `fingers` counts them. Other hands, and those of characters made before open hands, move as one piece.
+   `fingers` counts them. On other hands, and on those of half-human creatures, `mitten.py` lets all fingers but the thumb close
+   as one. A hand whose fingers point every which way stays stiff.
 
 A skin runs the same steps with `--skin-of <master>`: FLUX.2 klein paints over the retained picture, the retained cutout lends its outline, and TRELLIS.2's texture stage paints the retained surface. Its shape encoder reads that surface in, so the mesh itself never changes.
 

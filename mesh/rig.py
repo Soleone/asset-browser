@@ -17,6 +17,7 @@ from mathutils.interpolate import poly_3d_calc
 from mathutils.kdtree import KDTree
 
 sys.path.insert(0, str(Path(__file__).parent))
+from mitten import mitten
 from open_hands import open_hands
 
 mannequin_path, character_path, out = (Path(a) for a in sys.argv[sys.argv.index("--") + 1:])
@@ -441,6 +442,9 @@ def find_fingers(points, triangles, side):
     first = last
     while len(cuts[first - 1]) == len(cuts[last]):
         first -= 1
+    # Curled fingers and those of a hand with six only happen to come out as five for a few cuts.
+    if last - first < 7:
+        return {}
     middle = (first + last) // 2
 
     def follow(finger, order):
@@ -560,15 +564,38 @@ def fit_fingers(side):
     return len(theirs)
 
 
+def fit_mitten(side):
+    """Lays the mannequin's middle finger through all of the character's fingers together. Returns which points follow which
+    of its bones, or None if there are no fingers at all."""
+    triangles = hand_triangles(character, char_dominant, side)
+    points = np.unique(triangles)
+    if not len(points):
+        return None
+    found = mitten(char_points[points], np.searchsorted(points, triangles), hand_frame(side)[0])
+    if found is None:
+        return None
+    joints, shares = found
+    for i, (joint, end) in enumerate(zip(joints, joints[1:]), 1):
+        bone = armature.pose.bones[f"middle_0{i}_{side}"]
+        head = armature.matrix_world @ bone.head
+        # The last bone has no joint after it; it goes on as straight as the one before.
+        way = armature.matrix_world @ armature.pose.bones[f"middle_0{i + 1}_{side}"].head - head if i < 3 else way
+        turn = way.rotation_difference(Vector(end - joint))
+        bone.matrix = (armature.matrix_world.inverted() @ Matrix.Translation(Vector(joint)) @ turn.to_matrix().to_4x4()
+                       @ Matrix.Translation(-head) @ armature.matrix_world @ bone.matrix)
+        way = turn @ way
+        bpy.context.view_layer.update()
+    return points, shares
+
+
 stats["fingers"] = {side: fit_fingers(side) if open_handed else 0 for side in ("l", "r")}
+mittens = {side: fit_mitten(side) for side in ("l", "r") if not stats["fingers"][side]}
 transfer_weights()
 keep_clothing_off_arms()
 
-# On a mitt without separate fingers, the mannequin's finger weights tear it apart when an animation curls the fingers
-# around a grip. The whole hand follows the hand bone instead.
-for side in ("l", "r"):
-    if stats["fingers"][side]:
-        continue
+# On a hand without five separate fingers, the mannequin's finger weights tear it apart when an animation curls the fingers
+# around a grip. All of its fingers follow the middle one instead, or without any the whole hand follows the hand bone.
+for side, found in mittens.items():
     hand = character.vertex_groups[f"hand_{side}"]
     fingers = {character.vertex_groups[b.name].index for b in armature.data.bones[f"hand_{side}"].children_recursive
                if b.name in character.vertex_groups}
@@ -578,6 +605,13 @@ for side in ("l", "r"):
             hand.add([v.index], moved, "ADD")
     for index in sorted(fingers, reverse=True):
         character.vertex_groups.remove(character.vertex_groups[index])
+    if found:
+        bones = [character.vertex_groups.new(name=f"middle_0{i}_{side}") for i in (1, 2, 3)]
+        for index, shares in zip(found[0].tolist(), found[1]):
+            whole = next((g.weight for g in character.data.vertices[index].groups if g.group == hand.index), 0)
+            for bone, share in zip(bones, shares * whole):
+                bone.add([index], share, "REPLACE")
+            hand.add([index], whole * (1 - shares.sum()), "REPLACE")
 
 # Adjacent vertices on loose clothing can pick opposite legs from the nearest surface. Blend along
 # mesh edges, never across the gap between two limbs. Limit influences before measuring and exporting.
