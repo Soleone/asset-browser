@@ -388,7 +388,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       if (step === 'image') {
         // A changed picture is drawn by itself, and picked.
         const fresh = draft.takes.image.filter(take => !take.review && take.model !== 'supplied');
-        const { verdicts, glows } = await judgePictures(ask, asked, fresh.map(picture));
+        const { verdicts, glows } = await judgePictures(ask, { ...asked, build: draft.settings.build }, fresh.map(picture));
         verdicts.forEach((verdict, i) => drafts.review(id, fresh[i].id, { ok: verdict.usable, reason: verdict.reason }));
         if (glows && drafts.get(id).settings.glow === undefined) drafts.update(id, { glow: { strength: glowStrength } });
       } else {
