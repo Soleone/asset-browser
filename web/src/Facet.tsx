@@ -5,6 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { FacetContent } from "@/components/variants/facet";
+import { Tip } from "@/Tip";
 
 const format = new Intl.NumberFormat();
 
@@ -72,6 +73,42 @@ export function Facet({
       item.label.toLowerCase().includes(term.trim().toLowerCase()),
   );
 
+  const triggerButton = (
+    <PopoverTrigger
+      ref={trigger}
+      render={
+        <Button
+          variant={value || packActions?.scopeLabel ? "secondary" : "outline"}
+          size={scope ? "icon" : "default"}
+        />
+      }
+      aria-label={`${menuLabel}: ${summary ?? (scope ? "All text" : value ? "none" : "all")}`}
+      title={
+        scope
+          ? undefined
+          : selected.length
+            ? `${label}: ${items
+                .filter((item) => selected.includes(item.value))
+                .map((item) => item.label)
+                .join(", ")}`
+            : summary
+      }
+    >
+      {scope ? (
+        <TextSearch />
+      ) : (
+        <>
+          {Icon && <Icon data-icon="inline-start" className="max-xl:hidden" />}
+          {label}
+          {(summary || value) && (
+            <span className="max-w-28 truncate text-muted-foreground">{summary ?? "None"}</span>
+          )}
+          <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
+        </>
+      )}
+    </PopoverTrigger>
+  );
+
   return (
     <Popover
       open={open}
@@ -80,39 +117,11 @@ export function Facet({
         if (next) setTerm("");
       }}
     >
-      <PopoverTrigger
-        ref={trigger}
-        render={
-          <Button
-            variant={value || packActions?.scopeLabel ? "secondary" : "outline"}
-            size={scope ? "icon" : "default"}
-          />
-        }
-        aria-label={`${menuLabel}: ${summary ?? (scope ? "All text" : value ? "none" : "all")}`}
-        title={
-          scope
-            ? `${label}: ${summary ?? "All text"}`
-            : selected.length
-              ? `${label}: ${items
-                  .filter((item) => selected.includes(item.value))
-                  .map((item) => item.label)
-                  .join(", ")}`
-              : summary
-        }
-      >
-        {scope ? (
-          <TextSearch />
-        ) : (
-          <>
-            {Icon && <Icon data-icon="inline-start" className="max-xl:hidden" />}
-            {label}
-            {(summary || value) && (
-              <span className="max-w-28 truncate text-muted-foreground">{summary ?? "None"}</span>
-            )}
-            <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
-          </>
-        )}
-      </PopoverTrigger>
+      {scope ? (
+        <Tip label={`${label}: ${summary ?? "All text"}`}>{triggerButton}</Tip>
+      ) : (
+        triggerButton
+      )}
       <FacetContent
         wide={label === "Packs"}
         initialFocus={scope ? undefined : search}

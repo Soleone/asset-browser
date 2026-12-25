@@ -908,27 +908,29 @@ export function App() {
           )}
           {!SHOWCASE && (
             <>
-              <Button
-                variant="ghost"
-                aria-label="Import"
-                onClick={() => {
-                  importSeenWhenOpened.current = { brought, endedAt: importEnded };
-                  setImportOpen(true);
-                }}
-              >
-                {importSummary.active ? (
-                  <LoaderCircle
-                    data-icon="inline-start"
-                    className="motion-safe:animate-spin"
-                    aria-hidden
-                  />
-                ) : (
-                  <Import data-icon="inline-start" />
-                )}
-                <span className={importSummary.active ? "" : "max-2xl:hidden"}>
-                  {importSummary.active ? "Importing" : "Import"}
-                </span>
-              </Button>
+              <Tip label="Import">
+                <Button
+                  variant="ghost"
+                  aria-label="Import"
+                  onClick={() => {
+                    importSeenWhenOpened.current = { brought, endedAt: importEnded };
+                    setImportOpen(true);
+                  }}
+                >
+                  {importSummary.active ? (
+                    <LoaderCircle
+                      data-icon="inline-start"
+                      className="motion-safe:animate-spin"
+                      aria-hidden
+                    />
+                  ) : (
+                    <Import data-icon="inline-start" />
+                  )}
+                  <span className={importSummary.active ? "" : "max-2xl:hidden"}>
+                    {importSummary.active ? "Importing" : "Import"}
+                  </span>
+                </Button>
+              </Tip>
               <ActivityPanel
                 jobs={activity(meshes.state, sounds.state?.jobs ?? [], jobs)}
                 state={meshes.state}
@@ -1267,6 +1269,7 @@ export function App() {
                     </Button>
                     <ListMenu
                       title="Add to"
+                      tip="Add to another list"
                       lists={lists}
                       trigger={
                         <Button variant="ghost" size="icon-sm" aria-label="Add to another list" />

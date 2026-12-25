@@ -11,6 +11,7 @@ import { Tip } from "@/Tip";
 /** The pick lists in a menu. */
 export function ListMenu({
   title,
+  tip,
   lists,
   current,
   trigger,
@@ -18,6 +19,7 @@ export function ListMenu({
   children,
 }: {
   title: string;
+  tip?: string;
   lists: PickList[];
   current?: string;
   trigger: React.ReactElement;
@@ -26,11 +28,14 @@ export function ListMenu({
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const button = (
+    <PopoverTrigger render={trigger}>
+      <ChevronDown />
+    </PopoverTrigger>
+  );
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={trigger}>
-        <ChevronDown />
-      </PopoverTrigger>
+      {tip ? <Tip label={tip}>{button}</Tip> : button}
       <NavMenuContent align="end" onClick={() => setOpen(false)}>
         <NavMenuTitle>{title}</NavMenuTitle>
         {lists.map(({ list, assets }) => (
@@ -95,6 +100,7 @@ export function ListControl({
       </Tip>
       <ListMenu
         title="Stars go to"
+        tip="Switch list"
         lists={lists}
         current={list}
         trigger={<Button variant="outline" size="icon" aria-label="Switch list" />}

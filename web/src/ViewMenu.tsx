@@ -4,6 +4,7 @@ import { ButtonGroup } from "@/components/ui/button-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { FilterSelect } from "@/FilterSelect";
+import { Tip } from "@/Tip";
 
 const PREVIEW_MODES = [
   { value: "thumbnails", label: "Thumbnails" },
@@ -37,10 +38,12 @@ export function ViewMenu({
 }) {
   return (
     <Popover>
-      <PopoverTrigger render={<Button variant="ghost" />} aria-label="View">
-        <SlidersHorizontal data-icon="inline-start" />
-        <span className="max-2xl:hidden">View</span>
-      </PopoverTrigger>
+      <Tip label="View">
+        <PopoverTrigger render={<Button variant="ghost" />} aria-label="View">
+          <SlidersHorizontal data-icon="inline-start" />
+          <span className="max-2xl:hidden">View</span>
+        </PopoverTrigger>
+      </Tip>
       <PopoverContent align="end">
         <PopoverTitle className="sr-only">View</PopoverTitle>
         <div className="flex items-center justify-between gap-2">

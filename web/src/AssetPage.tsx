@@ -61,6 +61,7 @@ import { PictureInput } from "@/PictureInput";
 import { Segments } from "@/Segments";
 import { ReplayPanel } from "@/showcase/ReplayPanel";
 import { SizeField } from "@/SizeField";
+import { IconButton } from "@/Tip";
 
 const TakeView = lazy(() => import("@/viewers/TakeView"));
 const names: Record<DraftStep, string> = {
@@ -204,9 +205,9 @@ export function AssetPage({
   return (
     <div className="flex flex-col gap-5">
       <header className="flex items-start gap-3">
-        <Button variant="ghost" size="icon" aria-label="Back to all assets" onClick={onClose}>
+        <IconButton label="Back to all assets" onClick={onClose}>
           <ArrowLeft />
-        </Button>
+        </IconButton>
         <div className="min-w-0 flex-1 pt-0.5">
           <h1 className="line-clamp-2 text-lg font-semibold text-balance">{draftTitle(draft)}</h1>
           <DirectionProvenance direction={draft.direction} />
