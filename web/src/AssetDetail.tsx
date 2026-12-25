@@ -168,9 +168,9 @@ export function AssetDetail({
   const playing = played && asset && played.on === assetKey(asset) ? played.clip : null;
   const copyPath = asset ? assetCopyPath(asset) : "";
   const limits = !SHOWCASE && asset ? masterLimits(asset) : null;
-  const generated = !SHOWCASE && asset ? generatedSound(asset) : null;
-  const recipe = generated ?? (!SHOWCASE && asset ? generatedMotion(asset) : null);
-  const made = !SHOWCASE && asset ? generatedMesh(asset) : null;
+  const generated = asset ? generatedSound(asset) : null;
+  const recipe = generated ?? (asset ? generatedMotion(asset) : null);
+  const made = asset ? generatedMesh(asset) : null;
   const fact = (label: string) => asset?.facts.find(([l]) => l === label)?.[1];
   const measure = fact("Length") ?? fact("Size");
   const fab = fact("Fab page");
@@ -228,11 +228,9 @@ export function AssetDetail({
                 </Tip>
               )}
               <div className="flex shrink-0 items-center justify-end gap-0.5 max-sm:w-full">
-                {!SHOWCASE && (
-                  <IconButton label={pickLabel} onClick={() => onTogglePick(asset)}>
-                    <Star className={picked ? "fill-primary text-primary" : ""} />
-                  </IconButton>
-                )}
+                <IconButton label={pickLabel} onClick={() => onTogglePick(asset)}>
+                  <Star className={picked ? "fill-primary text-primary" : ""} />
+                </IconButton>
                 {!SHOWCASE && canAddToProject(asset) && (
                   <IconButton
                     label={`Add to ${project || "a project"}…`}
@@ -259,9 +257,7 @@ export function AssetDetail({
                   label={
                     copied === asset.text
                       ? "Copied"
-                      : SHOWCASE
-                        ? "Copy sample asset summary"
-                        : "Copy as text for agents, the same text search returns"
+                      : "Copy as text for agents, the same text search returns"
                   }
                   onClick={() => void copy(asset.text)}
                 >
@@ -310,7 +306,7 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
-                {clips.length > 1 && (
+                {!SHOWCASE && clips.length > 1 && (
                   <div>
                     <Button
                       variant="outline"
@@ -393,7 +389,7 @@ export function AssetDetail({
                     <h3 className="text-xs font-medium text-muted-foreground">Generation prompt</h3>
                     <p className="wrap-anywhere whitespace-pre-wrap">{recipe.prompt}</p>
                     <p className="text-xs text-muted-foreground tabular-nums">Seed {recipe.seed}</p>
-                    {generated && (
+                    {!SHOWCASE && generated && (
                       <div>
                         <Button variant="outline" size="sm" onClick={() => onGenerate(asset)}>
                           Generate more like this
@@ -413,28 +409,30 @@ export function AssetDetail({
                     />
                   </section>
                 )}
-                <section className="flex flex-col gap-2 rounded-lg border border-dashed p-3">
-                  <h3 className="flex justify-between gap-2 text-xs font-medium text-muted-foreground">
-                    {SHOWCASE ? "Sample description" : "AI description"}
-                    {asset.analyzer && <Clipped text={asset.analyzer} className="font-normal" />}
-                  </h3>
-                  <p className={asset.caption ? "" : "text-muted-foreground"}>
-                    {asset.caption || "Not analyzed yet."}
-                  </p>
-                  {asset.aiTags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {asset.aiTags.map((tag) => (
-                        <Badge
-                          key={tag}
-                          variant="outline"
-                          render={<button type="button" onClick={() => onTag(tag)} />}
-                        >
-                          {tag}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </section>
+                {!SHOWCASE && (
+                  <section className="flex flex-col gap-2 rounded-lg border border-dashed p-3">
+                    <h3 className="flex justify-between gap-2 text-xs font-medium text-muted-foreground">
+                      AI description
+                      {asset.analyzer && <Clipped text={asset.analyzer} className="font-normal" />}
+                    </h3>
+                    <p className={asset.caption ? "" : "text-muted-foreground"}>
+                      {asset.caption || "Not analyzed yet."}
+                    </p>
+                    {asset.aiTags.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {asset.aiTags.map((tag) => (
+                          <Badge
+                            key={tag}
+                            variant="outline"
+                            render={<button type="button" onClick={() => onTag(tag)} />}
+                          >
+                            {tag}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                   {shown?.mesh && (
                     <>
@@ -476,7 +474,7 @@ export function AssetDetail({
                     onOpen={onOpen}
                   />
                 )}
-                {media(asset, "audio") && (
+                {!SHOWCASE && media(asset, "audio") && (
                   <SimilarSounds key={asset.pack + asset.path} asset={asset} onOpen={onOpen} />
                 )}
                 {shown && (
@@ -497,7 +495,6 @@ export function AssetDetail({
                 )}
                 <StepList asset={asset} />
                 <p className="mt-auto text-xs text-muted-foreground">
-                  {SHOWCASE && "Fictional Unreal reference · Not a downloadable Unreal asset"}
                   {fab && (
                     <a
                       className="underline-offset-4 hover:text-foreground hover:underline"

@@ -109,7 +109,7 @@ async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promi
   if (import.meta.env.MODE === "showcase") {
     const { showcaseRequest } = await import("./showcase/catalog");
     signal?.throwIfAborted();
-    return showcaseRequest(path, body) as T;
+    return (await showcaseRequest(path, body)) as T;
   }
   const res = await fetch(
     path,

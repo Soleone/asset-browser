@@ -28,6 +28,13 @@ const noCva = {
     "Variants live in src/components/variants: wrap the primitive there and import the wrapper.",
 };
 
+const showcaseLibrary = {
+  "/library": {
+    target: process.env.DEMO_LIBRARY ?? "https://demo.supplydrop.soleone.xyz",
+    changeOrigin: true,
+  },
+};
+
 export default defineConfig(({ mode }) => ({
   build: {
     outDir: mode === "showcase" ? "dist-showcase" : "dist",
@@ -43,10 +50,12 @@ export default defineConfig(({ mode }) => ({
     }),
   ]),
   resolve: { alias: { "@": resolve(import.meta.dirname, "./src") } },
+  // The demo's library is too large for the repo, so a local demo reads the published one or DEMO_LIBRARY's.
+  ...(mode === "showcase" && { preview: { proxy: showcaseLibrary } }),
   // `vp dev` talks to a running `supplydrop serve` on its default port.
   server:
     mode === "showcase"
-      ? {}
+      ? { proxy: showcaseLibrary }
       : { proxy: { "/api": "http://127.0.0.1:4317", "/previews": "http://127.0.0.1:4317" } },
   staged: { "*": "vp check --fix" },
   fmt: { ignorePatterns: vendored },

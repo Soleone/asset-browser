@@ -4,9 +4,9 @@ Call in the assets your game needs. Find the right prop in an Unreal asset libra
 
 [Try it in your browser](https://demo.supplydrop.soleone.xyz)
 
-![Supplydrop showcase: browsing two sample packs, searching for a jar, and inspecting its 3D preview](docs/media/showcase.webp)
+![Supplydrop demo: browsing generated assets, searching for a dragon, and turning it around in 3D](docs/media/showcase.webp)
 
-## Try the sample catalog
+## Try the demo
 
 From this checkout, with Node.js 24+ and pnpm:
 
@@ -14,9 +14,9 @@ From this checkout, with Node.js 24+ and pnpm:
 pnpm demo
 ```
 
-Open [127.0.0.1:4312](http://127.0.0.1:4312/). Browse **Harbor Workshop** and **Old Town Market**, try searching for `brass` or `"flared rim"`, then open a card to orbit the mesh or inspect a texture. Try the kind and pack filters or press `T` to change themes.
+Open [127.0.0.1:4312](http://127.0.0.1:4312/). Search for `dragon` or `wooden`, hover a card to see it in 3D, and open one to turn it around, switch its animations or see how it was made. Open a clip from **Movement** to play it on any character. Press `T` to change themes.
 
-The showcase is read-only and uses original sample meshes, textures, hand-written captions and fictional Unreal references. It runs the real browser UI with a bundled catalog instead of the local server. No account, Unreal, Fab library, models or project files are used. Pick lists, import, project actions and model-backed search are available only in the local app.
+Everything in the demo was generated with Supplydrop. It runs the real interface with a fixed library, read from the published demo, instead of the local server. It needs no account, Unreal, Fab library or models. Generating, importing, projects, the agent and search by meaning are available only in the local app.
 
 ## Windows desktop app
 
@@ -69,7 +69,7 @@ pnpm build
 pnpm demo:build  # isolated static site in web/dist-showcase/
 ```
 
-The [web app](web/README.md) uses Vite+, React, shadcn and the `@soleone` theme kit. See [showcase notes](docs/showcase.md) for what is simulated, sample asset provenance and how to regenerate the media.
+The [web app](web/README.md) uses Vite+, React, shadcn and the `@soleone` theme kit. See [showcase notes](docs/showcase.md) for what the demo leaves out, where its library comes from and how to regenerate the media.
 
 ## License
 

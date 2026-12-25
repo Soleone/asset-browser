@@ -1,5 +1,5 @@
 import { Suspense, lazy, useMemo, useState } from "react";
-import { type Asset, SHOWCASE } from "@/api";
+import type { Asset } from "@/api";
 import { MotionSets } from "@/MotionSets";
 import {
   type Chosen,
@@ -147,15 +147,13 @@ export function AuditionPanel({
           }}
         />
       )}
-      {!SHOWCASE && (
-        <MotionSets
-          clips={clips}
-          chosen={chosen}
-          onChoose={setChosen}
-          project={project}
-          onAddToProject={onAddToProject}
-        />
-      )}
+      <MotionSets
+        clips={clips}
+        chosen={chosen}
+        onChoose={setChosen}
+        project={project}
+        onAddToProject={onAddToProject}
+      />
     </div>
   );
 }

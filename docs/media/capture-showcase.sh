@@ -8,7 +8,7 @@ pnpm demo:build
 scratch=$(mktemp -d)
 session="supplydrop-capture-$$"
 browser=(agent-browser --session "$session")
-python3 -m http.server 4312 --bind 127.0.0.1 --directory web/dist-showcase >"$scratch/server.log" 2>&1 &
+pnpm --dir web exec vp preview --mode showcase --host 127.0.0.1 --port 4312 --strictPort >"$scratch/server.log" 2>&1 &
 server=$!
 cleanup() {
   "${browser[@]}" close >/dev/null 2>&1 || true
@@ -26,13 +26,13 @@ curl -fs --max-time 1 "$url" >/dev/null
 "${browser[@]}" open "$url"
 "${browser[@]}" set viewport 1280 800
 "${browser[@]}" record start "$scratch/showcase.webm" "$url"
-"${browser[@]}" wait --text '14 assets'
+"${browser[@]}" wait --text '60+ assets'
 sleep 1.2
 "${browser[@]}" find role searchbox click --name 'Search assets'
-"${browser[@]}" keyboard type 'jar'
+"${browser[@]}" keyboard type 'red dragon'
 "${browser[@]}" wait --text '1 asset'
 sleep 0.7
-"${browser[@]}" find role button click --name 'SM_Terracotta_Jar'
+"${browser[@]}" find role button click --name 'red-dragon_1'
 "${browser[@]}" wait --fn 'document.querySelector("[role=dialog] canvas")?.clientWidth > 100 && !document.querySelector("[role=dialog] img")'
 sleep 1.5
 "${browser[@]}" find role button click --name 'Wireframe'
@@ -40,7 +40,7 @@ sleep 0.9
 "${browser[@]}" find role button click --name 'Close' --exact
 "${browser[@]}" wait --fn '(() => { const b = document.querySelector("header button"); const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()'
 "${browser[@]}" find role button click --name 'Supplydrop' --exact
-"${browser[@]}" wait --text '14 assets'
+"${browser[@]}" wait --text '60+ assets'
 sleep 1.1
 "${browser[@]}" record stop
 

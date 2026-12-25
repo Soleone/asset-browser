@@ -101,7 +101,7 @@ export const AssetCard = memo(function AssetCard({
         onPointerLeave={() => handlers.hover(null)}
         onMouseEnter={() => handlers.playSound(asset)}
         onMouseLeave={() => handlers.stopSound()}
-        className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? `flex items-center gap-3 p-2 ${SHOWCASE ? "pr-10" : "pr-28"}` : ""}`}
+        className={`relative size-full overflow-hidden rounded-lg border bg-card text-left hover:border-ring data-highlighted:border-primary data-highlighted:bg-accent ${view === "list" ? `flex items-center gap-3 p-2 pr-28` : ""}`}
       >
         <span className="absolute top-1.5 left-1.5 z-10 flex gap-1">
           <KindIcon asset={asset} className="size-5 rounded bg-background/80 p-0.5" />
@@ -126,7 +126,8 @@ export const AssetCard = memo(function AssetCard({
               <span className="font-medium break-all">{asset.name}</span>
               <CardLabel asset={asset} project={project} />
               <span className="line-clamp-2 text-sm text-muted-foreground">
-                {asset.caption || "Not analyzed yet."}
+                {asset.caption ||
+                  (SHOWCASE ? asset.text.match(/^Prompt: (.*)$/m)?.[1] : "Not analyzed yet.")}
               </span>
             </div>
             <span className="shrink-0 text-xs text-muted-foreground">{origin}</span>
@@ -145,7 +146,9 @@ export const AssetCard = memo(function AssetCard({
         path={assetCopyPath(asset)}
         className={view === "grid" ? "top-1.5 right-1.5" : "top-1/2 right-2 -translate-y-1/2"}
         onTogglePick={() => handlers.togglePick(asset)}
-        onAddToProject={canAddToProject(asset) ? () => handlers.addToProject(asset) : undefined}
+        onAddToProject={
+          !SHOWCASE && canAddToProject(asset) ? () => handlers.addToProject(asset) : undefined
+        }
         onRemoveFromProject={asset.inProject ? () => handlers.removeFromProject(asset) : undefined}
       />
     </div>
@@ -243,44 +246,40 @@ function CardActions({
           {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
         </button>
       </Tip>
-      {!SHOWCASE && (
-        <>
-          {onRemoveFromProject && (
-            <Tip label={`Remove from ${project}…`}>
-              <button
-                type="button"
-                aria-label={`Remove from ${project}`}
-                className={`${action} ${hover}`}
-                onClick={onRemoveFromProject}
-              >
-                <FolderMinus className="size-4" />
-              </button>
-            </Tip>
-          )}
-          {onAddToProject && !onRemoveFromProject && (
-            <Tip label={`Add to ${project || "a project"}…`}>
-              <button
-                type="button"
-                aria-label={`Add to ${project || "a project"}`}
-                className={`${action} ${hover}`}
-                onClick={onAddToProject}
-              >
-                <FolderPlus className="size-4" />
-              </button>
-            </Tip>
-          )}
-          <Tip label={pickLabel}>
-            <button
-              type="button"
-              aria-label={pickLabel}
-              className={`${action} ${picked ? "" : hover}`}
-              onClick={onTogglePick}
-            >
-              <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
-            </button>
-          </Tip>
-        </>
+      {onRemoveFromProject && (
+        <Tip label={`Remove from ${project}…`}>
+          <button
+            type="button"
+            aria-label={`Remove from ${project}`}
+            className={`${action} ${hover}`}
+            onClick={onRemoveFromProject}
+          >
+            <FolderMinus className="size-4" />
+          </button>
+        </Tip>
       )}
+      {onAddToProject && !onRemoveFromProject && (
+        <Tip label={`Add to ${project || "a project"}…`}>
+          <button
+            type="button"
+            aria-label={`Add to ${project || "a project"}`}
+            className={`${action} ${hover}`}
+            onClick={onAddToProject}
+          >
+            <FolderPlus className="size-4" />
+          </button>
+        </Tip>
+      )}
+      <Tip label={pickLabel}>
+        <button
+          type="button"
+          aria-label={pickLabel}
+          className={`${action} ${picked ? "" : hover}`}
+          onClick={onTogglePick}
+        >
+          <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
+        </button>
+      </Tip>
     </span>
   );
 }

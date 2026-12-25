@@ -7,7 +7,6 @@ Supplydrop is under the [MIT License](LICENSE). It includes or builds on the wor
 - **Khronos Fox** (`mesh/creature/fox.npz`: skeleton, coarse skin and three clips, converted to NumPy arrays). Model by PixelMannen, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Rig and animation by tomkranis, glTF conversion by AsoboStudio and scurest, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Source](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox). Creatures made from it need the same credit, which is saved with each one.
 - **Oligarchy theme** palette by Alexander Busse, MIT. Its license is in `web/src/components/soleone/theme/oligarchy.LICENSE`.
 - **shadcn/ui** components (`web/src/components/ui`), copyright shadcn, [MIT](https://github.com/shadcn-ui/ui/blob/main/LICENSE.md).
-- **Sample catalog** for the web demo: original work, [CC0](docs/showcase.md#sample-asset-provenance).
 
 ## Included in the app
 

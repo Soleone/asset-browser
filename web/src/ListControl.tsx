@@ -65,7 +65,7 @@ export function ListControl({
   onOnly: () => void;
   onChoose: (list: string) => void;
   onNew: () => void;
-  onAddToProject: () => void;
+  onAddToProject?: () => void;
   onDropAssets: () => void;
 }) {
   const count = lists.find((entry) => entry.list === list)?.assets ?? 0;
@@ -104,7 +104,7 @@ export function ListControl({
           <Plus />
           New list…
         </NavButton>
-        {count > 0 && (
+        {count > 0 && onAddToProject && (
           <NavButton onClick={onAddToProject}>
             <FolderPlus />
             <span className="truncate">Add this list to {project || "a project"}…</span>

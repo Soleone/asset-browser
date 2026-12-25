@@ -160,13 +160,13 @@ export function App() {
   const [view, setView] = useState<"grid" | "list">(localStorage.view === "list" ? "list" : "grid");
   const [autoplay, setAutoplay] = useState(localStorage.autoplay !== "off");
   const [previewMode, setPreviewMode] = useState(() =>
-    initialPreviewMode(localStorage.getItem("previewMode"), SHOWCASE || reducedMotion()),
+    initialPreviewMode(localStorage.getItem("previewMode"), reducedMotion()),
   );
   const [typed, setTyped] = useState(query.q);
   const [list, setList] = useState(params.get("list") || localStorage.list || "favorites");
   const [sidebar, setSidebar] = useState(sidebarAtStart);
   const [naming, setNaming] = useState(false);
-  const [showPicks, setShowPicks] = useState(!SHOWCASE && params.get("only") === "1");
+  const [showPicks, setShowPicks] = useState(params.get("only") === "1");
   const [page, setPage] = useState<Page>({ results: [], nextOffset: null });
   const selection = useAssetSelection(page.results);
   const { box, pointerHandlers } = useBoxSelection(selection.replace);
@@ -407,7 +407,6 @@ export function App() {
     void loadCatalog().then(applyCatalog);
   }, [applyCatalog]);
   useEffect(() => {
-    if (SHOWCASE) return;
     const request = new AbortController();
     void refreshPicks(request.signal).catch((error) => {
       if (!request.signal.aborted) throw error;
@@ -454,12 +453,10 @@ export function App() {
     const p = new URLSearchParams(
       Object.entries({
         ...query,
-        ...(!SHOWCASE && {
-          list,
-          only: showPicks ? "1" : "",
-          project: showProject ? project : "",
-          group: showProject ? group : "",
-        }),
+        list,
+        only: showPicks ? "1" : "",
+        project: showProject ? project : "",
+        group: showProject ? group : "",
         asset,
         assetPack: folderAsset ? open.pack : "",
         view: settings ? "settings" : generate ? "generate" : "",
@@ -764,7 +761,7 @@ export function App() {
         </button>
         {SHOWCASE && (
           <p className="self-center text-xs text-muted-foreground max-sm:order-last max-sm:w-full">
-            Read-only showcase · Original sample assets and hand-written labels
+            Demo · Everything here was made with Supplydrop
           </p>
         )}
         {!SHOWCASE && (
@@ -800,11 +797,7 @@ export function App() {
               ref={search}
               type="search"
               aria-label="Search assets"
-              placeholder={
-                SHOWCASE
-                  ? "Search sample assets…"
-                  : `Search in ${showPicks ? list : place || "everything"}…`
-              }
+              placeholder={`Search in ${showPicks ? list : place || "everything"}…`}
               autoComplete="off"
               value={typed}
               onChange={(event) => setTyped(event.target.value)}
@@ -872,19 +865,17 @@ export function App() {
               </Button>
             </Tip>
           )}
-          {!SHOWCASE && (
-            <ListControl
-              lists={lists}
-              list={list}
-              only={showPicks}
-              project={activeProject}
-              onOnly={() => setShowPicks(!showPicks)}
-              onChoose={chooseList}
-              onNew={() => setNaming(true)}
-              onAddToProject={() => addToProject({ list }, `list "${list}"`)}
-              onDropAssets={() => dragged.current.length && void addToList(list, dragged.current)}
-            />
-          )}
+          <ListControl
+            lists={lists}
+            list={list}
+            only={showPicks}
+            project={activeProject}
+            onOnly={() => setShowPicks(!showPicks)}
+            onChoose={chooseList}
+            onNew={() => setNaming(true)}
+            onAddToProject={SHOWCASE ? undefined : () => addToProject({ list }, `list "${list}"`)}
+            onDropAssets={() => dragged.current.length && void addToList(list, dragged.current)}
+          />
         </div>
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="Workspace tools">
           {browsing && (
@@ -958,9 +949,9 @@ export function App() {
           )}
         </div>
       </header>
+      <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
       {!SHOWCASE && (
         <>
-          <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
           <ImportDialog
             feed={imports}
             onConnect={() => {
@@ -1164,15 +1155,7 @@ export function App() {
                 <rect {...box.rect} className="fill-primary/10 stroke-primary" />
               </svg>
             )}
-            {SHOWCASE &&
-              !page.error &&
-              !page.results.length &&
-              (query.q || query.pack || query.kind || query.skeleton) && (
-                <p className="col-span-full py-8 text-center text-sm text-muted-foreground">
-                  No sample assets match. Try a different search or clear a filter.
-                </p>
-              )}
-            {!SHOWCASE && page.kindCounts && !page.results.length && (
+            {page.kindCounts && !page.results.length && (
               <div className="col-span-full flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
                 {showPicks ? `Nothing from "${list}" matches here.` : "Nothing here matches."}
                 {showPicks && showProject && (
@@ -1234,30 +1217,26 @@ export function App() {
                     <Copy data-icon="inline-start" />
                     Copy references
                   </Button>
+                  <ButtonGroup aria-label="Add to a list">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void addToList(list, selection.assets)}
+                    >
+                      <Star data-icon="inline-start" />
+                      Add to {list}
+                    </Button>
+                    <ListMenu
+                      title="Add to"
+                      lists={lists}
+                      trigger={
+                        <Button variant="ghost" size="icon-sm" aria-label="Add to another list" />
+                      }
+                      onChoose={(name) => void addToList(name, selection.assets)}
+                    />
+                  </ButtonGroup>
                   {!SHOWCASE && (
                     <>
-                      <ButtonGroup aria-label="Add to a list">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void addToList(list, selection.assets)}
-                        >
-                          <Star data-icon="inline-start" />
-                          Add to {list}
-                        </Button>
-                        <ListMenu
-                          title="Add to"
-                          lists={lists}
-                          trigger={
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label="Add to another list"
-                            />
-                          }
-                          onChoose={(name) => void addToList(name, selection.assets)}
-                        />
-                      </ButtonGroup>
                       <Button variant="ghost" size="sm" onClick={() => setTagging(true)}>
                         <Tag data-icon="inline-start" />
                         Tag…
@@ -1318,7 +1297,7 @@ export function App() {
             className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             href={showcaseRepo}
           >
-            Get the local app · Source ↗
+            Get the app ↗
           </a>
         </footer>
       )}
