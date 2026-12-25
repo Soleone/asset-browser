@@ -414,8 +414,9 @@ def replay(kind, out, archive, target, route):
     recipe = restore(archive, out)
     if recipe["kind"] != kind:
         raise ValueError("Incompatible master recipe")
-    grid = recipe["grid"] if route == "grid" else 0
-    if target != recipe["triangles"] or not grid:
+    first = target == recipe["triangles"]
+    grid = 0 if route != "grid" else recipe["grid"] if first else rebuild_grid(kind, target)
+    if not first or not grid:
         step("Simplifying the winning surface")
         run(python_of(TRELLIS / "env"), HERE / "simplify.py", out / "mesh/winner.ply", target, grid, kind)
     settings = {"tris": target, "low_resolution": grid, "texture": recipe["texture"],
