@@ -254,7 +254,8 @@ def main(src, out, kind):
             k = k & (np.hypot(x, z) < 2.2 * r[i])
             if k.sum() > 8:
                 line[i] += 0.7 * (np.percentile(x[k], [3, 97]).mean() * side[i] + np.percentile(z[k], [3, 97]).mean() * up[i])
-        line = resample(smooth(line, 3), len(line))
+        # The train of a skirt pulls the middle aside, a little more each time.
+        line = resample(smooth(line, 3 if left is None else 16), len(line))
     if left is not None:
         # its front stands up straight below the waist
         waist = human['at']
