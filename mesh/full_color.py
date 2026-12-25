@@ -59,6 +59,21 @@ def read(grid, points):
     return out
 
 
+def join(path, head, recolor, recolor_head, moved, neck):
+    """Adds the grid of a creature's new head to its own. moved says where a point of the head went, and above neck
+    everything is its head."""
+    grid, head = np.load(path), np.load(head)
+    back = np.linalg.inv(grid["to_grid"])
+    colors = lambda values, points, change: np.c_[(change(points, values[:, :3] / 255) * 255).clip(0, 255).round().astype(np.uint8), values[:, 3:]]
+    # A similarity is known from where it takes four points.
+    corners = np.c_[moved(np.vstack([np.zeros(3), np.eye(3)])), np.ones(4)].T
+    to_head = np.vstack([np.vstack([np.zeros(3), np.eye(3)]).T, np.ones(4)]) @ np.linalg.inv(corners)
+    np.savez_compressed(path, coords=grid["coords"], to_grid=grid["to_grid"],
+                        values=colors(grid["values"], (grid["coords"] + .5) @ back[:3, :3].T + back[:3, 3], recolor),
+                        head_coords=head["coords"], head_to_grid=head["to_grid"] @ to_head, neck=neck,
+                        head_values=colors(head["values"], None, lambda _, some: recolor_head(some)))
+
+
 def see_through(grid, points):
     """Which of these points, in the mesh's own coordinates, are glass."""
     if grid["values"].shape[1] < 6:
@@ -71,9 +86,17 @@ if __name__ == "__main__":
     source, places, target = sys.argv[1:]
     grid, places = np.load(source), np.load(places)
     found = places.min(2) > 5
-    matrix = grid["to_grid"]
-    points = torch.tensor((places[found] - 10.0) @ matrix[:3, :3].T + matrix[:3, 3], dtype=torch.float32)
-    colors = np.concatenate([read(grid, part.cuda()).cpu().numpy() for part in points.split(BATCH)])
+    spots = places[found] - 10.0
+
+    def colors_at(spots, grid):
+        matrix = grid["to_grid"]
+        points = torch.tensor(spots @ matrix[:3, :3].T + matrix[:3, 3], dtype=torch.float32)
+        return np.concatenate([read(grid, part.cuda()).cpu().numpy() for part in points.split(BATCH)])
+
+    colors = colors_at(spots, grid)
+    if "neck" in grid:
+        above = spots[:, 2] > grid["neck"]
+        colors[above] = colors_at(spots[above], {key: grid[f"head_{key}"] for key in ("coords", "to_grid", "values")})
     _, nearest = cv2.distanceTransformWithLabels((~found).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
     order = np.empty(len(colors) + 1, np.int64)
     order[nearest[found]] = np.arange(len(colors))

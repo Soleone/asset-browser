@@ -69,16 +69,17 @@ def lined_up(points, lab, colors, covered):
     return max((look(*view) for view in near), key=lambda found: found[0])[1:]
 
 
-def matching(points, mesh, picture):
-    """A function that turns colors of the mesh into the picture's, learned from where the two line up.
-    points are the mesh's vertices, facing -Y, and mesh their colors. picture is the cutout they were made from."""
+def compared(points, mesh, picture):
+    """Colors of the mesh, and those of the picture where they line up, how well they do, and a function from brightness
+    in the mesh to brightness in the picture. points are the mesh's vertices, facing -Y, and mesh their colors. picture
+    is the cutout they were made from."""
     some = np.random.default_rng(0).permutation(len(points))[:80_000]
     points = points[some] / np.ptp(points[some], 0).max()
     lab = oklab(mesh[some])
     colors, covered = framed(picture)
     overlap, shown, both = lined_up(points, lab, colors, covered)
 
-    # First brightness: the darkest of the mesh becomes as dark as the darkest of the picture, and so on up.
+    # The darkest of the mesh becomes as dark as the darkest of the picture, and so on up.
     # Slopes are limited so that no detail is flattened or blown up.
     steps = np.linspace(.03, .97, 9)
     ours, theirs = shown[both], colors[both]
@@ -87,8 +88,37 @@ def matching(points, mesh, picture):
     slope = np.clip(np.diff(np.interp(knots, dark, target)), .006, .02)
     light = np.concatenate([[0], np.cumsum(slope)])
     light += (target - np.interp(dark, knots, light)).mean()
+    return lab, ours, theirs, overlap, lambda brightness: np.interp(brightness, knots, light)
 
-    # Then color: how far each one is from what it lands on in the picture, as far as they line up. Where they don't,
+
+def tinting(points, mesh, picture):
+    """Like matching, for a mesh whose paint is good apart from its tints: gold too green, skin too red. Every tint is
+    turned and strengthened as one, so lines, scales and wear stay as they were painted."""
+    _, ours, theirs, _, lighten = compared(points, mesh, picture)
+    tint = lambda lab: (lab[:, 1] + 1j * lab[:, 2]) / (lab[:, 0] + .08)
+    mine, wanted = tint(ours), tint(theirs)
+    # Far from alike means that they show different things.
+    pair = (abs(mine) > .02) & (abs(wanted) > .02) & (abs(np.angle(wanted * mine.conj())) < np.pi / 4)
+    mine, wanted = mine[pair], wanted[pair]
+
+    def match(srgb):
+        codes, back = np.unique((srgb * 63).round().astype(int) @ [1, 64, 4096], return_inverse=True)
+        some = tint(oklab(np.stack([codes % 64, codes // 64 % 64, codes // 4096], 1) / 63))
+        change = np.concatenate([
+            (near @ (wanted / mine / abs(wanted / mine)) + 5) / (near.sum(1) + 5) * (near @ abs(wanted) + .5) / (near @ abs(mine) + .5)
+            for part in np.array_split(some, len(some) // 5000 + 1)
+            for near in [np.exp(-abs(part[:, None] - mine) ** 2 / (2 * .05 ** 2))]])
+        lab = oklab(srgb)
+        turned = tint(lab) * change[back.reshape(-1)]
+        light = lighten(lab[:, 0])
+        return from_oklab(np.stack([light, turned.real * (light + .08), turned.imag * (light + .08)], 1))
+    return match
+
+
+def matching(points, mesh, picture):
+    """A function that turns colors of the mesh into the picture's, learned from where the two line up."""
+    lab, ours, theirs, overlap, lighten = compared(points, mesh, picture)
+    # How far each color is from what it lands on in the picture, as far as they line up. Where they don't,
     # they show other parts, whose averages say nothing. The most vivid color is about the same in both.
     trust = np.clip((overlap - .7) / .15, 0, 1)
     average_strength = chroma(theirs).mean() / max(chroma(ours).mean(), 1e-3)
@@ -110,6 +140,6 @@ def matching(points, mesh, picture):
         shifts = np.concatenate([shift(part) for part in np.array_split(some, len(some) // 5000 + 1)])
         lab = oklab(srgb)
         lab[:, 1:] = (lab[:, 1:] * strength + shifts[back.reshape(-1)] - center) * spread + center
-        lab[:, 0] = np.interp(lab[:, 0], knots, light)
+        lab[:, 0] = lighten(lab[:, 0])
         return from_oklab(lab)
     return match

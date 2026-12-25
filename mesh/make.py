@@ -4,7 +4,7 @@
 usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0] [--skin-of m]
        python3 make.py cutout <image> <out.png> [--skin-of m]
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
-                                     [--back cutout] [--skin-of m]
+                                     [--back cutout] [--skin-of m] [--build naga]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
                                      [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"] [--match]
                                      [--pivot stands|hangs|wall|door|lid] [--build wolf]
@@ -100,6 +100,16 @@ RUNNERS = {"raptor": "snout", "rex": "snout", "ostrich": "beak"}
 REPTILES = ("lizard", "snake")
 # A human upper body where the head of an animal would be.
 HALF_HUMAN = ("centaur", "naga", "arachne")
+# Where their head and shoulders are in every picture, since all are drawn over the same pose: left, top and size as
+# shares of its width. The head is then built once more from a close-up of that.
+CLOSE_UPS = {"centaur": (.37, .04, .26), "naga": (.22, .18, .26), "arachne": (.36, .045, .27)}
+# Saying more, even about the face, changes who it is.
+CLOSE_UP = ("Sharpen this blurry picture and add fine detail. Change nothing else: the same head, the same face, the same mouth "
+            "line, the same colors, the same camera angle. Soft even light, no shiny highlights. Plain light grey background, "
+            "nothing behind the shoulders.")
+# Loose strands melt into a flap on the game mesh. Asked for after the rest, more of them appear, and a naga told about
+# hair grows some.
+TIDY = "Remove every loose strand of hair beside the face, at the ears and at the neck, so that the ears and the neck are bare. "
 BUGS = ("spider", "scorpion", "crab", "ant", "beetle", "wasp", "dragonfly", "moth")
 HUMAN_ASSEMBLIES = ("freeform", "metahuman-garment")
 
@@ -335,12 +345,14 @@ def build_skin(cutout, stem, seed, master):
         notes_file.write_text(json.dumps({**json.loads(notes_file.read_text()), "grids": grids}, indent=2))
 
 
-def rebuild_grid(kind, triangles):
+def rebuild_grid(kind, triangles, build=None):
+    if build in HALF_HUMAN:  # a face needs what a character's does
+        return KINDS["character"]["low_resolution"]
     fine = kind == "prop" and triangles >= FINE_PROP["tris"]
     return (FINE_PROP if fine else KINDS[kind])["low_resolution"]
 
 
-def build_mesh(kind, cutout, stem, model, quality, seed, triangles, back):
+def build_mesh(kind, cutout, stem, model, quality, seed, triangles, back, animal):
     triangles = triangles or KINDS[kind]["tris"]
     check_triangles(kind, triangles)
     pipeline_type = QUALITIES[quality]
@@ -349,7 +361,9 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles, back):
     loaded.load(model)
     step("Building the mesh")
     loaded.ask(model, image=cutout, back=back, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
-               low_resolution=rebuild_grid(kind, triangles), kind=kind)
+               low_resolution=rebuild_grid(kind, triangles, animal), kind=kind)
+    if animal in HALF_HUMAN:
+        build_head(cutout, stem, seed, triangles, animal)
     notes = json.loads(stem.with_name(f"{stem.name}.json").read_text())
     print(json.dumps({"open_edges": notes["open_edges"][str(triangles)]}), flush=True)
 
@@ -361,6 +375,19 @@ def touch_up(stem, out, mode, marks):
                           stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=subprocess.PIPE, text=True)
     if made.returncode:
         raise ValueError(made.stderr.strip().rsplit("\n", 1)[-1])
+
+
+def build_head(cutout, stem, seed, triangles, build):
+    step("Drawing its head up close")
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        run(python_of(TRELLIS / "env"), HERE / "creature/portrait.py", cutout, folder / "crop.png", *CLOSE_UPS[build])
+        draw("flux2", out=folder, seeds=[seed], pose=folder / "crop.png", prompts={"close": ("" if build == "naga" else TIDY) + CLOSE_UP})
+        cut_out(folder / f"close-{seed}.png", folder / "cutout.png", None)
+        loaded.load("trellis2")
+        step("Building its head")
+        loaded.ask("trellis2", head_of=stem, image=cutout, head_image=folder / "cutout.png", out=folder / "head", seed=seed,
+                   lows=[triangles], low_resolution=rebuild_grid("creature", triangles, build))
 
 
 def paint_underside(mesh, look):
@@ -391,7 +418,7 @@ def finish_mesh(kind, out, stem, image, cutout, size, triangles, glow, underside
         settings["low_resolution"] = notes.get("grids", {}).get(str(settings["tris"]), settings["low_resolution"])
     else:
         step("Simplifying the mesh")
-        settings["low_resolution"] = rebuild_grid(kind, settings["tris"])
+        settings["low_resolution"] = rebuild_grid(kind, settings["tris"], animal)
         run(python_of(TRELLIS / "env"), HERE / "simplify.py", stem.with_name(f"{stem.name}.ply"), settings["tris"],
             settings["low_resolution"], kind)
         notes.setdefault("grids", {})[str(settings["tris"])] = settings["low_resolution"]
@@ -674,7 +701,7 @@ def execute(argv):
     elif args.step == "mesh" and args.skin_of:
         build_skin(args.cutout, args.stem, args.seed, args.skin_of)
     elif args.step == "mesh":
-        build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles, args.back)
+        build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles, args.back, args.build)
     elif args.step == "finish":
         finish_mesh(args.kind, args.out, args.stem, args.image, args.cutout, args.size, args.triangles,
                     {"strength": args.glow, "colors": args.glow_colors} if args.glow else None, args.underside,
@@ -735,6 +762,7 @@ p.add_argument("--quality", choices=QUALITIES, default="standard")
 p.add_argument("--seed", type=int, required=True)
 p.add_argument("--triangles", type=int)
 p.add_argument("--back", type=Path)
+p.add_argument("--build", choices=HALF_HUMAN, help="builds the head of a half-human once more from a close-up")
 p.add_argument("--skin-of", type=Path)
 p = sub.add_parser("finish")
 p.add_argument("kind", choices=KINDS)

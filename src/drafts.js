@@ -221,7 +221,7 @@ export function draftStore(root) {
         return [{ ...before, id, scene: `mesh/${id}.glb`, touched: [...touched, touch.mode], review: undefined }];
       }
       const cutout = picked(draft, 'cutout');
-      const { meshModel, triangles } = draft.settings;
+      const { meshModel, triangles, build } = draft.settings;
       const quality = draft.skinOf ? undefined : draft.settings.quality;
       const same = draft.takes.mesh.filter(take => !take.touched && take.from === cutout.id && take.model === meshModel && take.quality === quality);
       const built = [];
@@ -231,7 +231,7 @@ export function draftStore(root) {
         const id = randomUUID();
         const started = Date.now();
         const [{ open_edges: openEdges } = {}] = await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
-          ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles, ...(cutout.back && meshModels[meshModel].back ? ['--back', join(dir, cutout.back)] : [])])]);
+          ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles, ...(halfHuman.includes(build) ? ['--build', build] : []), ...(cutout.back && meshModels[meshModel].back ? ['--back', join(dir, cutout.back)] : [])])]);
         const holes = openEdges > ragged(triangles);
         built.push({ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb`,
           openEdges, ...(holes && { warnings: [`${openEdges.toLocaleString('en')} open edges. Look for holes and ragged rims.`] }) });
