@@ -57,7 +57,7 @@ def find_waist(p):
         rounds.append((wide, *at))
     rounds = np.array(rounds)
     print('rounds', rounds[:, 0].round(3).tolist())
-    ok = heights < shoulders[2] - 0.12 * span
+    ok = heights < shoulders[2] - 0.09 * span
     k = np.flatnonzero(ok)[np.convolve(np.pad(rounds[:, 0], 1, 'edge'), np.ones(3) / 3, 'valid')[ok].argmin()]
     z, (wide, *at) = heights[k], rounds[k]
     # everything that still hangs from the head when the waist is cut through
