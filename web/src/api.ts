@@ -789,6 +789,8 @@ export type Setup = {
   desktop: boolean;
   /** When these settings took effect. */
   startedAt: number;
+  /** These changes open the server anew. */
+  reopens: boolean;
   /** Something is running, and changed settings take effect after it. */
   waiting: boolean;
   settings: Settings;

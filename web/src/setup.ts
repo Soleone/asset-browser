@@ -12,9 +12,11 @@ export const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(bytes < 1e1
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** Changed settings open the server anew. Returns once it is back, or at once when it waits for something running. */
+/** Most changed settings open the server anew. Returns once it is back, or at once when it waits for something running. */
 export async function applySettings(changes: SettingChanges, every = 200): Promise<Setup> {
-  const { startedAt } = await changeSettings(changes);
+  const changed = await changeSettings(changes);
+  if (!changed.reopens) return changed;
+  const { startedAt } = changed;
   for (let silent = 0; silent < 100;) {
     await pause(every);
     try {

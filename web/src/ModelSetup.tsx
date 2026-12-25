@@ -12,8 +12,6 @@ import { Input } from "@/components/ui/input";
 import { FolderButton, Looking, SettingList, SettingRow, SetupProblem } from "@/SettingRows";
 import { type UseSetup, gigabytes, useSetup } from "@/setup";
 
-const guide = "https://github.com/Soleone/supplydrop/blob/main/mesh/README.md";
-
 const sets = [
   {
     id: "things",
@@ -57,11 +55,11 @@ export function ModelSetup({
   if (coming.length) return <Installing models={coming} refresh={refresh} />;
 
   const offers = sets.map((set) => {
-    const missing = set.models
-      .map((id) => all.find((model) => model.id === id))
-      .filter((model) => !model?.installed);
+    const parts = set.models.map((id) => all.find((model) => model.id === id));
+    const missing = parts.filter((model) => !model?.installed);
     return {
       ...set,
+      parts: parts.filter((model) => model !== undefined),
       missing: missing.filter((model) => model !== undefined),
       size: missing.reduce((sum, model) => sum + (model?.gigabytes ?? 0), 0),
       problem: !missing.length
@@ -90,7 +88,7 @@ export function ModelSetup({
     <section className="flex max-w-2xl flex-col gap-4">
       <h2 className="text-lg font-semibold">What do you want to make?</h2>
       <SettingList>
-        {offers.map(({ id, title, note, size: gigabytesNeeded, problem }) => (
+        {offers.map(({ id, title, note, parts, size: gigabytesNeeded, problem }) => (
           <SettingRow
             key={id}
             title={<label htmlFor={`${field}-${id}`}>{title}</label>}
@@ -108,7 +106,24 @@ export function ModelSetup({
               </div>
             }
           >
-            {note} {problem}
+            <p>
+              {note} {problem}
+            </p>
+            <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+              {parts.map((model) => (
+                <li key={model.id}>
+                  <a
+                    href={model.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-foreground underline underline-offset-4"
+                  >
+                    {model.label}
+                  </a>{" "}
+                  {model.installed ? "is set up" : model.gigabytes && `${model.gigabytes} GB`}
+                </li>
+              ))}
+            </ul>
           </SettingRow>
         ))}
       </SettingList>
@@ -157,10 +172,7 @@ export function ModelSetup({
         </p>
       )}
       <p className="text-sm text-muted-foreground">
-        Everything runs on this computer. Python and the rest come with the download.{" "}
-        <a href={guide} target="_blank" rel="noreferrer" className="underline underline-offset-4">
-          About the models
-        </a>
+        Everything runs on this computer. The sizes include Python and what else each model needs.
       </p>
     </section>
   );

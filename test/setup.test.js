@@ -52,19 +52,43 @@ test('settings.save: a change is kept in the settings file and takes effect on t
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8'))), ['scratch', 'cache']);
 });
 
-test('settings.save: no model goes to the old folder while a new one waits for what is running', async t => {
+test('settings.save: a folder for the models takes effect without opening the server anew', async t => {
   const dir = folder(t);
   const before = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = dir;
   t.after(() => { if (before === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = before; });
   const file = join(dir, 'catalog.sqlite');
   const db = openCatalog(file);
-  // Never idle, so it never opens anew.
-  const server = await serve(db, `${file}.previews`, 0, null, null, null, { file, meshModels: join(dir, 'old') }, () => {});
+  const server = await serve(db, `${file}.previews`, 0, null, null, null, { file, meshModels: join(dir, 'old') }, () => assert.fail('opened anew'));
   t.after(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)); db.close(); });
   const post = async (path, body) => (await fetch(`http://127.0.0.1:${server.address().port}/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
-  await post('setup', { meshModels: join(dir, 'new') });
-  assert.match((await post('models', { action: 'install', id: 'hidream' })).error, /take effect when what is running now is done/);
+  assert.equal((await post('setup', { meshModels: join(dir, 'new') })).reopens, false);
+  assert.equal((await (await fetch(`http://127.0.0.1:${server.address().port}/api/models`)).json()).folder, join(dir, 'new'));
+});
+
+test('settings.save: a model being installed goes on while other settings take effect', async t => {
+  const dir = folder(t);
+  for (const name of ['supplydrop', 'bin', 'models']) mkdirSync(join(dir, name), { recursive: true });
+  // In place of install.py, and like it ends when stdin closes.
+  writeFileSync(join(dir, 'bin', 'python3'), '#!/bin/sh\necho $$ >> "$MESH_MODELS/started"\nexec cat\n', { mode: 0o755 });
+  writeFileSync(join(dir, 'supplydrop', 'config.json'), JSON.stringify({ meshModels: join(dir, 'models') }));
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, XDG_CONFIG_HOME: dir, SUPPLYDROP_DB: join(dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const get = async path => (await fetch(new URL(path, url))).json();
+  const post = async (path, body) => (await fetch(new URL(path, url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const started = join(dir, 'models', 'started');
+  await post('api/models', { action: 'install', id: 'hidream' });
+  while (!existsSync(started)) await new Promise(done => setTimeout(done, 50));
+  assert.match((await post('api/setup', { meshModels: join(dir, 'other') })).error, /Wait until the models are installed/);
+  const { startedAt } = await post('api/setup', { cache: join(dir, 'packs') });
+  while ((await get('api/setup').catch(() => ({ startedAt }))).startedAt === startedAt) await new Promise(done => setTimeout(done, 50));
+  assert.ok((await get('api/drafts')).models.image.find(({ id }) => id === 'hidream').progress);
+  const pids = readFileSync(started, 'utf8').trim().split('\n');
+  assert.equal(pids.length, 1);
+  server.kill();
+  await once(server, 'exit');
+  assert.throws(() => process.kill(Number(pids[0]), 0), /ESRCH/);
 });
 
 test('settings.unreal: a version folder and a project folder are enough', t => {

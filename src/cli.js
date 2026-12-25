@@ -552,7 +552,7 @@ async function main([command, ...args]) {
     const stop = () => {
       if (stopping) return;
       stopping = true;
-      void close(server).finally(() => {
+      void Promise.all([close(server), server.stopInstalling()]).finally(() => {
         db.close();
         process.exit();
       });

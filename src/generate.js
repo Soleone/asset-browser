@@ -63,8 +63,8 @@ export function generationJobs(db, previews, packs, { generatePython, meshModels
   const env = { HF_HUB_OFFLINE: '1', ...(modelRoot && { HF_HOME: process.env.HF_HOME ?? join(modelRoot, 'hf') }),
     ...(windowsCache && existsSync(windowsCache) && !process.env.HF_HUB_CACHE && { HF_HUB_CACHE: windowsCache }) };
   // Installed from Models, next to the others. It can appear while the app runs.
-  const own = meshModels && modelHost(meshModels).native && join(meshModels, 'stable-audio');
   const place = () => {
+    const own = meshModels && modelHost(meshModels).native && join(meshModels, 'stable-audio');
     const python = generatePython ?? installed;
     if (python && existsSync(python)) return { python, env };
     if (own && existsSync(own) && !existsSync(join(own, '.installing'))) return { python: join(own, 'env', 'Scripts', 'python.exe'), env: { HF_HUB_OFFLINE: '1', HF_HOME: join(own, 'hf') } };
@@ -231,6 +231,7 @@ export function generationJobs(db, previews, packs, { generatePython, meshModels
   return {
     busy: () => Boolean(loading) || hasJobs() || picks.size > 0,
     list, unload, warm, queue,
+    useFolder(folder) { meshModels = folder; },
     // Leaves the GPU to another job, also while the model is still loading for a sound tab just opened.
     async release() {
       await loading?.catch(() => {});

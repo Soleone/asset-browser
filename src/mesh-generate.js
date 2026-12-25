@@ -93,6 +93,9 @@ function unfinishedJobs(db) {
   };
 }
 
+// By catalog, so that a model being installed goes on when changed settings open the server anew.
+const libraries = new WeakMap();
+
 // Prop, character and creature generation: pictures from a prompt, then a mesh from a picked one, cleaned up, rigged
 // where it moves and saved into a custom pack. mesh/make.py stays running between jobs with the last model loaded.
 // settings.meshModels is the folder mesh/setup.sh filled. tell gets a title and a body once no job is left.
@@ -121,8 +124,15 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   // Which of them are at their usage limit, for every job.
   const limited = new Map();
   const look = signal => askFirst(small, signal, limited);
-  const host = modelHost(meshModels);
-  const models = modelLibrary(db, meshModels, python);
+  let host;
+  let models;
+  function useFolder(folder) {
+    meshModels = folder;
+    host = modelHost(folder);
+    if (!libraries.has(db) || libraries.get(db).folder !== folder) libraries.set(db, { folder, models: modelLibrary(db, folder, python) });
+    ({ models } = libraries.get(db));
+  }
+  useFolder(meshModels);
   const drafts = draftStore(packs.draftRoot);
   // What drew the last picture, or else a model on this machine: nothing goes to OpenAI until someone chose it once.
   function usualPainter(all = drafts.list()) {
@@ -744,7 +754,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
     drafts: (all = drafts.list()) => ({ drafts: all, checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), checkedBy: askedNames(small), plannedBy: askedNames(llms.smart), painter: usualPainter(all), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds, headCounts, oneHeaded }),
-    modelFiles: models.files,
+    modelFiles: () => models.files(),
+    useFolder,
     async changeModel(action, id) {
       if (action === 'move') {
         if (loading || hasJobs()) throw new Error('Wait until no asset is being generated');
@@ -760,7 +771,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       }
     },
     busy: () => Boolean(loading) || hasJobs(),
-    installing: models.busy,
+    installing: () => models.busy(),
+    stopInstalling: () => models.shutdown(),
     list: () => ({ jobs: [...recent.values()].reverse(), setup: setup(), triangleLimits, collections: 'drafts' }),
     master(input) {
       const request = masterRequest(input);
@@ -807,7 +819,6 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       closing.abort();
       unfinished.save([...recent.values()].filter(job => job.action && (job.draft || job.motion) && !job.endedAt && !saving.has(job) && job.state !== 'stopping'));
       for (const job of recent.values()) if (!job.endedAt && !saving.has(job)) halt(job);
-      await models.shutdown();
       await unload();
       await this.wait();
     },

@@ -15,14 +15,25 @@ const answers = (...list: (object | Error)[]) =>
 
 test("settings.save: the page waits through the moment nothing answers", async () => {
   const after = { startedAt: 2, waiting: false };
-  answers({ startedAt: 1 }, { startedAt: 1, waiting: false }, new TypeError("closed"), after);
+  answers(
+    { startedAt: 1, reopens: true },
+    { startedAt: 1, waiting: false },
+    new TypeError("closed"),
+    after,
+  );
   expect(await applySettings({ cache: "/packs" }, 0)).toEqual(after);
 });
 
 test("settings.save: it doesn't wait for a job that is running", async () => {
   const waiting = { startedAt: 1, waiting: true };
-  answers({ startedAt: 1 }, waiting);
+  answers({ startedAt: 1, reopens: true }, waiting);
   expect(await applySettings({ cache: "/packs" }, 0)).toEqual(waiting);
+});
+
+test("settings.save: a change that is in effect already needs no waiting", async () => {
+  const changed = { startedAt: 1, waiting: true, reopens: false };
+  answers(changed);
+  expect(await applySettings({ meshModels: "/models" }, 0)).toEqual(changed);
 });
 
 test("settings.agent: new models keep how hard the same agent thinks", () => {

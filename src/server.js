@@ -336,8 +336,6 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (meshes && req.method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, await meshes.modelFiles());
   if (meshes && req.method === 'POST' && url.pathname === '/api/models') {
     const { action, id } = await readJson(req);
-    // It would download to the folder that was just replaced.
-    if (action === 'install' && setup?.changed) throw new Error('The new settings take effect when what is running now is done. Try again then');
     return sendJson(res, 200, { models: await meshes.changeModel(action, id) });
   }
   if (meshes && url.pathname === '/api/drafts') {
@@ -453,12 +451,16 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, { redone: importing.redo(step, pack || null) });
   }
   if (setup && url.pathname === '/api/setup') {
+    let reopens = false;
     if (req.method === 'POST') {
-      changeConfig(configFile(), editedSettings(await readJson(req)));
-      setup.changed = true;
-      setup.reopen();
+      const changes = editedSettings(await readJson(req));
+      const { meshModels, ...others } = changes;
+      if (meshModels !== undefined) await setup.useModels(meshModels);
+      changeConfig(configFile(), changes);
+      reopens = Object.keys(others).length > 0;
+      if (reopens) setup.reopen();
     }
-    return sendJson(res, 200, { version: appVersion, desktop: process.env.SUPPLYDROP_DESKTOP === '1', startedAt: setup.startedAt, waiting: setup.busy(),
+    return sendJson(res, 200, { reopens, version: appVersion, desktop: process.env.SUPPLYDROP_DESKTOP === '1', startedAt: setup.startedAt, waiting: setup.busy(),
       settings: shownSettings(readConfig(configFile())), storage: storageOf(readConfig(configFile())), places: setup.places });
   }
   if (setup && req.method === 'GET' && url.pathname === '/api/setup/computer') return sendJson(res, 200, await computer(readConfig(configFile())));
@@ -521,8 +523,17 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
     for (const { pack } of sounds.list()) await embedAssets(db, embedder, { pack });
   })().catch(error => console.error(`supplydrop: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
   const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, { packs: sounds, sounds: generation, meshes }, soundSettings.file);
-  const busy = () => Boolean(imports?.busy() || generation?.busy() || meshes?.busy() || meshes?.installing() || adds.list().jobs.some(job => !job.endedAt));
-  const setup = reopen && { reopen, busy, startedAt: Date.now(),
+  const busy = () => Boolean(imports?.busy() || generation?.busy() || meshes?.busy() || adds.list().jobs.some(job => !job.endedAt));
+  // Takes effect at once, so that models can be set up during an import, which has none of them open.
+  const useModels = async folder => {
+    if (meshes.installing()) throw new Error('Wait until the models are installed');
+    if (meshes.busy() || generation.busy()) throw new Error('Wait until nothing is being generated');
+    await Promise.all([meshes.unload(), generation.unload()]);
+    meshes.useFolder(folder);
+    generation.useFolder(folder);
+    if (fetching) fetching.meshModels = folder;
+  };
+  const setup = reopen && { reopen, busy, useModels, startedAt: Date.now(),
     places: { settings: configFile(), catalog: soundSettings.file, made: sounds.root, log: `${soundSettings.file}.queue.log` } };
   const server = createServer((req, res) => {
     if (embedder && sounds && req.url.startsWith('/api/search')) void embedGenerated();
@@ -547,7 +558,7 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
         server.once('close', () => clearInterval(timer));
       }
       done(Object.assign(server, { imports, busy, stopFetch: adds.shutdown, // Together, since they wait in the same line.
-        stopGeneration: () => Promise.all([meshes?.shutdown(), generation?.shutdown()]), stopAgent: () => agent?.stop() }));
+        stopGeneration: () => Promise.all([meshes?.shutdown(), generation?.shutdown()]), stopInstalling: () => meshes?.stopInstalling(), stopAgent: () => agent?.stop() }));
     });
   });
 }
