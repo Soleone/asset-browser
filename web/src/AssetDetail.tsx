@@ -12,7 +12,7 @@ import {
   Star,
   X,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Asset,
   type Draft,
@@ -22,6 +22,7 @@ import {
   type ProjectGroup,
   type TagChange,
   type TagCount,
+  type Worn,
   SHOWCASE,
   assetCopyPath,
   assetKey,
@@ -39,6 +40,8 @@ import {
 import { AuditionPanel } from "@/AuditionPanel";
 import { actionCounts, nameHas, uniqueNames } from "@/clips";
 import { ClipList } from "@/ClipList";
+import { GearPanel } from "@/GearPanel";
+import type { Place } from "@/gear/places";
 import { KindIcon, kindOf } from "@/KindIcon";
 import { LabelSection, type NewLabel } from "@/Labels";
 import { MeshDelivery } from "@/MeshDelivery";
@@ -182,6 +185,13 @@ export function AssetDetail({
   // The key of the character whose clips play together, so opening another asset ends it.
   const [auditioned, setAuditioned] = useState("");
   const auditioning = asset !== null && auditioned === assetKey(asset);
+  // What the character on screen tries on, until another asset opens. places: null until its shape has been read.
+  const [gear, setGear] = useState<{ on: string; worn: Worn[]; places: Place[] | null }>();
+  const trying = asset && gear?.on === assetKey(asset) ? gear : null;
+  const setPlaces = useCallback(
+    (places: Place[]) => setGear((now) => now && { ...now, places }),
+    [],
+  );
   const clips = asset?.kind === "skeletal-mesh" && media(asset, "model") && fits ? fits.fits : [];
   const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
   return (
@@ -299,6 +309,8 @@ export function AssetDetail({
                     playing={playing}
                     characters={asset.kind === "animation" ? fits : null}
                     neighbours={neighbours}
+                    worn={trying?.worn ?? null}
+                    onPlaces={setPlaces}
                   />
                 )}
                 {asset.media.length === 0 && asset.kind !== "material" && (
@@ -310,8 +322,25 @@ export function AssetDetail({
                 )}
               </div>
               <aside className="flex min-w-0 flex-col gap-4 text-sm">
-                {clips.length > 1 && (
-                  <div>
+                <div className="flex flex-wrap gap-2 empty:hidden">
+                  {!SHOWCASE &&
+                    asset.kind === "skeletal-mesh" &&
+                    media(asset, "model") &&
+                    !auditioning && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-pressed={trying !== null}
+                        onClick={() =>
+                          setGear(
+                            trying ? undefined : { on: assetKey(asset), worn: [], places: null },
+                          )
+                        }
+                      >
+                        {trying ? "Take gear off" : "Try on gear"}
+                      </Button>
+                    )}
+                  {clips.length > 1 && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -320,7 +349,15 @@ export function AssetDetail({
                     >
                       {auditioning ? "Back to the model" : "Play clips together"}
                     </Button>
-                  </div>
+                  )}
+                </div>
+                {trying && !auditioning && (
+                  <GearPanel
+                    key={trying.on}
+                    places={trying.places}
+                    worn={trying.worn}
+                    onChange={(worn) => setGear({ ...trying, worn })}
+                  />
                 )}
                 {fits && clips.length > 0 && !auditioning && (
                   <ClipList
@@ -531,6 +568,8 @@ function Preview({
   playing: FittingAsset | null;
   characters: Fitting | null;
   neighbours: Asset[];
+  worn: Worn[] | null;
+  onPlaces: (places: Place[]) => void;
 }) {
   const audio = media(asset, "audio");
   const texture = media(asset, "texture");

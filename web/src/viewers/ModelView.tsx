@@ -32,6 +32,7 @@ import {
   type FittingAsset,
   type Fitting,
   type Scene,
+  type Worn,
   assetKey,
   generatedMesh,
   loadMannequin,
@@ -45,6 +46,8 @@ import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
 import { CharacterStrip } from "@/viewers/CharacterStrip";
 import { ClipSelect } from "@/viewers/ClipSelect";
+import type { Place } from "@/gear/places";
+import { Gear } from "@/viewers/Gear";
 import { fitClip, onTheSpot } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
@@ -76,6 +79,8 @@ export default function ModelView({
   playing,
   characters,
   neighbours,
+  worn,
+  onPlaces,
 }: {
   asset: Asset;
   /** The clip a character plays, null while it stands. */
@@ -83,6 +88,9 @@ export default function ModelView({
   /** Who an animation can play on, null until known and for anything else. */
   characters: Fitting | null;
   neighbours: Asset[];
+  /** What the character holds and wears, null while nothing is tried on. */
+  worn: Worn[] | null;
+  onPlaces: (places: Place[]) => void;
 }) {
   const [pending, setPending] = useState<Scene | null>(null);
   const [shown, setShown] = useState<Scene | null>(null);
@@ -149,15 +157,20 @@ export default function ModelView({
                       </mesh>
                     ) : (
                       url && (
-                        <Model
-                          url={url}
-                          clipUrl={shown.animation ?? url}
-                          clipName={ownClips.length ? clip : undefined}
-                          materials={materials}
-                          wireframe={wireframe}
-                          person={person}
-                          mannequin={mannequin}
-                        />
+                        <>
+                          <Model
+                            url={url}
+                            clipUrl={shown.animation ?? url}
+                            clipName={ownClips.length ? clip : undefined}
+                            materials={materials}
+                            wireframe={wireframe}
+                            person={person}
+                            mannequin={mannequin}
+                          />
+                          {worn && shown === pending && (
+                            <Gear key={url} url={url} worn={worn} onPlaces={onPlaces} />
+                          )}
+                        </>
                       )
                     )
                   }

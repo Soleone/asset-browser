@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { fitting, motionSets, openCatalog, packs, saveAssets, saveMotionSet, scene, search, workRevision } from '../src/catalog.js';
+import { fitting, motionSets, openCatalog, outfits, packs, saveAssets, saveMotionSet, saveOutfit, scene, search, workRevision } from '../src/catalog.js';
 import { projects } from '../src/fetch.js';
 import { record, redo } from '../src/steps.js';
 
@@ -270,6 +270,25 @@ test('a new catalog needs no backup, and one from a newer version is left alone'
   const db = new DatabaseSync(file, { readOnly: true });
   t.after(() => db.close());
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 99);
+});
+
+test('preview.outfits: an outfit is replaced as a whole, says when an item is gone and goes without any', t => {
+  const { db, add } = catalog(t);
+  for (const name of ['SM_Sword', 'SM_Shield']) add(name);
+  const adjust = { slide: 3, turn: -90, size: 120, flip: true };
+  const item = (place, name) => ({ place, pack: 'A', path: `/Game/${name}.${name}`, name, adjust });
+  saveOutfit(db, ' Guard ', [item('hand_r', 'SM_Shield')]);
+  saveOutfit(db, 'Guard', [item('hand_r', 'SM_Sword'), item('arm_l', 'SM_Shield')]);
+  const saved = [{ name: 'Guard', worn: [item('hand_r', 'SM_Sword'), item('arm_l', 'SM_Shield')] }];
+  assert.deepEqual(outfits(db), saved);
+  assert.throws(() => saveOutfit(db, 'Guard', [item('head', 'SM_Nothing')]), /Unknown asset/);
+  assert.deepEqual(outfits(db), saved, 'a refused change keeps the old outfit');
+  db.exec("DELETE FROM assets WHERE name = 'SM_Shield'");
+  const [, shield] = outfits(db)[0].worn;
+  assert.equal(shield.gone, true);
+  assert.equal(shield.place, 'arm_l');
+  saveOutfit(db, 'Guard', []);
+  assert.deepEqual(outfits(db), []);
 });
 
 test('preview.sets: a set is replaced as a whole, outlives its clips and goes without any', t => {
