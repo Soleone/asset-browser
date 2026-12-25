@@ -42,7 +42,7 @@ beforeEach(() => {
   });
 });
 const open = (assets = rows) => {
-  const request = createShowcase(assets, "/library/");
+  const request = createShowcase(assets, [], "/library/");
   const search = (query: Record<string, string> = {}) =>
     request(`/api/search?${new URLSearchParams(query)}`) as {
       results: Asset[];

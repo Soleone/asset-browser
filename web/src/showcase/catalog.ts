@@ -1,4 +1,5 @@
 import type { Asset, Catalog, Fitting, PickList, Scene } from "../api";
+import { type ReplayRun, createReplay } from "./replay";
 
 /** What scripts/export-showcase.mjs writes about an asset. Its files are next to the catalog. */
 export type ShowcaseAsset = Pick<
@@ -25,7 +26,8 @@ function matchesFilter(value: string, choice: string | null) {
 }
 
 /** Answers the requests the demo's interface makes, without ever falling through to a server. */
-export function createShowcase(rows: ShowcaseAsset[], base: string) {
+export function createShowcase(rows: ShowcaseAsset[], runs: ReplayRun[], base: string) {
+  const replay = createReplay(runs);
   const assets = rows.map(({ rig, previews, media, ...row }) => ({
     rig,
     asset: {
@@ -135,6 +137,7 @@ export function createShowcase(rows: ShowcaseAsset[], base: string) {
   }
 
   function change(route: string, body: Record<string, unknown>) {
+    if (route === "/api/drafts") return replay.act(body);
     const list = body.list as string;
     const picks = lists.get(list) ?? [];
     if (route === "/api/lists") {
@@ -178,6 +181,7 @@ export function createShowcase(rows: ShowcaseAsset[], base: string) {
           listed(params.get("list") ?? "", asset) ? [asset] : [],
         ),
       };
+    if (route === "/api/drafts") return replay.snapshot();
     if (route === "/api/mannequin") return { model: null };
     if (route === "/api/asset") return find(params).asset;
     if (route === "/api/links")
@@ -194,6 +198,8 @@ let showcase: Promise<ReturnType<typeof createShowcase>> | undefined;
 export async function showcaseRequest(path: string, body?: unknown) {
   showcase ??= fetch(`${LIBRARY}catalog.json`)
     .then((response) => response.json())
-    .then(({ assets }: { assets: ShowcaseAsset[] }) => createShowcase(assets, LIBRARY));
+    .then(({ assets, examples }: { assets: ShowcaseAsset[]; examples: ReplayRun[] }) =>
+      createShowcase(assets, examples, LIBRARY),
+    );
   return (await showcase)(path, body);
 }

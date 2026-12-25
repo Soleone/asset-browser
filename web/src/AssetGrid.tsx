@@ -1,6 +1,14 @@
 import { Box, LoaderCircle, PawPrint, PersonStanding } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { type Draft, type MeshKind, type MeshSnapshot, retryDraft, stopMesh, takeUrl } from "@/api";
+import {
+  type Draft,
+  type MeshKind,
+  type MeshSnapshot,
+  SHOWCASE,
+  retryDraft,
+  stopMesh,
+  takeUrl,
+} from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -113,43 +121,48 @@ export function AssetGrid({
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <Tabs
-          value={filter}
-          onValueChange={(next) => {
-            setFilter(next as typeof filter);
-            setShown(PAGE);
-          }}
-        >
-          <TabsList aria-label="Which assets to show">
-            {filters.map(({ value, label }) => (
-              <TabsTrigger key={value} value={value}>
-                {label}
-                <span className="text-muted-foreground tabular-nums">{inFilter(value).length}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <div className="flex flex-wrap items-center gap-2">
-          {filter === "failed" && matching.length > 0 && (
-            <Button size="sm" disabled={retrying} onClick={() => void retryAll()}>
-              {matching.length === 1 ? "Try it again" : `Try all ${matching.length} again`}
-            </Button>
-          )}
-          <Input
-            type="search"
-            aria-label="Find an asset"
-            placeholder="Find"
-            className="w-40"
-            value={words}
-            onChange={(event) => {
-              setWords(event.target.value);
+      {/* The demo has a handful, which need no filters. */}
+      {!SHOWCASE && (
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <Tabs
+            value={filter}
+            onValueChange={(next) => {
+              setFilter(next as typeof filter);
               setShown(PAGE);
             }}
-          />
-          {children}
+          >
+            <TabsList aria-label="Which assets to show">
+              {filters.map(({ value, label }) => (
+                <TabsTrigger key={value} value={value}>
+                  {label}
+                  <span className="text-muted-foreground tabular-nums">
+                    {inFilter(value).length}
+                  </span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          <div className="flex flex-wrap items-center gap-2">
+            {filter === "failed" && matching.length > 0 && (
+              <Button size="sm" disabled={retrying} onClick={() => void retryAll()}>
+                {matching.length === 1 ? "Try it again" : `Try all ${matching.length} again`}
+              </Button>
+            )}
+            <Input
+              type="search"
+              aria-label="Find an asset"
+              placeholder="Find"
+              className="w-40"
+              value={words}
+              onChange={(event) => {
+                setWords(event.target.value);
+                setShown(PAGE);
+              }}
+            />
+            {children}
+          </div>
         </div>
-      </div>
+      )}
       {matching.length === 0 ? (
         <p className="max-w-prose py-12 text-sm text-muted-foreground">
           {assets.length || words

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Asset, GenerationInput, MeshKind } from "@/api";
+import { type Asset, type GenerationInput, type MeshKind, SHOWCASE } from "@/api";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DirectionBar } from "@/DirectionBar";
 import type { Brief, Layer, Library } from "@/direction";
@@ -66,19 +66,25 @@ export function Generate({
             <TabsTrigger value="prop">Prop</TabsTrigger>
             <TabsTrigger value="character">Character</TabsTrigger>
             <TabsTrigger value="creature">Creature</TabsTrigger>
-            <TabsTrigger value="motion">Motion</TabsTrigger>
-            <TabsTrigger value="sound">Sound</TabsTrigger>
+            {!SHOWCASE && (
+              <>
+                <TabsTrigger value="motion">Motion</TabsTrigger>
+                <TabsTrigger value="sound">Sound</TabsTrigger>
+              </>
+            )}
           </TabsList>
-          <div className="flex flex-wrap items-center gap-2">
-            {meshes.state && <LoadedModel state={meshes.state} refresh={meshes.refresh} />}
-            <DirectionBar
-              library={library}
-              projectItems={projectItems}
-              onProject={onProject}
-              onPersonas={onPersonas}
-              onSaveBrief={onSaveBrief}
-            />
-          </div>
+          {!SHOWCASE && (
+            <div className="flex flex-wrap items-center gap-2">
+              {meshes.state && <LoadedModel state={meshes.state} refresh={meshes.refresh} />}
+              <DirectionBar
+                library={library}
+                projectItems={projectItems}
+                onProject={onProject}
+                onPersonas={onPersonas}
+                onSaveBrief={onSaveBrief}
+              />
+            </div>
+          )}
         </div>
         <TabsContent value={kind} keepMounted>
           <GenerateMesh
@@ -93,18 +99,20 @@ export function Generate({
             onAddToProject={onAddToProject}
           />
         </TabsContent>
-        <TabsContent value="motion" keepMounted>
-          <GenerateMotion
-            library={library}
-            onSaveBrief={onSaveBrief}
-            meshes={meshes}
-            visible={visible && tab === "motion"}
-            chosen={place.motion}
-            onChoose={(motion) => onPlace({ motion })}
-            onOpen={onOpen}
-            onChange={onChange}
-          />
-        </TabsContent>
+        {!SHOWCASE && (
+          <TabsContent value="motion" keepMounted>
+            <GenerateMotion
+              library={library}
+              onSaveBrief={onSaveBrief}
+              meshes={meshes}
+              visible={visible && tab === "motion"}
+              chosen={place.motion}
+              onChoose={(motion) => onPlace({ motion })}
+              onOpen={onOpen}
+              onChange={onChange}
+            />
+          </TabsContent>
+        )}
         <TabsContent value="sound" keepMounted>
           {sounds && (
             <GenerateSound

@@ -465,8 +465,12 @@ export const previewMetahuman = (
   input: { preset: string; hair?: string; hairColor?: string; motion?: boolean },
 ) => draftAction({ action: "metahuman-preview", id, ...input });
 export const deleteDraft = (id: string) => draftAction({ action: "delete", id });
+/** Starts one of the demo's finished runs over. */
+export const replayExample = (id: string) => draftAction({ action: "new", id });
 export const takeUrl = (draft: string, take: string, file: "picture" | "scene" | "back") =>
-  `/api/drafts/${draft}/${take}/${file}`;
+  SHOWCASE
+    ? `/library/files/${take}.${file === "scene" ? "glb" : "webp"}`
+    : `/api/drafts/${draft}/${take}/${file}`;
 export const referenceUrl = (draft: string) => `/api/drafts/${draft}/reference`;
 export const metahumanPreviewUrl = (
   draft: string,
@@ -511,6 +515,8 @@ export const motionTakeUrl = (motion: string, take: string) => `/api/motions/${m
 export type MeshSnapshot = {
   jobs: MeshJob[];
   drafts: Draft[];
+  /** Only in the demo: what it can replay, with the picture each run went on with. */
+  examples?: (Pick<Draft, "id" | "kind" | "prompt"> & { picture: string })[];
   /** Ids of drafts whose newest takes are being looked at. */
   checking: string[];
   motions: Motion[];

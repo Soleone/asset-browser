@@ -2,13 +2,13 @@
 // anything about the machine they were made on. The catalogs are only read.
 //   node scripts/export-showcase.mjs <folder> live=/path/to/catalog.sqlite beasts=/other/catalog.sqlite
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 import { Logger, NodeIO, Verbosity } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { listTextureSlots } from '@gltf-transform/functions';
+import { listTextureSlots, meshopt } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 import { assetAt, describe, openCatalog } from '../src/catalog.js';
@@ -18,7 +18,7 @@ const [out, ...catalogs] = process.argv.slice(2);
 if (!out || !catalogs.length) throw new Error('Usage: export-showcase.mjs <folder> <name>=<catalog.sqlite>…');
 const open = Object.fromEntries(catalogs.map(entry => {
   const [name, file] = entry.split('=');
-  return [name, { db: openCatalog(file, { readOnly: true }), previews: `${file}.previews` }];
+  return [name, { db: openCatalog(file, { readOnly: true }), previews: `${file}.previews`, drafts: join(dirname(file), 'generated.drafts') }];
 }));
 const picks = JSON.parse(await readFile(new URL('showcase-picks.json', import.meta.url), 'utf8'));
 
@@ -32,12 +32,18 @@ async function smaller(file) {
   await Promise.all(doc.getRoot().listTextures().map(async texture => {
     const color = listTextureSlots(texture).includes('baseColorTexture');
     const image = await sharp(texture.getImage()).resize(color ? 1024 : 512, null, { withoutEnlargement: true })
-      .webp({ quality: color ? 78 : 65 }).toBuffer();
+      .webp({ quality: color ? 72 : 60 }).toBuffer();
     if (image.length < texture.getImage().length) texture.setImage(image);
   }));
   return Buffer.from(await io.writeBinary(doc));
 }
 
+// What the mesh model built has far more triangles than the game mesh and no textures.
+async function packed(file) {
+  const doc = await io.read(file);
+  await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'high' }));
+  return Buffer.from(await io.writeBinary(doc));
+}
 const readers = { model: smaller };
 
 await mkdir(join(out, 'files'), { recursive: true });
@@ -85,12 +91,46 @@ function chosen({ catalog, from, only, except = [], onePerPrompt }) {
     .filter(({ metadata: { generated } }) => !onePerPrompt || !prompts.has(generated.prompt) && prompts.add(generated.prompt)));
 }
 
-const sources = picks.flatMap(entry => chosen(entry).map(source => ({ pack: `generated/${entry.pack}`, source })));
+const sources = picks.packs.flatMap(entry => chosen(entry).map(source => ({ pack: `generated/${entry.pack}`, source })));
 const assets = [];
 const queue = sources.entries();
 await Promise.all(Array.from({ length: 8 }, async () => {
   for (const [i, { pack, source }] of queue) assets[i] = await record(pack, source);
 }));
-await writeFile(join(out, 'catalog.json'), JSON.stringify({ assets }));
+// How some of them were made, for the demo to replay. A take is named after its file: its picture has the same name.
+async function example({ catalog, name, made }) {
+  const at = sources.findIndex(({ source }) => source.name === name);
+  const asset = assets[at];
+  const prompt = sources[at].source.metadata.generated.prompt;
+  const { folder, draft } = globSync(join(open[catalog].drafts, '*/draft.json'))
+    .map(file => ({ folder: dirname(file), draft: JSON.parse(readFileSync(file, 'utf8')) }))
+    .find(({ draft }) => draft.saved.some(({ path }) => path === asset.path) && draft.prompt === prompt);
+  const picked = step => draft.takes[step].find(({ id }) => id === draft.pick[step]);
+  const image = async take => ({ id: await named(join(folder, take.picture), 768), model: take.model, ...take.review && { review: pick(take.review, ['ok', 'reason']) } });
+  const images = await Promise.all(draft.takes.image.map(image));
+  const from = images[draft.takes.image.findIndex(({ id }) => id === draft.pick.image)].id;
+  const cutout = { id: await named(join(folder, picked('cutout').picture), 768), from };
+  const mesh = picked('mesh');
+  const raw = await save(join(folder, mesh.scene), packed);
+  const game = picked('finish');
+  const finished = asset.media.find(({ role }) => role === 'model').file;
+  const id = file => file.slice('files/'.length, -extname(file).length);
+  await named(join(folder, game.picture), 256, id(finished), meshFront);
+  return { id: id(finished), kind: draft.kind, prompt, style: draft.style, made, saved: { pack: asset.pack, path: asset.path },
+    takes: { image: images, cutout: [cutout], mesh: [{ id: id(raw.file), from: cutout.id, model: mesh.model, quality: mesh.quality }],
+      finish: [{ id: id(finished), from: id(raw.file), ...pick(game, ['triangles', 'sizeCm', 'clips']),
+        ...game.review && { review: pick(game.review, ['ok', 'reason']) } }] } };
+}
+
+// Writes a picture as webp, named by its content unless it belongs to a file that already has a name.
+async function named(file, size, name, read = readFile) {
+  const bytes = await sharp(await read(file)).resize(size, size, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+  name ??= createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  await writeFile(join(out, 'files', `${name}.webp`), bytes);
+  return name;
+}
+
+const examples = await Promise.all(picks.examples.map(example));
+await writeFile(join(out, 'catalog.json'), JSON.stringify({ assets, examples }));
 const bytes = assets.flatMap(({ media }) => media).reduce((sum, entry) => sum + entry.bytes, 0);
 console.log(`${assets.length} assets, ${(bytes / 1e6).toFixed(1)} MB of models and sounds`);

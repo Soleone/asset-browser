@@ -201,7 +201,7 @@ export function App() {
   const jobs = useFetchActivity();
   const [fetchOpen, setFetchOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [generate, setGenerate] = useState(!SHOWCASE && params.get("view") === "generate");
+  const [generate, setGenerate] = useState(params.get("view") === "generate");
   const [settings, setSettings] = useState(!SHOWCASE && params.get("view") === "settings");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("agent");
   // Generate stays mounted from its first visit on, so its forms and unpicked sounds survive browsing.
@@ -248,10 +248,7 @@ export function App() {
   const [soundOpened, setSoundOpened] = useState(false);
   if (generatePlace?.tab === "sound" && !soundOpened) setSoundOpened(true);
   const sounds = useSoundJobs(soundOpened);
-  const meshes = useMeshJobs(
-    !SHOWCASE,
-    sounds.state?.jobs.some(({ endedAt }) => !endedAt) ?? false,
-  );
+  const meshes = useMeshJobs(sounds.state?.jobs.some(({ endedAt }) => !endedAt) ?? false);
   const refreshMeshes = meshes.refresh;
   const [tagging, setTagging] = useState(false);
   const [labeling, setLabeling] = useState(false);
@@ -764,22 +761,20 @@ export function App() {
             Demo · Everything here was made with Supplydrop
           </p>
         )}
-        {!SHOWCASE && (
-          <Tabs
-            value={settings ? "settings" : generate ? "generate" : "browse"}
-            onValueChange={(next) => {
-              if (next === "generate") return openGenerate();
-              refreshGenerated();
-              setGenerate(false);
-              setSettings(false);
-            }}
-          >
-            <TabsList aria-label="Workspace">
-              <TabsTrigger value="browse">Browse</TabsTrigger>
-              <TabsTrigger value="generate">Generate</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        )}
+        <Tabs
+          value={settings ? "settings" : generate ? "generate" : "browse"}
+          onValueChange={(next) => {
+            if (next === "generate") return openGenerate();
+            refreshGenerated();
+            setGenerate(false);
+            setSettings(false);
+          }}
+        >
+          <TabsList aria-label="Workspace">
+            <TabsTrigger value="browse">Browse</TabsTrigger>
+            <TabsTrigger value="generate">Generate</TabsTrigger>
+          </TabsList>
+        </Tabs>
         <div
           role="group"
           aria-label="Asset filters"

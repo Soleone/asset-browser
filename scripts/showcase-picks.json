@@ -1,4 +1,5 @@
-[
+{
+"packs": [
   {"pack":"Adventure Kit","catalog":"batch","from":["Batch","Batch 2","Batch 4","Batch 5"],"only":["bird-cage_1","bone-throne_1","desert-ranger_1","forest-witch_1","glass-potion_1","heavy-knight_1","iron-chain_1","leather-backpack_1","longsword_1","market-stall_1","oak-chest_1","oil-lantern_1","orc-brute_1","potted-fern_1","skeleton-warrior_1","spinning-wheel_1","stone-well_1","town-guard_1"]},
   {"pack":"Beasts","catalog":"batch","from":["Batch","Batch 3","Batch 4","Batch 5"],"only":["cave-spider_1","griffin_1","red-dragon_1","scorpion-king_1","three-headed-swamp-hydra_1","war-horse_1","Batch 3/grey-wolf_1"]},
   {"pack":"Beasts","catalog":"beasts","from":["Beasts"],"only":["a-basilisk-a-huge-dark_1","a-black-dragon-with-golden_1","a-black-pegasus-with-dark_1","a-blood-red-hornet-with_4","a-centaur-archer-in-a_1","a-dark-brown-tyrannosaurus-rex_1","a-giant-blue-rock-crab_1","a-giant-emerald-green-dragonfly_1","a-glossy-black-stag-beetle_1","a-great-horned-owl_1","a-green-naga-guard-in_1","a-manticore-with-the-red_1","a-mossy-forest-elk-with_1","a-phoenix-with-burning-orange_1","a-sand-colored-raptor-with_1","a-shaggy-brown-bear_1","a-snowy-owl-griffin-with_1","a-three-headed-hellhound-with_1","a-white-unicorn-with-a_1","an-armored-swamp-crocodile-with_1","an-old-grey-triceratops-with_1"]},
@@ -11,4 +12,19 @@
   {"pack":"SoulsLoop Sounds","catalog":"live","from":["SoulsLoop"],"onePerPrompt":true},
   {"pack":"SoulsLoop Undead","catalog":"live","from":["SoulsLoop Undead"],"except":["skeletal-knight-one-complete-skeletal_1","skeletal-knight-one-complete-skeletal_2","undead-ranger-one-complete-undead_1"]},
   {"pack":"SoulsLoop Village","catalog":"live","from":["SoulsLoop Village"],"except":["barricade-watchman-a-single-village_1","coffin-lid-single-flat-tapered_1","human-skull-weathered-human-skull_1","market-stall-frame-empty-timber_1","open-coffin-plain-tapered-pine_1","plague-door-single-planked-wooden_1","pyre-keeper-a-single-broad_1","timber-door-frame-heavy-timber_1","trestle-table-plain-empty-market_1","wooden-stool-rough-hewn-wooden_1"]}
+],
+"examples": [
+  {"catalog":"batch","name":"oak-chest_1"},
+  {"catalog":"batch","name":"stone-well_1"},
+  {"catalog":"batch","name":"glass-potion_1","made":true},
+  {"catalog":"batch","name":"bone-throne_1","made":true},
+  {"catalog":"batch","name":"skeleton-warrior_1"},
+  {"catalog":"batch","name":"orc-brute_1"},
+  {"catalog":"batch","name":"heavy-knight_1","made":true},
+  {"catalog":"batch","name":"forest-witch_1","made":true},
+  {"catalog":"batch","name":"red-dragon_1"},
+  {"catalog":"batch","name":"three-headed-swamp-hydra_1"},
+  {"catalog":"batch","name":"griffin_1","made":true},
+  {"catalog":"batch","name":"scorpion-king_1","made":true}
 ]
+}

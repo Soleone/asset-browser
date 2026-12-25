@@ -12,6 +12,7 @@ import {
   type MetahumanPreview,
   type MetahumanPreviewView,
   type Pivot,
+  SHOWCASE,
   changeDraft,
   changePicture,
   createPart,
@@ -53,6 +54,7 @@ import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { PictureInput } from "@/PictureInput";
 import { Segments } from "@/Segments";
+import { ReplayPanel } from "@/showcase/ReplayPanel";
 import { SizeField } from "@/SizeField";
 
 const TakeView = lazy(() => import("@/viewers/TakeView"));
@@ -157,6 +159,8 @@ export function AssetPage({
     setChosen(null);
     void act(() => runDraft(draft.id, from, auto));
   };
+  const browse = ({ pack, path }: { pack: string; path: string }) =>
+    void loadAsset(pack, path).then(onOpen, (problem: Error) => setError(problem.message));
   const takes = draft.takes[step];
   const current = pickedTake(draft, step);
   // Takes made from an earlier pick aren't choices now; picking that one again brings them back.
@@ -203,7 +207,7 @@ export function AssetPage({
             Next waiting
           </Button>
         )}
-        {job ? (
+        {job && !SHOWCASE ? (
           <Button
             variant="outline"
             disabled={job.state === "stopping"}
@@ -227,9 +231,11 @@ export function AssetPage({
             </Button>
           </div>
         ) : (
-          <Button variant="ghost" onClick={() => setDeleting(true)}>
-            Delete
-          </Button>
+          !SHOWCASE && (
+            <Button variant="ghost" onClick={() => setDeleting(true)}>
+              Delete
+            </Button>
+          )
         )}
       </header>
 
@@ -279,7 +285,7 @@ export function AssetPage({
           {step === "image" && choices.length > 1 ? (
             // Up to four fit the window together, so they can be compared.
             <ul
-              className={`grid gap-3 sm:grid-cols-2 ${choices.length > 2 ? "max-w-[calc(100vh-14rem)]" : ""}`}
+              className={`grid grid-cols-2 gap-3 ${choices.length > 2 ? "max-w-[calc(100vh-14rem)]" : ""}`}
             >
               {choices.map((take, index) => (
                 <li key={take.id}>
@@ -405,394 +411,412 @@ export function AssetPage({
           )}
         </section>
 
-        <aside className="flex min-w-0 flex-col gap-4">
-          {((!job && draft.error) ||
-            checking ||
-            current?.review ||
-            current?.warnings?.length ||
-            step === "finish" ||
-            goesOn) && (
-            <div className="flex flex-col gap-4 rounded-xl border bg-card p-4">
-              {!job && draft.error && (
-                <p role="alert" className="line-clamp-6 wrap-anywhere text-sm text-destructive">
-                  {draft.error.message}
-                </p>
-              )}
-              {checking && (
-                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
-                  Checking it against the description
-                </p>
-              )}
-              {current?.review && <CheckResult review={current.review} />}
-              {current?.warnings?.map((warning) => (
-                <p key={warning} className="flex gap-2 text-sm">
-                  <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                  {warning}
-                </p>
-              ))}
-              {step === "finish" && current?.review?.ok === false && (
-                <div className="flex flex-col gap-2">
-                  <Button size="lg" disabled={locked} onClick={() => run("mesh")}>
-                    Build another mesh
-                  </Button>
-                  <p className="text-xs text-muted-foreground">
-                    From the same picture. If that is wrong, go back to Picture and draw another.
+        {SHOWCASE ? (
+          <ReplayPanel
+            draft={draft}
+            step={step}
+            state={state}
+            locked={locked}
+            onPick={(take) => void act(() => pickTake(draft.id, "image", take))}
+            onRun={() => run()}
+            onOpen={browse}
+          />
+        ) : (
+          <aside className="flex min-w-0 flex-col gap-4">
+            {((!job && draft.error) ||
+              checking ||
+              current?.review ||
+              current?.warnings?.length ||
+              step === "finish" ||
+              goesOn) && (
+              <div className="flex flex-col gap-4 rounded-xl border bg-card p-4">
+                {!job && draft.error && (
+                  <p role="alert" className="line-clamp-6 wrap-anywhere text-sm text-destructive">
+                    {draft.error.message}
                   </p>
-                </div>
+                )}
+                {checking && (
+                  <p
+                    role="status"
+                    className="flex items-center gap-2 text-sm text-muted-foreground"
+                  >
+                    <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
+                    Checking it against the description
+                  </p>
+                )}
+                {current?.review && <CheckResult review={current.review} />}
+                {current?.warnings?.map((warning) => (
+                  <p key={warning} className="flex gap-2 text-sm">
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                    {warning}
+                  </p>
+                ))}
+                {step === "finish" && current?.review?.ok === false && (
+                  <div className="flex flex-col gap-2">
+                    <Button size="lg" disabled={locked} onClick={() => run("mesh")}>
+                      Build another mesh
+                    </Button>
+                    <p className="text-xs text-muted-foreground">
+                      From the same picture. If that is wrong, go back to Picture and draw another.
+                    </p>
+                  </div>
+                )}
+                {step === "finish" && current && !saved && (
+                  <SaveToPack
+                    pack={draft.skinOf?.pack}
+                    disabled={locked || outdated}
+                    onSave={(target, add) => {
+                      addNext.current = add;
+                      void act(async () => saveDraft(draft.id, await target()));
+                    }}
+                  />
+                )}
+                {step === "finish" && saved && (
+                  <div className="flex flex-col gap-2">
+                    <Button size="lg" onClick={() => onAddToProject(saved, draftTitle(draft))}>
+                      Add to project
+                    </Button>
+                    <Button size="lg" variant="outline" onClick={() => browse(saved)}>
+                      Open in Browse
+                    </Button>
+                  </div>
+                )}
+                {step !== "finish" && goesOn && (
+                  <div className="flex flex-col gap-2">
+                    <Button size="lg" disabled={locked} onClick={() => run(after)}>
+                      {draft.skinOf && step === "cutout" ? "Paint the mesh" : onwards[step]}
+                    </Button>
+                    {step !== "mesh" && (
+                      <Button variant="ghost" disabled={locked} onClick={() => run(after, true)}>
+                        Go on without stopping
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {step === "image" && current && (
+              <PictureRequest
+                key={current.id}
+                label="Change this picture"
+                example="Make the lid flatter"
+                action="Change"
+                disabled={locked}
+                onSend={(text) => void act(() => changePicture(draft.id, text))}
+              />
+            )}
+            {step === "image" && current && draft.kind === "prop" && !draft.skinOf && (
+              <PictureRequest
+                label="Make a part its own asset"
+                example="The lid"
+                action="Make the part"
+                disabled={locked}
+                onSend={(text) =>
+                  void act(async () => {
+                    const { draft: part } = await createPart(draft.id, text);
+                    await refresh();
+                    onOther(part.id);
+                  })
+                }
+              />
+            )}
+            <fieldset
+              disabled={locked}
+              className="flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-4"
+            >
+              {step === "image" && (
+                <>
+                  <label className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-medium">{draft.skinOf ? "Look" : "Description"}</span>
+                    <Textarea
+                      rows={4}
+                      maxLength={2000}
+                      value={form.prompt}
+                      onChange={(event) => change({ prompt: event.target.value })}
+                    />
+                  </label>
+                  {draft.skinOf ? (
+                    <p className="text-xs text-muted-foreground">
+                      The shape stays. Only colors and materials change.
+                    </p>
+                  ) : (
+                    <>
+                      <label className="flex flex-col gap-1.5 text-sm">
+                        <span className="font-medium">Style</span>
+                        <Input
+                          maxLength={500}
+                          value={form.style}
+                          onChange={(event) => change({ style: event.target.value })}
+                        />
+                      </label>
+                      {draft.reference && (
+                        <div className="flex items-center gap-3 text-sm">
+                          <img
+                            src={referenceUrl(draft.id)}
+                            alt=""
+                            className="size-16 rounded-lg bg-muted object-contain"
+                          />
+                          <p>Drawn with your reference</p>
+                        </div>
+                      )}
+                      <ModelField
+                        label="Draw with"
+                        models={state.models.image.filter(
+                          ({ id }) => !draft.reference || id === "openai",
+                        )}
+                        value={form.imageModel}
+                        onChange={(imageModel) =>
+                          change({
+                            imageModel,
+                            takes: state.models.image.find(({ id }) => id === imageModel)?.takes,
+                          })
+                        }
+                      />
+                      {state.models.mesh.find(({ id }) => id === form.meshModel)?.back && (
+                        <div className="flex flex-col gap-1.5 text-sm">
+                          <label className="flex items-center justify-between gap-2">
+                            <span className="font-medium">Draw the back too</span>
+                            <Switch
+                              checked={Boolean(form.back)}
+                              onCheckedChange={(back) => change({ back })}
+                            />
+                          </label>
+                          <p className="text-xs text-muted-foreground">
+                            Otherwise the mesh model makes up the back.
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <FilterSelect
+                      label="How many pictures"
+                      value={String(form.takes)}
+                      onChange={(count) => change({ takes: Number(count) })}
+                      items={Array.from(
+                        {
+                          length:
+                            state.models.image.find(({ id }) => id === form.imageModel)?.most ?? 1,
+                        },
+                        (_, i) => ({
+                          value: String(i + 1),
+                          label: i ? `${i + 1} pictures` : "1 picture",
+                        }),
+                      )}
+                    />
+                    <Button variant="outline" onClick={() => run("image")}>
+                      {takes.length ? "Draw more" : "Draw"}
+                    </Button>
+                  </div>
+                </>
               )}
-              {step === "finish" && current && !saved && (
-                <SaveToPack
-                  pack={draft.skinOf?.pack}
+              {step === "cutout" && (
+                <p className="text-sm text-muted-foreground">
+                  {draft.skinOf
+                    ? "The outline is the original's, so the colors land in the right place."
+                    : "Only this part becomes a mesh. If a piece is missing, use another picture or cut it out yourself."}
+                </p>
+              )}
+              {step === "cutout" && !draft.skinOf && (
+                <PictureInput
+                  onChoose={({ data }) => void act(() => giveCutout(draft.id, data))}
+                  onError={setError}
+                >
+                  Use my own cutout
+                </PictureInput>
+              )}
+              {step === "mesh" && (
+                <>
+                  {draft.skinOf ? (
+                    <p className="text-sm text-muted-foreground">
+                      Sides the picture doesn't show are made up, and come out differently each
+                      time.
+                    </p>
+                  ) : (
+                    <>
+                      <ModelField
+                        label="Build with"
+                        models={state.models.mesh}
+                        value={form.meshModel}
+                        note={startNote(state, form.meshModel)}
+                        onChange={(meshModel) =>
+                          change({
+                            meshModel,
+                            ...(!hasRough(meshModel) && { quality: "standard" }),
+                          })
+                        }
+                      />
+                      <Segments
+                        label="Detail"
+                        items={[
+                          {
+                            value: "draft",
+                            label: details.draft,
+                            disabled: !hasRough(form.meshModel),
+                          },
+                          { value: "standard", label: details.standard },
+                        ]}
+                        value={form.quality}
+                        onChange={(quality) => change({ quality })}
+                      />
+                    </>
+                  )}
+                  <Button variant="outline" onClick={() => run("mesh")}>
+                    {draft.skinOf ? "Paint another take" : "Build another take"}
+                    {seconds !== undefined && (
+                      <span className="font-normal text-muted-foreground">
+                        about {elapsed(0, seconds * 1000)}
+                      </span>
+                    )}
+                  </Button>
+                </>
+              )}
+              {step === "finish" && (
+                <>
+                  <label className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-medium">Triangle budget</span>
+                    <Input
+                      type="number"
+                      min={limits[0]}
+                      max={limits[1]}
+                      value={form.triangles || ""}
+                      onChange={(event) => change({ triangles: Number(event.target.value) })}
+                    />
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {limits[0].toLocaleString()} to {limits[1].toLocaleString()}
+                    </span>
+                  </label>
+                  {draft.kind === "character" && (
+                    <Segments
+                      label="Human assembly"
+                      items={[
+                        { value: "freeform", label: "Freeform" },
+                        { value: "metahuman-garment", label: "MH Garment" },
+                      ]}
+                      value={
+                        form.assembly === "metahuman-garment" ? "metahuman-garment" : "freeform"
+                      }
+                      onChange={(assembly) => change({ assembly })}
+                    />
+                  )}
+                  {draft.kind === "creature" && form.build && (
+                    <BuildField
+                      builds={Object.keys(state.creatureBuilds).filter(
+                        (build) =>
+                          state.creatureBuilds[build] === state.creatureBuilds[form.build!],
+                      )}
+                      value={form.build}
+                      onChange={(build) => change({ build })}
+                    />
+                  )}
+                  {form.build && !state.oneHeaded.includes(state.creatureBuilds[form.build]) && (
+                    <HeadsField
+                      counts={state.headCounts}
+                      value={form.heads ?? 1}
+                      onChange={(heads) => change({ heads })}
+                    />
+                  )}
+                  {(draft.kind !== "character" || form.assembly !== "metahuman-garment") && (
+                    <SizeField
+                      kind={draft.kind}
+                      value={form.size}
+                      made={current?.sizeCm}
+                      estimatedBy={state.checkedBy}
+                      onChange={(size) => change({ size })}
+                    />
+                  )}
+                  {draft.kind === "prop" && (
+                    <div className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-medium">Used as</span>
+                      <FilterSelect
+                        label="Used as"
+                        items={uses}
+                        value={form.pivot ?? "stands"}
+                        onChange={(pivot) => change({ pivot: pivot as Pivot })}
+                      />
+                      <span className="text-xs text-muted-foreground">
+                        Its origin is{" "}
+                        {uses.find(({ value }) => value === (form.pivot ?? "stands"))?.origin}.
+                      </span>
+                    </div>
+                  )}
+                  {draft.kind === "prop" && (
+                    <label className="flex flex-col gap-1.5 text-sm">
+                      <span className="font-medium">Underside</span>
+                      <Input
+                        maxLength={300}
+                        placeholder="Plain weathered planks"
+                        value={form.underside ?? ""}
+                        onChange={(event) => change({ underside: event.target.value })}
+                      />
+                      <span className="text-xs text-muted-foreground">
+                        The picture doesn't show it. Describe it to have it painted, or leave it
+                        empty.
+                      </span>
+                    </label>
+                  )}
+                  <div className="flex flex-col gap-1.5 text-sm">
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="font-medium">Colors of the picture</span>
+                      <Switch
+                        checked={Boolean(form.match)}
+                        onCheckedChange={(match) => change({ match })}
+                      />
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      Mesh models drift to darker and other colors. This corrects them.
+                    </p>
+                  </div>
+                  <GlowField
+                    value={form.glow}
+                    made={current}
+                    onChange={(glow) => change({ glow })}
+                  />
+                  <div className="flex flex-col gap-2">
+                    <Button
+                      variant={outdated ? "default" : "outline"}
+                      disabled={!outdated}
+                      onClick={() => run("finish")}
+                    >
+                      Remake the game mesh
+                    </Button>
+                    <p className="text-xs text-muted-foreground">
+                      {outdated
+                        ? `Uses the full mesh you already have, so it takes ${draft.kind === "creature" ? "a minute or two" : "under a minute"}.`
+                        : "Change something above first. A wrong shape needs another mesh instead."}
+                    </p>
+                  </div>
+                </>
+              )}
+            </fieldset>
+            {step === "finish" &&
+              draft.kind === "character" &&
+              current?.assembly === "metahuman-garment" &&
+              state.metahuman && (
+                <MetahumanPreviewPanel
+                  key={current.id}
+                  options={state.metahuman}
+                  current={current.metahuman}
                   disabled={locked || outdated}
-                  onSave={(target, add) => {
-                    addNext.current = add;
-                    void act(async () => saveDraft(draft.id, await target()));
+                  onRender={(input) => {
+                    setPreviewMode("unreal");
+                    void act(() => previewMetahuman(draft.id, input));
                   }}
                 />
               )}
-              {step === "finish" && saved && (
-                <div className="flex flex-col gap-2">
-                  <Button size="lg" onClick={() => onAddToProject(saved, draftTitle(draft))}>
-                    Add to project
-                  </Button>
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    onClick={() =>
-                      void loadAsset(saved.pack, saved.path).then(onOpen, (problem: Error) =>
-                        setError(problem.message),
-                      )
-                    }
-                  >
-                    Open in Browse
-                  </Button>
-                </div>
-              )}
-              {step !== "finish" && goesOn && (
-                <div className="flex flex-col gap-2">
-                  <Button size="lg" disabled={locked} onClick={() => run(after)}>
-                    {draft.skinOf && step === "cutout" ? "Paint the mesh" : onwards[step]}
-                  </Button>
-                  {step !== "mesh" && (
-                    <Button variant="ghost" disabled={locked} onClick={() => run(after, true)}>
-                      Go on without stopping
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {step === "image" && current && (
-            <PictureRequest
-              key={current.id}
-              label="Change this picture"
-              example="Make the lid flatter"
-              action="Change"
-              disabled={locked}
-              onSend={(text) => void act(() => changePicture(draft.id, text))}
-            />
-          )}
-          {step === "image" && current && draft.kind === "prop" && !draft.skinOf && (
-            <PictureRequest
-              label="Make a part its own asset"
-              example="The lid"
-              action="Make the part"
-              disabled={locked}
-              onSend={(text) =>
-                void act(async () => {
-                  const { draft: part } = await createPart(draft.id, text);
-                  await refresh();
-                  onOther(part.id);
-                })
-              }
-            />
-          )}
-          <fieldset
-            disabled={locked}
-            className="flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-4"
-          >
-            {step === "image" && (
-              <>
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">{draft.skinOf ? "Look" : "Description"}</span>
-                  <Textarea
-                    rows={4}
-                    maxLength={2000}
-                    value={form.prompt}
-                    onChange={(event) => change({ prompt: event.target.value })}
-                  />
-                </label>
-                {draft.skinOf ? (
-                  <p className="text-xs text-muted-foreground">
-                    The shape stays. Only colors and materials change.
-                  </p>
-                ) : (
-                  <>
-                    <label className="flex flex-col gap-1.5 text-sm">
-                      <span className="font-medium">Style</span>
-                      <Input
-                        maxLength={500}
-                        value={form.style}
-                        onChange={(event) => change({ style: event.target.value })}
-                      />
-                    </label>
-                    {draft.reference && (
-                      <div className="flex items-center gap-3 text-sm">
-                        <img
-                          src={referenceUrl(draft.id)}
-                          alt=""
-                          className="size-16 rounded-lg bg-muted object-contain"
-                        />
-                        <p>Drawn with your reference</p>
-                      </div>
-                    )}
-                    <ModelField
-                      label="Draw with"
-                      models={state.models.image.filter(
-                        ({ id }) => !draft.reference || id === "openai",
-                      )}
-                      value={form.imageModel}
-                      onChange={(imageModel) =>
-                        change({
-                          imageModel,
-                          takes: state.models.image.find(({ id }) => id === imageModel)?.takes,
-                        })
-                      }
-                    />
-                    {state.models.mesh.find(({ id }) => id === form.meshModel)?.back && (
-                      <div className="flex flex-col gap-1.5 text-sm">
-                        <label className="flex items-center justify-between gap-2">
-                          <span className="font-medium">Draw the back too</span>
-                          <Switch
-                            checked={Boolean(form.back)}
-                            onCheckedChange={(back) => change({ back })}
-                          />
-                        </label>
-                        <p className="text-xs text-muted-foreground">
-                          Otherwise the mesh model makes up the back.
-                        </p>
-                      </div>
-                    )}
-                  </>
-                )}
-                <div className="flex items-center gap-2">
-                  <FilterSelect
-                    label="How many pictures"
-                    value={String(form.takes)}
-                    onChange={(count) => change({ takes: Number(count) })}
-                    items={Array.from(
-                      {
-                        length:
-                          state.models.image.find(({ id }) => id === form.imageModel)?.most ?? 1,
-                      },
-                      (_, i) => ({
-                        value: String(i + 1),
-                        label: i ? `${i + 1} pictures` : "1 picture",
-                      }),
-                    )}
-                  />
-                  <Button variant="outline" onClick={() => run("image")}>
-                    {takes.length ? "Draw more" : "Draw"}
-                  </Button>
-                </div>
-              </>
-            )}
-            {step === "cutout" && (
-              <p className="text-sm text-muted-foreground">
-                {draft.skinOf
-                  ? "The outline is the original's, so the colors land in the right place."
-                  : "Only this part becomes a mesh. If a piece is missing, use another picture or cut it out yourself."}
+            {error && (
+              <p role="alert" className="wrap-anywhere text-sm text-destructive">
+                {error}
               </p>
             )}
-            {step === "cutout" && !draft.skinOf && (
-              <PictureInput
-                onChoose={({ data }) => void act(() => giveCutout(draft.id, data))}
-                onError={setError}
-              >
-                Use my own cutout
-              </PictureInput>
+            {draftState(draft, state.jobs) === "saved" && (
+              <p className="text-sm text-muted-foreground">
+                Saved. Change any step to save another version.
+              </p>
             )}
-            {step === "mesh" && (
-              <>
-                {draft.skinOf ? (
-                  <p className="text-sm text-muted-foreground">
-                    Sides the picture doesn't show are made up, and come out differently each time.
-                  </p>
-                ) : (
-                  <>
-                    <ModelField
-                      label="Build with"
-                      models={state.models.mesh}
-                      value={form.meshModel}
-                      note={startNote(state, form.meshModel)}
-                      onChange={(meshModel) =>
-                        change({ meshModel, ...(!hasRough(meshModel) && { quality: "standard" }) })
-                      }
-                    />
-                    <Segments
-                      label="Detail"
-                      items={[
-                        {
-                          value: "draft",
-                          label: details.draft,
-                          disabled: !hasRough(form.meshModel),
-                        },
-                        { value: "standard", label: details.standard },
-                      ]}
-                      value={form.quality}
-                      onChange={(quality) => change({ quality })}
-                    />
-                  </>
-                )}
-                <Button variant="outline" onClick={() => run("mesh")}>
-                  {draft.skinOf ? "Paint another take" : "Build another take"}
-                  {seconds !== undefined && (
-                    <span className="font-normal text-muted-foreground">
-                      about {elapsed(0, seconds * 1000)}
-                    </span>
-                  )}
-                </Button>
-              </>
-            )}
-            {step === "finish" && (
-              <>
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">Triangle budget</span>
-                  <Input
-                    type="number"
-                    min={limits[0]}
-                    max={limits[1]}
-                    value={form.triangles || ""}
-                    onChange={(event) => change({ triangles: Number(event.target.value) })}
-                  />
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {limits[0].toLocaleString()} to {limits[1].toLocaleString()}
-                  </span>
-                </label>
-                {draft.kind === "character" && (
-                  <Segments
-                    label="Human assembly"
-                    items={[
-                      { value: "freeform", label: "Freeform" },
-                      { value: "metahuman-garment", label: "MH Garment" },
-                    ]}
-                    value={form.assembly === "metahuman-garment" ? "metahuman-garment" : "freeform"}
-                    onChange={(assembly) => change({ assembly })}
-                  />
-                )}
-                {draft.kind === "creature" && form.build && (
-                  <BuildField
-                    builds={Object.keys(state.creatureBuilds).filter(
-                      (build) => state.creatureBuilds[build] === state.creatureBuilds[form.build!],
-                    )}
-                    value={form.build}
-                    onChange={(build) => change({ build })}
-                  />
-                )}
-                {form.build && !state.oneHeaded.includes(state.creatureBuilds[form.build]) && (
-                  <HeadsField
-                    counts={state.headCounts}
-                    value={form.heads ?? 1}
-                    onChange={(heads) => change({ heads })}
-                  />
-                )}
-                {(draft.kind !== "character" || form.assembly !== "metahuman-garment") && (
-                  <SizeField
-                    kind={draft.kind}
-                    value={form.size}
-                    made={current?.sizeCm}
-                    estimatedBy={state.checkedBy}
-                    onChange={(size) => change({ size })}
-                  />
-                )}
-                {draft.kind === "prop" && (
-                  <div className="flex flex-col gap-1.5 text-sm">
-                    <span className="font-medium">Used as</span>
-                    <FilterSelect
-                      label="Used as"
-                      items={uses}
-                      value={form.pivot ?? "stands"}
-                      onChange={(pivot) => change({ pivot: pivot as Pivot })}
-                    />
-                    <span className="text-xs text-muted-foreground">
-                      Its origin is{" "}
-                      {uses.find(({ value }) => value === (form.pivot ?? "stands"))?.origin}.
-                    </span>
-                  </div>
-                )}
-                {draft.kind === "prop" && (
-                  <label className="flex flex-col gap-1.5 text-sm">
-                    <span className="font-medium">Underside</span>
-                    <Input
-                      maxLength={300}
-                      placeholder="Plain weathered planks"
-                      value={form.underside ?? ""}
-                      onChange={(event) => change({ underside: event.target.value })}
-                    />
-                    <span className="text-xs text-muted-foreground">
-                      The picture doesn't show it. Describe it to have it painted, or leave it
-                      empty.
-                    </span>
-                  </label>
-                )}
-                <div className="flex flex-col gap-1.5 text-sm">
-                  <label className="flex items-center justify-between gap-2">
-                    <span className="font-medium">Colors of the picture</span>
-                    <Switch
-                      checked={Boolean(form.match)}
-                      onCheckedChange={(match) => change({ match })}
-                    />
-                  </label>
-                  <p className="text-xs text-muted-foreground">
-                    Mesh models drift to darker and other colors. This corrects them.
-                  </p>
-                </div>
-                <GlowField value={form.glow} made={current} onChange={(glow) => change({ glow })} />
-                <div className="flex flex-col gap-2">
-                  <Button
-                    variant={outdated ? "default" : "outline"}
-                    disabled={!outdated}
-                    onClick={() => run("finish")}
-                  >
-                    Remake the game mesh
-                  </Button>
-                  <p className="text-xs text-muted-foreground">
-                    {outdated
-                      ? `Uses the full mesh you already have, so it takes ${draft.kind === "creature" ? "a minute or two" : "under a minute"}.`
-                      : "Change something above first. A wrong shape needs another mesh instead."}
-                  </p>
-                </div>
-              </>
-            )}
-          </fieldset>
-          {step === "finish" &&
-            draft.kind === "character" &&
-            current?.assembly === "metahuman-garment" &&
-            state.metahuman && (
-              <MetahumanPreviewPanel
-                key={current.id}
-                options={state.metahuman}
-                current={current.metahuman}
-                disabled={locked || outdated}
-                onRender={(input) => {
-                  setPreviewMode("unreal");
-                  void act(() => previewMetahuman(draft.id, input));
-                }}
-              />
-            )}
-          {error && (
-            <p role="alert" className="wrap-anywhere text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          {draftState(draft, state.jobs) === "saved" && (
-            <p className="text-sm text-muted-foreground">
-              Saved. Change any step to save another version.
-            </p>
-          )}
-        </aside>
+          </aside>
+        )}
       </div>
     </div>
   );

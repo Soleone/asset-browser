@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Asset, MeshKind } from "@/api";
+import { type Asset, type MeshKind, SHOWCASE } from "@/api";
 import { AgentDialog } from "@/AgentDialog";
 import { AssetComposer } from "@/AssetComposer";
 import { AssetGrid } from "@/AssetGrid";
@@ -10,6 +10,7 @@ import { ModelsDialog } from "@/ModelsDialog";
 import { SetUpModels } from "@/ModelSetup";
 import { Segments } from "@/Segments";
 import { SetComposer } from "@/SetComposer";
+import { ReplayComposer } from "@/showcase/ReplayComposer";
 
 /** Describe an asset on the left; every asset made so far on the right. An open one takes the whole page. */
 export function GenerateMesh({
@@ -62,38 +63,46 @@ export function GenerateMesh({
       <div
         className={draft ? "hidden" : "grid items-start gap-8 lg:grid-cols-[24rem_minmax(0,1fr)]"}
       >
-        <div className="flex flex-col gap-4">
-          <Segments
-            label="Make"
-            items={[
-              { value: "one", label: "One" },
-              { value: "set", label: "A set" },
-            ]}
-            value={amount}
-            onChange={setAmount}
+        {SHOWCASE ? (
+          <ReplayComposer
+            kind={kind}
+            state={state}
+            onCreated={(id) => refresh().then(() => onAsset(id))}
           />
-          <div hidden={amount !== "one"}>
-            <AssetComposer
-              key={kind}
-              kind={kind}
-              library={library}
-              onSaveBrief={onSaveBrief}
-              state={state}
-              onCreated={() => void refresh()}
-              onChooseAgent={() => setChoosing(true)}
+        ) : (
+          <div className="flex flex-col gap-4">
+            <Segments
+              label="Make"
+              items={[
+                { value: "one", label: "One" },
+                { value: "set", label: "A set" },
+              ]}
+              value={amount}
+              onChange={setAmount}
             />
+            <div hidden={amount !== "one"}>
+              <AssetComposer
+                key={kind}
+                kind={kind}
+                library={library}
+                onSaveBrief={onSaveBrief}
+                state={state}
+                onCreated={() => void refresh()}
+                onChooseAgent={() => setChoosing(true)}
+              />
+            </div>
+            <div hidden={amount !== "set"}>
+              <SetComposer
+                key={kind}
+                kind={kind}
+                library={library}
+                state={state}
+                onCreated={() => void refresh()}
+                onChooseAgent={() => setChoosing(true)}
+              />
+            </div>
           </div>
-          <div hidden={amount !== "set"}>
-            <SetComposer
-              key={kind}
-              kind={kind}
-              library={library}
-              state={state}
-              onCreated={() => void refresh()}
-              onChooseAgent={() => setChoosing(true)}
-            />
-          </div>
-        </div>
+        )}
         <section aria-label="Assets" className="flex min-w-0 flex-col gap-4">
           {problem && (
             <p role="alert" className="wrap-anywhere text-sm text-destructive">

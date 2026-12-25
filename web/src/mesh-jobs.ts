@@ -7,13 +7,14 @@ import {
   type MeshSnapshot,
   type Motion,
   draftSteps,
+  SHOWCASE,
   loadMeshJobs,
 } from "@/api";
 
 export const activeMesh = (job: MeshJob) => (!job.action || job.action === "draft") && !job.endedAt;
 
 /** Assets in progress and mesh jobs, also those of the CLI. Steps take a while, so the page asks instead of listening. */
-export function useMeshJobs(enabled: boolean, soundsRunning: boolean) {
+export function useMeshJobs(soundsRunning: boolean) {
   const [state, setState] = useState<MeshSnapshot | null>(null);
   const [error, setError] = useState("");
   const refresh = useCallback(
@@ -35,11 +36,10 @@ export function useMeshJobs(enabled: boolean, soundsRunning: boolean) {
     state?.move.progress ||
     (state?.loaded.model && state.loaded.model.state !== "ready");
   useEffect(() => {
-    if (!enabled) return;
     void refresh();
-    const timer = setInterval(() => void refresh(), busy ? 2000 : 15_000);
+    const timer = setInterval(() => void refresh(), busy ? (SHOWCASE ? 250 : 2000) : 15_000);
     return () => clearInterval(timer);
-  }, [enabled, busy, refresh]);
+  }, [busy, refresh]);
   return { state, error, refresh };
 }
 
