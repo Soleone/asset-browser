@@ -444,7 +444,9 @@ const factValue = (key, value, metadata) => {
   if (key === 'width') return `${value} × ${metadata.height}`;
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (Array.isArray(value)) return value.map(objectName).join(', ');
-  if (value && typeof value === 'object') return Object.entries(value).map(([k, v]) => `${k} ${objectName(v)}`).join(', ');
+  if (value && typeof value === 'object') return Object.entries(value)
+    // How a generated asset was made goes several levels deep. Only what reads as a word or a number is a fact.
+    .filter(([, v]) => v !== null && typeof v !== 'object').map(([k, v]) => `${k} ${objectName(v)}`).join(', ');
   return String(objectName(value));
 };
 

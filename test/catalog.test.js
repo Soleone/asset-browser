@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { fitting, motionSets, openCatalog, packs, saveAssets, saveMotionSet, scene, search, workRevision } from '../src/catalog.js';
+import { assetAt, fitting, motionSets, openCatalog, packs, saveAssets, saveMotionSet, scene, search, workRevision } from '../src/catalog.js';
 import { projects } from '../src/fetch.js';
 import { record, redo } from '../src/steps.js';
 
@@ -39,6 +39,13 @@ function writeRig(dir, name, { spine = 5, creature = false } = {}) {
   header.writeUInt32LE(json.length, 12);
   writeFileSync(join(dir, name), Buffer.concat([header, json]));
 }
+
+test('agent.facts: a generated asset tells how it was made, without its nested measurements', t => {
+  const { db, file, add } = catalog(t);
+  add('Sword', { source: { generated: { prompt: 'a longsword', imageModel: null, delivery: { seed: 42 }, warnings: [{ kind: 'thin' }], seed: 7 } } });
+  const { text } = assetAt(db, 'A', '/Game/Sword.Sword', dirname(file));
+  assert.match(text, /^Generated: prompt a longsword, seed 7$/m);
+});
 
 test('preview.fits: clips and characters find each other across packs by their bones', t => {
   const { db, file, add } = catalog(t);
