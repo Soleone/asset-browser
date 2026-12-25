@@ -24,11 +24,13 @@ export function SetComposer({
   library,
   state,
   onCreated,
+  onChooseAgent,
 }: {
   kind: MeshKind;
   library: Library;
   state: MeshSnapshot;
   onCreated: () => void;
+  onChooseAgent: () => void;
 }) {
   const least = state.triangleLimits[kind][0];
   const [brief, setBrief] = useState("");
@@ -123,14 +125,21 @@ export function SetComposer({
               />
             </label>
             <div className="flex flex-col gap-2">
-              <Button type="submit" size="lg" disabled={!brief.trim()}>
+              <Button type="submit" size="lg" disabled={!brief.trim() || !state.plannedBy.length}>
                 {working ? "Planning…" : "Plan the set"}
               </Button>
-              <p className="text-xs text-muted-foreground">
-                {state.plannedBy.length
-                  ? `${eitherOf(state.plannedBy)} writes a list for you to correct. Nothing is made yet.`
-                  : "Choose an agent in Settings first. It writes the list."}
-              </p>
+              {state.plannedBy.length ? (
+                <p className="text-xs text-muted-foreground">
+                  {eitherOf(state.plannedBy)} writes a list for you to correct. Nothing is made yet.
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  An agent writes the list, such as Codex or Claude Code.
+                  <Button type="button" variant="outline" size="sm" onClick={onChooseAgent}>
+                    Choose an agent
+                  </Button>
+                </div>
+              )}
             </div>
           </>
         ) : (

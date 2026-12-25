@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Asset, MeshKind } from "@/api";
+import { AgentDialog } from "@/AgentDialog";
 import { AssetComposer } from "@/AssetComposer";
 import { AssetGrid } from "@/AssetGrid";
 import { AssetPage } from "@/AssetPage";
@@ -34,6 +35,7 @@ export function GenerateMesh({
 }) {
   const [error, setError] = useState("");
   const [amount, setAmount] = useState<"one" | "set">("one");
+  const [choosing, setChoosing] = useState(false);
   if (!state) return offline && <p role="alert">{offline}</p>;
   if (state.setup || !state.models.mesh.some(({ installed }) => installed))
     return <SetUpModels state={state} refresh={refresh} />;
@@ -41,6 +43,8 @@ export function GenerateMesh({
   const problem = error || offline;
   return (
     <>
+      {/* Here rather than in Settings, so what was typed stays in sight. */}
+      <AgentDialog open={choosing} onOpenChange={setChoosing} onChange={refresh} />
       {draft && (
         <AssetPage
           key={draft.id}
@@ -76,6 +80,7 @@ export function GenerateMesh({
               onSaveBrief={onSaveBrief}
               state={state}
               onCreated={() => void refresh()}
+              onChooseAgent={() => setChoosing(true)}
             />
           </div>
           <div hidden={amount !== "set"}>
@@ -85,6 +90,7 @@ export function GenerateMesh({
               library={library}
               state={state}
               onCreated={() => void refresh()}
+              onChooseAgent={() => setChoosing(true)}
             />
           </div>
         </div>

@@ -25,6 +25,7 @@ import { editorLock } from './queue.js';
 import { pruneRetainedPacks } from './retained-packs.js';
 import { changeConfig, configFile, readConfig } from './settings.js';
 import { agentModels } from './agent-models.js';
+import { chosenLlms, visionsOf } from './labelers.js';
 import { appVersion, computer, editedSettings, pickFolder, showFolder, shownSettings, signInToHuggingFace, storageOf } from './setup.js';
 
 // The page is the web/ app, built by `pnpm build`.
@@ -454,9 +455,10 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     let reopens = false;
     if (req.method === 'POST') {
       const changes = editedSettings(await readJson(req));
-      const { meshModels, ...others } = changes;
+      const { meshModels, vision, llms, ...others } = changes;
       if (meshModels !== undefined) await setup.useModels(meshModels);
-      changeConfig(configFile(), changes);
+      const config = changeConfig(configFile(), changes);
+      if (vision !== undefined || llms !== undefined) setup.useAgents(config);
       reopens = Object.keys(others).length > 0;
       if (reopens) setup.reopen();
     }
@@ -533,7 +535,12 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
     generation.useFolder(folder);
     if (fetching) fetching.meshModels = folder;
   };
-  const setup = reopen && { reopen, busy, useModels, startedAt: Date.now(),
+  // At once too: a long import or generation shouldn't keep anyone from choosing who describes and checks.
+  const useAgents = config => {
+    meshes.useAgents(chosenLlms(config));
+    imports?.useAgents(visionsOf(config.vision));
+  };
+  const setup = reopen && { reopen, busy, useModels, useAgents, startedAt: Date.now(),
     places: { settings: configFile(), catalog: soundSettings.file, made: sounds.root, log: `${soundSettings.file}.queue.log` } };
   const server = createServer((req, res) => {
     if (embedder && sounds && req.url.startsWith('/api/search')) void embedGenerated();

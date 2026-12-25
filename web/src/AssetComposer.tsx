@@ -67,12 +67,14 @@ export function AssetComposer({
   onSaveBrief,
   state,
   onCreated,
+  onChooseAgent,
 }: {
   kind: MeshKind;
   library: Library;
   onSaveBrief: (layer: Layer, draft: Brief) => Promise<void>;
   state: MeshSnapshot;
   onCreated: (draft: Draft) => void;
+  onChooseAgent: () => void;
 }) {
   const limits = state.triangleLimits[kind];
   const { medium, question, example, create: createLabel } = wording[kind];
@@ -97,6 +99,7 @@ export function AssetComposer({
   const [check, setCheck] = useState(localStorage.getItem("checkAssets") !== "off");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const canCheck = state.checkedBy.length > 0;
   const manyHeaded = !state.oneHeaded.includes(state.creatureBuilds[build]);
   // Only OpenAI draws from a reference, and only props so far.
   const canReference =
@@ -127,7 +130,7 @@ export function AssetComposer({
         ...quality,
         meshModel: builder.id,
         auto,
-        check,
+        check: canCheck && check,
         ...(kind === "character" && { assembly }),
         ...(kind === "creature" && { build, ...(manyHeaded && { heads }) }),
         ...(kind !== "character" || assembly === "freeform" ? { size } : {}),
@@ -341,7 +344,8 @@ export function AssetComposer({
           <div className="flex flex-col gap-1">
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
-                checked={check}
+                checked={canCheck && check}
+                disabled={!canCheck}
                 onCheckedChange={(on) => {
                   setCheck(on);
                   localStorage.setItem("checkAssets", on ? "on" : "off");
@@ -349,12 +353,21 @@ export function AssetComposer({
               />
               Have it checked against the description
             </label>
-            <p className="pl-6 text-xs text-muted-foreground">
-              {auto
-                ? "The check picks the picture and has others made when one is wrong."
-                : "You see what the check says about each picture and the game mesh."}{" "}
-              Sent to {eitherOf(state.checkedBy)}.
-            </p>
+            {canCheck ? (
+              <p className="pl-6 text-xs text-muted-foreground">
+                {auto
+                  ? "The check picks the picture and has others made when one is wrong."
+                  : "You see what the check says about each picture and the game mesh."}{" "}
+                Sent to {eitherOf(state.checkedBy)}.
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 pl-6 text-xs text-muted-foreground">
+                Optional. Needs an agent, such as Codex or Claude Code.
+                <Button type="button" variant="outline" size="sm" onClick={onChooseAgent}>
+                  Choose an agent
+                </Button>
+              </div>
+            )}
           </div>
           <Button type="submit" size="lg" disabled={!prompt.trim() || directionInvalid}>
             {submitting ? "Starting…" : createLabel}

@@ -25,16 +25,19 @@ export function SizeField({
   estimatedBy: string[];
   onChange: (meters: number | null) => void;
 }) {
+  const nobody = !estimatedBy.length;
+  const needed = nobody && kind !== "character";
   return (
     <label className="flex flex-col gap-1.5 text-sm">
       <span className="font-medium">{kind === "character" ? "Height" : "Longest side"}</span>
       <InputGroup>
         <InputGroupInput
           type="number"
+          required={needed}
           min={0.1}
           max={10000}
           step="any"
-          placeholder="Estimated"
+          placeholder={needed ? undefined : nobody ? "180" : "Estimated"}
           value={value ? Math.round(value * 10000) / 100 : ""}
           onChange={(event) => onChange(Number(event.target.value) / 100 || null)}
         />
@@ -45,7 +48,11 @@ export function SizeField({
       <span className="text-xs text-muted-foreground tabular-nums">
         {value && made
           ? `Now ${made.join(" × ")} cm: width, depth, height.`
-          : `Leave it empty to have ${eitherOf(estimatedBy)} estimate it from the picture.`}
+          : needed
+            ? "Needed, as no agent is chosen that could estimate it."
+            : nobody
+              ? "Leave it empty for 180 cm."
+              : `Leave it empty to have ${eitherOf(estimatedBy)} estimate it from the picture.`}
       </span>
     </label>
   );

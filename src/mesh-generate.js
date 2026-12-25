@@ -120,10 +120,13 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   let draining;
   // Ended since the last time no job was left.
   let ended = [];
-  const { small } = llms;
-  // Which of them are at their usage limit, for every job.
-  const limited = new Map();
-  const look = signal => askFirst(small, signal, limited);
+  // Which of the small models are at their usage limit, for every job.
+  let limited = new Map();
+  const look = signal => askFirst(llms.small, signal, limited);
+  function useAgents(chosen) {
+    llms = chosen;
+    limited = new Map();
+  }
   let host;
   let models;
   function useFolder(folder) {
@@ -753,9 +756,10 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     draftReferenceFile: drafts.referenceFile,
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
-    drafts: (all = drafts.list()) => ({ drafts: all, checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), checkedBy: askedNames(small), plannedBy: askedNames(llms.smart), painter: usualPainter(all), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds, headCounts, oneHeaded }),
+    drafts: (all = drafts.list()) => ({ drafts: all, checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), checkedBy: askedNames(llms.small), plannedBy: askedNames(llms.smart), painter: usualPainter(all), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds, headCounts, oneHeaded }),
     modelFiles: () => models.files(),
     useFolder,
+    useAgents,
     async changeModel(action, id) {
       if (action === 'move') {
         if (loading || hasJobs()) throw new Error('Wait until no asset is being generated');

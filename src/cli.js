@@ -14,7 +14,7 @@ import { customPacks } from './custom-packs.js';
 import { collection } from './collection.js';
 import { draftCommand, motionCommand } from './draft-cli.js';
 import { addProject, applyFetch, fabWorker, fetchChoices, findProject, planFetch, planPackDownload, projectFile, projects, removeProject, setInProject } from './fetch.js';
-import { chosenLlms, parseVision } from './labelers.js';
+import { chosenLlms, visionsOf } from './labelers.js';
 import { auditMaterials } from './material-audit.js';
 import { backfillPlan, runMaterialBackfill } from './material-backfill.js';
 import { downloadedPackIds, packInventory, removeKeptCopy, setPackPreference } from './pack-management.js';
@@ -168,7 +168,6 @@ function withSettings(given, config, options) {
 }
 
 // Labeling sends pictures to a provider, so it only runs with the lanes someone chose.
-const visionsOf = (lanes = []) => [...new Set(lanes)].map(parseVision);
 
 function integer(value, fallback, name, min, max) {
   if (value === undefined) return fallback;

@@ -33,10 +33,9 @@ export function Settings({
   onChange: () => void;
 }) {
   const setup = useSetup();
-  const startedAt = setup.setup?.startedAt;
   useEffect(() => {
-    if (startedAt) onChange();
-  }, [startedAt, onChange]);
+    if (setup.setup) onChange();
+  }, [setup.setup, onChange]);
   const { state, refresh } = meshes;
   const { computer, error, attempt, look } = setup;
   const settingUp = state && (state.setup || !state.models.mesh.some(({ installed }) => installed));
@@ -51,20 +50,21 @@ export function Settings({
           <TabsTrigger value="files">Files</TabsTrigger>
         </TabsList>
         <SetupProblem>{error}</SetupProblem>
-        {setup.setup?.waiting && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Changes take effect when what is running now is done.
-          </p>
-        )}
         <Panel value="agent">
           <p className="text-sm text-muted-foreground">
             Describes your assets, plans collections and checks what was made, on your own plan.
-            Nothing is sent until you choose one. It describes while you import: to have it describe
-            what is here already, press Start in Import.
+            Nothing is sent until you choose one. It describes while you import, or right after when
+            you choose it during one. To have it describe what is here already, press Start in
+            Import.
           </p>
           <AgentChoice setup={setup} />
         </Panel>
         <Panel value="unreal">
+          {setup.setup?.waiting && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Changes take effect when what is running now is done.
+            </p>
+          )}
           <UnrealSetup setup={setup} metahumans />
           <TurnOnUnreal setup={setup} />
         </Panel>

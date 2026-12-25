@@ -47,9 +47,21 @@ test('settings.save: a change is kept in the settings file and takes effect on t
   assert.deepEqual(after.settings, { scratch: join(dir, 'work'), cache: join(dir, 'packs'), vision: ['codex:gpt-6-luna:medium'] });
   assert.deepEqual([existsSync(join(dir, 'work')), (await get('api/projects')).canApply], [true, true]);
 
-  await change({ vision: null });
-  assert.equal((await reopened(after.startedAt)).settings.vision, undefined);
+  const without = await change({ vision: null });
+  assert.deepEqual([without.reopens, without.settings.vision, without.startedAt], [false, undefined, after.startedAt]);
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8'))), ['scratch', 'cache']);
+});
+
+test('settings.agent: an agent chosen while the server runs is the one that is asked, at once', async t => {
+  const dir = folder(t);
+  const server = spawn(process.execPath, [cli, 'serve', '--port', '0'], { env: { ...process.env, XDG_CONFIG_HOME: dir, SUPPLYDROP_DB: join(dir, 'catalog.sqlite') } });
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const asked = async () => { const { checkedBy, plannedBy } = await (await fetch(new URL('api/drafts', url))).json(); return [checkedBy, plannedBy]; };
+  assert.deepEqual(await asked(), [[], []]);
+  const { reopens } = await (await fetch(new URL('api/setup', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vision: ['codex:gpt-6-luna:medium'] }) })).json();
+  assert.equal(reopens, false);
+  assert.deepEqual(await asked(), [['ChatGPT'], ['ChatGPT']]);
 });
 
 test('settings.save: a folder for the models takes effect without opening the server anew', async t => {

@@ -368,6 +368,39 @@ test('a download whose editor is gone starts over in a fresh workspace', async t
   assert.deepEqual((await readdir(f.scratch)).filter(name => name.startsWith('pack-')), []);
 });
 
+test('settings.agent: one chosen during an import describes once it is done, and one that is replaced is sent nothing more', async t => {
+  const f = await fixture(t, listings);
+  const server = f.start(['serve', '--port', '0', ...f.runArgs.slice(1)], { TEST_STAGE_DELAY: '1500', XDG_CONFIG_HOME: join(f.root, 'chosen-later') }, ['ignore', 'pipe', 'ignore']);
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const post = async (path, body) => (await fetch(new URL(`/api/${path}`, url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const log = () => readFile(f.log, 'utf8').catch(() => '');
+  const until = async done => { for (const end = Date.now() + 30_000; !done(await log()); await sleep(50)) assert.ok(Date.now() < end, await log()); };
+  await post('import/start', { stage: true });
+  await until(text => text.includes('stage '));
+  assert.equal((await post('setup', { vision: ['codex:gpt-6-luna:medium'] })).reopens, false);
+  // Three packs come in one after the other before Codex is asked, in a run of its own.
+  await until(text => text.includes('vision '));
+  assert.ok((await log()).lastIndexOf('done ') < (await log()).indexOf('vision '));
+  assert.equal((await log()).split('stage ').length - 1, 3);
+});
+
+test('settings.agent: turning the agent off during an import ends what is being sent, and the import goes on', async t => {
+  const f = await fixture(t, listings);
+  const server = f.start(['serve', '--port', '0', ...f.runArgs.slice(1)], { TEST_STAGE_DELAY: '1000', TEST_CODEX_DELAY: '3000' }, ['ignore', 'pipe', 'ignore']);
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const post = async (path, body) => (await fetch(new URL(`/api/${path}`, url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const log = () => readFile(f.log, 'utf8').catch(() => '');
+  await post('import/start', { stage: true });
+  while (!(await log()).includes('started')) await sleep(50);
+  await post('setup', { vision: null });
+  while ((await post('setup', {})).waiting) await sleep(100);
+  assert.equal((await log()).split('done ').length - 1, 3);
+  assert.equal((await log()).split('started').length - 1, 1);
+  assert.doesNotMatch(await log(), /vision /);
+});
+
 test('nothing is sent for labeling until a provider is chosen', async t => {
   const f = await fixture(t);
   const result = await f.invoke(f.runArgs, { XDG_CONFIG_HOME: join(f.root, 'no-config') });

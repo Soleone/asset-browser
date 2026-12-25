@@ -253,6 +253,9 @@ export function parseVision(spec) {
   return { provider, model, effort, analyzer: `${spec}:thumbnail-v1` };
 }
 
+/** Who describes assets, of the specs in the settings. */
+export const visionsOf = (specs = []) => [...new Set(specs)].map(parseVision);
+
 // Asks one agent a question about images and returns its answer in the given JSON schema.
 export const asker = ({ provider, model, effort }, signal) => providers[provider]({ model, effort, signal });
 

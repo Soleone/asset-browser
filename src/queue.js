@@ -474,9 +474,9 @@ export function stagePaths(file, { stageWorker, scratchRoot, cacheRoot, minFreeG
 }
 
 // sync looks for new packs in the Fab library first, and listOnly ends there. only is a set of the packs to download,
-// instead of every one in line.
+// instead of every one in line. agents is a signal that ends the describing, and nothing else.
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
-  noWait, retryVision, sync, listOnly, only, editors = 1, executablePath, signal, onLog, onStatus, busy = new Set() }) {
+  noWait, retryVision, sync, listOnly, only, editors = 1, executablePath, signal, agents, onLog, onStatus, busy = new Set() }) {
   const lock = editorLock(file);
   let pace;
   let ticker;
@@ -736,9 +736,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     };
     const bringIn = Promise.all([options ? stage() : null, scan()]).finally(() => { stagingDone = true; announce(); });
     const lane = async spec => {
+      const stopped = agents ? AbortSignal.any([signal, agents]) : signal;
       const { analyzer, provider } = spec;
       const { windows = Infinity, reserve, parallel = 1 } = limits[provider] ?? {};
-      const label = labeler(spec, signal);
+      const label = labeler(spec, stopped);
       const state = lanes[analyzer];
       // Shared by the lane's parallel batches: the 5-hour windows used up in this run (each wait for a reset ends one),
       // the wait in progress and the errors in a row.
@@ -747,7 +748,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       let errorsInARow = 0;
       const batches = async () => {
         while (vision[analyzer] !== 'paused') {
-          signal.throwIfAborted();
+          stopped.throwIfAborted();
           if (reserve !== undefined) {
             // The reserve holds in the 5-hour and the weekly window; the later reset wins. The weekly part shrinks as its
             // reset nears, so with hours left in the week the quota is used rather than kept for apps that have no time to use it.
@@ -773,7 +774,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
                 }
                 log(`${analyzer} waits until ${new Date(pause.resetAt).toTimeString().slice(0, 5)}: ${pause.reason}`);
                 state.until = pause.resetAt;
-                waiting = sleep(delay, undefined, { signal }).finally(() => { waiting = null; state.until = null; });
+                waiting = sleep(delay, undefined, { signal: stopped }).finally(() => { waiting = null; state.until = null; });
               }
               await waiting;
             }
@@ -798,7 +799,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             labeledInRun += saved;
             errorsInARow = 0;
           } catch (error) {
-            signal.throwIfAborted();
+            stopped.throwIfAborted();
             // Another failure may be a dropped connection, so it waits ten minutes; the third in a row stops the lane.
             if (!(error instanceof UsageLimit) && ++errorsInARow < 3) {
               log(`${analyzer} retries in 10 minutes: ${error.message}`);
@@ -814,7 +815,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           }
           if (retryIn) {
             state.retrying++;
-            try { await sleep(retryIn, undefined, { signal }); }
+            try { await sleep(retryIn, undefined, { signal: stopped }); }
             finally { state.retrying--; }
             continue;
           }
@@ -822,6 +823,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         }
       };
       try { await Promise.all(Array.from({ length: parallel }, batches)); }
+      catch (error) { if (signal.aborted || !agents?.aborted) throw error; }
       finally { state.done = true; announce(); }
     };
     // The timeout still notices other writers. Don't rerun second-long scans because that timer fired or labels were saved.
