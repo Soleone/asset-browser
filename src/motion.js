@@ -91,16 +91,31 @@ export function motionRequest({ prompt, duration, loop = false }) {
 }
 
 export function motionStore(root) {
+  const byId = new Map();
+  let sorted = null;
+  if (existsSync(root)) {
+    for (const id of readdirSync(root)) {
+      const file = join(root, id, 'motion.json');
+      if (uuid.test(id) && existsSync(file)) byId.set(id, JSON.parse(readFileSync(file, 'utf8')));
+    }
+  }
   const folder = id => {
-    if (typeof id !== 'string' || !uuid.test(id) || !existsSync(join(root, id, 'motion.json'))) throw new Error('That motion no longer exists');
+    if (typeof id !== 'string' || !uuid.test(id) || !byId.has(id)) throw new Error('That motion no longer exists');
     return join(root, id);
   };
-  const get = id => JSON.parse(readFileSync(join(folder(id), 'motion.json'), 'utf8'));
+  const get = id => {
+    folder(id);
+    return structuredClone(byId.get(id));
+  };
   function save(motion) {
     const file = join(root, motion.id, 'motion.json');
-    writeFileSync(`${file}.new`, JSON.stringify(motion, null, 2));
+    const text = JSON.stringify(motion, null, 2);
+    writeFileSync(`${file}.new`, text);
     renameSync(`${file}.new`, file);
-    return motion;
+    const saved = JSON.parse(text);
+    byId.set(motion.id, saved);
+    sorted = null;
+    return structuredClone(saved);
   }
   const takeOf = (motion, id) => {
     const take = motion.takes.find(take => take.id === id);
@@ -110,8 +125,7 @@ export function motionStore(root) {
   const file = (id, take) => join(folder(id), `${takeOf(get(id), take).id}.glb`);
   return {
     get, file,
-    list: () => (existsSync(root) ? readdirSync(root) : []).filter(id => existsSync(join(root, id, 'motion.json')))
-      .map(get).sort((a, b) => b.createdAt - a.createdAt),
+    list: () => sorted ??= [...byId.values()].sort((a, b) => b.createdAt - a.createdAt),
     create({ direction, ...input }) {
       const { prompt, duration, loop } = motionRequest(input);
       const approved = approvedDirection('Motion', input.prompt, direction);
@@ -133,6 +147,10 @@ export function motionStore(root) {
       return save(motion);
     },
     take: (id, take) => takeOf(get(id), take),
-    remove: id => rmSync(folder(id), { recursive: true, force: true }),
+    remove(id) {
+      rmSync(folder(id), { recursive: true, force: true });
+      byId.delete(id);
+      sorted = null;
+    },
   };
 }

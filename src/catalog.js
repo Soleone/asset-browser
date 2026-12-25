@@ -11,12 +11,12 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.SUPPLYDROP_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'supplydrop', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 9;
+const schemaVersion = 10;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file, { readOnly });
-  db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA cache_size = -65536; PRAGMA temp_store = MEMORY');
   // A short fingerprint of several values, for step inputs such as the text an embedding was made from.
   db.function('digest', { deterministic: true, varargs: true }, (...values) => createHash('sha1').update(values.join('\0')).digest('hex'));
   const version = () => db.prepare('PRAGMA user_version').get().user_version;
@@ -25,7 +25,7 @@ export function openCatalog(file, { readOnly = false } = {}) {
     throw new Error(`A newer Supplydrop made changes to ${file} that this version can't read. Update Supplydrop to open it.`);
   }
   if (readOnly) return db;
-  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL');
   // Two processes opening an older catalog at once both added the same column, and one failed. The write lock makes the
   // second wait, then find the schema current.
   if (version() !== schemaVersion) transaction(db, () => {
@@ -172,7 +172,9 @@ function migrate(db) {
   if (!db.prepare('PRAGMA table_info(project_briefs)').all().some(column => column.name === 'style')) {
     db.exec("ALTER TABLE project_briefs ADD COLUMN style TEXT NOT NULL DEFAULT ''; ALTER TABLE project_briefs ADD COLUMN pictures TEXT NOT NULL DEFAULT '[]'");
   }
-  db.exec(`CREATE INDEX IF NOT EXISTS asset_pack_summary ON assets(pack, path, json_extract(source, '$.fabTitle'), (media != '[]'))`);
+  db.exec(`CREATE INDEX IF NOT EXISTS asset_pack_summary ON assets(pack, path, json_extract(source, '$.fabTitle'), (media != '[]'));
+    CREATE INDEX IF NOT EXISTS asset_path ON assets(path);
+    CREATE INDEX IF NOT EXISTS asset_labels_project ON asset_labels(project, labeledAt);`);
   db.exec(`CREATE TABLE IF NOT EXISTS work_revision (n INTEGER NOT NULL);
     INSERT INTO work_revision SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM work_revision);
     CREATE TRIGGER IF NOT EXISTS asset_added AFTER INSERT ON assets BEGIN UPDATE work_revision SET n = n + 1; END;
@@ -190,16 +192,28 @@ function words(value) {
 export const packageOf = path => path.replace(/\.[^/]*$/, '');
 const leaf = path => path.split('/').at(-1);
 
+const searchStmts = new WeakMap();
+
 // Names of the packages an asset uses count as metadata, so a mesh is found by its material. Words match your tags and
 // labels as well as the AI's tags.
 function refreshSearch(db, asset) {
-  const uses = db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?').all(asset.pack, packageOf(asset.path));
-  const userTags = db.prepare('SELECT tag FROM user_tags WHERE pack = ? AND path = ?').all(asset.pack, asset.path).map(row => row.tag);
-  const labels = db.prepare('SELECT label FROM asset_labels WHERE pack = ? AND path = ?').all(asset.pack, asset.path).map(row => row.label);
-  db.prepare('DELETE FROM asset_search WHERE rowid = ?').run(asset.id);
-  db.prepare('INSERT INTO asset_search(rowid, name, source, caption, tags) VALUES (?, ?, ?, ?, ?)')
-    .run(asset.id, words(asset.name), words(`${asset.path} ${asset.source} ${uses.map(row => leaf(row.uses)).join(' ')}`),
-      asset.caption, [...JSON.parse(asset.tags), ...userTags, ...labels].join(' '));
+  let stmts = searchStmts.get(db);
+  if (!stmts) {
+    stmts = {
+      uses: db.prepare('SELECT uses FROM package_uses WHERE pack = ? AND package = ?'),
+      userTags: db.prepare('SELECT tag FROM user_tags WHERE pack = ? AND path = ?'),
+      labels: db.prepare('SELECT label FROM asset_labels WHERE pack = ? AND path = ?'),
+      del: db.prepare('DELETE FROM asset_search WHERE rowid = ?'),
+      ins: db.prepare('INSERT INTO asset_search(rowid, name, source, caption, tags) VALUES (?, ?, ?, ?, ?)'),
+    };
+    searchStmts.set(db, stmts);
+  }
+  const uses = stmts.uses.all(asset.pack, packageOf(asset.path));
+  const userTags = stmts.userTags.all(asset.pack, asset.path).map(row => row.tag);
+  const labels = stmts.labels.all(asset.pack, asset.path).map(row => row.label);
+  stmts.del.run(asset.id);
+  stmts.ins.run(asset.id, words(asset.name), words(`${asset.path} ${asset.source} ${uses.map(row => leaf(row.uses)).join(' ')}`),
+    asset.caption, [...JSON.parse(asset.tags), ...userTags, ...labels].join(' '));
 }
 
 function transaction(db, run) {
@@ -222,7 +236,7 @@ const roles = ['model', 'animation', 'texture', 'audio', 'material'];
 export function store(previewDir, bytes, extension) {
   const filename = createHash('sha256').update(bytes).digest('hex') + extension;
   const image = join(previewDir, filename);
-  mkdirSync(previewDir, { recursive: true });
+  if (!existsSync(previewDir)) mkdirSync(previewDir, { recursive: true });
   if (!existsSync(image)) writeFileSync(image, bytes);
   return filename;
 }
@@ -268,7 +282,6 @@ export async function ingest(db, file, previewDir, onProgress) {
     const images = previews.map(preview => {
       const input = resolve(dirname(file), preview);
       const bytes = readFileSync(input);
-      const hash = createHash('sha256').update(bytes).digest('hex');
       const extension = extname(input).toLowerCase();
       if (!['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) throw new Error(`Unsupported preview format: ${input}`);
       return store(previewDir, bytes, extension);
@@ -450,11 +463,15 @@ const factValue = (key, value, metadata) => {
   return String(objectName(value));
 };
 
-// Everything known about an asset, as label and value pairs and as the text an agent reads in search results.
-export function describe(asset) {
-  const facts = [['Kind', asset.kind.replace('-', ' ')], ['Pack', packTitle(asset.pack, asset.path, asset.metadata.fabTitle)],
+export function describeFacts(asset) {
+  return [['Kind', asset.kind.replace('-', ' ')], ['Pack', packTitle(asset.pack, asset.path, asset.metadata.fabTitle)],
     ...Object.entries(asset.metadata).filter(([key, value]) => !unlisted.has(key) && value !== null && value !== '')
       .map(([key, value]) => [factLabels[key] ?? words(key).replace(/^./, c => c.toUpperCase()), factValue(key, value, asset.metadata)])];
+}
+
+// Everything known about an asset, as label and value pairs and as the text an agent reads in search results.
+export function describe(asset) {
+  const facts = describeFacts(asset);
   const analysis = asset.caption
     ? [['Caption', asset.caption], ['AI tags', asset.aiTags.join(', ')], ['Labeled by', asset.analyzer]]
     : [['Caption', 'not analyzed yet']];
@@ -471,6 +488,98 @@ const media = `CASE WHEN a.media != '[]' OR a.kind NOT IN ('sound', 'animation')
     AND b.path > u.uses || '.' AND b.path < u.uses || '/'
     WHERE u.pack = a.pack AND u.package = substr(a.path, 1, length(a.path) - length(a.name) - 1)
       AND b.kind = a.kind AND b.media != '[]' ORDER BY u.uses LIMIT 1), '[]') END`;
+
+const rawColumns = `a.id, a.pack, a.path, a.name, a.kind, a.source, a.previews, a.previewKey, a.media AS ownMedia, ${media} AS media, a.caption, a.tags, a.analyzer`;
+
+function stepState(input, version, recorded) {
+  if (input === null || input === undefined) return { state: 'none', error: recorded?.error ?? null };
+  if (!recorded) return { state: 'missing', error: null };
+  if (recorded.input !== input || (version && recorded.producer !== version)) return { state: 'stale', error: recorded.error ?? null };
+  if (recorded.error !== null && recorded.error !== undefined) return { state: 'failed', error: recorded.error };
+  return { state: 'done', error: null };
+}
+
+function computeSteps(row, ownMedia, metadata, recorded) {
+  const renderInput = row.kind === 'material' ? row.path
+    : ownMedia.filter(m => m.role === 'model' || m.role === 'animation').map(m => m.file).join(':') || null;
+  const audioInput = ownMedia.find(m => m.role === 'audio')?.file ?? null;
+  const embedInput = createHash('sha1').update([row.name, row.caption, row.tags + (metadata.generated?.prompt ?? '')].join('\0')).digest('hex');
+  return {
+    render: stepState(renderInput, steps.render.version, recorded?.get('render')),
+    label: stepState(row.previewKey || null, undefined, recorded?.get('label')),
+    embed: stepState(embedInput, undefined, recorded?.get('embed')),
+    similar: stepState(audioInput, steps.similar.version, recorded?.get('similar')),
+    listen: stepState(audioInput, steps.listen.version, recorded?.get('listen')),
+  };
+}
+
+// Hydrates a page of asset ids in 4 batched queries instead of N+1 queries with correlated subqueries.
+function hydrateAssets(db, previewDir, ids, { direct, project, withAnimation = [] } = {}) {
+  if (!ids.length) return [];
+  const jsonIds = JSON.stringify(ids);
+  const rows = db.prepare(`SELECT ${rawColumns} FROM assets a WHERE a.id IN (SELECT value FROM json_each(?))`).all(jsonIds);
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const stepMap = new Map();
+  for (const row of db.prepare('SELECT asset, step, input, producer, error FROM asset_steps WHERE asset IN (SELECT value FROM json_each(?))').all(jsonIds)) {
+    let map = stepMap.get(row.asset);
+    if (!map) { map = new Map(); stepMap.set(row.asset, map); }
+    map.set(row.step, row);
+  }
+  const tagMap = new Map();
+  for (const row of db.prepare(`SELECT a.id, t.tag FROM assets a JOIN user_tags t ON t.pack = a.pack AND t.path = a.path
+    WHERE a.id IN (SELECT value FROM json_each(?))`).all(jsonIds)) {
+    let list = tagMap.get(row.id);
+    if (!list) { list = []; tagMap.set(row.id, list); }
+    list.push(row.tag);
+  }
+  const labelMap = new Map();
+  for (const row of db.prepare(`SELECT a.id, l.project, l.label, l.labeledAt FROM assets a JOIN asset_labels l ON l.pack = a.pack AND l.path = a.path
+    WHERE a.id IN (SELECT value FROM json_each(?)) ORDER BY l.labeledAt DESC`).all(jsonIds)) {
+    let list = labelMap.get(row.id);
+    if (!list) { list = []; labelMap.set(row.id, list); }
+    list.push({ project: row.project, label: row.label, labeledAt: row.labeledAt });
+  }
+  const animCache = new Map();
+  let countStmt;
+  let matchingStmt;
+  const animations = skeleton => {
+    if (!animCache.has(skeleton)) {
+      countStmt ??= db.prepare(`SELECT count(*) AS n FROM assets b WHERE b.kind = 'animation'
+        AND json_extract(b.source, '$.Skeleton') = ? AND ${notComposite('b')}`);
+      if (withAnimation.length) matchingStmt ??= db.prepare(`SELECT name FROM (${matchingAnimations}) WHERE skeleton = ? ORDER BY name`);
+      animCache.set(skeleton, {
+        count: countStmt.get(skeleton).n,
+        ...(withAnimation.length && { matching: Object.fromEntries(withAnimation.map(phrase =>
+          [phrase, matchingStmt.all(animationMatch(phrase), skeleton).map(row => row.name)])) }),
+      });
+    }
+    return animCache.get(skeleton);
+  };
+  const results = [];
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    const row = byId.get(id);
+    if (!row) continue;
+    const metadata = JSON.parse(row.source);
+    const ownMedia = JSON.parse(row.ownMedia);
+    const resolvedMedia = row.media === row.ownMedia ? ownMedia : JSON.parse(row.media);
+    const asset = {
+      pack: row.pack, path: row.path, name: row.name, kind: row.kind, caption: row.caption, analyzer: row.analyzer,
+      ...(direct === undefined ? {} : { match: direct(i) ? 'direct' : 'related' }),
+      aiTags: JSON.parse(row.tags),
+      userTags: tagMap.get(id) ?? [],
+      labels: labelMap.get(id) ?? [],
+      steps: computeSteps(row, ownMedia, metadata, stepMap.get(id)),
+      metadata,
+      previews: JSON.parse(row.previews).map(filename => join(previewDir, filename)),
+      media: resolvedMedia.map(entry => ({ ...entry, file: join(previewDir, entry.file) })),
+    };
+    const full = { ...asset, text: describe(asset).text, ...(project && { inProject: project.has(id) }) };
+    results.push(full.kind === 'skeletal-mesh' && full.metadata.Skeleton ? { ...full, animations: animations(full.metadata.Skeleton) } : full);
+  }
+  return results;
+}
+
 // Each step's state, and its error when it ran and failed. embed ignores which embedder made the vector here, since
 // the page has none to compare with.
 const stepStates = `json_object(${Object.keys(steps).map(step => `'${step}', json_object('state', ${stateOf(step)},
@@ -629,18 +738,49 @@ async function readVectors(db, column, assets, embedder = null) {
   return { ids, blocks, dims: bytes / Float32Array.BYTES_PER_ELEMENT };
 }
 
+// All vectors in a column via keyset pagination, avoiding JSON round-trips over every asset id.
+async function readAllVectors(db, column, embedder = null) {
+  const read = db.prepare(`SELECT id, ${column} AS vector FROM assets WHERE id > ?
+    AND ${column} IS NOT NULL AND (? IS NULL OR embedder = ?) ORDER BY id LIMIT ?`);
+  const ids = [];
+  const blocks = [];
+  let bytes = 0;
+  let lastId = 0;
+  for (;;) {
+    const rows = read.all(lastId, embedder, embedder, rowsPerBlock);
+    if (!rows.length) break;
+    lastId = rows.at(-1).id;
+    bytes ||= rows[0]?.vector.byteLength ?? 0;
+    const kept = rows.filter(({ vector }) => vector.byteLength === bytes);
+    if (kept.length) {
+      const block = new Uint8Array(kept.length * bytes);
+      for (let row = 0; row < kept.length; row++) block.set(kept[row].vector, row * bytes);
+      ids.push(kept.map(({ id }) => id));
+      blocks.push(new Float32Array(block.buffer));
+    }
+    if (rows.length < rowsPerBlock) break;
+    await letOthersRun();
+  }
+  return { ids, blocks, dims: bytes / Float32Array.BYTES_PER_ELEMENT };
+}
+
 // The wanted ids whose vectors score at least minScore against the target, best first. Vectors are normalized, so the dot
 // product is the cosine.
 function rank({ ids, blocks, dims }, target, minScore, wanted) {
   if (target.length !== dims) return [];
   const ranked = [];
-  blocks.forEach((block, n) => ids[n].forEach((id, row) => {
-    if (!wanted(id)) return;
-    const start = row * dims;
-    let score = 0;
-    for (let i = 0; i < dims; i++) score += block[start + i] * target[i];
-    if (score >= minScore) ranked.push({ id, score });
-  }));
+  for (let n = 0; n < blocks.length; n++) {
+    const block = blocks[n];
+    const blockIds = ids[n];
+    for (let row = 0; row < blockIds.length; row++) {
+      const id = blockIds[row];
+      if (!wanted(id)) continue;
+      const start = row * dims;
+      let score = 0;
+      for (let i = 0; i < dims; i++) score += block[start + i] * target[i];
+      if (score >= minScore) ranked.push({ id, score });
+    }
+  }
   return ranked.sort((a, b) => b.score - a.score).map(row => row.id);
 }
 
@@ -653,18 +793,22 @@ export function catalogRevision(db) {
   return db.prepare("SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version").get().revision;
 }
 
-// Every vector is saved together with its step, and one that is dropped comes with a new label, new media or a deleted
-// step. So unlike the catalog revision this stays the same while assets are picked, tagged or hidden.
-const vectorRevision = db => `${workRevision(db)}:${db.prepare('SELECT max(rowid) AS n FROM asset_steps').get().n}`;
+// Key each vector cache only on the steps that can add or invalidate that vector column.
+const vectorRevision = (db, column) => {
+  const stepQuery = column === 'soundVector'
+    ? "SELECT max(rowid) AS n FROM asset_steps WHERE step = 'similar'"
+    : "SELECT max(rowid) AS n FROM asset_steps WHERE step IN ('embed', 'label', 'listen')";
+  return `${workRevision(db)}:${db.prepare(stepQuery).get().n}`;
+};
 
 // All vectors in a column, kept in memory until one changes: reading them takes a second or more on a big catalog.
 const vectorCaches = new WeakMap();
 function allVectors(db, column, embedder) {
   const caches = vectorCaches.get(db) ?? {};
   vectorCaches.set(db, caches);
-  const revision = vectorRevision(db);
+  const revision = vectorRevision(db, column);
   if (caches[column]?.revision !== revision) {
-    const vectors = readVectors(db, column, idsWhere(db, '1'), embedder);
+    const vectors = readAllVectors(db, column, embedder);
     caches[column] = { revision, vectors };
     // A failed read is not kept.
     vectors.catch(() => { if (caches[column].vectors === vectors) delete caches[column]; });
@@ -721,24 +865,12 @@ export async function search(db, query, { list, pack = null, kind = null, skelet
     facets.kindCounts = Object.fromEntries(db.prepare(`SELECT a.kind, count(*) AS n FROM assets a
       WHERE ${predicate} GROUP BY a.kind`).all(...args).map(({ kind, n }) => [kind, n]));
   }
-  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
-  const count = db.prepare(`SELECT count(*) AS n FROM assets b WHERE b.kind = 'animation'
-    AND json_extract(b.source, '$.Skeleton') = ? AND ${notComposite('b')}`);
-  const matching = db.prepare(`SELECT name FROM (${matchingAnimations}) WHERE skeleton = ? ORDER BY name`);
-  const animations = ({ Skeleton }) => ({ count: count.get(Skeleton).n,
-    ...(withAnimation.length && { matching: Object.fromEntries(withAnimation.map(phrase =>
-      [phrase, matching.all(animationMatch(phrase), Skeleton).map(row => row.name)])) }) });
-  const read = (id, direct) => {
-    const row = get.get(id);
-    if (!row) return [];
-    const asset = { ...present(previewDir, { ...row, direct }), ...(project && { inProject: project.has(id) }) };
-    return [asset.kind === 'skeletal-mesh' && asset.metadata.Skeleton ? { ...asset, animations: animations(asset.metadata) } : asset];
-  };
   if (!terms.length && !phrases.length) {
     if (query.trim()) throw new Error('Search needs at least one word');
     const keys = db.prepare(`SELECT a.id FROM assets a WHERE ${filter.predicate}
       ORDER BY previewKey = '', pack, path LIMIT ? OFFSET ?`).all(...filter.args, limit + 1, offset);
-    return { results: keys.slice(0, limit).flatMap(({ id }) => read(id)), nextOffset: keys.length > limit ? offset + limit : null, ...facets };
+    const pageIds = keys.slice(0, limit).map(({ id }) => id);
+    return { results: hydrateAssets(db, previewDir, pageIds, { project, withAnimation }), nextOffset: keys.length > limit ? offset + limit : null, ...facets };
   }
   const match = [...phrases.map(phrase => `"${phrase.join(' ')}"`), ...terms.map(term => `"${term}"*`)].join(' AND ');
   // The index stems words, so "opening" also finds "open"; each phrase is checked again against the indexed text.
@@ -756,7 +888,8 @@ export async function search(db, query, { list, pack = null, kind = null, skelet
   // The extra direct hit proves there is a next page without scoring anything that ranks below it.
   const semantic = direct.length <= end && !phrases.length && fields.includes('meaning');
   const found = semantic ? [...direct, ...await related(db, embedder, query, filter, new Set(direct), signal)] : direct;
-  const results = found.slice(offset, end).flatMap((id, i) => read(id, offset + i < direct.length));
+  const pageIds = found.slice(offset, end);
+  const results = hydrateAssets(db, previewDir, pageIds, { direct: i => offset + i < direct.length, project, withAnimation });
   return { results, nextOffset: found.length > end ? end : null, ...facets };
 }
 
@@ -809,9 +942,8 @@ export async function similar(db, pack, path, previewDir, limit = 12) {
   const own = db.prepare('SELECT id, soundVector FROM assets WHERE pack = ? AND path = ?').get(pack, path);
   if (!own?.soundVector) return null;
   const sounds = await allVectors(db, 'soundVector');
-  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE id = ?`);
-  return rank(sounds, new Float32Array(own.soundVector.slice().buffer), -Infinity, id => id !== own.id).slice(0, limit)
-    .map(id => present(previewDir, get.get(id)));
+  const ids = rank(sounds, new Float32Array(own.soundVector.slice().buffer), -Infinity, id => id !== own.id).slice(0, limit);
+  return hydrateAssets(db, previewDir, ids);
 }
 
 // Packs ship Epic's grey mannequin to demo their animations; it is a stand-in for the pack's own character.
@@ -822,11 +954,17 @@ const standIn = /mannequin|manny|quinn/i;
 // its parts), then by path.
 function byDefault(db, meshes) {
   const get = db.prepare('SELECT source, media FROM assets WHERE pack = ? AND path = ?');
+  const memo = new Map();
   const textured = (pack, material) => {
+    const key = `${pack}\0${material}`;
+    if (memo.has(key)) return memo.get(key);
+    memo.set(key, false); // Break cycles if any.
     const row = get.get(pack, material);
     if (!row) return false;
     const { parent, textureMaps = {} } = JSON.parse(row.source);
-    return row.media.includes('"material"') || Object.keys(textureMaps).length > 0 || (parent ? textured(pack, parent) : false);
+    const result = row.media.includes('"material"') || Object.keys(textureMaps).length > 0 || (parent ? textured(pack, parent) : false);
+    memo.set(key, result);
+    return result;
   };
   const ranked = meshes.map(mesh => {
     const { materialSlots = [], Triangles = 0 } = JSON.parse(mesh.source);
@@ -954,8 +1092,9 @@ export function addList(db, list) {
 }
 
 export function picks(db, list, previewDir) {
-  return db.prepare(`SELECT ${columns} FROM picks p JOIN assets a ON a.pack = p.pack AND a.path = p.path
-    WHERE p.list = ? ORDER BY a.pack, a.path`).all(list).map(row => present(previewDir, row));
+  const ids = db.prepare(`SELECT a.id FROM picks p JOIN assets a ON a.pack = p.pack AND a.path = p.path
+    WHERE p.list = ? ORDER BY a.pack, a.path`).all(list).map(({ id }) => id);
+  return hydrateAssets(db, previewDir, ids);
 }
 
 /** The catalog's own ids, short enough to name many assets in an address. */

@@ -103,27 +103,43 @@ function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel,
 }
 
 export function draftStore(root) {
+  const byId = new Map();
+  let sorted = null;
+  let bySaved = null;
+  if (existsSync(root)) {
+    for (const id of readdirSync(root)) {
+      const file = join(root, id, 'draft.json');
+      if (uuid.test(id) && existsSync(file)) byId.set(id, JSON.parse(readFileSync(file, 'utf8')));
+    }
+  }
+  const invalidate = () => { sorted = null; bySaved = null; };
   const folder = id => {
-    if (typeof id !== 'string' || !uuid.test(id) || !existsSync(join(root, id, 'draft.json'))) throw new Error('That asset no longer exists');
+    if (typeof id !== 'string' || !uuid.test(id) || !byId.has(id)) throw new Error('That asset no longer exists');
     return join(root, id);
   };
-  const get = id => JSON.parse(readFileSync(join(folder(id), 'draft.json'), 'utf8'));
+  const get = id => {
+    folder(id);
+    return structuredClone(byId.get(id));
+  };
   function save(draft) {
     const file = join(root, draft.id, 'draft.json');
-    writeFileSync(`${file}.new`, JSON.stringify({ ...draft, updatedAt: Date.now() }, null, 2));
+    const text = JSON.stringify({ ...draft, updatedAt: Date.now() }, null, 2);
+    writeFileSync(`${file}.new`, text);
     renameSync(`${file}.new`, file);
-    return get(draft.id);
+    const saved = JSON.parse(text);
+    byId.set(draft.id, saved);
+    invalidate();
+    return structuredClone(saved);
   }
-  const list = () => (existsSync(root) ? readdirSync(root) : []).filter(id => existsSync(join(root, id, 'draft.json')))
-    .map(get).sort((a, b) => b.createdAt - a.createdAt);
+  const list = () => sorted ??= [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
   // Assets mostly belong to the same game, so the next one starts with the style of the last.
-  const lastStyle = () => list()[0]?.style ?? defaultStyle;
+  const lastStyle = (all = list()) => all[0]?.style ?? defaultStyle;
   const picked = (draft, step) => draft.takes[step].find(take => take.id === draft.pick[step]);
 
   // Props used to have a height, which made anything lying flat far too large. Their game mesh knows its longest side.
-  for (const draft of list()) {
+  for (const draft of [...list()]) {
     if (draft.kind !== 'prop' || !draft.height) continue;
-    const { height, ...rest } = draft;
+    const { height, ...rest } = structuredClone(draft);
     for (const take of rest.takes.finish) {
       take.sizeCm = meshSizeCm(join(root, draft.id, take.scene));
       take.size = Math.round(Math.max(...take.sizeCm) * 10) / 1000;
@@ -263,7 +279,18 @@ export function draftStore(root) {
       writeFileSync(join(folder(id), take.picture), bytes);
       return add(id, 'cutout', [take]);
     },
-    savedAs: (pack, path) => list().find(draft => draft.saved.some(saved => saved.pack === pack && saved.path === path)),
+    savedAs(pack, path) {
+      if (!bySaved) {
+        bySaved = new Map();
+        for (const draft of list()) {
+          for (const saved of draft.saved) {
+            const key = `${saved.pack}\0${saved.path}`;
+            if (!bySaved.has(key)) bySaved.set(key, draft);
+          }
+        }
+      }
+      return bySaved.get(`${pack}\0${path}`);
+    },
     next: draft => steps.find(step => !draft.pick[step]),
     /** The steps a run would do, up to its next stop. */
     ahead(draft, step = this.next(draft), through) {
@@ -347,6 +374,10 @@ export function draftStore(root) {
       return save({ ...draft, error: undefined });
     },
     picked,
-    remove: id => rmSync(folder(id), { recursive: true, force: true }),
+    remove(id) {
+      rmSync(folder(id), { recursive: true, force: true });
+      byId.delete(id);
+      invalidate();
+    },
   };
 }

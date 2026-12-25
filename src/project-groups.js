@@ -171,7 +171,11 @@ async function placedPackages({ actors, outliner }, looks, blueprints, leadTo, g
   const things = new Map();
   const thingTypes = new Set(blueprints);
   const anywhere = new Set();
-  const add = (groups, id, uses) => groups.set(id, [...groups.get(id) ?? [], ...uses]);
+  const add = (groups, id, uses) => {
+    let list = groups.get(id);
+    if (!list) { list = []; groups.set(id, list); }
+    list.push(...uses);
+  };
   const [folders, placed] = await Promise.all([outlinerFolders(outliner), mapInBatches(actors, readActor)]);
   for (const { bytes: actor, uses, names, type: path } of placed) {
     uses.forEach(name => anywhere.add(name));
@@ -231,10 +235,13 @@ export async function projectGroups(content, { files, read, ...external }, match
   };
   const assetsOf = reached => new Set([...reached].flatMap(name =>
     matched.get(name) ?? (read.get(name).type === 'AnimSequence' ? originals.get(leaf(name)) : undefined) ?? []));
-  const named = (folder, pattern) => [...files].flatMap(([name, file]) => {
-    const found = new RegExp(`(?:^|[\\\\/])${folder}[\\\\/]${pattern}\\.uasset$`, 'i').exec(file)?.[1];
-    return found && !inPack(name) ? [{ name, found }] : [];
-  });
+  const named = (folder, pattern) => {
+    const matcher = new RegExp(`(?:^|[\\\\/])${folder}[\\\\/]${pattern}\\.uasset$`, 'i');
+    return [...files].flatMap(([name, file]) => {
+      const found = matcher.exec(file)?.[1];
+      return found && !inPack(name) ? [{ name, found }] : [];
+    });
+  };
   const dataAssets = (folder, group) => named(folder, 'DA_([^\\\\/]+)')
     .map(({ name, found }) => ({ id: `${group}/${found.toLowerCase()}`, label: nameLabel(found), dataAsset: name, ids: assetsOf(reach([name])) }));
   const [enemies, items, weapons] = [dataAssets('NPCs', 'enemy'), dataAssets('Items', 'item'), dataAssets('Weapons', 'weapon')];

@@ -150,9 +150,13 @@ export function removeProject(db, name) {
 }
 
 export function findProject(db, name) {
-  const found = projects(db).find(project => project.name === name);
-  if (!found) throw new Error(`Unknown project ${name}`);
-  return found;
+  const row = db.prepare(`SELECT name, file, revision, general, cues, style, pictures FROM projects LEFT JOIN project_briefs ON project = name
+    WHERE name = ?`).get(name);
+  if (!row) throw new Error(`Unknown project ${name}`);
+  const file = nativePath(row.file);
+  return { name: row.name, file,
+    ...(row.revision && { brief: { revision: row.revision, general: row.general, cues: JSON.parse(row.cues),
+      ...(row.style && { style: row.style }), ...(row.pictures !== '[]' && { pictures: JSON.parse(row.pictures) }) } }) };
 }
 
 // A listed project's name, or a path to any .uproject file.
@@ -434,7 +438,7 @@ async function applyPacks(plan, { db, worker, scratch, cache, catalog, signal, o
     signal?.throwIfAborted();
     if (plan.download) plan = planPackDownload(db, plan.download, { scratch });
     mkdirSync(scratch, { recursive: true });
-    try { pruneRetainedPacks(db, scratch); }
+    try { await pruneRetainedPacks(db, scratch); }
     catch (error) { onProgress?.(`could not clean the fetch cache: ${error.message}`); }
     const bundled = realpathSync(worker) === realpathSync(fabWorker);
     if (bundled) await exec(...workerCommand(worker, ['close-fetch-editors', scratch]));

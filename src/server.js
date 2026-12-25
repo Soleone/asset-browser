@@ -1,12 +1,15 @@
 import { createReadStream, existsSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { createGzip, gzip as gzipCb } from 'node:zlib';
 import { catalogAgent } from './agent.js';
-import { addList, addPicks, assetAt, changeTags, coverage, describe, embedAssets, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
-  setLabels, setPick, similar, tagCounts, usedLabels } from './catalog.js';
+import { addList, addPicks, assetAt, changeTags, coverage, describeFacts, embedAssets, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
+  setLabels, setPick, similar, tagCounts, usedLabels, workRevision } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setInProject } from './fetch.js';
 import { groupsOfAsset, projectAssets, projectLabels, scanProject, shownScan } from './project-assets.js';
@@ -37,24 +40,65 @@ const siteTypes = { '.webp': 'image/webp', '.html': 'text/html; charset=utf-8', 
 
 // The page gets preview URLs, not paths on this machine.
 const pageUrl = file => file && `/previews/${basename(file)}`;
-const forPage = asset => ({ ...asset, facts: describe(asset).facts, previews: asset.previews.map(pageUrl),
+const forPage = asset => ({ ...asset, facts: describeFacts(asset), previews: asset.previews.map(pageUrl),
   media: asset.media.map(entry => ({ ...entry, file: pageUrl(entry.file) })) });
 
-function sendJson(res, status, body, catalogTiming) {
+const gzip = promisify(gzipCb);
+const acceptsGzip = res => /\bgzip\b/i.test(res.req?.headers?.['accept-encoding'] ?? '');
+const compressibleType = type => type.startsWith('text/') || type === 'image/svg+xml' || type === 'model/gltf-binary';
+
+async function sendJson(res, status, body, catalogTiming) {
   const payload = JSON.stringify(body);
   if (catalogTiming) {
     const [started, queried] = catalogTiming;
     res.setHeader('Server-Timing', `catalog;dur=${(queried - started).toFixed(1)}, response;dur=${(performance.now() - queried).toFixed(1)}`);
   }
-  res.writeHead(status, { 'Content-Type': 'application/json' });
+  if (payload.length >= 2048 && acceptsGzip(res)) {
+    const compressed = await gzip(payload, { level: 1 });
+    if (res.destroyed) return;
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Content-Length': compressed.length, Vary: 'Accept-Encoding' });
+    res.end(compressed);
+    return;
+  }
+  const bytes = Buffer.byteLength(payload);
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': bytes });
   res.end(payload);
 }
 
 const forever = 'max-age=31536000, immutable';
 
 // Closes the file also when the page goes on before it has all of it, as when scrolling fast past many pictures.
-function sendFile(res, file, type, caching) {
-  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': caching });
+async function sendFile(res, file, type, caching) {
+  let info;
+  try { info = await stat(file); }
+  catch {
+    if (!res.destroyed) return sendJson(res, 404, { error: 'Not found' });
+    return;
+  }
+  if (res.destroyed) return;
+  const range = res.req?.headers?.range;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match && (match[1] || match[2])) {
+      const start = match[1] ? Number(match[1]) : Math.max(0, info.size - Number(match[2]));
+      const end = match[2] ? Math.min(Number(match[2]), info.size - 1) : info.size - 1;
+      if (start > end || start >= info.size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${info.size}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, { 'Content-Type': type, 'Cache-Control': caching, 'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${start}-${end}/${info.size}`, 'Content-Length': end - start + 1 });
+      pipeline(createReadStream(file, { start, end }), res, () => {});
+      return;
+    }
+  }
+  if (info.size >= 1024 && compressibleType(type) && acceptsGzip(res)) {
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': caching, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+    pipeline(createReadStream(file), createGzip({ level: 1 }), res, () => {});
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': caching, 'Accept-Ranges': 'bytes', 'Content-Length': info.size });
   pipeline(createReadStream(file), res, () => {});
 }
 
@@ -378,12 +422,12 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendFile(res, file, draftFile[3] === 'scene' ? 'model/gltf-binary' : 'image/png', forever);
   }
   if (meshes && url.pathname === '/api/models/loaded') {
-    if (req.method === 'GET') return sendJson(res, 200, { ...meshes.drafts().loaded, memory: await meshes.memory() });
+    if (req.method === 'GET') return sendJson(res, 200, { ...meshes.loaded(), memory: await meshes.memory() });
     if (req.method === 'POST') {
       const input = await readJson(req);
       if (input.load && importing?.busy()) throw new Error('Stop the import before loading a model');
       await meshes.changeLoaded(input);
-      return sendJson(res, 200, meshes.drafts().loaded);
+      return sendJson(res, 200, meshes.loaded());
     }
   }
   if (meshes && req.method === 'POST' && url.pathname === '/api/meshes/stop') {
@@ -462,8 +506,9 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
       reopens = Object.keys(others).length > 0;
       if (reopens) setup.reopen();
     }
+    const config = readConfig(configFile());
     return sendJson(res, 200, { reopens, version: appVersion, desktop: process.env.SUPPLYDROP_DESKTOP === '1', startedAt: setup.startedAt, waiting: setup.busy(),
-      settings: shownSettings(readConfig(configFile())), storage: storageOf(readConfig(configFile())), places: setup.places });
+      settings: shownSettings(config), storage: storageOf(config), places: setup.places });
   }
   if (setup && req.method === 'GET' && url.pathname === '/api/setup/computer') return sendJson(res, 200, await computer(readConfig(configFile())));
   if (setup && req.method === 'GET' && url.pathname === '/api/setup/models') return sendJson(res, 200, { models: await agentModels(url.searchParams.get('agent')) });
@@ -521,9 +566,15 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
     process.env.SUPPLYDROP_DESKTOP === '1' ? note => console.log(JSON.stringify({ notify: note })) : undefined);
   // Import embeds its packs itself. What was generated since is embedded when the assets are next listed, for the search after.
   let embedding;
-  const embedGenerated = () => embedding ??= (async () => {
-    for (const { pack } of sounds.list()) await embedAssets(db, embedder, { pack });
-  })().catch(error => console.error(`supplydrop: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
+  let embeddedRevision = -1;
+  const embedGenerated = () => {
+    const rev = workRevision(db);
+    if (rev === embeddedRevision) return;
+    return embedding ??= (async () => {
+      for (const { pack } of sounds.list()) await embedAssets(db, embedder, { pack });
+      embeddedRevision = rev;
+    })().catch(error => console.error(`supplydrop: could not embed generated assets: ${error.message}`)).finally(() => { embedding = undefined; });
+  };
   const agent = soundSettings && catalogAgent(db, previewDir, embedder, selection, { packs: sounds, sounds: generation, meshes }, soundSettings.file);
   const busy = () => Boolean(imports?.busy() || generation?.busy() || meshes?.busy() || adds.list().jobs.some(job => !job.endedAt));
   // Takes effect at once, so that models can be set up during an import, which has none of them open.
@@ -548,20 +599,20 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
     .catch(error => { if (!res.destroyed) sendJson(res, 400, { error: error.message }); });
   });
   return new Promise((done, fail) => {
-    server.once('error', fail).listen(port, '127.0.0.1', () => {
+    server.once('error', fail).listen(port, '127.0.0.1', async () => {
       if (process.env.SUPPLYDROP_PROFILE_IMPORT === '1') profileServer(server);
       meshes?.resume();
       if (fetching) {
-        const prune = () => {
+        const prune = async (background = false) => {
           try {
             const lock = editorLock(fetching.catalog, { skipBusy: true });
             if (!lock) return;
-            try { pruneRetainedPacks(db, fetching.scratch); }
+            try { await pruneRetainedPacks(db, fetching.scratch, { background }); }
             finally { lock.close(); }
           } catch (error) { console.error(`supplydrop: could not clean the fetch cache: ${error.message}`); }
         };
-        prune();
-        const timer = setInterval(prune, 15 * 60_000).unref();
+        await prune(true);
+        const timer = setInterval(() => void prune(), 15 * 60_000).unref();
         server.once('close', () => clearInterval(timer));
       }
       done(Object.assign(server, { imports, busy, stopFetch: adds.shutdown, // Together, since they wait in the same line.

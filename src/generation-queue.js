@@ -16,6 +16,8 @@ export function generationQueue(db) {
   let running;
   let model;
   let timer;
+  let gpuRead;
+  let gpuCache;
 
   // needs is the model a job runs. Jobs without any fit in anywhere.
   function nextOf(jobs, loaded, grouped) {
@@ -186,12 +188,20 @@ export function generationQueue(db) {
     },
     // The model's share is what it held after its last request, so it says nothing while a job runs.
     async memory() {
-      try {
-        const { stdout } = await promisify(execFile)('nvidia-smi', ['--query-gpu=memory.used,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true });
-        const [used, total] = stdout.split('\n')[0].split(',').map(mebibytes => Number(mebibytes) / 1024);
-        const held = running || model?.state !== 'ready' ? undefined : model.gigabytes;
-        return { used, total, model: held === undefined ? undefined : Math.min(held, used) };
-      } catch { return undefined; }
+      const now = Date.now();
+      if (!gpuCache || now - gpuCache.at > 2000) {
+        gpuRead ??= promisify(execFile)('nvidia-smi', ['--query-gpu=memory.used,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true })
+          .then(({ stdout }) => {
+            const [used, total] = stdout.split('\n')[0].split(',').map(mebibytes => Number(mebibytes) / 1024);
+            gpuCache = { at: Date.now(), used, total };
+            return gpuCache;
+          }, () => { gpuCache = { at: Date.now(), failed: true }; return gpuCache; })
+          .finally(() => { gpuRead = undefined; });
+        await gpuRead;
+      }
+      if (!gpuCache || gpuCache.failed) return undefined;
+      const held = running || model?.state !== 'ready' ? undefined : model.gigabytes;
+      return { used: gpuCache.used, total: gpuCache.total, model: held === undefined ? undefined : Math.min(held, gpuCache.used) };
     },
   };
 }

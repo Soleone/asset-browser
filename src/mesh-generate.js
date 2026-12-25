@@ -747,6 +747,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     throw new Error('Choose what to do: new, run, save or delete');
   }
 
+  const loaded = () => ({ ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) });
+
   return {
     draft,
     plan,
@@ -756,7 +758,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     draftReferenceFile: drafts.referenceFile,
     draftMetahumanFile: drafts.metahumanFile,
     draftOf: drafts.savedAs,
-    drafts: (all = drafts.list()) => ({ drafts: all, checking: [...checking], motions: motions.list(), style: drafts.lastStyle(), models: models.list(), checkedBy: askedNames(llms.small), plannedBy: askedNames(llms.smart), painter: usualPainter(all), loaded: { ...queue.list(), sound: Boolean(sounds && !sounds.list().setup) }, move: models.move(), metahuman: metahumanOptions(), creatureBuilds, headCounts, oneHeaded }),
+    loaded,
+    drafts: (all = drafts.list()) => ({ drafts: all, checking: [...checking], motions: motions.list(), style: drafts.lastStyle(all), models: models.list(), checkedBy: askedNames(llms.small), plannedBy: askedNames(llms.smart), painter: usualPainter(all), loaded: loaded(), move: models.move(), metahuman: metahumanOptions(), creatureBuilds, headCounts, oneHeaded }),
     modelFiles: () => models.files(),
     useFolder,
     useAgents,

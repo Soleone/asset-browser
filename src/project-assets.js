@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setImmediate as letOthersRun } from 'node:timers/promises';
 import { catalogRevision, packageOf } from './catalog.js';
@@ -103,19 +103,24 @@ async function scan(db, project) {
   const inPacksFolder = name => Boolean(folder) && name.startsWith(`${folder.toLowerCase()}/`);
   const [{ packages, read, ...external }, catalog] = await Promise.all([listContent(content).then(async listed => ({ ...listed,
     read: new Map(await mapInBatches([...listed.packages], async ([name, file]) => [name, await readPackage(join(content, file))])) })), catalogAssets(db)]);
+  const pushTo = (map, key, value) => {
+    let list = map.get(key);
+    if (!list) { list = []; map.set(key, list); }
+    list.push(value);
+  };
   const catalogPaths = new Map();
   const folders = new Map();
   for (const name of packages.keys()) {
     // A project can have a pack both under its packsFolder and at the pack's own path.
     const path = inPacksFolder(name) ? `/game${name.slice(folder.length)}` : name;
-    catalogPaths.set(path, [...catalogPaths.get(path) ?? [], name]);
-    folders.set(dirname(name), [...folders.get(dirname(name)) ?? [], name]);
+    pushTo(catalogPaths, path, name);
+    pushTo(folders, dirname(name), name);
   }
   const kinds = new Map();
   const matched = new Map();
   const match = (names, id, kind) => {
     kinds.set(id, kind);
-    names.forEach(name => matched.set(name, [...matched.get(name) ?? [], id]));
+    for (const name of names) pushTo(matched, name, id);
   };
   for (const { id, kind, name, pack, path } of catalog.assets) {
     const names = name ? catalogPaths.get(name) : folders.get(generatedFolder(folder, pack, path).toLowerCase());
@@ -127,9 +132,10 @@ async function scan(db, project) {
   const sources = new Map();
   await mapInBatches([...packages].filter(([name]) => !matched.has(name)), async ([name, file]) => {
     const found = read.get(name);
+    if (found?.type && !/sound/i.test(found.type)) return;
     if (!soundSources.has(found)) soundSources.set(found, await soundSource(join(content, file)));
     const md5 = soundSources.get(found);
-    if (md5) sources.set(md5, [...sources.get(md5) ?? [], name]);
+    if (md5) pushTo(sources, md5, name);
   });
   if (sources.size) {
     await mapInBatches(await catalogSounds(db, catalog), async sound => {
@@ -167,15 +173,23 @@ export async function scanProject(db, project) {
 
 export const lastScan = async (db, project) => scans.get(project) ?? await scanProject(db, project);
 
+const diskScans = new Map();
+
 // The last scan as far as the page shows it, possibly one from before this start; undefined when there is none.
 export async function shownScan(db, project) {
   if (scans.has(project)) return scans.get(project);
   const file = savedScan(db, project);
-  if (!existsSync(file)) return;
+  let info;
+  try { info = await stat(file); }
+  catch { return; }
+  const cached = diskScans.get(file);
+  if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.scan;
   const text = await readFile(file, 'utf8');
   const { ids, uncataloged, groups } = JSON.parse(text);
-  return { ids: new Set(ids), uncataloged, groups: groups.map(group => ({ ...group, ids: new Set(group.ids) })),
+  const scan = { ids: new Set(ids), uncataloged, groups: groups.map(group => ({ ...group, ids: new Set(group.ids) })),
     revision: createHash('sha1').update(text).digest('hex') };
+  diskScans.set(file, { mtimeMs: info.mtimeMs, size: info.size, scan });
+  return scan;
 }
 
 // As of the last scan, so paging through results stays consistent. A group's id narrows it to that group.
@@ -204,5 +218,13 @@ export async function projectLabels(db, { name, file }, since) {
     WHERE l.project = ? AND l.labeledAt > ? ORDER BY l.labeledAt DESC, l.label, a.path`).all(name, after.toISOString());
   if (!labeled.length) return [];
   const { matched } = await scanProject(db, file);
-  return labeled.map(({ id, ...asset }) => ({ ...asset, inProject: [...matched].filter(([, ids]) => ids.includes(id)).map(([packageName]) => packageName) }));
+  const byAsset = new Map();
+  for (const [packageName, ids] of matched) {
+    for (const id of ids) {
+      let list = byAsset.get(id);
+      if (!list) { list = []; byAsset.set(id, list); }
+      list.push(packageName);
+    }
+  }
+  return labeled.map(({ id, ...asset }) => ({ ...asset, inProject: byAsset.get(id) ?? [] }));
 }

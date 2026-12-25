@@ -48,8 +48,9 @@ async function cacheEntries(cacheRoot) {
 }
 
 export async function downloadedPackIds(db, cacheRoot, scratchRoot) {
-  const cached = [...(await cacheEntries(cacheRoot) ?? [])].filter(([, path]) => path).map(([id]) => id);
-  return [...new Set([...cached, ...retainedEntries(db, scratchRoot).keys()])];
+  const [cache, retained] = await Promise.all([cacheEntries(cacheRoot), retainedEntries(db, scratchRoot)]);
+  const cached = [...(cache ?? [])].filter(([, path]) => path).map(([id]) => id);
+  return [...new Set([...cached, ...retained.keys()])];
 }
 
 export async function removeKeptCopy(db, { pack }, scratchRoot) {
@@ -96,8 +97,7 @@ async function extractedSizes(db, previewDir, ids, signal) {
 }
 
 export async function packInventory(db, previewDir, cacheRoot, { scope = 'all', pack, q = '', signal, scratchRoot } = {}) {
-  const cache = await cacheEntries(cacheRoot);
-  const retained = retainedEntries(db, scratchRoot);
+  const [cache, retained] = await Promise.all([cacheEntries(cacheRoot), retainedEntries(db, scratchRoot)]);
   const available = [...(cache ?? [])].filter(([, path]) => path).map(([id]) => id).concat([...retained.keys()]);
   const found = packs(db, scope, available).filter(item => (!pack || item.pack === pack)
     && item.title.toLowerCase().includes(q.trim().toLowerCase()));
@@ -137,7 +137,7 @@ export async function openPackFolder(db, previewDir, cacheRoot, { pack, kind }, 
   if (process.platform !== 'win32') throw new Error('Opening folders is only supported by the Windows server');
   if (typeof pack !== 'string' || !db.prepare('SELECT 1 FROM assets WHERE pack = ? LIMIT 1').get(pack)) throw new Error('Unknown pack ID');
   const path = kind === 'extracted' ? previewDir : kind === 'download' ? (await cacheEntries(cacheRoot))?.get(pack)
-    : kind === 'retained' ? retainedEntries(db, scratchRoot).get(pack) : null;
+    : kind === 'retained' ? (await retainedEntries(db, scratchRoot)).get(pack) : null;
   if (!path || !(await fileInfo(path))?.isDirectory()) throw new Error('Pack folder is unavailable');
   return new Promise((resolve, reject) => {
     const explorer = spawn('explorer.exe', [path], { detached: true, stdio: 'ignore' });
