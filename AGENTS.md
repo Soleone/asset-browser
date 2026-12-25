@@ -8,6 +8,11 @@ Verify checkout, current limits and ownership before writes. Preserve historical
 
 For work on making the app ready for other people, use the `continuity` skill with `${DATA:-$HOME/data}/plans/supplydrop-release`: read `PROJECT.md` and the assigned `streams/<slug>/PLAN.md` and `STATE.md` first.
 
+# GPU and Unreal
+
+Several agents share one GPU. Start anything that loads a model or renders in Unreal with `gpu run`, which waits for its
+turn, and don't ask first. Read `gpu --help` before the first time.
+
 # Tests
 
 `pnpm check` runs the Node, Python and web tests at the same time and fails if any of them does. Use it instead of running them one after another. For web changes also run `vp check` in `web/`.
