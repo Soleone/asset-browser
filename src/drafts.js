@@ -18,9 +18,9 @@ const seeds = [42, 1, 2, 3, 4, 5];
 const uuid = /^[a-f0-9-]{36}$/;
 // Until someone picks the colors, the brightest parts glow.
 const glowStrength = [0.1, 100];
-// Edges with a face on one side only are holes or ragged rims. More of them than this can be seen: most props have none,
-// characters always have some, and a dense prop has some in its creases.
-const ragged = (kind, triangles) => kind === 'character' ? 400 : triangles >= 20000 ? 60 : 10;
+// Edges with a face on one side only are holes or ragged rims. More of them than this can be seen: most meshes have none,
+// and a dense one has some in its creases.
+const ragged = triangles => triangles >= 20000 ? 60 : 10;
 const mostBuilds = 3;
 const humanAssemblies = ['freeform', 'metahuman-garment'];
 // What a creature can be built like, and the body that goes with it: how it is drawn, rigged and animated.
@@ -208,7 +208,7 @@ export function draftStore(root) {
         const started = Date.now();
         const [{ open_edges: openEdges } = {}] = await run(['mesh', draft.kind, join(dir, cutout.picture), join(dir, 'mesh', id), '--seed', seed,
           ...(draft.skinOf ? skinArgs(draft, dir) : ['--model', meshModel, '--quality', quality, '--triangles', triangles, ...(cutout.back && meshModels[meshModel].back ? ['--back', join(dir, cutout.back)] : [])])]);
-        const holes = openEdges > ragged(draft.kind, triangles);
+        const holes = openEdges > ragged(triangles);
         built.push({ id, from: cutout.id, model: meshModel, quality, seed, seconds: (Date.now() - started) / 1000, scene: `mesh/${id}.glb`,
           openEdges, ...(holes && { warnings: [`${openEdges.toLocaleString('en')} open edges. Look for holes and ragged rims.`] }) });
         // Nobody looks at it before the game mesh, so the most closed of a few goes on.

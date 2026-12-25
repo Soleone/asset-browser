@@ -508,9 +508,11 @@ for tris in args.tris:
         export_fbx([low, *hulls], args.out / f"{low.name}.fbx")
     export_glb(low, args.out / f"{low.name}.glb")
     stats[f"lod{tris}_tris"] = tri_count(low)
-    # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
+    # Edges with one face are holes or ragged rims: the shape faults a better seed avoids. Not where two copies of a
+    # point meet, which is a seam.
     bm = bmesh.new()
     bm.from_mesh(low.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
     stats[f"lod{tris}_open_edges"] = sum(e.is_boundary for e in bm.edges)
     bm.free()
     for hull in hulls:

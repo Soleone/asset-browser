@@ -210,7 +210,9 @@ def make_take(image, back, out, seed, type, lows, low_resolution, kind):
     stats["grids"] = {tris: low_resolution for tris in lows}
     for tris in sorted(lows, reverse=True):
         vertices, faces = simplify(coarse, tris)
-        edges = torch.sort(torch.cat([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1).values
+        # Where more than two faces met, simplify gave each side its own copy of the points: a seam, with nothing open.
+        joined = torch.unique(vertices, dim=0, return_inverse=True)[1][faces.long()]
+        edges = torch.sort(torch.cat([joined[:, [0, 1]], joined[:, [1, 2]], joined[:, [2, 0]]]), 1).values
         stats["open_edges"][tris] = int((torch.unique(edges, dim=0, return_counts=True)[1] == 1).sum())
         trimesh.Trimesh(vertices.cpu().numpy(), faces.cpu().numpy(), process=False).export(
             out.with_name(f"{out.name}_{tris}.ply"))
