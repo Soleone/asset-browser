@@ -17,25 +17,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
-
-export const packScopeLabels: Record<PackScope, string> = {
-  all: "All packs",
-  favorites: "Favorites",
-  downloaded: "Downloaded",
-  pinned: "Pinned",
-  hidden: "Hidden",
-};
-
-export function packInScope(catalog: Catalog, pack: string, scope: string) {
-  const prefs = catalog.packPreferences?.[pack];
-  if (scope === "hidden") return !!prefs?.hidden;
-  if (scope === "including-hidden") return true;
-  if (prefs?.hidden) return false;
-  if (scope === "favorites") return !!prefs?.favorite;
-  if (scope === "pinned") return !!prefs?.keep;
-  if (scope === "downloaded") return catalog.downloadedPacks?.includes(pack) ?? false;
-  return true;
-}
+import { packInScope, packScopeLabels } from "@/pack-scope";
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 function size(bytes: number) {

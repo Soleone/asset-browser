@@ -147,15 +147,21 @@ export function AssetDetail({
   const [fitting, setFitting] = useState<(Fitting & { key: string }) | null>(null);
   useEffect(() => {
     if (!asset) return;
-    let current = true;
-    void loadLinks(asset).then((found) => current && setLinks({ key: assetKey(asset), ...found }));
+    const request = new AbortController();
+    void loadLinks(asset, request.signal).then(
+      (found) => !request.signal.aborted && setLinks({ key: assetKey(asset), ...found }),
+      (error) => {
+        if (!request.signal.aborted) throw error;
+      },
+    );
     if (asset.kind === "skeletal-mesh" || asset.kind === "animation")
-      void loadFitting(asset).then(
-        (found) => current && setFitting({ key: assetKey(asset), ...found }),
+      void loadFitting(asset, request.signal).then(
+        (found) => !request.signal.aborted && setFitting({ key: assetKey(asset), ...found }),
+        (error) => {
+          if (!request.signal.aborted) throw error;
+        },
       );
-    return () => {
-      current = false;
-    };
+    return () => request.abort();
   }, [asset]);
   const neighbours = useMemo(
     () => [prev, next].filter((a) => a !== null).filter(shows3d),

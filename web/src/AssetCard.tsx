@@ -1,5 +1,5 @@
 import { Check, Copy, FolderCheck, FolderMinus, FolderPlus, NotebookPen, Star } from "lucide-react";
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { type ReactElement, memo, useLayoutEffect, useRef, useState } from "react";
 import { type Asset, SHOWCASE, assetCopyPath, assetKey, canAddToProject } from "@/api";
 import { BrowseThumb, has3d } from "@/BrowsePreview";
 import { KindIcon } from "@/KindIcon";
@@ -69,6 +69,10 @@ export const AssetCard = memo(function AssetCard({
   handlers: CardHandlers;
 }) {
   const key = assetKey(asset);
+  const [engaged, setEngaged] = useState(false);
+  const engage = () => {
+    if (!engaged) setEngaged(true);
+  };
   const origin = (
     <>
       <StepDot asset={asset} className="mr-1.5" />
@@ -77,7 +81,7 @@ export const AssetCard = memo(function AssetCard({
     </>
   );
   return (
-    <div className="group relative">
+    <div className="group relative" onPointerEnter={engage} onFocus={engage}>
       <button
         type="button"
         aria-pressed={selected}
@@ -147,6 +151,7 @@ export const AssetCard = memo(function AssetCard({
         onSelect={(range) => handlers.select(asset, range)}
       />
       <CardActions
+        engaged={engaged}
         picked={picked}
         list={list}
         project={project}
@@ -216,8 +221,9 @@ function CardLabel({
 }
 
 // Icon buttons that show while hovering a card, so common actions need no detour through the details.
-// The star stays visible while the asset is in the active list.
+// The star stays visible while the asset is in the active list. Tooltips mount only once the card is hovered or focused.
 function CardActions({
+  engaged,
   picked,
   list,
   project,
@@ -227,6 +233,7 @@ function CardActions({
   onAddToProject,
   onRemoveFromProject,
 }: {
+  engaged: boolean;
   picked: boolean;
   list: string;
   project: string;
@@ -242,9 +249,12 @@ function CardActions({
     "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100";
   const pickLabel = picked ? `Remove from "${list}"` : `Add to "${list}"`;
   const action = "rounded bg-background/80 p-0.5 hover:bg-background";
+  const wrap = (label: string, button: ReactElement) =>
+    engaged ? <Tip label={label}>{button}</Tip> : button;
   return (
     <span className={`absolute z-10 flex gap-1 ${className}`}>
-      <Tip label={copied ? "Copied" : "Copy path"}>
+      {wrap(
+        copied ? "Copied" : "Copy path",
         <button
           type="button"
           aria-label="Copy path"
@@ -253,10 +263,11 @@ function CardActions({
           onMouseLeave={() => setCopied(false)}
         >
           {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-        </button>
-      </Tip>
-      {onRemoveFromProject && (
-        <Tip label={`Remove from ${project}…`}>
+        </button>,
+      )}
+      {onRemoveFromProject &&
+        wrap(
+          `Remove from ${project}…`,
           <button
             type="button"
             aria-label={`Remove from ${project}`}
@@ -264,11 +275,12 @@ function CardActions({
             onClick={onRemoveFromProject}
           >
             <FolderMinus className="size-4" />
-          </button>
-        </Tip>
-      )}
-      {onAddToProject && !onRemoveFromProject && (
-        <Tip label={`Add to ${project || "a project"}…`}>
+          </button>,
+        )}
+      {onAddToProject &&
+        !onRemoveFromProject &&
+        wrap(
+          `Add to ${project || "a project"}…`,
           <button
             type="button"
             aria-label={`Add to ${project || "a project"}`}
@@ -276,10 +288,10 @@ function CardActions({
             onClick={onAddToProject}
           >
             <FolderPlus className="size-4" />
-          </button>
-        </Tip>
-      )}
-      <Tip label={pickLabel}>
+          </button>,
+        )}
+      {wrap(
+        pickLabel,
         <button
           type="button"
           aria-label={pickLabel}
@@ -287,8 +299,8 @@ function CardActions({
           onClick={onTogglePick}
         >
           <Star className={`size-4 ${picked ? "fill-primary text-primary" : ""}`} />
-        </button>
-      </Tip>
+        </button>,
+      )}
     </span>
   );
 }

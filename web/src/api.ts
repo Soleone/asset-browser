@@ -692,7 +692,7 @@ export const searchAssets = (
 };
 
 /** skeleton: the stored Skeleton value; animations: for an animation, the others on it, from any pack. mesh: for an animation, the skeletal mesh it plays on by default. */
-export const loadLinks = (asset: Asset) =>
+export const loadLinks = (asset: Asset, signal?: AbortSignal) =>
   api<{
     uses: Linked[];
     usedBy: Linked[];
@@ -703,7 +703,11 @@ export const loadLinks = (asset: Asset) =>
     /** The steps a generated mesh was made in, while they are kept. */
     draft?: Draft;
     skins: Asset[];
-  }>(`/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
+  }>(
+    `/api/links?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
+    undefined,
+    signal,
+  );
 
 /** A clip a character can play, or a character that can play a clip. close: made for the other of Epic's mannequins. */
 export type FittingAsset = Pick<
@@ -712,8 +716,12 @@ export type FittingAsset = Pick<
 > & { close: boolean };
 /** rig: the mannequin whose bones it has, null when it has others. */
 export type Fitting = { rig: "ue5" | "ue4" | null; fits: FittingAsset[] };
-export const loadFitting = (asset: Asset) =>
-  api<Fitting>(`/api/fitting?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`);
+export const loadFitting = (asset: Asset, signal?: AbortSignal) =>
+  api<Fitting>(
+    `/api/fitting?${new URLSearchParams({ pack: asset.pack, path: asset.path })}`,
+    undefined,
+    signal,
+  );
 
 /** sounds: the closest by how they sound, from any pack; null for a sound not heard yet. */
 export const loadSimilar = (asset: Asset) =>
@@ -739,7 +747,8 @@ export function setFavoriteMesh(key: string, enabled: boolean) {
   return next;
 }
 
-// Kept per URL, so stepping back to an asset, or to one loaded ahead, reuses the same scene.
+// Kept per URL with an LRU cap, so stepping back to an asset or one loaded ahead reuses the same scene.
+const MAX_SCENES = 200;
 const scenes = new Map<string, Promise<Scene>>();
 export function refreshedPreview(asset: Asset) {
   scenes.clear();
@@ -749,7 +758,17 @@ export function refreshedPreview(asset: Asset) {
 export const loadScene = (asset: { pack: string; path: string }, mesh: string | null) => {
   const url = `/api/scene?${new URLSearchParams({ pack: asset.pack, path: asset.path, mesh: mesh ?? "" })}`;
   let scene = scenes.get(url);
-  if (!scene) scenes.set(url, (scene = api<Scene>(url)));
+  if (scene) {
+    scenes.delete(url);
+    scenes.set(url, scene);
+  } else {
+    scene = api<Scene>(url);
+    scenes.set(url, scene);
+    if (scenes.size > MAX_SCENES) {
+      const oldest = scenes.keys().next().value;
+      if (oldest) scenes.delete(oldest);
+    }
+  }
   return scene;
 };
 

@@ -14,7 +14,18 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type RefObject,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import showcase from "../../showcase.json";
 import {
   type Asset,
@@ -48,12 +59,11 @@ import {
 } from "@/api";
 import { AgentDock, type AgentEvent } from "@/agent/AgentDock";
 import { AssetCard, useCardHandlers } from "@/AssetCard";
-import { AssetDetail } from "@/AssetDetail";
-import { useBrowsePreviews } from "@/BrowsePreview";
+import { BrowsePreviewLayer } from "@/BrowsePreview";
 import { useBoxSelection } from "@/box-selection";
 import { initialPreviewMode } from "@/browse-preview";
 import { referenceText, useAssetSelection } from "@/browse-selection";
-import { PackManager, packInScope, packScopeLabels } from "@/PackManager";
+import { packInScope, packScopeLabels } from "@/pack-scope";
 import {
   type Brief,
   type Layer,
@@ -63,30 +73,42 @@ import {
   projectBriefs,
   saveBrief,
 } from "@/direction";
-import { AddDialog, ProjectsDialog } from "@/Projects";
 import { Facet } from "@/Facet";
 import { FetchActivity, useFetchActivity } from "@/FetchActivity";
 import { FloatingBar } from "@/FloatingBar";
 import { GroupParts } from "@/GroupParts";
-import { LabelsDialog, type NewLabel } from "@/Labels";
+import type { NewLabel } from "@/Labels";
 import { ListControl, ListMenu } from "@/ListControl";
 import { partsOf } from "@/project-nav";
-import { RemoveDialog } from "@/RemoveDialog";
-import { Generate, type GeneratePlace } from "@/Generate";
+import type { GeneratePlace } from "@/Generate";
 import { activity } from "@/activity";
 import { ActivityPanel } from "@/ActivityPanel";
 import { useMeshJobs } from "@/mesh-jobs";
 import { useSoundJobs } from "@/sound-jobs";
 import { DEFAULT_IN, SEARCH_ALL, SearchIn } from "@/SearchIn";
 import { Sidebar } from "@/Sidebar";
-import { ImportDialog } from "@/Import";
-import { Settings, type SettingsTab } from "@/Settings";
-import { importing, useImport } from "@/import-job";
-import { Welcome } from "@/Welcome";
+import type { SettingsTab } from "@/Settings";
+import { useImportFeed, useImportSummary } from "@/import-job";
 import { ViewMenu } from "@/ViewMenu";
-import { TagFilter, TagsDialog } from "@/Tags";
+import { TagFilter } from "@/Tags";
 import { IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
+
+const AssetDetail = lazy(() => import("@/AssetDetail").then((m) => ({ default: m.AssetDetail })));
+const PackManager = lazy(() => import("@/PackManager").then((m) => ({ default: m.PackManager })));
+const ProjectsDialog = lazy(() =>
+  import("@/Projects").then((m) => ({ default: m.ProjectsDialog })),
+);
+const AddDialog = lazy(() => import("@/Projects").then((m) => ({ default: m.AddDialog })));
+const RemoveDialog = lazy(() =>
+  import("@/RemoveDialog").then((m) => ({ default: m.RemoveDialog })),
+);
+const Generate = lazy(() => import("@/Generate").then((m) => ({ default: m.Generate })));
+const ImportDialog = lazy(() => import("@/Import").then((m) => ({ default: m.ImportDialog })));
+const Settings = lazy(() => import("@/Settings").then((m) => ({ default: m.Settings })));
+const Welcome = lazy(() => import("@/Welcome").then((m) => ({ default: m.Welcome })));
+const TagsDialog = lazy(() => import("@/Tags").then((m) => ({ default: m.TagsDialog })));
+const LabelsDialog = lazy(() => import("@/Labels").then((m) => ({ default: m.LabelsDialog })));
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
@@ -162,7 +184,6 @@ export function App() {
   const [previewMode, setPreviewMode] = useState(() =>
     initialPreviewMode(localStorage.getItem("previewMode"), reducedMotion()),
   );
-  const [typed, setTyped] = useState(query.q);
   const [list, setList] = useState(params.get("list") || localStorage.list || "favorites");
   const [sidebar, setSidebar] = useState(sidebarAtStart);
   const [naming, setNaming] = useState(false);
@@ -175,10 +196,8 @@ export function App() {
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
   const [openedFrom, setOpenedFrom] = useState<DOMRect | null>(null);
-  const { cards, layer, hover } = useBrowsePreviews(
-    open ? "thumbnails" : previewMode,
-    page.results,
-  );
+  const [cardsElement, cards] = useState<HTMLElement | null>(null);
+  const hoverRef = useRef<(key: string | null) => void>(() => {});
   const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
   const [project, setProject] = useState<string>(
     params.get("project") ?? localStorage.project ?? "",
@@ -425,10 +444,13 @@ export function App() {
     void load();
     return () => pendingPage.current?.abort();
   }, [load, showProject, inProject]);
-  const imports = useImport(!SHOWCASE);
-  const { live, endedAt: importEnded } = imports.job ?? {};
+  const importSummary = useImportSummary(!SHOWCASE);
   // While there is nothing to browse, the first files ready open the library. After that a pack or the end of a run adds to it.
-  const brought = live && (empty ? live.folders.files - live.folders.waiting : live.imported);
+  const brought = empty ? importSummary.folderFiles : importSummary.imported;
+  const importEnded = importSummary.endedAt;
+  const importSeenWhenOpened = useRef<{ brought: number; endedAt: number | undefined } | null>(
+    null,
+  );
   const showBrought = useEffectEvent(() => {
     void loadCatalog().then(applyCatalog, () => {});
     // Results someone is looking at stay as they are.
@@ -436,7 +458,7 @@ export function App() {
   });
   useEffect(() => {
     if (brought || importEnded) showBrought();
-  }, [brought, live?.imported, importEnded]);
+  }, [brought, importSummary.imported, importEnded]);
   const [undescribed, setUndescribed] = useState(localStorage.agentHint !== "dismissed");
   const refreshSettings = useCallback(() => {
     void loadProjects().then(setProjects, () => {});
@@ -472,12 +494,6 @@ export function App() {
       () => {},
     );
   }, []);
-  useEffect(() => {
-    // A single letter can match most asset names, so give the next letter longer to arrive.
-    const pause = /^[\p{L}\p{N}]$/u.test(typed.trim()) ? 500 : 200;
-    const id = setTimeout(() => setQuery((q) => (q.q === typed ? q : { ...q, q: typed })), pause);
-    return () => clearTimeout(id);
-  }, [typed]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (
@@ -565,7 +581,6 @@ export function App() {
     setOpen(null);
     browseAnew();
     setShowProject(false);
-    setTyped(event.query.q);
     // The agent's search also looks for similar meaning, which the search field leaves out by default.
     setQuery({ ...NO_FILTERS, ...event.query, in: event.query.q && SEARCH_ALL });
     if (event.list) chooseList(event.list);
@@ -680,7 +695,6 @@ export function App() {
   };
   const browseGenerated = (pack: string, kind = "sound") => {
     browseAnew();
-    setTyped("");
     setShowPicks(false);
     setShowProject(false);
     filter({ q: "", pack, kind, packScope: "", tag: "", skeleton: "", ids: "", labeled: "" });
@@ -701,7 +715,7 @@ export function App() {
   const cardHandlers = useCardHandlers({
     open: (asset, from) => {
       selection.setAnchor(asset);
-      hover(null);
+      hoverRef.current(null);
       setOpenedFrom(from);
       setClips([]);
       setOpen(asset);
@@ -715,7 +729,7 @@ export function App() {
     endDrag: () => {
       dragged.current = [];
     },
-    hover,
+    hover: (key) => hoverRef.current(key),
     playSound: (asset) => {
       const audio = asset.media.find((entry) => entry.role === "audio");
       if (!audio || !autoplay) return;
@@ -748,7 +762,6 @@ export function App() {
           onClick={() => {
             setOpen(null);
             browseAnew();
-            setTyped("");
             setShowPicks(false);
             setShowProject(false);
             setQuery(NO_FILTERS);
@@ -786,14 +799,11 @@ export function App() {
             </IconButton>
           </div>
           <ButtonGroup className="min-w-40 flex-1 sm:max-w-96" aria-label="Asset search">
-            <Input
-              ref={search}
-              type="search"
-              aria-label="Search assets"
+            <SearchBox
+              inputRef={search}
+              value={query.q}
               placeholder={`Search in ${showPicks ? list : place || "everything"}…`}
-              autoComplete="off"
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
+              onChange={(next) => setQuery((q) => (q.q === next ? q : { ...q, q: next }))}
             />
             <SearchIn value={query.in} onChange={(fields) => filter({ in: fields })} />
           </ButtonGroup>
@@ -900,8 +910,15 @@ export function App() {
           )}
           {!SHOWCASE && (
             <>
-              <Button variant="ghost" aria-label="Import" onClick={() => setImportOpen(true)}>
-                {importing(imports) ? (
+              <Button
+                variant="ghost"
+                aria-label="Import"
+                onClick={() => {
+                  importSeenWhenOpened.current = { brought, endedAt: importEnded };
+                  setImportOpen(true);
+                }}
+              >
+                {importSummary.active ? (
                   <LoaderCircle
                     data-icon="inline-start"
                     className="motion-safe:animate-spin"
@@ -910,8 +927,8 @@ export function App() {
                 ) : (
                   <Import data-icon="inline-start" />
                 )}
-                <span className={importing(imports) ? "" : "max-2xl:hidden"}>
-                  {importing(imports) ? "Importing" : "Import"}
+                <span className={importSummary.active ? "" : "max-2xl:hidden"}>
+                  {importSummary.active ? "Importing" : "Import"}
                 </span>
               </Button>
               <ActivityPanel
@@ -942,58 +959,79 @@ export function App() {
           )}
         </div>
       </header>
-      <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
+      {naming && <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />}
       {!SHOWCASE && (
         <>
-          <ImportDialog
-            feed={imports}
-            onConnect={() => {
-              setImportOpen(false);
-              openSettings("unreal");
-            }}
-            open={importOpen}
-            onOpenChange={(next) => {
-              setImportOpen(next);
-              if (!next) refreshGenerated();
-            }}
-          />
-          <TagsDialog
-            assets={selectedAssets}
-            known={catalog.tags}
-            open={tagging}
-            onOpenChange={setTagging}
-            onChange={(change) => retag(selectedAssets, change)}
-          />
-          <LabelsDialog
-            assets={selectedAssets}
-            project={activeProject}
-            known={catalog.labels}
-            open={labeling}
-            onOpenChange={setLabeling}
-            onChange={relabel}
-          />
+          {importOpen && (
+            <Suspense fallback={null}>
+              <LiveImportDialog
+                onConnect={() => {
+                  setImportOpen(false);
+                  openSettings("unreal");
+                }}
+                open={importOpen}
+                onOpenChange={(next) => {
+                  setImportOpen(next);
+                  const before = importSeenWhenOpened.current;
+                  if (
+                    !next &&
+                    (!before || before.brought !== brought || before.endedAt !== importEnded)
+                  ) {
+                    refreshGenerated();
+                  }
+                }}
+              />
+            </Suspense>
+          )}
+          {tagging && (
+            <Suspense fallback={null}>
+              <TagsDialog
+                assets={selectedAssets}
+                known={catalog.tags}
+                open={tagging}
+                onOpenChange={setTagging}
+                onChange={(change) => retag(selectedAssets, change)}
+              />
+            </Suspense>
+          )}
+          {labeling && (
+            <Suspense fallback={null}>
+              <LabelsDialog
+                assets={selectedAssets}
+                project={activeProject}
+                known={catalog.labels}
+                open={labeling}
+                onOpenChange={setLabeling}
+                onChange={relabel}
+              />
+            </Suspense>
+          )}
         </>
       )}
-      {!SHOWCASE && (
-        <PackManager
-          catalog={catalog}
-          open={managingPacks}
-          onOpenChange={setManagingPacks}
-          onChange={changePackPreference}
-          onStorageChange={() => {
-            void loadCatalog()
-              .then(applyCatalog)
-              .catch(() => {});
-            if (query.packScope === "downloaded") void load();
-          }}
-          onDownload={() => {
-            setManagingPacks(false);
-            setFetchOpen(true);
-          }}
-          onBrowse={browsePacks}
-        />
+      {!SHOWCASE && managingPacks && (
+        <Suspense fallback={null}>
+          <PackManager
+            catalog={catalog}
+            open={managingPacks}
+            onOpenChange={setManagingPacks}
+            onChange={changePackPreference}
+            onStorageChange={() => {
+              void loadCatalog()
+                .then(applyCatalog)
+                .catch(() => {});
+              if (query.packScope === "downloaded") void load();
+            }}
+            onDownload={() => {
+              setManagingPacks(false);
+              setFetchOpen(true);
+            }}
+            onBrowse={browsePacks}
+          />
+        </Suspense>
       )}
-      {!SHOWCASE && <FetchActivity jobs={jobs} open={fetchOpen} onOpenChange={setFetchOpen} />}
+      {!SHOWCASE && fetchOpen && (
+        <FetchActivity jobs={jobs} open={fetchOpen} onOpenChange={setFetchOpen} />
+      )}
       <div className="flex flex-1">
         {browsing && (
           // In a narrow window the results keep the room of the closed sidebar, and on phones all of it.
@@ -1077,56 +1115,70 @@ export function App() {
               )}
             </div>
           )}
-          {browsing && !welcome && imports.connected && !imports.describes && undescribed && (
-            <div className="flex flex-wrap items-center gap-2 px-4 pt-3 text-sm text-muted-foreground">
-              <p>
-                Search knows only names so far. An agent can describe what is on the pictures, on
-                your own plan.
-              </p>
-              <Button variant="outline" size="sm" onClick={() => openSettings("agent")}>
-                Choose an agent
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  localStorage.agentHint = "dismissed";
-                  setUndescribed(false);
-                }}
-              >
-                Not now
-              </Button>
-            </div>
+          {browsing &&
+            !welcome &&
+            importSummary.connected &&
+            !importSummary.describes &&
+            undescribed && (
+              <div className="flex flex-wrap items-center gap-2 px-4 pt-3 text-sm text-muted-foreground">
+                <p>
+                  Search knows only names so far. An agent can describe what is on the pictures, on
+                  your own plan.
+                </p>
+                <Button variant="outline" size="sm" onClick={() => openSettings("agent")}>
+                  Choose an agent
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    localStorage.agentHint = "dismissed";
+                    setUndescribed(false);
+                  }}
+                >
+                  Not now
+                </Button>
+              </div>
+            )}
+          {settings && (
+            <Suspense fallback={null}>
+              <Settings tab={settingsTab} meshes={meshes} onChange={refreshSettings} />
+            </Suspense>
           )}
-          {settings && <Settings tab={settingsTab} meshes={meshes} onChange={refreshSettings} />}
           {welcome && browsing && (
             <main className="flex-1 p-4">
-              <Welcome
-                meshes={meshes.state}
-                onGenerate={() => openGenerate({ tab: "prop" })}
-                feed={imports}
-                onImport={() => setImportOpen(true)}
-                onUnreal={() => openSettings("unreal")}
-              />
+              <Suspense fallback={null}>
+                <LiveWelcome
+                  meshes={meshes.state}
+                  onGenerate={() => openGenerate({ tab: "prop" })}
+                  onImport={() => {
+                    importSeenWhenOpened.current = { brought, endedAt: importEnded };
+                    setImportOpen(true);
+                  }}
+                  onUnreal={() => openSettings("unreal")}
+                />
+              </Suspense>
             </main>
           )}
           {generatePlace && (
-            <Generate
-              visible={generate && !settings}
-              place={generatePlace}
-              onPlace={goInGenerate}
-              library={library}
-              projectItems={projectItems}
-              onProject={chooseProject}
-              onPersonas={changePersonas}
-              onSaveBrief={saveProjectOrPersona}
-              meshes={meshes}
-              sounds={soundOpened ? sounds : undefined}
-              onOpen={setOpen}
-              onAddToProject={addToProject}
-              onBrowse={browseGenerated}
-              onChange={refreshGenerated}
-            />
+            <Suspense fallback={null}>
+              <Generate
+                visible={generate && !settings}
+                place={generatePlace}
+                onPlace={goInGenerate}
+                library={library}
+                projectItems={projectItems}
+                onProject={chooseProject}
+                onPersonas={changePersonas}
+                onSaveBrief={saveProjectOrPersona}
+                meshes={meshes}
+                sounds={soundOpened ? sounds : undefined}
+                onOpen={setOpen}
+                onAddToProject={addToProject}
+                onBrowse={browseGenerated}
+                onChange={refreshGenerated}
+              />
+            </Suspense>
           )}
           <main
             ref={cards}
@@ -1283,7 +1335,12 @@ export function App() {
           )}
         </div>
       </div>
-      {layer}
+      <BrowsePreviewLayer
+        mode={open ? "thumbnails" : previewMode}
+        results={page.results}
+        main={cardsElement}
+        hoverRef={hoverRef}
+      />
       {SHOWCASE && showcaseRepo && (
         <footer className="flex justify-end px-4 pb-4">
           <a
@@ -1294,125 +1351,138 @@ export function App() {
           </a>
         </footer>
       )}
-      <AssetDetail
-        asset={open}
-        from={openedFrom}
-        packTitle={packTitle}
-        list={list}
-        picked={open !== null && picked.has(assetKey(open))}
-        onTogglePick={togglePick}
-        project={activeProject}
-        projectItems={projectItems}
-        onProject={chooseProject}
-        labels={catalog.labels}
-        onLabel={relabel}
-        groups={inProject?.groups ?? NO_GROUPS}
-        onGroup={(id) => {
-          setOpen(null);
-          setTyped("");
-          filter({
-            q: "",
-            kind: "",
-            pack: "",
-            packScope: "",
-            skeleton: "",
-            tag: "",
-            ids: "",
-            labeled: "",
-          });
-          setShowPicks(false);
-          setShowProject(true);
-          setGroup(id);
-        }}
-        onAddToProject={(asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name)}
-        onAddSetToProject={(set) => addToProject({ set }, `set "${set}"`)}
-        onRemoveFromProject={(asset) => setRemoving([asset])}
-        onSkeleton={(skeleton) => {
-          setOpen(null);
-          setTyped("");
-          filter({ q: "", kind: "", pack: "", ids: "", skeleton });
-        }}
-        tags={catalog.tags}
-        onRetag={(change) => retag(open ? [open] : [], change)}
-        onUserTag={(tag) => {
-          setOpen(null);
-          filter({ tag });
-        }}
-        onTag={(tag) => {
-          setOpen(null);
-          setTyped(tag);
-          filter({ q: tag });
-        }}
-        onOpen={(asset, within) => {
-          if (within) setClips(within);
-          setOpen(asset);
-        }}
-        onGenerate={(asset) => {
-          const meta = generatedSound(asset);
-          if (!meta) return;
-          setOpen(null);
-          openGenerate({
-            tab: "sound",
-            asset: undefined,
-            sound: {
-              askedAt: Date.now(),
-              pack: asset.pack,
-              prompt: meta.prompt,
-              duration: meta.duration,
-              stereo: meta.stereo,
-            },
-          });
-        }}
-        onSteps={({ id, kind }) => {
-          setOpen(null);
-          openGenerate({ tab: kind, asset: id });
-        }}
-        onDeleteSound={() => {
-          setOpen(null);
-          refreshGenerated();
-        }}
-        prev={step(-1)}
-        next={step(1)}
-        onClose={() => setOpen(null)}
-      />
+      {open && (
+        <Suspense fallback={null}>
+          <AssetDetail
+            asset={open}
+            from={openedFrom}
+            packTitle={packTitle}
+            list={list}
+            picked={picked.has(assetKey(open))}
+            onTogglePick={togglePick}
+            project={activeProject}
+            projectItems={projectItems}
+            onProject={chooseProject}
+            labels={catalog.labels}
+            onLabel={relabel}
+            groups={inProject?.groups ?? NO_GROUPS}
+            onGroup={(id) => {
+              setOpen(null);
+              filter({
+                q: "",
+                kind: "",
+                pack: "",
+                packScope: "",
+                skeleton: "",
+                tag: "",
+                ids: "",
+                labeled: "",
+              });
+              setShowPicks(false);
+              setShowProject(true);
+              setGroup(id);
+            }}
+            onAddToProject={(asset) =>
+              addToProject({ pack: asset.pack, path: asset.path }, asset.name)
+            }
+            onAddSetToProject={(set) => addToProject({ set }, `set "${set}"`)}
+            onRemoveFromProject={(asset) => setRemoving([asset])}
+            onSkeleton={(skeleton) => {
+              setOpen(null);
+              filter({ q: "", kind: "", pack: "", ids: "", skeleton });
+            }}
+            tags={catalog.tags}
+            onRetag={(change) => retag([open], change)}
+            onUserTag={(tag) => {
+              setOpen(null);
+              filter({ tag });
+            }}
+            onTag={(tag) => {
+              setOpen(null);
+              filter({ q: tag });
+            }}
+            onOpen={(asset, within) => {
+              if (within) setClips(within);
+              setOpen(asset);
+            }}
+            onGenerate={(asset) => {
+              const meta = generatedSound(asset);
+              if (!meta) return;
+              setOpen(null);
+              openGenerate({
+                tab: "sound",
+                asset: undefined,
+                sound: {
+                  askedAt: Date.now(),
+                  pack: asset.pack,
+                  prompt: meta.prompt,
+                  duration: meta.duration,
+                  stereo: meta.stereo,
+                },
+              });
+            }}
+            onSteps={({ id, kind }) => {
+              setOpen(null);
+              openGenerate({ tab: kind, asset: id });
+            }}
+            onDeleteSound={() => {
+              setOpen(null);
+              refreshGenerated();
+            }}
+            prev={step(-1)}
+            next={step(1)}
+            onClose={() => setOpen(null)}
+          />
+        </Suspense>
+      )}
       {!SHOWCASE && (
         <>
-          <ProjectsDialog
-            open={managing}
-            onOpenChange={setManaging}
-            projects={projects}
-            onChange={(next) => {
-              // A project just added becomes the one assets are added to.
-              const added = next.projects.find(
-                (p) => !projects.projects.some((known) => known.name === p.name),
-              );
-              setProjects(next);
-              if (added) chooseProject(added.name);
-            }}
-          />
-          <AddDialog
-            target={adding?.target ?? null}
-            label={adding?.label ?? ""}
-            canApply={projects.canApply}
-            onClose={() => setAdding(null)}
-            onStarted={() => {
-              setAdding(null);
-              setFetchOpen(true);
-            }}
-          />
+          {managing && (
+            <Suspense fallback={null}>
+              <ProjectsDialog
+                open={managing}
+                onOpenChange={setManaging}
+                projects={projects}
+                onChange={(next) => {
+                  // A project just added becomes the one assets are added to.
+                  const added = next.projects.find(
+                    (p) => !projects.projects.some((known) => known.name === p.name),
+                  );
+                  setProjects(next);
+                  if (added) chooseProject(added.name);
+                }}
+              />
+            </Suspense>
+          )}
+          {adding && (
+            <Suspense fallback={null}>
+              <AddDialog
+                target={adding.target}
+                label={adding.label}
+                canApply={projects.canApply}
+                onClose={() => setAdding(null)}
+                onStarted={() => {
+                  setAdding(null);
+                  setFetchOpen(true);
+                }}
+              />
+            </Suspense>
+          )}
           {removing && (
-            <RemoveDialog
-              assets={removing}
-              project={project}
-              onClose={() => setRemoving(null)}
-              onRemoved={(done) => {
-                setRemoving(null);
-                setOpen(null);
-                selection.clear();
-                setRemoved({ project, ...done });
-                setRemovals(removals + 1);
-              }}
-            />
+            <Suspense fallback={null}>
+              <RemoveDialog
+                assets={removing}
+                project={project}
+                onClose={() => setRemoving(null)}
+                onRemoved={(done) => {
+                  setRemoving(null);
+                  setOpen(null);
+                  selection.clear();
+                  setRemoved({ project, ...done });
+                  setRemovals(removals + 1);
+                }}
+              />
+            </Suspense>
           )}
         </>
       )}
@@ -1445,6 +1515,55 @@ export function App() {
 const RIGS = { "ue5-mannequin": "UE5 mannequin", "ue4-mannequin": "UE4 mannequin" };
 const skeletonName = (value: string) =>
   RIGS[value as keyof typeof RIGS] ?? value.replace(/'$/, "").split(".").at(-1);
+
+/** Owns the debounced search text locally so typing never re-renders the entire App and asset grid. */
+function SearchBox({
+  inputRef,
+  value,
+  placeholder,
+  onChange,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  value: string;
+  placeholder: string;
+  onChange: (next: string) => void;
+}) {
+  const [typed, setTyped] = useState(value);
+  const [synced, setSynced] = useState(value);
+  if (value !== synced) {
+    setSynced(value);
+    setTyped(value);
+  }
+  const commit = useEffectEvent(onChange);
+  useEffect(() => {
+    if (typed === value) return;
+    // A single letter can match most asset names, so give the next letter longer to arrive.
+    const pause = /^[\p{L}\p{N}]$/u.test(typed.trim()) ? 500 : 200;
+    const id = setTimeout(() => commit(typed), pause);
+    return () => clearTimeout(id);
+  }, [typed, value]);
+  return (
+    <Input
+      ref={inputRef}
+      type="search"
+      aria-label="Search assets"
+      placeholder={placeholder}
+      autoComplete="off"
+      value={typed}
+      onChange={(event) => setTyped(event.target.value)}
+    />
+  );
+}
+
+function LiveImportDialog(props: Omit<ComponentProps<typeof ImportDialog>, "feed">) {
+  const feed = useImportFeed(!SHOWCASE);
+  return <ImportDialog {...props} feed={feed} />;
+}
+
+function LiveWelcome(props: Omit<ComponentProps<typeof Welcome>, "feed">) {
+  const feed = useImportFeed(!SHOWCASE);
+  return <Welcome {...props} feed={feed} />;
+}
 
 function NewListDialog({
   open,

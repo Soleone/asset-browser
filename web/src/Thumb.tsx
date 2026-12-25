@@ -6,6 +6,7 @@ export function Thumb({ asset }: { asset: Pick<Asset, "name" | "kind" | "preview
       className="aspect-square w-full bg-muted object-contain"
       src={asset.previews[0]}
       loading="lazy"
+      decoding="async"
       alt={asset.name}
     />
   ) : (

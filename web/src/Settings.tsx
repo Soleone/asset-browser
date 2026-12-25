@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   type MeshSnapshot,
   type SetupPlace,
@@ -33,8 +33,11 @@ export function Settings({
   onChange: () => void;
 }) {
   const setup = useSetup();
+  const seenSetup = useRef(false);
   useEffect(() => {
-    if (setup.setup) onChange();
+    if (!setup.setup) return;
+    if (seenSetup.current) onChange();
+    else seenSetup.current = true;
   }, [setup.setup, onChange]);
   const { state, refresh } = meshes;
   const { computer, error, attempt, look } = setup;

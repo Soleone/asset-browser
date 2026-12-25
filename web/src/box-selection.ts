@@ -16,22 +16,19 @@ export function dragBox(start: Point, end: Point): Bounds | null {
 export const boxHits = (box: Bounds, card: Bounds) =>
   box.left < card.right && box.right > card.left && box.top < card.bottom && box.bottom > card.top;
 
-function measureBox(event: PointerEvent<HTMLElement>, start: Point) {
-  const area = event.currentTarget.getBoundingClientRect();
-  const rect = dragBox(start, {
-    x: Math.min(area.right, Math.max(area.left, event.clientX)) - area.left,
-    y: Math.min(area.bottom, Math.max(area.top, event.clientY)) - area.top,
+type CachedCard = { key: string; bounds: Bounds };
+type DragState = Point & { pointer: number; area: Bounds; cards: CachedCard[] };
+
+function measureBox(clientX: number, clientY: number, drag: DragState) {
+  const { area } = drag;
+  const rect = dragBox(drag, {
+    x: Math.min(area.right, Math.max(area.left, clientX)) - area.left,
+    y: Math.min(area.bottom, Math.max(area.top, clientY)) - area.top,
   });
   if (!rect) return null;
-  const viewport = {
-    left: rect.left + area.left,
-    right: rect.right + area.left,
-    top: rect.top + area.top,
-    bottom: rect.bottom + area.top,
-  };
   const keys = new Set<string>();
-  for (const card of event.currentTarget.querySelectorAll<HTMLElement>("[data-box-asset]")) {
-    if (boxHits(viewport, card.getBoundingClientRect())) keys.add(card.dataset.boxAsset!);
+  for (const card of drag.cards) {
+    if (boxHits(rect, card.bounds)) keys.add(card.key);
   }
   return {
     keys,
@@ -45,8 +42,18 @@ function measureBox(event: PointerEvent<HTMLElement>, start: Point) {
 }
 
 export function useBoxSelection(replace: (keys: ReadonlySet<string>) => void) {
-  const start = useRef<(Point & { pointer: number }) | null>(null);
+  const drag = useRef<DragState | null>(null);
+  const pendingMove = useRef<{ x: number; y: number } | null>(null);
+  const frame = useRef<number | null>(null);
   const [box, setBox] = useState<ReturnType<typeof measureBox>>(null);
+
+  const flush = () => {
+    frame.current = null;
+    if (!drag.current || !pendingMove.current) return;
+    const { x, y } = pendingMove.current;
+    pendingMove.current = null;
+    setBox(measureBox(x, y, drag.current));
+  };
 
   return {
     box,
@@ -63,26 +70,53 @@ export function useBoxSelection(replace: (keys: ReadonlySet<string>) => void) {
         event.currentTarget.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
         const area = event.currentTarget.getBoundingClientRect();
-        start.current = {
+        const cards: CachedCard[] = [];
+        for (const card of event.currentTarget.querySelectorAll<HTMLElement>("[data-box-asset]")) {
+          const r = card.getBoundingClientRect();
+          cards.push({
+            key: card.dataset.boxAsset!,
+            bounds: {
+              left: r.left - area.left,
+              right: r.right - area.left,
+              top: r.top - area.top,
+              bottom: r.bottom - area.top,
+            },
+          });
+        }
+        drag.current = {
           x: event.clientX - area.left,
           y: event.clientY - area.top,
           pointer: event.pointerId,
+          area: { left: area.left, top: area.top, right: area.right, bottom: area.bottom },
+          cards,
         };
       },
       onPointerMove(event: PointerEvent<HTMLElement>) {
-        if (start.current?.pointer === event.pointerId) setBox(measureBox(event, start.current));
+        if (drag.current?.pointer !== event.pointerId) return;
+        pendingMove.current = { x: event.clientX, y: event.clientY };
+        frame.current ??= requestAnimationFrame(flush);
       },
       onPointerUp(event: PointerEvent<HTMLElement>) {
-        if (start.current?.pointer !== event.pointerId) return;
-        const final = measureBox(event, start.current);
+        if (drag.current?.pointer !== event.pointerId) return;
+        if (frame.current !== null) {
+          cancelAnimationFrame(frame.current);
+          frame.current = null;
+        }
+        pendingMove.current = null;
+        const final = measureBox(event.clientX, event.clientY, drag.current);
         if (final) {
           window.getSelection()?.removeAllRanges();
           replace(final.keys);
         }
       },
       onLostPointerCapture(event: PointerEvent<HTMLElement>) {
-        if (start.current?.pointer !== event.pointerId) return;
-        start.current = null;
+        if (drag.current?.pointer !== event.pointerId) return;
+        if (frame.current !== null) {
+          cancelAnimationFrame(frame.current);
+          frame.current = null;
+        }
+        pendingMove.current = null;
+        drag.current = null;
         setBox(null);
       },
     },

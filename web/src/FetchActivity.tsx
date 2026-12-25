@@ -1,31 +1,14 @@
 import { useEffect, useState } from "react";
-import { SHOWCASE, stopFetch, type FetchJob, type FetchPhase } from "@/api";
+import { stopFetch, type FetchJob, type FetchPhase } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { AnchoredDialogContent } from "@/components/variants/dialog";
+import { useFetchJobs } from "@/server-events";
 
 export function useFetchActivity() {
-  const [jobs, setJobs] = useState<FetchJob[]>([]);
-  useEffect(() => {
-    if (SHOWCASE) return;
-    const stream = new EventSource("/api/fetch/events");
-    stream.addEventListener("snapshot", (event: MessageEvent<string>) => {
-      const snapshot: { jobs: FetchJob[] } = JSON.parse(event.data);
-      setJobs(snapshot.jobs);
-    });
-    stream.addEventListener("job", (event: MessageEvent<string>) => {
-      const next: FetchJob = JSON.parse(event.data);
-      setJobs((previous) =>
-        previous.some(({ id }) => id === next.id)
-          ? previous.map((job) => (job.id === next.id ? next : job))
-          : [next, ...previous].slice(0, 32),
-      );
-    });
-    return () => stream.close();
-  }, []);
-  return jobs;
+  return useFetchJobs();
 }
 
 function activeFetch(job: FetchJob) {

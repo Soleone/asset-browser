@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Draft,
   type DraftStep,
@@ -17,12 +17,17 @@ export const activeMesh = (job: MeshJob) => (!job.action || job.action === "draf
 export function useMeshJobs(soundsRunning: boolean) {
   const [state, setState] = useState<MeshSnapshot | null>(null);
   const [error, setError] = useState("");
+  const lastJson = useRef("");
   const refresh = useCallback(
     () =>
       loadMeshJobs().then(
         (next) => {
-          setState(next);
-          setError("");
+          const serialized = JSON.stringify(next);
+          if (serialized !== lastJson.current) {
+            lastJson.current = serialized;
+            setState(next);
+          }
+          setError((prev) => (prev ? "" : prev));
         },
         (problem: Error) => setError(problem.message),
       ),
@@ -36,9 +41,19 @@ export function useMeshJobs(soundsRunning: boolean) {
     state?.move.progress ||
     (state?.loaded.model && state.loaded.model.state !== "ready");
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), busy ? (SHOWCASE ? 250 : 2000) : 15_000);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (typeof document === "undefined" || !document.hidden) void refresh();
+    };
+    tick();
+    const timer = setInterval(tick, busy ? (SHOWCASE ? 250 : 2000) : 15_000);
+    const onVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [busy, refresh]);
   return { state, error, refresh };
 }

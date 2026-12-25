@@ -149,6 +149,25 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (req.method === 'GET' && preview) {
     return sendFile(res, join(previewDir, preview[1] + preview[2]), mediaTypes[preview[2]], forever);
   }
+  if (req.method === 'GET' && url.pathname === '/api/events') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    const channel = prefix => ({
+      writeHead() {},
+      write(chunk) {
+        if (chunk.startsWith(':')) return true;
+        return res.write(chunk.replace(/^event: /m, `event: ${prefix}:`));
+      },
+      destroy() { res.destroy(); },
+      end() {},
+      on: (...args) => res.on(...args),
+    });
+    adds.follow(channel('fetch'));
+    importing?.follow(channel('import'));
+    generation?.follow(channel('sound'));
+    const heartbeat = setInterval(() => { if (!res.write(': heartbeat\n\n')) res.destroy(); }, 20_000).unref();
+    res.on('close', () => clearInterval(heartbeat));
+    return;
+  }
   if (req.method === 'GET' && url.pathname === '/api/packs') return sendJson(res, 200, { packs: packs(db), folderRoots: folders(db).map(f => f.path), generatedRoot: sounds?.registeredRoot(), kinds, lists: pickLists(db), tags: tagCounts(db), labels: usedLabels(db), packPreferences: packPreferences(db), downloadedPacks: await downloadedPackIds(db, fetching?.cache, fetching?.scratch) });
   if (req.method === 'GET' && url.pathname === '/api/packs/inventory') {
     const stop = new AbortController();
