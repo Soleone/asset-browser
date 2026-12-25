@@ -367,7 +367,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     };
     const actions = { set: drafts.update, pick: (id, { step, take }) => drafts.pick(id, step, take), review: (id, { take, ...review }) => drafts.review(id, take, review) };
     try {
-      if (!item.approved) await draw(item);
+      if (job.change && job.step === 'image') {
+        // The user asked for this picture, so it isn't replaced by another.
+        await drafts.run(job.draft, 'image', false, tools);
+        item.approved = drafts.get(job.draft).pick.image;
+      }
+      else if (!item.approved) await draw(item);
       else if (job.step) await run(drafts.get(job.draft), { step: job.step, auto: true });
       await buildUntilGood(item, kind, { find: drafts.get, post: async ({ action, id, ...change }) => actions[action](id, change), run, draw, picture, decide });
     } catch (error) {
@@ -601,7 +606,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     const made = madeBy(job.change ? { ...draft, settings: { ...draft.settings, takes: 1 } } : draft);
     const checked = job.check && job.auto;
     const steps = step === 'save' ? [] : drafts.ahead(draft, step, job.auto)
-      .flatMap(name => [...made[name](), ...(checked && ['image', 'finish'].includes(name) ? [checkStep] : [])]);
+      .flatMap(name => [...made[name](), ...(checked && (name === 'finish' || (name === 'image' && !job.change)) ? [checkStep] : [])]);
     if (!job.pack) return steps;
     return [...steps, ...(draft.kind === 'character' && draft.settings.assembly !== 'metahuman-garment' ? [previewStep] : []), saveStep(draft.kind)];
   }
@@ -678,10 +683,20 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       if (!drafts.get(id).pick.image) throw new Error('The image step comes first');
       return drafts.addCutout(id, await uploadedCutout(input.imageData));
     }
+    if (action === 'change' || action === 'fix') {
+      if (typeof change !== 'string' || !change.trim() || change.length > 500) throw new Error(`Say what to ${action} in 1 to 500 characters`);
+    }
     if (action === 'change') {
-      if (typeof change !== 'string' || !change.trim() || change.length > 500) throw new Error('Say what to change in 1 to 500 characters');
       if (!drafts.get(id).pick.image) throw new Error('The image step comes first');
-      startDraft(id, { step: 'image', change: change.trim() });
+      startDraft(id, { step: 'image', change: change.trim(), auto, pack });
+      return drafts.get(id);
+    }
+    // The picture is right but the mesh isn't, so another one is built from it.
+    if (action === 'fix') {
+      const finish = drafts.picked(drafts.get(id), 'finish');
+      if (!finish) throw new Error('The game mesh comes first');
+      drafts.review(id, finish.id, { ok: false, reason: change.trim(), fix: true });
+      startDraft(id, { step: 'mesh', auto: true, pack });
       return drafts.get(id);
     }
     if (action === 'run') {
@@ -714,7 +729,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
         preset, hair, hairColor, motion, prompt: currentDraft.prompt, kind: currentDraft.kind });
       return drafts.get(id);
     }
-    throw new Error('Choose what to do: new, run, retry, change, cutout, pick, review, set, save, metahuman-preview or delete');
+    throw new Error('Choose what to do: new, run, retry, change, fix, cutout, pick, review, set, save, metahuman-preview or delete');
   }
 
   // The designs of a set, for someone to read before any is made.

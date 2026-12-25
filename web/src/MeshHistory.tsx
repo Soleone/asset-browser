@@ -80,7 +80,7 @@ export function MeshHistory({
       {review && <CheckResult review={review} />}
       {draft && (
         <Button variant="outline" size="sm" className="self-start" onClick={() => onSteps(draft)}>
-          Open its steps
+          Fix or change it
         </Button>
       )}
     </section>

@@ -320,7 +320,12 @@ export type DraftTake = {
   /** What was changed about the picture it was drawn over, oldest first. */
   changes?: string[];
   /** What a check said about it. colors says what is off about them, if anything. */
-  review?: { ok: boolean; reason: string; colors?: string };
+  review?: {
+    ok: boolean;
+    reason: string;
+    colors?: string;
+    /** Said by the user, not by a check. */ fix?: boolean;
+  };
   picture?: string;
   /** The cutout of the back, when it was drawn too. */
   back?: string;
@@ -451,9 +456,11 @@ export const runDraft = (id: string, step?: DraftStep, auto?: boolean) =>
 export const retryDraft = (id: string) => draftAction({ action: "retry", id });
 export const pickTake = (id: string, step: DraftStep, take: string) =>
   draftAction({ action: "pick", id, step, take });
-/** Draws the picked picture again with one thing changed, as another take. */
-export const changePicture = (id: string, change: string) =>
-  draftAction({ action: "change", id, change });
+/** Draws the picked picture again with one thing changed, as another take, and with auto builds it too. */
+export const changePicture = (id: string, change: string, auto?: boolean) =>
+  draftAction({ action: "change", id, change, auto });
+/** Builds another mesh from the same picture, that is checked for what was wrong. */
+export const fixMesh = (id: string, change: string) => draftAction({ action: "fix", id, change });
 /** Draws one part of the picked picture as an asset of its own, that fits the others. */
 export const createPart = (partOf: string, prompt: string) =>
   draftAction({ action: "new", partOf, prompt });

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { links } from '../src/catalog.js';
 import { briefStore } from '../src/briefs.js';
-import { creatureBuilds } from '../src/drafts.js';
+import { creatureBuilds, wanted } from '../src/drafts.js';
 import { addProject, planFetch } from '../src/fetch.js';
 import { meshJobs } from '../src/mesh-generate.js';
 import { brief } from '../src/openai-images.js';
@@ -249,6 +249,37 @@ test('generate.change: one thing about the picked picture is changed, as another
   assert.deepEqual(takes.image.map(({ prompt, changes }) => [prompt, changes]), [['Chest Lid', undefined], ['Chest Lid', ['a flatter lid']], ['Chest Lid', ['a flatter lid', 'gold bands']]]);
   assert.equal(pick.image, takes.image[2].id);
   await assert.rejects(meshes.draft({ action: 'change', id, change: ' ' }), /Say what to change/);
+});
+
+test('generate.fix: another mesh of a right picture is judged by what was wrong, and a wrong picture is changed first', async t => {
+  const { directory, meshes, pack } = fixture(t);
+  const asset = () => meshes.drafts().drafts[0];
+  const { id } = await meshes.draft({ ...lid, check: false, auto: true, pack: pack.pack });
+  await assert.rejects(meshes.draft({ action: 'fix', id, change: 'a torn handle' }), /Wait until/);
+  await meshes.wait();
+  await meshes.draft({ action: 'set', id, check: true });
+  const [first] = asset().takes.finish;
+
+  // The first new mesh still has it, and the second doesn't.
+  seeingCodex(t, directory, [mesh(false), mesh(true)]);
+  await meshes.draft({ action: 'fix', id, change: ' a torn handle ' });
+  await meshes.wait();
+  let { error, takes, pick, saved } = asset();
+  assert.equal(error, undefined);
+  assert.deepEqual([takes.image.length, takes.mesh.length], [1, 3]);
+  assert.deepEqual(takes.finish.map(({ review }) => [review.ok, review.reason]), [[false, 'a torn handle'], [false, 'a hole'], [true, 'fine']]);
+  assert.match(wanted(asset()), /has to be right now: a torn handle$/);
+  assert.equal(pick.finish, takes.finish[2].id);
+  assert.deepEqual(saved.map(({ take }) => take), [first.id], 'the new one waits to be saved');
+
+  seeingCodex(t, directory, [mesh(true)]);
+  await meshes.draft({ action: 'change', id, change: 'a flatter lid', auto: true });
+  await meshes.wait();
+  ({ error, takes, pick } = asset());
+  assert.equal(error, undefined);
+  assert.deepEqual([takes.image.length, takes.image[1].changes, pick.image], [2, ['a flatter lid'], takes.image[1].id]);
+  assert.equal(pick.finish, takes.finish[3].id);
+  assert.ok(meshes.list().jobs[0].steps.every(({ endedAt }) => endedAt), 'nothing it planned is left over');
 });
 
 test('generate.part: a part of a picture becomes an asset of its own, in the size and style of the whole', async t => {

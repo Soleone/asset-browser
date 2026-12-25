@@ -15,6 +15,7 @@ import {
   SHOWCASE,
   changeDraft,
   changePicture,
+  fixMesh,
   createPart,
   deleteDraft,
   draftSteps,
@@ -496,6 +497,19 @@ export function AssetPage({
               </div>
             )}
 
+            {step === "finish" && current && !SHOWCASE && (
+              <FixForm
+                key={current.id}
+                picture={takeUrl(draft.id, draft.pick.image!, "picture")}
+                checked={Boolean(form.check) && !draft.skinOf}
+                disabled={locked}
+                onFix={(text, inPicture) =>
+                  void act(() =>
+                    inPicture ? changePicture(draft.id, text, true) : fixMesh(draft.id, text),
+                  )
+                }
+              />
+            )}
             {step === "image" && current && (
               <PictureRequest
                 key={current.id}
@@ -861,6 +875,72 @@ function PictureRequest({
         <Button type="submit" variant="outline" disabled={!text.trim()}>
           {action}
         </Button>
+      </fieldset>
+    </form>
+  );
+}
+
+/** Says what is wrong with a game mesh, and where: a fault that is in its picture comes back with every mesh. */
+function FixForm({
+  picture,
+  checked,
+  disabled,
+  onFix,
+}: {
+  picture: string;
+  checked: boolean;
+  disabled: boolean;
+  onFix: (text: string, inPicture: boolean) => void;
+}) {
+  const [text, setText] = useState("");
+  const [where, setWhere] = useState<"mesh" | "picture">("mesh");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onFix(text, where === "picture");
+      }}
+    >
+      <fieldset
+        disabled={disabled}
+        className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4"
+      >
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="font-medium">Fix something</span>
+          <Textarea
+            required
+            rows={2}
+            maxLength={500}
+            value={text}
+            placeholder="The tail should end in a dark tuft"
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        <img
+          src={picture}
+          alt="The picture it was built from"
+          className="max-h-48 w-full rounded-lg bg-muted object-contain"
+        />
+        <Segments
+          label="Is this picture right?"
+          items={[
+            { value: "mesh", label: "Yes" },
+            { value: "picture", label: "No" },
+          ]}
+          value={where}
+          onChange={setWhere}
+        />
+        <Button type="submit" variant="outline" disabled={!text.trim()}>
+          {where === "mesh" ? "Build another mesh" : "Change it and build again"}
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          {where === "picture"
+            ? "Changes only this in the picture, then builds a new mesh from it."
+            : checked
+              ? "Builds a new mesh from this picture and checks that this is right."
+              : "Builds a new mesh from this picture. Nothing checks it, so look for yourself."}{" "}
+          The mesh you have stays.
+        </p>
       </fieldset>
     </form>
   );

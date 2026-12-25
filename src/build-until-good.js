@@ -56,9 +56,10 @@ export async function buildUntilGood(item, kind, { find, post, run, draw, pictur
     if (item.pictureOnly && image?.review?.ok) return;
     const rejected = finish?.review ?? mesh?.review;
     if ((image?.review?.ok || (image && image.id === item.approved)) && !rejected) { await build(draft); continue; }
-    // One build can try a few meshes and go on with the best, so only those that went on count.
+    // One build can try a few meshes and go on with the best, so only those that went on count. What the user wants fixed
+    // starts a new attempt.
     const cutoutOf = new Map(draft.takes.cutout.map(({ id, from }) => [id, from]));
-    const failed = draft.takes.mesh.filter(take => take.review || draft.takes.finish.some(({ from, review }) => from === take.id && review));
+    const failed = draft.takes.mesh.filter(take => take.review || draft.takes.finish.some(({ from, review }) => from === take.id && review && !review.fix));
     const failedFrom = take => failed.filter(({ from }) => cutoutOf.get(from) === take.id).length;
     if (failed.length >= most.meshes) throw new Error(`No mesh passed the check. The last one: ${rejected?.reason}`);
     if (rejected && failedFrom(image) < most.meshesPerPicture) {

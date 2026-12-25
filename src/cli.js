@@ -40,7 +40,7 @@ const help = `Usage:
                          [--takes n] [--mesh-model model] [--quality draft|standard] [--triangles n] [--project name] [--persona name] [--auto [--pack name]] [--unchecked] [--server port]
                                                                           a project or persona as named on the Generate page
   supplydrop draft new <look> --skin-of <pack>/<mesh.glb> [--takes n] [--auto [--pack name]] [--server port]
-  supplydrop draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | change <id> <what to change about its picture> | part <id> <which part of its picture> [--auto [--pack name]] | cutout <id> <file.png> | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
+  supplydrop draft list | models | show <id> | run <id> [--step image|cutout|mesh|finish] [--auto [--pack name]] | change <id> <what to change about its picture> [--auto [--pack name]] | fix <id> <what is wrong with its mesh> [--pack name] | part <id> <which part of its picture> [--auto [--pack name]] | cutout <id> <file.png> | pick <id> <step> <take> | save <id> --pack <name> | delete <id>
   supplydrop draft set <id> [the options of new] [--prompt text] [--glow strength [--glow-colors '#40e0d0,...']] [--underside text] [--match-colors on|off] [--back on|off] [--pivot stands|hangs|wall|door|lid]
                                                                           one asset step by step, as on the Generate page
   supplydrop models [load <model> | unload] [--server port]             which model is loaded, and what waits for one

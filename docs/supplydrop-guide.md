@@ -89,6 +89,8 @@ Choose **Generate**, then **Prop**, **Character** or **Creature**, describe the 
 
 It stops for you after Picture and Mesh. **Go on without stopping**, or **Build it in one go** in the form, goes straight to the game mesh and waits there for you to save it. If the mesh has holes it builds up to three and goes on with the most closed one. Every take is kept: picking an earlier one brings back what was made from it, and only steps without a result run again. Assets wait in the list until you delete them, also after a restart, under `generated.drafts` beside `generated` (about 100 to 200 MB each). Deleting one leaves saved meshes alone.
 
+**Fix something**, on the Game mesh step, is for a finished asset with a flaw, like a tail that ends wrong. A saved one gets there with **Fix or change it** in its details in Browse. Say how it should be, and look at the picture shown there. If the picture is right, another mesh is built from it, and the check also looks for what you wrote. If the picture has the flaw too, only that is changed in it and the mesh is built from the new picture. Either way it is a whole new mesh, so other small things can differ too. The old one stays as a take and in its pack, and **Save** adds the new one beside it.
+
 **Have it checked**, in the form, compares the pictures and the game mesh with your description. The small [language model](#language-models) does it, and the form says who that is. Step by step you see what it thinks beside each take, and decide yourself. In one go it picks the picture, has others drawn in other words when none is right (up to three rounds), and has another mesh built when the first one is wrong (up to four). For a prop it then has the back drawn too, since that side is made up otherwise. A picture you picked yourself stays. What still fails is left for you to look at. It judges shape and colors apart: colors that are off show as a note. Turn it off to send nothing online, together with a local picture model and a size you enter yourself.
 
 **Glass** comes by itself: TRELLIS.2 says which parts of a prop are see-through, like the panes of a lantern, and the inside behind them is kept. In Unreal it is a pattern of dots that anti-aliasing blends together, so it works with Nanite, but it doesn't bend light. Props made before December 2026 need a new mesh for it.
@@ -135,6 +137,8 @@ From the CLI, with the app running:
 ```sh
 supplydrop draft new "An old wooden treasure chest bound with rusted iron bands" --kind prop
 supplydrop draft change <id> 'make the lid flatter'
+supplydrop draft change <id> 'make the lid flatter' --auto       # and build the game mesh from it
+supplydrop draft fix <id> 'the handle is torn'                   # the picture is right, so only build another mesh
 supplydrop draft part <id> 'the lid'          # a new asset, drawn from the same picture so it fits the rest
 supplydrop draft new "A gaunt grey wolf" --kind creature --build wolf --size 1.6
 supplydrop draft new "A lantern that fits this room" --kind prop --images openai --reference ./room.png   # props only
@@ -257,7 +261,7 @@ no repo: on the factory page use Add work → Blueprints → **Run on…** → *
 
 ### See how a mesh was made
 
-The details of a generated mesh show its description, models, seeds and triangle counts. If it was made step by step or by a collection, they also show every picture that was drawn and what the check said, and **Open its steps** goes to the Generate page, where any step can be redone. Deleting an asset there removes its steps, not the saved mesh.
+The details of a generated mesh show its description, models, seeds and triangle counts. If it was made step by step or by a collection, they also show every picture that was drawn and what the check said, and **Fix or change it** goes to the Generate page, where any step can be redone. Deleting an asset there removes its steps, not the saved mesh.
 
 ### Audit 3D material coverage
 

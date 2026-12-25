@@ -34,13 +34,15 @@ export const oneHeaded = ['spider', 'scorpion', 'crab', 'ant', 'beetle', 'wasp',
 export const foxBodies = ['legs', 'hanging', 'heavy', 'griffin', 'pegasus', 'dragon', 'triceratops', 'stegosaurus', 'sauropod', 'hydra', 'centaur'];
 export const medium = { prop: 'Prop', character: 'Character', creature: 'Creature' };
 
-// What an asset has to show: its description, and what was changed about the picture it is built from.
+// What an asset has to show: its description, what was changed about the picture it is built from, and what the user
+// wanted fixed in its earlier meshes.
 export function wanted({ kind, prompt, settings: { assembly, heads, build }, takes, pick }) {
   const { changes = [] } = takes.image.find(({ id }) => id === pick.image) ?? {};
   const subject = isGarment({ kind, assembly }) ? `Only the outfit of this character, on a plain grey mannequin whose head and hands stay bare: ${prompt}`
     : heads > 1 ? `${prompt}. Shown with one head: the other ${heads - 1} are added later`
     : halfHuman.includes(build) ? `${prompt}. Its hands are empty and nothing hangs on its back: weapons and bags are added later` : prompt;
-  return [subject, ...changes.map(change => `Changed afterwards: ${change}`)].join('\n');
+  const fixes = takes.finish.filter(({ review }) => review?.fix).map(({ review }) => review.reason);
+  return [subject, ...changes.map(change => `Changed afterwards: ${change}`), ...fixes.map(fix => `An earlier mesh was rejected for this, so it has to be right now: ${fix}`)].join('\n');
 }
 
 const oneOf = (name, value, allowed) => {
@@ -156,13 +158,13 @@ export function draftStore(root) {
     }
   }
 
-  // What a check said about a take. A rejected one stays, so it can be fixed or used anyway.
-  function review(id, take, { ok, reason, colors }) {
+  // What a check said about a take, or with fix the user. A rejected one stays, so it can be fixed or used anyway.
+  function review(id, take, { ok, reason, colors, fix }) {
     if (typeof ok !== 'boolean' || [reason, colors ?? ''].some(text => typeof text !== 'string' || text.length > 2000)) throw new Error('A review needs a verdict and a reason of up to 2000 characters');
     const draft = get(id);
     const found = Object.values(draft.takes).flat().find(entry => entry.id === take);
     if (!found) throw new Error('That take no longer exists');
-    found.review = { ok, reason, ...(colors && { colors }) };
+    found.review = { ok, reason, ...(colors && { colors }), ...(fix && { fix }) };
     return save({ ...draft, error: undefined });
   }
 
