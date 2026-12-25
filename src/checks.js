@@ -31,11 +31,15 @@ const faults = {
   creature: { picture: 'the animal has missing, extra or fused legs or wings, or a second head or tail', mesh: 'a leg, a wing, the head or the tail is missing, extra or fused to the body' },
 };
 
+// Its skeleton needs one pose, so a dragon with folded wings can only be drawn with them spread.
+const posed = { prop: '', character: ' It is drawn on purpose with its arms held out and nothing in its hands, whatever pose or action the request asks for: animations do that later, so never reject it for its pose.',
+  creature: ' It is drawn on purpose standing in one fixed pose with its legs apart and any wings spread, whatever pose or action the request asks for: animations fold the wings, open the mouth and lie it down later, so never reject it for its pose.' };
+
 // Every picture gets its own verdict, so the others can be tried later without asking again. pick is an index into
 // verdicts or -1, and redraw is another wording to draw when none is usable.
 export async function judgePictures(decide, { kind, prompt }, pictures) {
-  const answer = await decide(`These ${pictures.length} pictures were drawn for one game ${kind}: ${JSON.stringify(prompt)}. Each usable one is turned into a 3D mesh, so it has to show exactly the object asked for. Judge every picture, in order, by its 1-based number.
-First write in "shows" what is really there: name the object, and count its countable parts (legs, hooks, bars, wheels, limbs).
+  const answer = await decide(`These ${pictures.length} pictures were drawn for one game ${kind}: ${JSON.stringify(prompt)}. Each usable one is turned into a 3D mesh, so it has to show exactly the object asked for.${posed[kind]} Judge every picture, in order, by its 1-based number.
+First write in "shows" what is really there: name the object, and count its countable parts (legs, hooks, bars, wheels, limbs).${kind === 'creature' ? ' Count the tails by where they leave the body: one raised behind it and another hanging down behind its hind legs are two.' : ''}
 A picture is not usable when:
 - it shows another object, or the wrong part of it. A request for only a lid is not met by a chest with its lid on, and a request for an open body without a lid is not met by a closed one.
 - a part the request counts or requires is missing, or its count differs. Three legs means three.
@@ -81,7 +85,7 @@ export async function judgeMesh(decide, { kind, prompt }, drawing, preview) {
     const { default: sharp } = await import('sharp');
     views.push(await sharp(preview).extract({ left: 512, top: 512, width: 512, height: 512 }).resize(1024).png().toBuffer());
   }
-  return decide(`Image 1 is the drawing of one game ${kind}: ${JSON.stringify(prompt)}. Image 2 shows four views of the 3D mesh made from it${kind === 'character' ? ', and image 3 one of those views enlarged' : ''}. Decide if the mesh can go into a game as it is.
+  return decide(`Image 1 is the drawing of one game ${kind}: ${JSON.stringify(prompt)}. Image 2 shows four views of the 3D mesh made from it${kind === 'character' ? ', and image 3 one of those views enlarged' : ''}. Decide if the mesh can go into a game as it is.${posed[kind]}
 First count what can be counted (legs, hooks, bars, wheels, limbs) and note which part of the object it is: "design" for what the request says, "drawing" for image 1, "mesh" for image 2, looking at all four views, since a part can hide behind another in one of them. For a container or lid, also note in "mesh" for each of the four views if a hasp, latch or lock plate sticks out of the middle of a side, however dark: the two views above each other show opposite sides, so one in both of them means two.
 It is not usable when:
 - it is another object or the wrong part, such as a whole chest where only its lid was asked for.
