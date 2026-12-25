@@ -230,7 +230,8 @@ async function owned(python) {
   const seen = new Set();
   do {
     const result = await python(`${unpack}
-args = dict(count=50)
+# Unreal 5.9 refuses more than 24 at once.
+args = dict(count=24)
 ${cursor ? `args['cursor'] = ${JSON.stringify(cursor)}` : ''}
 r = unpack(await call_tool('FabToolset.FabToolset.SearchFabMyLibrary', **args))
 {'rows': [{k: row.get(k) for k in ('listingId','title','fabUrl','installOptions','notInstallableReason')} for row in r['results']], 'next': r.get('nextCursor')}
@@ -461,6 +462,8 @@ async function main(args) {
   mkdirSync(scratch, { recursive: true });
   mkdirSync(cache, { recursive: true });
   const directory = mkdtempSync(join(resolve(scratch), 'inventory-'));
+  // Also after a failure or a stop. Unreal can hold on to a file for a moment longer, which is no reason to fail.
+  process.once('exit', () => { try { rmSync(directory, { recursive: true, force: true, maxRetries: 5 }); } catch { /* left behind */ } });
   const inventory = await withProject(project(directory), resolve(cache), async python => {
     const version = await python(`${unpack}\n{'version': unreal.SystemLibrary.get_engine_version()}`);
     const rows = optionsFor(await owned(python), version.version);
@@ -479,7 +482,6 @@ async function main(args) {
     }
     return selected;
   });
-  rmSync(directory, { recursive: true, force: true });
   console.log(JSON.stringify(inventory, null, 2));
 }
 
