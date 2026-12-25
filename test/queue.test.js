@@ -130,7 +130,7 @@ console.log(JSON.stringify({is_error:false,structured_output:{labels:images.map(
 }
 
 // Tests mostly wait on their own processes and share no state, so a few run at once.
-describe('queue', { concurrency: 4 }, () => {
+describe('queue', { concurrency: 8 }, () => {
 
 test('import.fab-stopped: shows export progress and a separate outcome when the editor gives up', async t => {
   const f = await fixture(t, listings);

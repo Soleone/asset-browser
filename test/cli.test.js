@@ -93,7 +93,7 @@ function fixture(t, env = {}) {
 }
 
 // Tests mostly wait on their own processes and share no state, so a few run at once.
-describe('CLI', { concurrency: 4 }, () => {
+describe('CLI', { concurrency: 8 }, () => {
 
 test('desktop backend exits cleanly when its parent closes stdin', { timeout: 10_000 }, async t => {
   const { dir } = fixture(t);
