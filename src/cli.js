@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// The server and the generators load where they run: they take longer to load than most commands take.
 import { parseArgs } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -11,10 +12,6 @@ import { addPicks, changeTags, coverage, defaultDb, ingest, kinds, motionSets, o
 import { loadEmbedder } from './embeddings.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { customPacks } from './custom-packs.js';
-import { generationJobs } from './generate.js';
-import { meshJobs } from './mesh-generate.js';
-import { saveMotion } from './motion.js';
-import { briefStore } from './briefs.js';
 import { collection } from './collection.js';
 import { draftCommand, motionCommand } from './draft-cli.js';
 import { addProject, applyFetch, fetchChoices, findProject, planFetch, planPackDownload, projectFile, projects, removeProject, setInProject } from './fetch.js';
@@ -25,7 +22,6 @@ import { downloadedPackIds, packInventory, removeKeptCopy, setPackPreference } f
 import { initQueue, queueStatus, redoStep, runQueue } from './queue.js';
 import { projectLabels } from './project-assets.js';
 import { usageWindows } from './usage.js';
-import { serve } from './server.js';
 import { steps } from './steps.js';
 
 const help = `Usage:
@@ -543,6 +539,7 @@ async function main([command, ...args]) {
     const importing = { file, visions: visionsOf(config.vision), limits: config.limits, editors: config.editors ?? 1, minFreeGib,
       executablePath: process.env.SUPPLYDROP_CHROME,
       stage: stage && { stageWorker: values['stage-worker'], scratchRoot: values.scratch, cacheRoot: values.cache } };
+    const { serve } = await import('./server.js');
     const server = await serve(db, previews, integer(values.port, 4317, 'port', 0, 65535), await loadEmbedder(), fetching, importing, { ...config, file });
     console.log(JSON.stringify({ url: `http://127.0.0.1:${server.address().port}/` }));
     let stopping = false;
@@ -565,8 +562,9 @@ async function main([command, ...args]) {
     let result;
     if (packAction) result = packAction === 'create' ? { pack: sounds.create(positionals[1]) } : { packs: sounds.list() };
     if (generatedAsset) result = sounds.delete(generatedAsset);
-    if (motion) result = await saveMotion(db, previews, sounds, motion);
+    if (motion) result = await (await import('./motion.js')).saveMotion(db, previews, sounds, motion);
     if (masterInput) {
+      const { meshJobs } = await import('./mesh-generate.js');
       const meshes = meshJobs(db, previews, sounds, config);
       let job;
       const interrupt = () => { if (job && !job.endedAt && job.state !== 'stopping') meshes.stop(job.id); };
@@ -583,6 +581,8 @@ async function main([command, ...args]) {
       }
     }
     if (generationInput) {
+      const { generationJobs } = await import('./generate.js');
+      const { briefStore } = await import('./briefs.js');
       const generation = generationJobs(db, previews, sounds, config.generatePython);
       let job;
       const interrupt = () => { if (job && !job.endedAt && job.state !== 'stopping') generation.stop(job.id); };
