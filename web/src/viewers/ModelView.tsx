@@ -45,7 +45,7 @@ import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
 import { CharacterStrip } from "@/viewers/CharacterStrip";
 import { ClipSelect } from "@/viewers/ClipSelect";
-import { fitClip, onTheSpot } from "@/viewers/fit-clip";
+import { fitClip, inView } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
 
@@ -448,7 +448,7 @@ function Model({
   const clips = useMemo(() => {
     const { animations } = clipFile;
     const clip = animations.find(({ name }) => name === clipName) ?? animations[0];
-    return clip ? [onTheSpot(fitClip(clip, clipFile, file))] : [];
+    return clip ? [inView(fitClip(clip, clipFile, file))] : [];
   }, [clipFile, clipName, file]);
   const [clip] = clips;
   const { mixer } = useAnimations(clips, scene);

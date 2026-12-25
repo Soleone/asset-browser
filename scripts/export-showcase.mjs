@@ -38,17 +38,7 @@ async function smaller(file) {
   return Buffer.from(await io.writeBinary(doc));
 }
 
-// The viewer doesn't follow a clip that travels, so a walk would leave the picture. Here it walks on the spot.
-async function onTheSpot(file) {
-  const doc = await io.read(file);
-  for (const animation of doc.getRoot().listAnimations()) {
-    for (const channel of animation.listChannels()) {
-      if (channel.getTargetNode().getName() === 'root' && channel.getTargetPath() === 'translation') channel.dispose();
-    }
-  }
-  return Buffer.from(await io.writeBinary(doc));
-}
-const readers = { model: smaller, animation: onTheSpot };
+const readers = { model: smaller };
 
 await mkdir(join(out, 'files'), { recursive: true });
 async function save(file, read = readFile) {

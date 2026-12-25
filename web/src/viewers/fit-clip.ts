@@ -20,6 +20,17 @@ export function onTheSpot(clip: AnimationClip) {
   return new AnimationClip(clip.name, clip.duration, tracks, clip.blendMode);
 }
 
+/** The clip as if the view went along with it: a body that travels stays in the picture, and still rises and falls. */
+export function inView(clip: AnimationClip) {
+  const tracks = onTheSpot(clip).tracks.map((track) => {
+    if (track.name !== "root.position") return track;
+    const held = track.clone();
+    held.values = track.values.map((value, i) => (i % 3 === 1 ? value : track.values[i % 3]));
+    return held;
+  });
+  return new AnimationClip(clip.name, clip.duration, tracks, clip.blendMode);
+}
+
 const humanoid = ["pelvis", "spine_01", "upperarm_l", "thigh_l"];
 // Bones a clip may place on purpose, such as a weapon in the hand, are left out.
 const body =

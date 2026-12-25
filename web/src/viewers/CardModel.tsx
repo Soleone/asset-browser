@@ -16,7 +16,7 @@ import {
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { type Asset, assetKey } from "@/api";
 import { type Materials, WithMaterials, bareSkeleton, sceneOf } from "./ModelView";
-import { fitClip, onTheSpot } from "@/viewers/fit-clip";
+import { fitClip, inView } from "@/viewers/fit-clip";
 
 export type CardView = {
   scene: Scene;
@@ -75,7 +75,7 @@ function CardScene({
   const clip = useMemo(
     () =>
       clipUrl && clipFile.animations[0]
-        ? onTheSpot(fitClip(clipFile.animations[0], clipFile, file))
+        ? inView(fitClip(clipFile.animations[0], clipFile, file))
         : undefined,
     [clipUrl, clipFile, file],
   );

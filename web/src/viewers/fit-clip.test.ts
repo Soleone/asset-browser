@@ -1,6 +1,6 @@
 import { AnimationClip, QuaternionKeyframeTrack, VectorKeyframeTrack } from "three";
 import { expect, test } from "vite-plus/test";
-import { fitClip, onTheSpot } from "@/viewers/fit-clip";
+import { fitClip, inView, onTheSpot } from "@/viewers/fit-clip";
 
 const file = (nodes: Record<string, number[]>) => ({
   parser: {
@@ -52,4 +52,13 @@ test("preview.loop: a loop plays on the spot, any other clip travels", () => {
   const names = (clip: AnimationClip) => clip.tracks.map(({ name }) => name);
   expect(names(onTheSpot(turn(0, 0, 0, -1)))).toEqual(["thigh_l.quaternion"]);
   expect(names(onTheSpot(turn(1, 0, 0, 0)))).toEqual(["root.position", "thigh_l.quaternion"]);
+});
+
+test("preview.follow: a clip that travels stays in the picture and keeps its height", () => {
+  const jump = new AnimationClip("jump", 1, [
+    position("root", 1, 0, 0, 3, 0.5, 2),
+    new QuaternionKeyframeTrack("thigh_l.quaternion", [0, 1], [0, 0, 0, 1, 1, 0, 0, 0]),
+  ]);
+  expect([...inView(jump).tracks[0].values]).toEqual([1, 0, 0, 1, 0.5, 0]);
+  expect([...jump.tracks[0].values]).toEqual([1, 0, 0, 3, 0.5, 2]);
 });
