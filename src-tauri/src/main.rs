@@ -26,7 +26,8 @@ fn main() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
+        // Its own click handler needs the IPC the UI does not have, and would swallow links before on_new_window.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(backend::Backend::default())
         .setup(|app| {
