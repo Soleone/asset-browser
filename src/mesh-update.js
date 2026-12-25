@@ -151,7 +151,7 @@ async function stage(project, item, old, scratch, windowsPath, signal) {
   const fbx = join(scratch, basename(nativePath(item.fbx)));
   copyFileSync(nativePath(item.fbx), fbx);
   if (hash(fbx) !== item.sha256) throw new Error('FBX changed since approval');
-  const request = { fbx: windowsPath(fbx), to: item.to, kind: item.kind, skeleton: item.skeleton, postProcess: item.postProcess, sha256: item.sha256, material: item.material, glow: item.glow, glass: item.glass };
+  const request = { fbx: windowsPath(fbx), to: item.to, kind: item.kind, skeleton: item.skeleton, postProcess: item.postProcess, sha256: item.sha256, material: item.material, glow: item.glow, glass: item.glass, sockets: item.sockets };
   writeFileSync(join(scratch, 'request.json'), JSON.stringify([request, old]));
   const source = ['import_generated', 'update_generated'].map(name => readFileSync(new URL(`../unreal/${name}.py`, import.meta.url), 'utf8')).join('\n');
   async function run(action) {
