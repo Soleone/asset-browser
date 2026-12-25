@@ -1,5 +1,5 @@
-"""Finds the fingers of a hand: each by itself when there are five, or else as one piece that bends at three joints. Generated
-hands often have fused, curled or too many fingers, but all but the thumb still close together around a handle."""
+"""Finds the fingers of a hand: each by itself when there are five, or four as in a cartoon, or else as one piece that bends at
+three joints. Generated hands often have fused, curled or too many fingers, but all but the thumb still close together around a handle."""
 import heapq
 import itertools
 import numpy as np
@@ -14,6 +14,7 @@ FINGERS = ('thumb', 'index', 'middle', 'ring', 'pinky')
 # starts close to the wrist, and the flesh there goes with it.
 LENGTHS = (.95, 1.05, 1, .78)
 HIDDEN, HIDDEN_THUMB = .25, .5
+HALF = .5
 # Where along it the thumb and the others bend.
 BENDS = (.4, .72), (.45, .75)
 
@@ -73,20 +74,26 @@ def tips(far, links, least):
 
 
 def digits(points, triangles, wrist, front):
-    """The five fingers of an open hand, or None. points, triangles and what comes back are as for mitten, with three bones
-    for each of FINGERS in turn. front: where the body faces."""
+    """The five fingers of an open hand, or four without a pinky, or None. points, triangles and what comes back are as for
+    mitten, with three bones for each of FINGERS in turn. front: where the body faces."""
     far, links, long = from_wrist(points, triangles, wrist)
     found = tips(far, links, .08 * long)
-    if len(found) != 5:
+    count = len(found)
+    if count not in (4, 5):
         return None
     # They follow each other across the hand. On an arm that hangs or is held out to the side, the thumb is in front.
     centers = [points[ids].mean(0) for _, ids in found]
-    order = min(itertools.permutations(range(5)), key=lambda order: sum(np.linalg.norm(centers[i] - centers[j]) for i, j in zip(order, order[1:])))
+    order = min(itertools.permutations(range(count)), key=lambda order: sum(np.linalg.norm(centers[i] - centers[j]) for i, j in zip(order, order[1:])))
     found = [found[i] for i in (order[::-1] if (centers[order[-1]] - centers[order[0]]) @ front > 0 else order)]
+    # Of four, the thumb may be the one that is missing.
+    if count == 4 and found[0][0] > .8 * min(gap for gap, _ in found[1:]):
+        return None
     # Two fingers can be joined further up than the others, so they agree on how long a hand's fingers are.
     seen = [far[ids].max() - gap for gap, ids in found]
-    size = np.median(np.divide(seen[1:], LENGTHS))
-    lengths = [seen[0] / (1 - HIDDEN_THUMB), *(size * x / (1 - HIDDEN) for x in LENGTHS)]
+    # Between webbed ones little of that shows, but from its knuckle a finger is about half as long as the hand.
+    whole = max(np.linalg.norm(points[ids[far[ids].argmax()]] - wrist) for _, ids in found)
+    size = max(np.median(np.divide(seen[1:], LENGTHS[:count - 1])), HALF * whole / max(LENGTHS) * (1 - HIDDEN))
+    lengths = [seen[0] / (1 - HIDDEN_THUMB), *(size * x / (1 - HIDDEN) for x in LENGTHS[:count - 1])]
     joints, along, off, own = [], [], [], np.full(len(points), -1)
     for k, (gap, ids) in enumerate(found):
         tip, root = points[ids[far[ids].argmax()]], points[ids[far[ids] < gap + .06 * long]].mean(0)
@@ -103,8 +110,8 @@ def digits(points, triangles, wrist, front):
     # Further down than where it is joined to the next one, a finger has the skin around its middle.
     nearest = np.argmin(off, 0)
     own = np.where((own < 0) & (np.min(off, 0) < 1.2), nearest, own)
-    share = np.zeros((len(points), 15))
-    for k in range(5):
+    share = np.zeros((len(points), 3 * count))
+    for k in range(count):
         steps = [np.clip((along[k] - at) / .16 + .5, 0, 1) for at in (.7 * HIDDEN, *BENDS[k > 0])]
         steps = [np.where(own == k, x * x * (3 - 2 * x), 0) for x in steps]
         share[:, 3 * k:3 * k + 3] = np.stack([steps[0] - steps[1], steps[1] - steps[2], steps[2]], 1).clip(0)

@@ -2,6 +2,7 @@
 blender -b -P human.py -- folder centaur|naga|arachne. Adds to mouth.blend, rigged.npz, the clips and clips.json."""
 import bmesh, bpy, json, sys, numpy as np
 from pathlib import Path
+from mathutils import Vector
 from mathutils.kdtree import KDTree
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).parent))
@@ -14,8 +15,15 @@ from weights import soften, step
 SIDES = {'Left': 1, 'Right': -1}
 TRUNK = ('Waist', 'Chest', 'Neck', 'Head')
 ARM = ('UpperArm', 'LowerArm', 'Hand')
-# A hand has either five fingers, with the names of Unreal's mannequin, or all but the thumb in one.
-BONES = {5: lambda s: [[f'{finger}_0{i}_{s[0].lower()}' for i in (1, 2, 3)] for finger in FINGERS], 1: lambda s: [[f'{s}Fingers{i}' for i in (1, 2, 3)]]}
+
+
+# A hand has either five fingers or four, with the names of Unreal's mannequin, or all but the thumb in one.
+def finger_bones(side, count):
+    if count == 1:
+        return [[f'{side}Fingers{i}' for i in (1, 2, 3)]]
+    return [[f'{finger}_0{i}_{side[0].lower()}' for i in (1, 2, 3)] for finger in FINGERS[:count]]
+
+
 # waist, chest, neck, head: degrees, as (nose down, to its left, onto its left side). left, right: where the upper arm and the
 # forearm point, each as (out, forward, up), seen from the chest. upright: how much of the animal's tilt it does not follow.
 # limp: how far it has fallen.
@@ -64,8 +72,8 @@ FALL['naga'] = dict(end=54, upright={0:.6,10:.6,22:0,54:0}, waist={0:(0,0,0),5:(
 # What it can no longer do without the head of an animal.
 WITHOUT = ('Bite', 'Eat', 'Howl', 'Headbutt')
 
-def join(folder):
-    """The mesh in one piece again. Returns it, where each vertex was when the cut was made, and which one of the animal it is, or -1."""
+def join(folder, w):
+    """The mesh in one piece again, with finer hands. Returns it, where each vertex was when the cut was made, and which one of the animal it is, or -1."""
     file = folder / 'mouth.blend'
     bpy.ops.wm.open_mainfile(filepath=str(file if file.exists() else folder / 'shape.blend'))
     body, human = (bpy.data.objects[x] for x in ('Creature', 'Human'))
@@ -83,6 +91,11 @@ def join(folder):
     print('joined at', len(pairs), 'of', len(rim), 'places')
     bmesh.ops.delete(bm, geom=covered, context='FACES_ONLY')
     bmesh.ops.weld_verts(bm, targetmap=pairs)
+    for s in SIDES:
+        # Fingers bend sharply, and have only a few points each.
+        way, long = unit(w[s][2] - w[s][1]), 0.13 * float(w['span'])
+        hand = {v for v in bm.verts if v[own] < 0 and (v[was] - Vector(w[s][2])).length < long and (np.array(v[was]) - w[s][2]) @ way > 0}
+        bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if hand.issuperset(e.verts)], cuts=1, smooth=1)
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bm.verts.ensure_lookup_table()
     places, numbers = np.array([v[was][:] for v in bm.verts]), np.array([v[own] for v in bm.verts])
@@ -97,7 +110,7 @@ class Human:
         self.stand = dict(STAND, **STANCE[kind])
         d, w = (dict(np.load(folder / x)) for x in ('rigged.npz', 'waist.npz'))
         self.size, middle = float(w['wide']), w['at']
-        body, was, own = join(folder)
+        body, was, own = join(folder, w)
         old = own >= 0
         # how far the animal was moved, turned and scaled since the cut, around its waist
         near = np.linalg.norm(was[old] - middle, axis=1) < 1.6 * self.size
@@ -156,11 +169,11 @@ class Human:
         hands = {s: self.fingers(np.flatnonzero(~old)[past[s] > -0.02], was, w[s][2], 1.7 / float(w['span'])) for s in SIDES}
         for s, hand in hands.items():
             if hand:
-                for names_of, J in zip(BONES[len(hand[1])](s), hand[1]):
+                for names_of, J in zip(finger_bones(s, len(hand[1])), hand[1]):
                     hold, J = self.bones[s + 'Hand'], place(J)
                     for name, at, end in zip(names_of, J, J[1:]):
                         hold = add(name, hold, at, end)
-        self.digits = {s: [self.bones[n] for n in sum(BONES[len(hand[1])](s), [])] if hand else [] for s, hand in hands.items()}
+        self.digits = {s: [self.bones[n] for n in sum(finger_bones(s, len(hand[1])), [])] if hand else [] for s, hand in hands.items()}
         W = np.c_[W, np.zeros((len(v), len(names) - self.count))]
         self.weigh(W, w, was, old, height, aside, far, past, hands)
         self.w, self.bind = W, np.array(bind)
