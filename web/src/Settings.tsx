@@ -8,6 +8,7 @@ import {
   signInToHuggingFace,
 } from "@/api";
 import { AgentChoice } from "@/AgentChoice";
+import { FeedbackDialog } from "@/FeedbackDialog";
 import { FolderList } from "@/FolderList";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -198,10 +199,9 @@ function Files({ setup: { setup, computer, attempt } }: { setup: UseSetup }) {
 }
 
 function Footer({ setup: { setup, attempt } }: { setup: UseSetup }) {
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   if (!setup) return null;
-  const report = `${repo}/issues/new?${new URLSearchParams({
-    body: `\n\nSupplydrop ${setup.version}${setup.desktop ? " for Windows" : ""}`,
-  })}`;
+  const source = `Supplydrop ${setup.version}${setup.desktop ? " for Windows" : ""}`;
   const link = (href: string) => <a href={href} target="_blank" rel="noreferrer" />;
   return (
     <footer className="mt-auto flex flex-wrap items-center gap-2 border-t pt-4 text-sm">
@@ -215,9 +215,10 @@ function Footer({ setup: { setup, attempt } }: { setup: UseSetup }) {
           See what’s new
         </Button>
       )}
-      <Button variant="outline" size="sm" nativeButton={false} render={link(report)}>
+      <Button variant="outline" size="sm" onClick={() => setFeedbackOpen(true)}>
         Send feedback
       </Button>
+      {feedbackOpen && <FeedbackDialog source={source} onClose={() => setFeedbackOpen(false)} />}
     </footer>
   );
 }

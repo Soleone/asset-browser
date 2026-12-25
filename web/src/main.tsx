@@ -1,6 +1,7 @@
-import { Component, type ReactNode, StrictMode, lazy } from "react";
+import { Component, type ErrorInfo, type ReactNode, StrictMode, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { themeOptions } from "virtual:theme-options";
+import { FeedbackDialog } from "@/FeedbackDialog";
 import { ThemeProvider } from "@/components/soleone/theme";
 import { TooltipProvider } from "@/components/soleone/tooltip/tooltip";
 import { Button } from "@/components/ui/button";
@@ -12,14 +13,20 @@ import "./index.css";
 const Render = lazy(() => import("./Render").then((m) => ({ default: m.Render })));
 const params = new URLSearchParams(location.search);
 
-class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  state: { error: Error | null } = { error: null };
-  static getDerivedStateFromError(error: Error) {
+type BoundaryState = { error: Error | null; componentStack: string; reporting: boolean };
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, BoundaryState> {
+  state: BoundaryState = { error: null, componentStack: "", reporting: false };
+  static getDerivedStateFromError(error: Error): Partial<BoundaryState> {
     return { error };
   }
+  componentDidCatch(_error: Error, info: ErrorInfo) {
+    this.setState({ componentStack: info.componentStack ?? "" });
+  }
   render() {
-    if (!this.state.error) return this.props.children;
-    const { message, stack } = this.state.error;
+    const { error, componentStack, reporting } = this.state;
+    if (!error) return this.props.children;
+    const { message, stack } = error;
     return (
       <div
         role="alert"
@@ -32,7 +39,22 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
             {stack}
           </pre>
         )}
-        <Button onClick={() => location.reload()}>Reload</Button>
+        <div className="flex gap-2">
+          <Button onClick={() => location.reload()}>Reload</Button>
+          <Button variant="ghost" onClick={() => this.setState({ reporting: true })}>
+            Send feedback
+          </Button>
+        </div>
+        {reporting && (
+          <FeedbackDialog
+            source="Supplydrop"
+            initial={{
+              title: `Crash: ${message}`.slice(0, 200),
+              description: `${stack ?? message}\n${componentStack}`.slice(0, 10_000),
+            }}
+            onClose={() => this.setState({ reporting: false })}
+          />
+        )}
       </div>
     );
   }

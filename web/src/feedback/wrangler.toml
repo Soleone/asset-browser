@@ -1,0 +1,16 @@
+name = "supplydrop-feedback"
+main = "worker.ts"
+compatibility_date = "2026-10-01"
+
+# A person sends a report or two; anything faster from one address is spam.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1001"
+simple = { limit = 3, period = 60 }
+
+# Today's report counts, per address and in total.
+# Create once with `pnpm dlx wrangler kv namespace create COUNTS -c web/src/feedback/wrangler.toml`
+# and replace the id below before deploying.
+[[kv_namespaces]]
+binding = "COUNTS"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
