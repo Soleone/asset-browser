@@ -493,6 +493,15 @@ export function App() {
         event.preventDefault();
         search.current?.focus();
       }
+      // Enter alone is a new line in a text box, so this presses the button of its form.
+      if (
+        event.key === "Enter" &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.repeat &&
+        !event.defaultPrevented &&
+        event.target instanceof HTMLTextAreaElement
+      )
+        event.target.form?.querySelector<HTMLButtonElement>("button[type=submit]")?.click();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
