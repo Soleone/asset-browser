@@ -1,4 +1,12 @@
-import { AudioLines, Bone, Box, Check, type LucideIcon, PersonStanding } from "lucide-react";
+import {
+  AudioLines,
+  Bone,
+  Box,
+  Check,
+  type LucideIcon,
+  PawPrint,
+  PersonStanding,
+} from "lucide-react";
 import { useState } from "react";
 import {
   type HumanAssembly,
@@ -16,7 +24,7 @@ import { type Preset, qualityPreset } from "@/QualityPicker";
 
 /** One asset of a propose_generation call. src/agent.js has checked it. */
 export type Proposal = {
-  type: Exclude<GeneratePlace["tab"], "creature">;
+  type: GeneratePlace["tab"];
   prompt: string;
   size?: number;
   quality?: Preset;
@@ -25,11 +33,14 @@ export type Proposal = {
   loop?: boolean;
   takes?: number;
   pack?: string;
+  /** The animal a creature is built like. */
+  build?: string;
 };
 
 const types: Record<Proposal["type"], [LucideIcon, Medium]> = {
   prop: [Box, "Prop"],
   character: [Bone, "Character"],
+  creature: [PawPrint, "Creature"],
   motion: [PersonStanding, "Motion"],
   sound: [AudioLines, "Sound"],
 };
@@ -39,7 +50,7 @@ const takesOf = ({ type, takes }: Proposal) => takes ?? (type === "motion" ? 3 :
 const packName = (pack: string) => pack.split("/").at(-1);
 
 function details(item: Proposal) {
-  const { type, size, quality = "standard", auto, seconds, loop, pack } = item;
+  const { type, size, quality = "standard", auto, seconds, loop, pack, build } = item;
   const takes = takesOf(item);
   const parts =
     type === "motion" || type === "sound"
@@ -50,6 +61,7 @@ function details(item: Proposal) {
           type === "sound" && `saved to ${packName(pack!)}`,
         ]
       : [
+          build && `built like a ${build}`,
           `${quality} quality`,
           size && `${size} m`,
           auto ? "built in one go" : "stops for you to pick a picture",
@@ -59,7 +71,17 @@ function details(item: Proposal) {
 
 /** Starts it as its form in Generate would, with the brief and models chosen there. */
 export function startProposal(item: Proposal, library: Library, state: MeshSnapshot) {
-  const { type, prompt, size, quality = "standard", auto = false, seconds = 0, loop, pack } = item;
+  const {
+    type,
+    prompt,
+    size,
+    quality = "standard",
+    auto = false,
+    seconds = 0,
+    loop,
+    pack,
+    build,
+  } = item;
   const resolved = resolveDirection(library, types[type][1], prompt, []);
   const direction = resolved.layers.length ? approved(resolved) : undefined;
   if (type === "sound")
@@ -90,7 +112,8 @@ export function startProposal(item: Proposal, library: Library, state: MeshSnaps
     check: localStorage.getItem("checkAssets") !== "off",
     auto,
     direction,
-    ...(type === "prop" && { size }),
+    ...(type !== "character" && { size }),
+    ...(type === "creature" && { build, ...(build === "hydra" && { heads: 3 }) }),
     ...(type === "character" && {
       assembly: (localStorage.getItem("humanAssembly") as HumanAssembly | null) ?? "freeform",
     }),
@@ -123,7 +146,7 @@ export function GenerationCard({
   const open = items.flatMap((_, index) =>
     started.includes(index) || skipped.includes(index) ? [] : [index],
   );
-  const builds = items.some(({ type }) => type === "prop" || type === "character");
+  const builds = items.some(({ type }) => type !== "motion" && type !== "sound");
   const briefs = new Set(
     items.flatMap(({ type, prompt }) =>
       resolveDirection(library, types[type][1], prompt, []).layers.map(({ name }) => name),

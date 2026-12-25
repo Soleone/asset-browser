@@ -41,7 +41,14 @@ import { GlowField } from "@/GlowField";
 import { FilterSelect } from "@/FilterSelect";
 import { startNote } from "@/loaded-model";
 import { JobProgress } from "@/JobProgress";
-import { draftState, draftTitle, pickedTake, reachedStep, usualSeconds } from "@/mesh-jobs";
+import {
+  draftState,
+  draftTitle,
+  nextWaiting,
+  pickedTake,
+  reachedStep,
+  usualSeconds,
+} from "@/mesh-jobs";
 import { ModelField } from "@/ModelField";
 import { PackField, usePackTarget } from "@/PackTarget";
 import { PictureInput } from "@/PictureInput";
@@ -93,7 +100,7 @@ export function AssetPage({
   refresh,
   visible,
   onClose,
-  onPart,
+  onOther,
   onOpen,
   onAddToProject,
 }: {
@@ -103,7 +110,8 @@ export function AssetPage({
   /** The 3D view only draws while it can be seen. */
   visible: boolean;
   onClose: () => void;
-  onPart: (id: string) => void;
+  /** Opens another asset in place of this one. */
+  onOther: (id: string) => void;
   onOpen: (asset: Asset) => void;
   onAddToProject: (asset: { pack: string; path: string }, label: string) => void;
 }) {
@@ -157,6 +165,7 @@ export function AssetPage({
   const after = draftSteps[draftSteps.indexOf(step) + 1];
   const goesOn = current && after && !draft.pick[after];
   const checking = state.checking.includes(draft.id);
+  const following = nextWaiting(draft, state);
   const labels = takeLabels(choices, step, state);
   // The game mesh on screen no longer matches the fields beside it.
   const outdated =
@@ -189,6 +198,11 @@ export function AssetPage({
           <h1 className="line-clamp-2 text-lg font-semibold text-balance">{draftTitle(draft)}</h1>
           <DirectionProvenance direction={draft.direction} />
         </div>
+        {following && !deleting && (
+          <Button variant="outline" onClick={() => onOther(following.id)}>
+            Next waiting
+          </Button>
+        )}
         {job ? (
           <Button
             variant="outline"
@@ -490,7 +504,7 @@ export function AssetPage({
                 void act(async () => {
                   const { draft: part } = await createPart(draft.id, text);
                   await refresh();
-                  onPart(part.id);
+                  onOther(part.id);
                 })
               }
             />

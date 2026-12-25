@@ -12,6 +12,7 @@ import {
   draftMatches,
   draftState,
   nextStep,
+  nextWaiting,
   reachedStep,
   usualSeconds,
 } from "@/mesh-jobs";
@@ -147,4 +148,16 @@ test("generate.retry: an error or a rejected game mesh counts as failed, until s
     false,
   ]);
   expect(draftFailed(stopped, "working")).toBe(false);
+});
+
+test("generate.next: goes on to the next asset of the kind that waits, round to the start of the list", () => {
+  const drafts = [
+    draft({ id: "first" }),
+    draft({ id: "open" }),
+    draft({ id: "busy" }),
+    draft({ id: "goblin", kind: "character" }),
+  ];
+  const jobs = [{ draft: "busy", state: "running" } as MeshJob];
+  expect(nextWaiting(drafts[1], { drafts, jobs })?.id).toBe("first");
+  expect(nextWaiting(drafts[3], { drafts, jobs })).toBeUndefined();
 });

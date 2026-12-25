@@ -75,6 +75,19 @@ export function ActivityPanel({
       refresh,
       (problem: Error) => setError(problem.message),
     );
+  // Those that wait go first, so none of them starts in between.
+  const stopAll = async () => {
+    setError("");
+    try {
+      for (const { id, medium, state } of [...queued, ...running])
+        if (medium !== "fetch" && state !== "stopping")
+          await (medium === "sound" ? stopGeneration : stopMesh)(id);
+    } catch (problem) {
+      setError((problem as Error).message);
+    } finally {
+      await refresh();
+    }
+  };
   const row = (entry: ActivityEntry) => (
     <ActivityRow
       key={entry.id}
@@ -150,6 +163,11 @@ export function ActivityPanel({
               ]
             : queued.map(row)}
         </ActivityGroup>
+        {[...running, ...queued].filter(({ medium }) => medium !== "fetch").length > 1 && (
+          <Button variant="outline" size="sm" onClick={() => void stopAll()}>
+            Stop everything that is generated
+          </Button>
+        )}
         <ActivityGroup title="Finished">{finished.map(row)}</ActivityGroup>
       </PopoverContent>
     </Popover>

@@ -95,6 +95,8 @@ test('agent.generate: a proposal is checked, and starts nothing', t => {
   // `making` has no way to start anything here, so a proposal that tried would throw.
   assert.match(propose({ type: 'prop', prompt: 'A coffin', size: 2 }, { type: 'motion', prompt: 'A person kneels', seconds: 3 },
     { type: 'sound', prompt: 'Dripping water', seconds: 4, pack }), /until they press Start/);
+  assert.match(propose({ type: 'creature', prompt: 'A cave bear', build: 'bear' }), /until they press Start/);
+  assert.throws(() => propose({ type: 'creature', prompt: 'A cave bear' }), /needs a build/);
   assert.throws(() => propose(), /1 to 8/);
   assert.throws(() => propose({ type: 'prop', prompt: ' ' }), /Enter a prompt/);
   assert.throws(() => propose({ type: 'prop', prompt: 'A coffin', size: 900 }), /longest side/);

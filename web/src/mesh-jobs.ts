@@ -76,6 +76,15 @@ export function draftState(draft: Draft, jobs: MeshJob[]): DraftState {
 
 const failedCheck = (draft: Draft) => pickedTake(draft, "finish")?.review?.ok === false;
 
+/** The next asset of this kind that waits for the user, in the order of the list, and round to its start. */
+export function nextWaiting(draft: Draft, { drafts, jobs }: Pick<MeshSnapshot, "drafts" | "jobs">) {
+  const same = drafts.filter(({ kind }) => kind === draft.kind);
+  const at = same.findIndex(({ id }) => id === draft.id);
+  return [...same.slice(at + 1), ...same.slice(0, at)].find(
+    (other) => draftState(other, jobs) === "waiting",
+  );
+}
+
 /** Something went wrong with it, and nothing works on that yet. */
 export const draftFailed = (draft: Draft, state: DraftState) =>
   state !== "working" && (Boolean(draft.error) || failedCheck(draft));

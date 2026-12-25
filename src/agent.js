@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path';
 import { agentHost } from '@soleone/agent-host';
 import { validSize } from './checks.js';
 import { addList, assetAt, assetIds, changeTags, describe, kinds, packs, picks, pickLists, search, setPick, tagCounts } from './catalog.js';
-import { steps } from './drafts.js';
+import { creatureBuilds, steps } from './drafts.js';
 import { soundRequest } from './generate.js';
 import { motionRequest } from './motion.js';
 
@@ -40,7 +40,7 @@ function linked(link) {
 const links = description => ({ type: 'array', items: { type: 'string' }, description });
 
 /** The same limits as the server's when the user starts it, so the agent hears about a mistake instead of the user. */
-function checkProposal({ type, prompt, size, seconds, loop, takes, pack }, packs) {
+function checkProposal({ type, prompt, size, seconds, loop, takes, pack, build }, packs) {
   if (type === 'sound') {
     soundRequest({ prompt, duration: Number(seconds), takes, pack });
     if (!packs.list().some(each => each.pack === pack)) throw new Error('Choose a pack id from customPacks in list_packs');
@@ -48,6 +48,7 @@ function checkProposal({ type, prompt, size, seconds, loop, takes, pack }, packs
   else {
     if (!prompt.trim() || prompt.length > 2000) throw new Error('Enter a prompt of 1 to 2000 characters');
     if (size !== undefined && !validSize(size)) throw new Error('Choose a longest side of up to 100 meters, or none to have it estimated');
+    if (type === 'creature' && !Object.hasOwn(creatureBuilds, build)) throw new Error('A creature needs a build from the list');
   }
 }
 
@@ -191,11 +192,12 @@ export function catalogTools(db, previewDir, embedder, selection, making) {
       description: 'Propose new assets to generate, as a card the user starts, changes or ignores. Generates nothing by itself.',
       inputSchema: { type: 'object', additionalProperties: false, required: ['items'], properties: {
         items: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'object', additionalProperties: false, required: ['type', 'prompt'], properties: {
-          type: { type: 'string', enum: ['prop', 'character', 'motion', 'sound'] },
+          type: { type: 'string', enum: ['prop', 'character', 'creature', 'motion', 'sound'] },
           prompt: { type: 'string', description: 'One asset. A motion is one sentence about what a person does.' },
-          size: { type: 'number', description: 'Prop only: its longest side in meters. Leave out to have it estimated.' },
-          quality: { type: 'string', enum: ['draft', 'standard', 'high'], default: 'standard', description: 'Prop or character only.' },
-          auto: { type: 'boolean', default: false, description: 'Prop or character only: build it in one go. Otherwise it waits for the user to pick a picture. Only when they ask not to be stopped.' },
+          size: { type: 'number', description: 'Prop or creature only: its longest side in meters. Leave out to have it estimated.' },
+          quality: { type: 'string', enum: ['draft', 'standard', 'high'], default: 'standard', description: 'Not for a motion or sound.' },
+          auto: { type: 'boolean', default: false, description: 'Not for a motion or sound: build it in one go. Otherwise it waits for the user to pick a picture. Only when they ask not to be stopped.' },
+          build: { type: 'string', enum: Object.keys(creatureBuilds), description: 'Needed for a creature: the animal whose body it has, also when it is a monster. People and humanoid monsters are characters.' },
           seconds: { type: 'number', description: 'Needed for a motion, 2 to 6 whole seconds, and a sound, 0.5 to 30.' },
           loop: { type: 'boolean', default: false, description: 'Motion only: ends as it starts, for a walk or an idle.' },
           takes: { type: 'integer', minimum: 1, maximum: 4, description: 'Motion or sound only. A motion makes 3 unless told otherwise, a sound 1.' },

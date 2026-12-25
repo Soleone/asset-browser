@@ -49,7 +49,7 @@ export function GenerateMesh({
           refresh={refresh}
           visible={visible}
           onClose={() => onAsset()}
-          onPart={onAsset}
+          onOther={onAsset}
           onOpen={onOpen}
           onAddToProject={onAddToProject}
         />

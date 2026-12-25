@@ -11,7 +11,7 @@ const state = {
     mesh: [model("trellis2")],
     motion: [],
   },
-  triangleLimits: { prop: [5000, 75000], character: [30000, 120000] },
+  triangleLimits: { prop: [5000, 75000], character: [30000, 120000], creature: [10000, 40000] },
 } as unknown as MeshSnapshot;
 const library = emptyLibrary();
 library.Project = saveBrief(library.Project, {
@@ -64,4 +64,12 @@ test("agent.generate: a started sound is saved to its pack", async () => {
     duration: 4,
     takes: 1,
   });
+});
+
+test("agent.generate: a creature keeps the body the agent chose", async () => {
+  await startProposal({ type: "creature", prompt: "A cave bear", build: "bear" }, library, state);
+  expect(sent).toHaveBeenLastCalledWith(
+    "/api/drafts",
+    expect.objectContaining({ kind: "creature", build: "bear", triangles: 20000 }),
+  );
 });
