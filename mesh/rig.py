@@ -615,7 +615,18 @@ for side, found in mittens.items():
 
 # Adjacent vertices on loose clothing can pick opposite legs from the nearest surface. Blend along
 # mesh edges, never across the gap between two limbs. Limit influences before measuring and exporting.
-smooth_weights(repeat=8)
+smooth_weights(repeat=2)
+digits = {character.vertex_groups[b.name].index for side in ("l", "r") for b in armature.data.bones[f"hand_{side}"].children_recursive
+          if b.name in character.vertex_groups}
+lightly = [{g.group: g.weight for g in v.groups} for v in character.data.vertices]
+smooth_weights(repeat=6)
+# That much would spread every finger joint over its neighbours, and the fingers couldn't close anymore.
+for v, light in zip(character.data.vertices, lightly):
+    share = min(sum(weight for group, weight in light.items() if group in digits), 1)
+    if share:
+        heavy = {g.group: g.weight for g in v.groups}
+        for group in light.keys() | heavy.keys():
+            character.vertex_groups[group].add([v.index], share * light.get(group, 0) + (1 - share) * heavy.get(group, 0), "REPLACE")
 bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
 bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=8)
 bpy.ops.object.vertex_group_normalize_all(lock_active=False)
