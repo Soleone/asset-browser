@@ -1,4 +1,3 @@
-import type { Adjust, Place } from "@/gear/places";
 export const SHOWCASE = import.meta.env.MODE === "showcase";
 
 export type Asset = {
@@ -1122,20 +1121,6 @@ export const loadMotionSets = () => api<{ sets: MotionSet[] }>("/api/motion-sets
 /** Replaces the set of that name. Without clips the set is removed. */
 export const saveMotionSet = (set: MotionSet) =>
   api<{ sets: MotionSet[] }>("/api/motion-sets", set);
-
-/** An item on a character, on one of its places, as someone moved it there. gone: its pack left the catalog. */
-export type Worn = {
-  place: Place;
-  pack: string;
-  path: string;
-  name: string;
-  adjust: Adjust;
-  gone?: true;
-};
-export type Outfit = { name: string; worn: Worn[] };
-export const loadOutfits = () => api<{ outfits: Outfit[] }>("/api/outfits");
-/** Replaces the outfit of that name. Without items it is removed. */
-export const saveOutfit = (outfit: Outfit) => api<{ outfits: Outfit[] }>("/api/outfits", outfit);
 
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

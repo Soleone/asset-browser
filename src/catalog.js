@@ -11,7 +11,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.SUPPLYDROP_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'supplydrop', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 10;
+const schemaVersion = 9;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -106,15 +106,6 @@ function migrate(db) {
       pack TEXT NOT NULL,
       path TEXT NOT NULL,
       PRIMARY KEY(name, role)
-    );
-    -- What a character holds and wears, one item for each place such as hand_r, and how it was moved there.
-    CREATE TABLE IF NOT EXISTS outfits (
-      name TEXT NOT NULL,
-      place TEXT NOT NULL,
-      pack TEXT NOT NULL,
-      path TEXT NOT NULL,
-      adjust TEXT NOT NULL,
-      PRIMARY KEY(name, place)
     );
     CREATE TABLE IF NOT EXISTS pack_preferences (
       pack TEXT NOT NULL PRIMARY KEY,
@@ -999,28 +990,6 @@ export function setPick(db, { list, pack, path, picked }) {
   if (!picked) return db.prepare('DELETE FROM picks WHERE list = ? AND pack = ? AND path = ?').run(list, pack, path).changes > 0;
   if (!db.prepare('SELECT 1 FROM assets WHERE pack = ? AND path = ?').get(pack, path)) throw new Error(`Unknown asset: ${path}`);
   return db.prepare('INSERT OR IGNORE INTO picks(list, pack, path) VALUES (?, ?, ?)').run(list, pack, path).changes > 0;
-}
-
-// Every outfit by name. An item whose pack is gone keeps its row and says so.
-export function outfits(db) {
-  const rows = db.prepare(`SELECT o.name AS outfit, o.place, o.pack, o.path, o.adjust, a.name FROM outfits o
-    LEFT JOIN assets a ON a.pack = o.pack AND a.path = o.path ORDER BY o.name COLLATE NOCASE, o.name, o.rowid`).all();
-  return Object.entries(Object.groupBy(rows, row => row.outfit)).map(([name, items]) => ({ name,
-    worn: items.map(({ place, pack, path, adjust, name }) => ({ place, pack, path, name: name ?? path, adjust: JSON.parse(adjust), ...name === null && { gone: true } })) }));
-}
-
-// Replaces the outfit with these items, each { place, pack, path, adjust }. Without items the outfit is gone.
-export function saveOutfit(db, name, worn) {
-  if (!nonempty(name)) throw new Error('Expected an outfit name');
-  const known = db.prepare('SELECT 1 FROM assets WHERE pack = ? AND path = ?');
-  const add = db.prepare('INSERT INTO outfits(name, place, pack, path, adjust) VALUES (?, ?, ?, ?, ?)');
-  transaction(db, () => {
-    db.prepare('DELETE FROM outfits WHERE name = ?').run(name.trim());
-    for (const { place, pack, path, adjust } of worn) {
-      if (!known.get(pack, path)) throw new Error(`Unknown asset: ${path}`);
-      add.run(name.trim(), place, pack, path, JSON.stringify(adjust));
-    }
-  });
 }
 
 // Every set of clips that play together, by name.

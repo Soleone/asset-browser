@@ -5,7 +5,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { catalogAgent } from './agent.js';
-import { addList, addPicks, assetAt, changeTags, coverage, describe, embedAssets, fitting, kinds, links, mannequin, motionSets, outfits, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, saveOutfit, search,
+import { addList, addPicks, assetAt, changeTags, coverage, describe, embedAssets, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
   setLabels, setPick, similar, tagCounts, usedLabels } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setInProject } from './fetch.js';
@@ -215,16 +215,6 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const name = url.searchParams.get('project');
     const project = name && listedProject(db, name);
     return sendJson(res, 200, { sets: motionSets(db).map(set => project ? setInProject(db, set, project) : set) });
-  }
-  if (url.pathname === '/api/outfits') {
-    if (req.method === 'POST') {
-      const { name, worn } = await readJson(req);
-      const complete = item => ['place', 'pack', 'path'].every(key => typeof item?.[key] === 'string')
-        && ['slide', 'turn', 'size'].every(key => Number.isFinite(item.adjust?.[key])) && typeof item.adjust.flip === 'boolean';
-      if (!Array.isArray(worn) || !worn.every(complete)) throw new Error('Expected worn items, each with place, pack, path and adjust');
-      saveOutfit(db, name, worn);
-    }
-    return sendJson(res, 200, { outfits: outfits(db) });
   }
   if (req.method === 'GET' && url.pathname === '/api/tags') {
     return sendJson(res, 200, { tags: tagCounts(db, { ai: url.searchParams.get('ai') === '1' }) });
