@@ -514,7 +514,7 @@ function computeSteps(row, ownMedia, metadata, recorded) {
 }
 
 // Hydrates a page of asset ids in 4 batched queries instead of N+1 queries with correlated subqueries.
-function hydrateAssets(db, previewDir, ids, { direct, project, withAnimation = [] } = {}) {
+function hydrateAssets(db, previewDir, ids, { direct, project, withAnimation = [], withAnimations = true } = {}) {
   if (!ids.length) return [];
   const jsonIds = JSON.stringify(ids);
   const rows = db.prepare(`SELECT ${rawColumns} FROM assets a WHERE a.id IN (SELECT value FROM json_each(?))`).all(jsonIds);
@@ -575,7 +575,7 @@ function hydrateAssets(db, previewDir, ids, { direct, project, withAnimation = [
       media: resolvedMedia.map(entry => ({ ...entry, file: join(previewDir, entry.file) })),
     };
     const full = { ...asset, text: describe(asset).text, ...(project && { inProject: project.has(id) }) };
-    results.push(full.kind === 'skeletal-mesh' && full.metadata.Skeleton ? { ...full, animations: animations(full.metadata.Skeleton) } : full);
+    results.push(withAnimations && full.kind === 'skeletal-mesh' && full.metadata.Skeleton ? { ...full, animations: animations(full.metadata.Skeleton) } : full);
   }
   return results;
 }
@@ -902,38 +902,49 @@ export function assetAt(db, pack, path, previewDir) {
 // Packages that are not catalog assets (skeletons, material functions) come back as { path, name } only.
 // mesh is the skeletal mesh an animation plays on by default, its own pack's first.
 // Every look of a generated mesh, the original first. Empty when it has only one.
-function skins(db, pack, path) {
+function skinIds(db, pack, path) {
   const original = "coalesce(json_extract(source, '$.generated.skinOf.master'), json_extract(source, '$.generated.master.id'))";
   const master = db.prepare(`SELECT ${original} AS master FROM assets WHERE pack = ? AND path = ?`).get(pack, path)?.master;
   if (!master) return [];
   // All generated packs lie in one folder, which starts their ids.
-  const found = db.prepare(`SELECT ${columns} FROM assets a WHERE pack > ?1 AND pack < ?1 || char(0x10ffff) AND ${original} = ?2
+  const found = db.prepare(`SELECT id FROM assets a WHERE pack > ?1 AND pack < ?1 || char(0x10ffff) AND ${original} = ?2
     ORDER BY json_extract(source, '$.generated.skinOf.master') IS NOT NULL, json_extract(source, '$.generated.createdAt')`)
     .all(pack.slice(0, pack.lastIndexOf('/') + 1), master);
-  return found.length > 1 ? found : [];
+  return found.length > 1 ? found.map(row => row.id) : [];
 }
 
 export function links(db, pack, path, previewDir) {
-  const get = db.prepare(`SELECT ${columns} FROM assets a WHERE pack = ? AND path = ?`);
-  const resolve = packageName => {
-    const row = get.get(pack, `${packageName}.${leaf(packageName)}`);
-    return row ? present(previewDir, row) : { path: packageName, name: leaf(packageName) };
-  };
   const packageName = packageOf(path);
   const { skeleton, kind } = db.prepare(`SELECT json_extract(source, '$.Skeleton') AS skeleton, kind FROM assets WHERE pack = ? AND path = ?`)
     .get(pack, path) ?? {};
-  const fitting = kind === 'animation' && skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'skeletal-mesh'
+  const fitting = kind === 'animation' && skeleton ? db.prepare(`SELECT id, pack, path, name, source, media FROM assets a WHERE kind = 'skeletal-mesh'
     AND json_extract(source, '$.Skeleton') = ? AND media LIKE '%"model"%' ORDER BY pack != ?, pack`).all(skeleton, pack) : [];
   const [mesh = null] = byDefault(db, fitting.filter(row => row.pack === fitting[0]?.pack));
+  const animIds = kind === 'animation' && skeleton ? db.prepare(`SELECT id FROM assets a WHERE kind = 'animation' AND json_extract(source, '$.Skeleton') = ?
+    AND NOT (pack = ? AND path = ?) ORDER BY pack != ?, pack, path`).all(skeleton, pack, path, pack).map(row => row.id) : [];
+  const skins = skinIds(db, pack, path);
+  const usesPkgs = db.prepare('SELECT uses AS p FROM package_uses WHERE pack = ? AND package = ? ORDER BY p').all(pack, packageName).map(r => r.p);
+  const usedByPkgs = db.prepare('SELECT package AS p FROM package_uses WHERE pack = ? AND uses = ? ORDER BY p').all(pack, packageName).map(r => r.p);
+  const depPaths = [...new Set([...usesPkgs, ...usedByPkgs].map(p => `${p}.${leaf(p)}`))];
+  const pathToId = depPaths.length
+    ? new Map(db.prepare('SELECT path, id FROM assets WHERE pack = ? AND path IN (SELECT value FROM json_each(?))')
+        .all(pack, JSON.stringify(depPaths)).map(row => [row.path, row.id]))
+    : new Map();
+  const uniqueIds = [...new Set([...(mesh ? [mesh.id] : []), ...animIds, ...skins, ...pathToId.values()])];
+  const hydrated = hydrateAssets(db, previewDir, uniqueIds, { withAnimations: false });
+  const byId = new Map(uniqueIds.map((id, i) => [id, hydrated[i]]));
+  const resolve = packagePath => {
+    const id = pathToId.get(`${packagePath}.${leaf(packagePath)}`);
+    return id !== undefined ? byId.get(id) : { path: packagePath, name: leaf(packagePath) };
+  };
   return {
-    mesh: mesh ? present(previewDir, mesh) : null,
+    mesh: mesh ? byId.get(mesh.id) : null,
     skeleton: skeleton ?? null,
     // The other animations on an animation's skeleton, in any pack, its own pack's first.
-    animations: kind === 'animation' && skeleton ? db.prepare(`SELECT ${columns} FROM assets a WHERE kind = 'animation' AND json_extract(source, '$.Skeleton') = ?
-      AND NOT (pack = ? AND path = ?) ORDER BY pack != ?, pack, path`).all(skeleton, pack, path, pack).map(row => present(previewDir, row)) : [],
-    skins: skins(db, pack, path).map(row => present(previewDir, row)),
-    uses: db.prepare('SELECT uses AS p FROM package_uses WHERE pack = ? AND package = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
-    usedBy: db.prepare('SELECT package AS p FROM package_uses WHERE pack = ? AND uses = ? ORDER BY p').all(pack, packageName).map(r => resolve(r.p)),
+    animations: animIds.map(id => byId.get(id)),
+    skins: skins.map(id => byId.get(id)),
+    uses: usesPkgs.map(resolve),
+    usedBy: usedByPkgs.map(resolve),
   };
 }
 
@@ -998,12 +1009,22 @@ export function fitting(db, pack, path, previewDir) {
     FROM assets a WHERE pack = ? AND path = ?`).get(pack, path) ?? {};
   if (kind !== 'animation' && kind !== 'skeletal-mesh') return { rig: null, fits: [] };
   const [other, role] = kind === 'animation' ? ['skeletal-mesh', 'model'] : ['animation', 'animation'];
-  const rows = db.prepare(`SELECT * FROM (SELECT a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, ${rigOf('a')} AS rig,
-      (SELECT legs FROM rigs r WHERE r.pack = a.pack AND r.skeleton = json_extract(a.source, '$.Skeleton')) AS legs FROM assets a
-    WHERE a.kind = ? AND a.media LIKE ? AND ${notComposite('a')}
-      AND (a.pack = ? OR a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1)))
-    WHERE json_extract(source, '$.Skeleton') = ? OR (rig IS NOT NULL AND ? IS NOT NULL)`)
-    .all(other, `%"${role}"%`, pack, skeleton, rig).map(row => ({ ...row, metadata: JSON.parse(row.source) }));
+  const rigExpr = `CASE WHEN json_extract(a.source, '$.generated.kind') = 'motion' OR json_extract(a.source, '$.previewRig') = 'manny' THEN 'ue5' ELSE r.rig END`;
+  const rows = (rig !== null && rig !== undefined
+    ? db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, ${rigExpr} AS rig, r.legs AS legs
+      FROM assets a LEFT JOIN rigs r ON r.pack = a.pack AND r.skeleton = json_extract(a.source, '$.Skeleton')
+      WHERE a.kind = ? AND a.media LIKE ? AND ${notComposite('a')}
+        AND (a.pack = ? OR a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1))
+        AND (json_extract(a.source, '$.Skeleton') = ? OR json_extract(a.source, '$.generated.kind') = 'motion' OR json_extract(a.source, '$.previewRig') = 'manny' OR r.rig IS NOT NULL)`)
+      .all(other, `%"${role}"%`, pack, skeleton)
+    : skeleton
+      ? db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, ${rigExpr} AS rig, r.legs AS legs
+        FROM assets a LEFT JOIN rigs r ON r.pack = a.pack AND r.skeleton = json_extract(a.source, '$.Skeleton')
+        WHERE json_extract(a.source, '$.Skeleton') = ? AND a.kind = ? AND a.media LIKE ? AND ${notComposite('a')}
+          AND (a.pack = ? OR a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1))`)
+        .all(skeleton, other, `%"${role}"%`, pack)
+      : []
+  ).map(row => ({ ...row, metadata: JSON.parse(row.source) }));
   const first = kind === 'animation' ? defaultMesh(db, { pack, skeleton, rig }) : null;
   const order = [row => row.pack === first?.pack && row.path === first.path, row => kind === 'skeletal-mesh' && row.pack === pack,
     row => row.metadata.generated, row => row.pack === pack, row => row.metadata.Skeleton === skeleton, row => row.rig === rig, () => true];
@@ -1023,21 +1044,32 @@ export function fitting(db, pack, path, previewDir) {
 export function scene(db, pack, path, previewDir, chosen = null) {
   readRigs(db, previewDir);
   const get = db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, ${media} AS media, a.previews, ${rigOf('a')} AS rig FROM assets a WHERE a.pack = ? AND a.path = ?`);
+  const getMeta = db.prepare('SELECT source, media, previews FROM assets WHERE pack = ? AND path = ?');
   const file = (row, role) => {
     const entry = row && JSON.parse(row.media).find(m => m.role === role);
     return entry ? join(previewDir, entry.file) : null;
   };
   // Some packs (Paragon) forbid exporting their textures, so the 256 px thumbnail Unreal drew stands in.
   const image = row => file(row, 'texture') ?? (row && JSON.parse(row.previews)[0] ? join(previewDir, JSON.parse(row.previews)[0]) : null);
+  const mapCache = new Map();
   const maps = (from, materialPath) => {
-    const row = get.get(from, materialPath);
+    const key = `${from}\0${materialPath}`;
+    if (mapCache.has(key)) return mapCache.get(key);
+    mapCache.set(key, {});
+    const row = getMeta.get(from, materialPath);
     if (!row) return {};
     const baked = file(row, 'material');
-    if (baked) return { material: baked };
+    if (baked) {
+      const result = { material: baked };
+      mapCache.set(key, result);
+      return result;
+    }
     const { parent, textureMaps = {} } = JSON.parse(row.source);
-    const own = Object.entries(textureMaps).map(([map, texture]) => [map, image(get.get(from, texture))])
+    const own = Object.entries(textureMaps).map(([map, texture]) => [map, image(getMeta.get(from, texture))])
       .filter(([, texture]) => texture);
-    return { ...parent && maps(from, parent), ...Object.fromEntries(own) };
+    const result = { ...parent && maps(from, parent), ...Object.fromEntries(own) };
+    mapCache.set(key, result);
+    return result;
   };
   const asset = get.get(pack, path);
   if (!asset) throw new Error(`No asset ${path} in pack ${pack}`);
@@ -1173,14 +1205,17 @@ export function changeTags(db, assets, { add = [], remove = [] }, previewDir) {
   const get = db.prepare('SELECT * FROM assets WHERE pack = ? AND path = ?');
   const insert = db.prepare('INSERT OR IGNORE INTO user_tags(pack, path, tag) VALUES (?, ?, ?)');
   const drop = db.prepare('DELETE FROM user_tags WHERE pack = ? AND path = ? AND tag = ?');
-  return transaction(db, () => assets.map(({ pack, path }) => {
-    const row = get.get(pack, path);
-    if (!row) throw new Error(`Unknown asset: ${path}`);
-    for (const tag of added) insert.run(pack, path, tag);
-    for (const tag of removed) drop.run(pack, path, tag);
-    refreshSearch(db, row);
-    return assetAt(db, pack, path, previewDir);
-  }));
+  return transaction(db, () => {
+    const ids = assets.map(({ pack, path }) => {
+      const row = get.get(pack, path);
+      if (!row) throw new Error(`Unknown asset: ${path}`);
+      for (const tag of added) insert.run(pack, path, tag);
+      for (const tag of removed) drop.run(pack, path, tag);
+      refreshSearch(db, row);
+      return row.id;
+    });
+    return hydrateAssets(db, previewDir, ids, { withAnimations: false });
+  });
 }
 
 // Each tag with how many assets have it, most used first: yours, or the labeler's with ai.
@@ -1199,15 +1234,18 @@ export function setLabels(db, project, assets, previewDir) {
     ON CONFLICT(pack, path, project) DO UPDATE SET label = excluded.label, labeledAt = excluded.labeledAt WHERE label != excluded.label`);
   const drop = db.prepare('DELETE FROM asset_labels WHERE pack = ? AND path = ? AND project = ?');
   const now = new Date().toISOString();
-  return transaction(db, () => assets.map(({ pack, path, label }) => {
-    const row = get.get(pack, path);
-    if (!row) throw new Error(`Unknown asset: ${path}`);
-    const text = label.trim().replace(/\s+/g, ' ');
-    if (text) save.run(pack, path, project, text, now);
-    else drop.run(pack, path, project);
-    refreshSearch(db, row);
-    return assetAt(db, pack, path, previewDir);
-  }));
+  return transaction(db, () => {
+    const ids = assets.map(({ pack, path, label }) => {
+      const row = get.get(pack, path);
+      if (!row) throw new Error(`Unknown asset: ${path}`);
+      const text = label.trim().replace(/\s+/g, ' ');
+      if (text) save.run(pack, path, project, text, now);
+      else drop.run(pack, path, project);
+      refreshSearch(db, row);
+      return row.id;
+    });
+    return hydrateAssets(db, previewDir, ids, { withAnimations: false });
+  });
 }
 
 // Every label used in any project, the one used last first.

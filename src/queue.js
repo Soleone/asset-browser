@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses, workRevision } from './catalog.js';
 import { hearSounds } from './sounds.js';
 import { folders, scanFolders } from './folders.js';
-import { packStepCounts, pending, redo, redoneFirst, stateOf } from './steps.js';
+import { pending, redo, redoneFirst, scanStepStates, stateOf, steps as allSteps } from './steps.js';
 import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
@@ -181,18 +181,35 @@ function stageProgress(workspace) {
 }
 
 export function queueStatus(db, analyzers, embedder) {
-  const done = `${stateOf('label')} = 'done'`;
-  const packs = db.prepare(`SELECT q.id AS listingId, q.title, q.url AS fabUrl, q.engine AS engineVersion,
-    q.state, q.workspace, q.error, nullif(q.estimatedBytes, 0) AS bytes, count(a.id) AS assets,
-    count(a.id) FILTER (WHERE a.previewKey <> '') AS withPreviews,
-    coalesce(sum((SELECT sum(m.value ->> 'bytes') FROM json_each(a.media) m)), 0) AS mediaBytes,
-    count(a.id) FILTER (WHERE ${done} AND a.caption <> '') AS analyzed,
-    count(a.id) FILTER (WHERE ${done} AND a.caption = '') AS unusable
-    FROM fab_queue q LEFT JOIN assets a ON a.pack = q.id GROUP BY q.id ORDER BY q.rowid`).all();
+  const stepNames = Object.keys(allSteps);
+  const packs = db.prepare(`SELECT id AS listingId, title, url AS fabUrl, engine AS engineVersion,
+    state, workspace, error, nullif(estimatedBytes, 0) AS bytes FROM fab_queue ORDER BY rowid`).all()
+    .map(row => ({ ...row, assets: 0, withPreviews: 0, mediaBytes: 0, analyzed: 0, unusable: 0 }));
+  const packById = new Map(packs.map(pack => [pack.listingId, pack]));
+  const analyzedBy = new Map();
+  const byPack = {};
+  let toLabelCount = 0;
+  scanStepStates(db, embedder, (row, states, mediaBytes) => {
+    const counts = byPack[row.pack] ??= Object.fromEntries(stepNames.map(step => [step, {}]));
+    for (const step of stepNames) counts[step][states[step]] = (counts[step][states[step]] ?? 0) + 1;
+    const pack = packById.get(row.pack);
+    if (pack) {
+      pack.assets++;
+      if (row.previewKey !== '') pack.withPreviews++;
+      pack.mediaBytes += mediaBytes;
+      if (states.label === 'done') {
+        if (row.caption !== '') pack.analyzed++;
+        else pack.unusable++;
+      }
+    }
+    if (row.analyzer && row.caption !== '') analyzedBy.set(row.analyzer, (analyzedBy.get(row.analyzer) ?? 0) + 1);
+    if ((!pack || pack.state === 'indexed' || pack.state === 'imported')
+      && (states.label === 'missing' || states.label === 'stale')) toLabelCount++;
+  });
+  const pauseStmt = db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?');
   const vision = analyzers.map(analyzer => ({ analyzer,
-    analyzed: db.prepare("SELECT count(*) AS n FROM assets WHERE analyzer = ? AND caption <> ''").get(analyzer).n,
-    pause: db.prepare('SELECT resetAt, reason FROM vision_pause WHERE analyzer = ?').get(analyzer) ?? null }));
-  const byPack = packStepCounts(db, embedder);
+    analyzed: analyzedBy.get(analyzer) ?? 0,
+    pause: pauseStmt.get(analyzer) ?? null }));
   for (const pack of packs) {
     pack.phase = packPhase(pack);
     pack.steps = byPack[pack.listingId] ?? {};
@@ -214,7 +231,7 @@ export function queueStatus(db, analyzers, embedder) {
     failed: stageable.filter(pack => pack.phase === 'retry').length, listingOnly: packs.length - stageable.length,
     assets: packs.reduce((n, pack) => n + pack.assets, 0),
     labeled: packs.reduce((n, pack) => n + pack.analyzed + pack.unusable, 0),
-    toLabel: db.prepare(`SELECT count(*) AS n FROM assets a ${labelable}`).get().n };
+    toLabel: toLabelCount };
   return { summary, steps, vision, packs, folders: sources };
 }
 

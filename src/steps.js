@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Each import step makes something from an asset's input: a render from its exported model, a label from its picture,
 // a search vector from its text. asset_steps records which input and producer each result came from, so every asset
 // has an explicit state per step:
@@ -54,16 +56,69 @@ export function initSteps(db) {
     WHERE EXISTS (SELECT 1 FROM json_each(a.media) WHERE value ->> '$.role' = 'render') AND ${steps.render.input} IS NOT NULL;`);
 }
 
+function stateFor(input, version, recorded) {
+  if (input === null || input === undefined) return 'none';
+  if (!recorded) return 'missing';
+  if (recorded.input !== input || (version && recorded.producer !== version)) return 'stale';
+  if (recorded.error !== null && recorded.error !== undefined) return 'failed';
+  return 'done';
+}
+
+// Streams assets and asset_steps in primary-key order (O(1) extra memory) to evaluate every step state without
+// correlated subqueries, json_each, or SQLite-to-JS UDF crossings.
+export function scanStepStates(db, embedder, onAsset) {
+  const assetIt = db.prepare(`SELECT id, pack, kind, path, name, caption, tags, previewKey, media, analyzer,
+    source ->> '$.generated.prompt' AS prompt FROM assets ORDER BY id`).iterate();
+  const stepIt = db.prepare('SELECT asset, step, input, producer, error FROM asset_steps ORDER BY asset').iterate();
+  const recorded = { render: null, label: null, embed: null, similar: null, listen: null };
+  let stepNext = stepIt.next();
+  try {
+    for (const row of assetIt) {
+      recorded.render = recorded.label = recorded.embed = recorded.similar = recorded.listen = null;
+      while (!stepNext.done && stepNext.value.asset < row.id) stepNext = stepIt.next();
+      while (!stepNext.done && stepNext.value.asset === row.id) {
+        recorded[stepNext.value.step] = stepNext.value;
+        stepNext = stepIt.next();
+      }
+      const media = row.media === '[]' ? [] : JSON.parse(row.media);
+      let renderInput = row.kind === 'material' ? row.path : null;
+      let audioInput = null;
+      let mediaBytes = 0;
+      if (media.length) {
+        let renderFiles;
+        for (const entry of media) {
+          if (entry.bytes != null) mediaBytes += Number(entry.bytes) || 0;
+          if (row.kind !== 'material' && (entry.role === 'model' || entry.role === 'animation') && entry.file != null) {
+            (renderFiles ??= []).push(entry.file);
+          }
+          if (audioInput === null && entry.role === 'audio' && entry.file != null) audioInput = entry.file;
+        }
+        if (renderFiles) renderInput = renderFiles.join(':');
+      }
+      const embedInput = createHash('sha1').update(`${row.name}\0${row.caption}\0${row.tags}${row.prompt ?? ''}`).digest('hex');
+      const states = {
+        render: stateFor(renderInput, steps.render.version, recorded.render),
+        label: stateFor(row.previewKey || null, undefined, recorded.label),
+        embed: stateFor(embedInput, embedder, recorded.embed),
+        similar: stateFor(audioInput, steps.similar.version, recorded.similar),
+        listen: stateFor(audioInput, steps.listen.version, recorded.listen),
+      };
+      onAsset(row, states, mediaBytes);
+    }
+  } finally {
+    assetIt.return?.();
+    stepIt.return?.();
+  }
+}
+
 // How many of each pack's assets are in each state, per step, from one pass over the catalog.
 export function packStepCounts(db, embedder) {
   const names = Object.keys(steps);
   const counts = {};
-  for (const row of db.prepare(`SELECT pack, ${names.map(step => `"${step}"`).join(', ')}, count(*) AS n FROM (SELECT a.pack,
-    ${names.map(step => `${stateOf(step, step === 'embed' ? embedder : undefined)} AS "${step}"`).join(', ')} FROM assets a)
-    GROUP BY ${names.map((_, i) => i + 1).concat(names.length + 1).join(', ')}`).all()) {
+  scanStepStates(db, embedder, (row, states) => {
     const pack = counts[row.pack] ??= Object.fromEntries(names.map(step => [step, {}]));
-    for (const step of names) pack[step][row[step]] = (pack[step][row[step]] ?? 0) + row.n;
-  }
+    for (const step of names) pack[step][states[step]] = (pack[step][states[step]] ?? 0) + 1;
+  });
   return counts;
 }
 

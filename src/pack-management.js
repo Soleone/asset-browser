@@ -33,16 +33,18 @@ async function cacheEntries(cacheRoot) {
   let entries;
   try { entries = await readdir(cacheRoot, { withFileTypes: true }); }
   catch { return null; }
+  const dirs = entries.filter(entry => entry.isDirectory() && fabId.test(entry.name));
   const entriesByPack = new Map();
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !fabId.test(entry.name)) continue;
-    const path = join(cacheRoot, entry.name);
-    try {
-      const files = await readdir(path, { withFileTypes: true });
-      const archives = files.filter(file => file.isFile() && /\.zip$/i.test(file.name));
-      const info = await Promise.all(archives.map(file => fileInfo(join(path, file.name))));
-      entriesByPack.set(entry.name, info.some(file => file?.isFile() && file.size > 0) ? path : null);
-    } catch { entriesByPack.set(entry.name, null); }
+  for (let start = 0; start < dirs.length; start += 32) {
+    await Promise.all(dirs.slice(start, start + 32).map(async entry => {
+      const path = join(cacheRoot, entry.name);
+      try {
+        const files = await readdir(path, { withFileTypes: true });
+        const archives = files.filter(file => file.isFile() && /\.zip$/i.test(file.name));
+        const info = await Promise.all(archives.map(file => fileInfo(join(path, file.name))));
+        entriesByPack.set(entry.name, info.some(file => file?.isFile() && file.size > 0) ? path : null);
+      } catch { entriesByPack.set(entry.name, null); }
+    }));
   }
   return entriesByPack;
 }

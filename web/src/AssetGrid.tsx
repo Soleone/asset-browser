@@ -39,6 +39,7 @@ export function AssetPicture({ draft }: { draft: Draft }) {
       src={takeUrl(draft.id, take.id, "picture")}
       alt=""
       loading="lazy"
+      decoding="async"
       className="size-full object-contain"
     />
   ) : (
@@ -71,15 +72,29 @@ export function AssetGrid({
   const [words, setWords] = useState("");
   const [retrying, setRetrying] = useState(false);
   const [shown, setShown] = useState(PAGE);
+  const activeByDraft = new Map<string, (typeof state.jobs)[number]>();
+  for (const job of state.jobs) {
+    if (job.draft && !job.endedAt && !activeByDraft.has(job.draft))
+      activeByDraft.set(job.draft, job);
+  }
   const assets = state.drafts
     .filter((draft) => draft.kind === kind && draftMatches(draft, words.trim()))
     .map((draft) => ({ draft, at: draftState(draft, state.jobs) }));
-  const inFilter = (value: typeof filter) =>
-    assets.filter(
-      ({ draft, at }) =>
-        value === "all" || (value === "failed" ? draftFailed(draft, at) : at === value),
-    );
-  const matching = inFilter(filter);
+  const counts: Record<(typeof filters)[number]["value"], number> = {
+    all: assets.length,
+    waiting: 0,
+    working: 0,
+    saved: 0,
+    failed: 0,
+  };
+  const matching: typeof assets = [];
+  for (const entry of assets) {
+    counts[entry.at]++;
+    const failed = draftFailed(entry.draft, entry.at);
+    if (failed) counts.failed++;
+    if (filter === "all" || (filter === "failed" ? failed : entry.at === filter))
+      matching.push(entry);
+  }
   const retryAll = async () => {
     onError("");
     setRetrying(true);
@@ -135,9 +150,7 @@ export function AssetGrid({
               {filters.map(({ value, label }) => (
                 <TabsTrigger key={value} value={value}>
                   {label}
-                  <span className="text-muted-foreground tabular-nums">
-                    {inFilter(value).length}
-                  </span>
+                  <span className="text-muted-foreground tabular-nums">{counts[value]}</span>
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -172,7 +185,7 @@ export function AssetGrid({
       ) : (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-5">
           {matching.slice(0, shown).map(({ draft, at }) => {
-            const job = state.jobs.find((entry) => entry.draft === draft.id && !entry.endedAt);
+            const job = activeByDraft.get(draft.id);
             return (
               <li key={draft.id}>
                 <button

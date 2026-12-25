@@ -249,9 +249,11 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     if (!Array.isArray(assets) || assets.some(asset => typeof asset?.pack !== 'string' || typeof asset.path !== 'string')) {
       throw new Error('Selection needs an array of assets with pack and path');
     }
+    const findName = db.prepare('SELECT name FROM assets WHERE pack = ? AND path = ?');
     selection.current = assets.map(({ pack, path }) => {
-      const { name } = assetAt(db, pack, path, previewDir);
-      return { pack, path, name };
+      const row = findName.get(pack, path);
+      if (!row) throw new Error(`Unknown asset: ${path}`);
+      return { pack, path, name: row.name };
     });
     return sendJson(res, 200, { results: selection.current });
   }

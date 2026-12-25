@@ -2,7 +2,13 @@ import { OrbitControls, useAnimations, useGLTF } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Grid3x3 } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
-import { type Mesh, type MeshStandardMaterial, type Object3D, Texture } from "three";
+import {
+  type Mesh,
+  type MeshStandardMaterial,
+  type Object3D,
+  type SkinnedMesh,
+  Texture,
+} from "three";
 import { IconButton } from "@/Tip";
 import { ClipSelect } from "@/viewers/ClipSelect";
 import { Fit, Studio } from "@/viewers/ModelView";
@@ -71,11 +77,15 @@ function Take({ url, clip, wireframe }: { url: string; clip?: string; wireframe:
 
 function release(scene: Object3D) {
   scene.traverse((object) => {
+    (object as SkinnedMesh).skeleton?.dispose();
     const mesh = object as Mesh;
     if (!mesh.isMesh) return;
     mesh.geometry.dispose();
-    const material = mesh.material as MeshStandardMaterial;
-    for (const value of Object.values(material)) if (value instanceof Texture) value.dispose();
-    material.dispose();
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials as MeshStandardMaterial[]) {
+      if (!material) continue;
+      for (const value of Object.values(material)) if (value instanceof Texture) value.dispose();
+      material.dispose();
+    }
   });
 }

@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { statfs } from 'node:fs/promises';
+import { access, readFile, readdir, statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -32,7 +32,7 @@ async function graphicsCard() {
 
 async function drives() {
   const roots = windows ? [...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map(letter => `${letter}:\\`)
-    : wsl ? readdirSync('/mnt').filter(name => /^[a-z]$/.test(name)).map(name => `/mnt/${name}`) : [homedir()];
+    : wsl ? (await readdir('/mnt').catch(() => [])).filter(name => /^[a-z]$/.test(name)).map(name => `/mnt/${name}`) : [homedir()];
   const found = await Promise.all(roots.map(async path => {
     try {
       // A network drive is a poor place for models and Unreal projects.
@@ -45,25 +45,29 @@ async function drives() {
 }
 
 const editorOf = folder => join(folder, 'Engine', 'Binaries', 'Win64', 'UnrealEditor.exe');
-const versionOf = editor => {
+const versionOf = async editor => {
   try {
-    const { MajorVersion, MinorVersion } = JSON.parse(readFileSync(join(editor, '..', '..', '..', 'Build', 'Build.version'), 'utf8'));
+    const { MajorVersion, MinorVersion } = JSON.parse(await readFile(join(editor, '..', '..', '..', 'Build', 'Build.version'), 'utf8'));
     return `${MajorVersion}.${MinorVersion}`;
   } catch { return null; }
 };
 const foldersIn = path => { try { return readdirSync(path); } catch { return []; } };
+const foldersInAsync = path => readdir(path).catch(() => []);
+const pathExists = path => access(path).then(() => true, () => false);
 
 // The launcher's own list, and folders called Epic Games on any drive, at its root or one level down: the list can be gone.
-function unrealEditors(roots) {
+async function unrealEditors(roots) {
   const listed = [];
   try {
     const file = nativePath('C:\\ProgramData\\Epic\\UnrealEngineLauncher\\LauncherInstalled.dat');
-    for (const { AppName, InstallLocation } of JSON.parse(readFileSync(file, 'utf8')).InstallationList) if (/^UE_/.test(AppName)) listed.push(nativePath(InstallLocation));
+    for (const { AppName, InstallLocation } of JSON.parse(await readFile(file, 'utf8')).InstallationList) if (/^UE_/.test(AppName)) listed.push(nativePath(InstallLocation));
   } catch { /* nothing was installed with the launcher */ }
-  const places = roots.flatMap(root => [root, ...foldersIn(root).map(name => join(root, name))]).map(folder => join(folder, 'Epic Games'));
-  const folders = [...listed, ...places.flatMap(place => foldersIn(place).filter(name => /^UE_/.test(name)).map(name => join(place, name)))];
-  return [...new Set(folders.map(editorOf))].filter(existsSync).map(path => ({ path, version: versionOf(path) }))
-    .sort((a, b) => (b.version ?? '').localeCompare(a.version ?? '', undefined, { numeric: true }));
+  const rootSubfolders = await Promise.all(roots.map(async root => [root, ...(await foldersInAsync(root)).map(name => join(root, name))]));
+  const places = rootSubfolders.flat().map(folder => join(folder, 'Epic Games'));
+  const placeEntries = await Promise.all(places.map(async place => (await foldersInAsync(place)).filter(name => /^UE_/.test(name)).map(name => join(place, name))));
+  const candidates = [...new Set([...listed, ...placeEntries.flat()].map(editorOf))];
+  const found = (await Promise.all(candidates.map(async path => await pathExists(path) ? { path, version: await versionOf(path) } : null))).filter(Boolean);
+  return found.sort((a, b) => (b.version ?? '').localeCompare(a.version ?? '', undefined, { numeric: true }));
 }
 
 const starts = (command, args) => exec(command, args, { timeout: 10_000, windowsHide: true }).then(() => true, () => false);
@@ -89,7 +93,7 @@ function suggestedStorage(config, disks, unreal) {
 /** What of this computer the app can use. */
 export async function computer(config) {
   const [card, disks, media, ...ready] = await Promise.all([graphicsCard(), drives(), starts('ffmpeg', ['-version']), ...agents.map(({ id }) => agentReady(id))]);
-  const unreal = unrealEditors(disks.map(({ path }) => path));
+  const unreal = await unrealEditors(disks.map(({ path }) => path));
   const storage = suggestedStorage(config, disks, unreal);
   return { card, drives: disks, ffmpeg: media, huggingFace: Boolean(process.env.HF_TOKEN) || existsSync(huggingFaceToken()),
     // WSL reads models from a Windows drive several times slower.

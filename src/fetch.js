@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statfsSync, statSync, writeFileSync } from 'node:fs';
-import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -368,17 +368,22 @@ async function updateEditor({ project, skeletons }, roots) {
   }
 }
 
-// Makes the FBX of a motion, and beside it the poses Unreal's import is checked against.
-async function motionFbx(clip, fbx, { meshModels, signal }) {
+// Makes the FBX of one or more motions in a single Blender launch, and beside each the poses Unreal's import is checked against.
+async function motionFbxBatch(jobs, { meshModels, signal }) {
   if (!meshModels) throw new Error('Set meshModels in the Supplydrop config first. Its Blender turns a motion into an FBX.');
   const host = modelHost(meshModels);
-  const [cmd, args] = host.blender(['-b', '--factory-startup', '--python-exit-code', '1', '--python', host.path(motionScript), '--', host.path(clip), host.path(fbx)]);
-  try { await exec(cmd, args, { signal, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 32 << 20 }); }
+  const pairs = jobs.flatMap(({ clip, fbx }) => [host.path(clip), host.path(fbx)]);
+  const [cmd, args] = host.blender(['-b', '--factory-startup', '--python-exit-code', '1', '--python', host.path(motionScript), '--', ...pairs]);
+  try { await exec(cmd, args, { signal, windowsHide: true, timeout: 5 * 60_000 * jobs.length, maxBuffer: 32 << 20 }); }
   catch (error) {
     signal?.throwIfAborted();
-    throw new Error(`Blender could not make an FBX of ${basename(clip)}: ${error.stderr?.trim().split('\n').at(-1) || error.message}`, { cause: error });
+    const label = jobs.length === 1 ? basename(jobs[0].clip) : `${jobs.length} motions`;
+    throw new Error(`Blender could not make an FBX of ${label}: ${error.stderr?.trim().split('\n').at(-1) || error.message}`, { cause: error });
   }
-  return { fbx, poses: fbx.replace(/\.fbx$/, '.json'), sha256: createHash('sha256').update(readFileSync(fbx)).digest('hex') };
+  await Promise.all(jobs.map(async ({ item, fbx }) => {
+    const sha256 = createHash('sha256').update(await readFile(fbx)).digest('hex');
+    Object.assign(item, { fbx, poses: fbx.replace(/\.fbx$/, '.json'), sha256 });
+  }));
 }
 
 // Generated assets are imported by the project's own editor, which has to be open: Unreal turns FBX into assets.
@@ -389,13 +394,15 @@ async function importGenerated(plan, { onPhase, ...options }) {
   mkdirSync(options.scratch, { recursive: true });
   const work = mkdtempSync(join(options.scratch, 'generated-'));
   try {
+    const motions = [];
     for (const [index, item] of plan.generated.entries()) {
       if (item.kind === 'animation') {
         const folder = join(work, String(index));
         mkdirSync(folder);
-        Object.assign(item, await motionFbx(nativePath(item.clip), join(folder, `${basename(item.to)}.fbx`), options));
+        motions.push({ item, clip: nativePath(item.clip), fbx: join(folder, `${basename(item.to)}.fbx`) });
       }
     }
+    if (motions.length) await motionFbxBatch(motions, options);
     return await runImport(editor, plan.generated);
   } finally { await rm(work, { recursive: true, force: true }); }
 }
