@@ -59,3 +59,21 @@ console.log(JSON.stringify({ type: 'thread.started', thread_id: 't1' }));`, { mo
 }
 
 export const lid = { action: 'new', kind: 'prop', prompt: 'Chest Lid', size: 1, pivot: 'lid', imageModel: 'flux2', takes: 1, check: true };
+
+// Codex answering questions: answers(n) is the JSON for the nth question, or an error message.
+export function seeingCodex(t, directory, answers) {
+  const codex = join(directory, 'seeing-codex');
+  writeFileSync(join(directory, 'answers.json'), JSON.stringify(answers));
+  writeFileSync(codex, `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
+const file = ${JSON.stringify(join(directory, 'answers.json'))};
+const [answer, ...rest] = JSON.parse(fs.readFileSync(file));
+fs.writeFileSync(file, JSON.stringify(rest));
+if (!answer) { console.error('No answer left'); process.exit(1); }
+fs.writeFileSync('answer.json', JSON.stringify(answer));`, { mode: 0o755 });
+  const before = process.env.SUPPLYDROP_CODEX;
+  t.after(() => { process.env.SUPPLYDROP_CODEX = before; });
+  process.env.SUPPLYDROP_CODEX = codex;
+}
+export const mesh = (usable, colors = '') => ({ usable, reason: usable ? 'fine' : 'a hole', colors });

@@ -2,26 +2,9 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fakeCodex, fixture, lid } from './mesh-fixture.js';
+import { fakeCodex, fixture, lid, mesh, seeingCodex } from './mesh-fixture.js';
 
-// Codex answering questions: answers(n) is the JSON for the nth question, or an error message.
-function seeingCodex(t, directory, answers) {
-  const codex = join(directory, 'seeing-codex');
-  writeFileSync(join(directory, 'answers.json'), JSON.stringify(answers));
-  writeFileSync(codex, `#!/usr/bin/env node
-const fs = require('node:fs');
-if (process.argv[2] === 'login') { console.log('Logged in using ChatGPT'); process.exit(0); }
-const file = ${JSON.stringify(join(directory, 'answers.json'))};
-const [answer, ...rest] = JSON.parse(fs.readFileSync(file));
-fs.writeFileSync(file, JSON.stringify(rest));
-if (!answer) { console.error('No answer left'); process.exit(1); }
-fs.writeFileSync('answer.json', JSON.stringify(answer));`, { mode: 0o755 });
-  const before = process.env.SUPPLYDROP_CODEX;
-  t.after(() => { process.env.SUPPLYDROP_CODEX = before; });
-  process.env.SUPPLYDROP_CODEX = codex;
-}
 const seen = (usable, more) => ({ pictures: [{ image: 1, shows: '', usable, reason: usable ? 'whole' : 'cropped' }], pick: Number(usable), redraw: usable ? '' : 'a flat slab', glows: false, ...more });
-const mesh = (usable, colors = '') => ({ usable, reason: usable ? 'fine' : 'a hole', colors });
 
 test('generate.colors: a new asset gets the colors of its picture until they are turned off', async t => {
   const { meshes } = fixture(t);

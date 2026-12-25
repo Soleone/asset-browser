@@ -6,8 +6,9 @@ import { links } from '../src/catalog.js';
 import { briefStore } from '../src/briefs.js';
 import { creatureBuilds } from '../src/drafts.js';
 import { addProject, planFetch } from '../src/fetch.js';
+import { meshJobs } from '../src/mesh-generate.js';
 import { brief } from '../src/openai-images.js';
-import { fakeCodex, fixture, lid, run, startJobs } from './mesh-fixture.js';
+import { fakeCodex, fixture, lid, mesh, run, seeingCodex, startJobs } from './mesh-fixture.js';
 import sharp from 'sharp';
 
 test('generate.steps: stop after the pictures and the mesh, keep every take, and redo only what follows a change', async t => {
