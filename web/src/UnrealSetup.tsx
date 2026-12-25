@@ -1,18 +1,20 @@
-import type { Computer, Settings } from "@/api";
+import type { Computer, SettingChanges, Setup } from "@/api";
 import { FilterSelect } from "@/FilterSelect";
 import { FolderButton, Looking, SettingList, SettingRow } from "@/SettingRows";
 import { type UseSetup, gigabytes } from "@/setup";
 
-const freeOn = (computer: Computer, folder: string) =>
-  computer.drives
+/** How much room the drive of a folder has. */
+export function FreeSpace({ computer, folder }: { computer: Computer; folder: string }) {
+  const drive = computer.drives
     .filter(({ path }) => folder.toLowerCase().startsWith(path.toLowerCase()))
-    .toSorted((a, b) => b.path.length - a.path.length)[0]?.free;
+    .toSorted((a, b) => b.path.length - a.path.length)[0];
+  return drive && `${gigabytes(drive.free)} free.`;
+}
 
-/** What reading a Fab library and adding assets to a project need. Without a choice it shows what would be used. */
-export const unrealSettings = (settings: Settings, computer: Computer) => ({
+/** What reading a Fab library and adding assets to a project still need: what was found on the computer. */
+export const unrealSettings = ({ settings }: Setup, computer: Computer): SettingChanges => ({
   unrealExe: settings.unrealExe ?? computer.unreal[0]?.path,
-  cache: settings.cache ?? computer.suggested.cache,
-  scratch: settings.scratch ?? computer.suggested.scratch,
+  ...(!(settings.cache && settings.scratch) && { storage: computer.suggested.storage }),
 });
 
 export function UnrealSetup({
@@ -24,31 +26,15 @@ export function UnrealSetup({
 }) {
   if (!setup || !computer) return <Looking>Looking for Unreal Engine</Looking>;
   const { settings } = setup;
-  const { unrealExe, cache, scratch } = unrealSettings(settings, computer);
+  const unrealExe = settings.unrealExe ?? computer.unreal[0]?.path;
+  const { cache, scratch } = settings;
+  const storage = setup.storage ?? computer.suggested.storage;
   const editors = computer.unreal.map(({ path, version }) => ({
     value: path,
     label: version ? `Unreal ${version}` : path,
   }));
   if (unrealExe && !editors.some(({ value }) => value === unrealExe))
     editors.push({ value: unrealExe, label: "Another one" });
-  const folder = (key: "cache" | "scratch", title: string, path: string, note: string) => (
-    <SettingRow
-      title={title}
-      action={
-        <FolderButton
-          name={title}
-          disabled={saving}
-          onPick={(next) => void save({ [key]: next })}
-        />
-      }
-    >
-      <p>{path}</p>
-      <p>
-        {note}
-        {freeOn(computer, path) !== undefined && ` ${gigabytes(freeOn(computer, path)!)} free.`}
-      </p>
-    </SettingRow>
-  );
   return (
     <SettingList>
       <SettingRow
@@ -75,8 +61,31 @@ export function UnrealSetup({
       >
         {unrealExe ?? "Not found. Fab and adding assets to a project need it."}
       </SettingRow>
-      {folder("cache", "Fab packs", cache, "Where packs are downloaded to.")}
-      {folder("scratch", "Work folder", scratch, "For temporary Unreal projects.")}
+      <SettingRow
+        title="Storage"
+        action={
+          <FolderButton
+            name="Storage folder"
+            disabled={saving}
+            onPick={(next) => void save({ storage: next })}
+          />
+        }
+      >
+        {cache && scratch && !setup.storage ? (
+          <>
+            <p>Fab packs: {cache}</p>
+            <p>Unreal work: {scratch}</p>
+          </>
+        ) : (
+          <p>
+            {storage}. <FreeSpace computer={computer} folder={storage} />
+          </p>
+        )}
+        <p>
+          For packs downloaded from Fab and Unreal’s temporary projects. Kept apart from your own
+          projects and from what Unreal downloads itself.
+        </p>
+      </SettingRow>
       {metahumans && (
         <SettingRow
           title="MetaHuman project"

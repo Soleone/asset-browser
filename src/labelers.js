@@ -154,7 +154,7 @@ function codexAsker({ model, effort, signal }) {
   };
 }
 
-const claudeExecutable = () => process.env.SUPPLYDROP_CLAUDE || 'claude';
+export const claudeExecutable = () => process.env.SUPPLYDROP_CLAUDE || 'claude';
 const claudeSignedIn = (executable, signal) => checkSignIn(executable, ['auth', 'status'], signal, stdout => JSON.parse(stdout).authMethod === 'claude.ai',
   'Claude Code must be signed in with a Claude subscription, not an API key');
 
@@ -186,7 +186,7 @@ function fits(schema, value) {
 }
 
 // Pi can't hold a model to a schema, so it is asked for in words and checked here.
-const piExecutable = () => process.env.SUPPLYDROP_PI || 'pi';
+export const piExecutable = () => process.env.SUPPLYDROP_PI || 'pi';
 
 function piAsker({ model, effort, signal }) {
   const executable = piExecutable();

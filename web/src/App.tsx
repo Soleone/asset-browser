@@ -5,6 +5,7 @@ import {
   FolderMinus,
   Import,
   Layers,
+  LoaderCircle,
   NotebookPen,
   Package,
   PanelLeft,
@@ -13,7 +14,7 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import showcase from "../../showcase.json";
 import {
   type Asset,
@@ -79,7 +80,8 @@ import { useSoundJobs } from "@/sound-jobs";
 import { DEFAULT_IN, SEARCH_ALL, SearchIn } from "@/SearchIn";
 import { Sidebar } from "@/Sidebar";
 import { ImportDialog } from "@/Import";
-import { Settings } from "@/Settings";
+import { Settings, type SettingsTab } from "@/Settings";
+import { importing, useImport } from "@/import-job";
 import { Welcome } from "@/Welcome";
 import { ViewMenu } from "@/ViewMenu";
 import { TagFilter, TagsDialog } from "@/Tags";
@@ -201,6 +203,7 @@ export function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [generate, setGenerate] = useState(!SHOWCASE && params.get("view") === "generate");
   const [settings, setSettings] = useState(!SHOWCASE && params.get("view") === "settings");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("agent");
   // Generate stays mounted from its first visit on, so its forms and unpicked sounds survive browsing.
   const [generatePlace, setGeneratePlace] = useState<GeneratePlace | null>(() =>
     generate ? { tab: lastGenerateTab() } : null,
@@ -230,12 +233,18 @@ export function App() {
   };
   const toggleSettings = () => {
     if (!generate && !settings) browsedTo.current = scrollY;
+    setSettingsTab("agent");
     setSettings(!settings);
+  };
+  const openSettings = (tab: SettingsTab) => {
+    if (!generate && !settings) browsedTo.current = scrollY;
+    setSettingsTab(tab);
+    setSettings(true);
   };
   // Before the catalog has anything, Browse says how to get something into it.
   const [empty, setEmpty] = useState(false);
   const welcome = empty && !SHOWCASE;
-  const browsing = !generate && !settings && !welcome;
+  const browsing = !generate && !settings;
   const [soundOpened, setSoundOpened] = useState(false);
   if (generatePlace?.tab === "sound" && !soundOpened) setSoundOpened(true);
   const sounds = useSoundJobs(soundOpened);
@@ -420,6 +429,19 @@ export function App() {
     void load();
     return () => pendingPage.current?.abort();
   }, [load, showProject, inProject]);
+  const imports = useImport(!SHOWCASE);
+  const { live, endedAt: importEnded } = imports.job ?? {};
+  // While there is nothing to browse, the first files ready open the library. After that a pack or the end of a run adds to it.
+  const brought = live && (empty ? live.folders.files - live.folders.waiting : live.imported);
+  const showBrought = useEffectEvent(() => {
+    void loadCatalog().then(applyCatalog, () => {});
+    // Results someone is looking at stay as they are.
+    if (!page.results.length) void load();
+  });
+  useEffect(() => {
+    if (brought || importEnded) showBrought();
+  }, [brought, live?.imported, importEnded]);
+  const [undescribed, setUndescribed] = useState(localStorage.agentHint !== "dismissed");
   const refreshSettings = useCallback(() => {
     void loadProjects().then(setProjects, () => {});
     void loadCatalog().then(applyCatalog, () => {});
@@ -886,8 +908,18 @@ export function App() {
           {!SHOWCASE && (
             <>
               <Button variant="ghost" aria-label="Import" onClick={() => setImportOpen(true)}>
-                <Import data-icon="inline-start" />
-                <span className="max-2xl:hidden">Import</span>
+                {importing(imports) ? (
+                  <LoaderCircle
+                    data-icon="inline-start"
+                    className="motion-safe:animate-spin"
+                    aria-hidden
+                  />
+                ) : (
+                  <Import data-icon="inline-start" />
+                )}
+                <span className={importing(imports) ? "" : "max-2xl:hidden"}>
+                  {importing(imports) ? "Importing" : "Import"}
+                </span>
               </Button>
               <ActivityPanel
                 jobs={activity(meshes.state, sounds.state?.jobs ?? [], jobs)}
@@ -921,6 +953,11 @@ export function App() {
         <>
           <NewListDialog open={naming} onOpenChange={setNaming} onCreate={makeList} />
           <ImportDialog
+            feed={imports}
+            onConnect={() => {
+              setImportOpen(false);
+              openSettings("unreal");
+            }}
             open={importOpen}
             onOpenChange={(next) => {
               setImportOpen(next);
@@ -1047,13 +1084,36 @@ export function App() {
               )}
             </div>
           )}
-          {settings && <Settings meshes={meshes} onChange={refreshSettings} />}
-          {welcome && !generate && !settings && (
+          {browsing && !welcome && imports.connected && !imports.describes && undescribed && (
+            <div className="flex flex-wrap items-center gap-2 px-4 pt-3 text-sm text-muted-foreground">
+              <p>
+                Search knows only names so far. An agent can describe what is on the pictures, on
+                your own plan.
+              </p>
+              <Button variant="outline" size="sm" onClick={() => openSettings("agent")}>
+                Choose an agent
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  localStorage.agentHint = "dismissed";
+                  setUndescribed(false);
+                }}
+              >
+                Not now
+              </Button>
+            </div>
+          )}
+          {settings && <Settings tab={settingsTab} meshes={meshes} onChange={refreshSettings} />}
+          {welcome && browsing && (
             <main className="flex-1 p-4">
               <Welcome
                 meshes={meshes.state}
                 onGenerate={() => openGenerate({ tab: "prop" })}
-                onImporting={() => setImportOpen(true)}
+                feed={imports}
+                onImport={() => setImportOpen(true)}
+                onUnreal={() => openSettings("unreal")}
               />
             </main>
           )}
@@ -1080,7 +1140,7 @@ export function App() {
             tabIndex={-1}
             {...pointerHandlers}
             className={`relative flex-1 p-4 outline-none ${
-              !browsing
+              !browsing || welcome
                 ? "hidden"
                 : view === "grid"
                   ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] content-start gap-3"

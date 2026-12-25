@@ -112,15 +112,21 @@ export function broughtIn({
     .join("");
 }
 
-function headline(job: ImportJob | null, now: number): [string, string] {
+/** What a run does or how it ended, and since when. */
+export function headline(job: ImportJob | null, now: number): [string, string] {
   if (!job) return ["Not running", "Start runs every step still missing."];
+  const time = elapsed(now - job.startedAt);
+  if (job.listing && job.state === "running")
+    return [
+      "Looking through your Fab library",
+      `${time}. Unreal opens for this and closes again. Nothing is downloaded.`,
+    ];
+  if (job.listing && job.state === "done")
+    return ["Your Fab library is listed", "Tick the packs to import."];
   const imported = job.live ? broughtIn(job.live) : "";
   if (job.state === "running")
-    return [
-      "Importing",
-      `Since ${clock(job.startedAt)}, ${elapsed(now - job.startedAt)}${imported}`,
-    ];
-  if (job.state === "stopping") return ["Stopping", "Ending the editors' current steps"];
+    return ["Importing", `Since ${clock(job.startedAt)}, ${time}${imported}`];
+  if (job.state === "stopping") return ["Stopping", "Ending the current steps and closing Unreal"];
   const end = job.endedAt ?? job.startedAt;
   const when = `At ${clock(end)}, after ${elapsed(end - job.startedAt)}${imported}`;
   if (job.state === "done") return ["Finished", when];

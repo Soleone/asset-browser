@@ -372,7 +372,7 @@ test('import.live-progress: streams the run and log separately from catalog deta
   let stream = '';
   while (!/"state":"done"/.test(stream)) stream += (await events.read()).value;
   events.cancel();
-  assert.match(stream, /event: snapshot\ndata: {"job":null,"canStage":false,"log":\[\]}/);
+  assert.match(stream, /event: snapshot\ndata: {"job":null,"canStage":false,"describes":false,"log":\[\]}/);
   assert.match(stream, /event: log\ndata: "\d{4}-\d\d-\d\d supplydrop: \d\d:\d\d listen runs on 1 sounds/);
   const completed = stream.split('\n').filter(line => line.startsWith('data: {"state":"done"')).map(line => JSON.parse(line.slice(6))).at(-1);
   assert.ok(completed.updatedAt >= completed.startedAt);

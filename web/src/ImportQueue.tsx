@@ -13,6 +13,8 @@ import {
 } from "@/PackCard";
 import { ReorderHandle } from "@/ReorderHandle";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 
 type Act = (action: () => Promise<unknown>) => Promise<void>;
 export type Shown = QueuePack["phase"] | "working";
@@ -96,16 +98,22 @@ export function ImportQueue({
   packs,
   live,
   now,
+  chosen,
+  onChoose,
   act,
   onChanged,
 }: {
   packs: QueuePack[];
   live?: ImportLive;
   now: number;
+  /** The waiting packs ticked to import. Without onChoose there is nothing to tick. */
+  chosen: ReadonlySet<string>;
+  onChoose?: (ids: ReadonlySet<string>) => void;
   act: Act;
   onChanged: () => Promise<unknown>;
 }) {
   const [showUnsupported, setShowUnsupported] = useState(false);
+  const [filter, setFilter] = useState("");
   // The order while a pack is dragged, held until the move is saved so the list doesn't jump back.
   const [order, setOrder] = useState<string[]>();
   const working = workingIds(live);
@@ -118,7 +126,18 @@ export function ImportQueue({
     setOrder(undefined);
   };
   const next = packs.filter((pack) => shownPhase(pack, working) === "waiting");
-  const shownNext = order ? order.flatMap((id) => next.filter((pack) => pack.id === id)) : next;
+  const wanted = filter.trim().toLowerCase();
+  const matching = next.filter((pack) => pack.title.toLowerCase().includes(wanted));
+  const shownNext = order ? order.flatMap((id) => next.filter((pack) => pack.id === id)) : matching;
+  const allChosen = matching.length > 0 && matching.every(({ id }) => chosen.has(id));
+  const choose = (ids: string[], on: boolean) => {
+    const changed = new Set(chosen);
+    for (const id of ids) {
+      if (on) changed.add(id);
+      else changed.delete(id);
+    }
+    onChoose?.(changed);
+  };
   const unsupported = packs.filter((pack) => pack.phase === "unsupported");
   const byId = new Map(packs.map((pack) => [pack.id, pack]));
   const busy = [
@@ -160,7 +179,30 @@ export function ImportQueue({
         </Section>
       )}
       <Section id="queue-waiting" title={`Up next (${next.length})`}>
-        {next.length ? (
+        {onChoose && next.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 px-3">
+            <label className="flex items-center gap-2">
+              <Checkbox
+                checked={allChosen}
+                onCheckedChange={(on) =>
+                  choose(
+                    matching.map(({ id }) => id),
+                    on,
+                  )
+                }
+              />
+              All
+            </label>
+            <Input
+              className="flex-1"
+              aria-label="Find a pack"
+              placeholder="Find a pack"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </div>
+        )}
+        {shownNext.length ? (
           <Reorder.Group
             as="ol"
             axis="y"
@@ -184,13 +226,25 @@ export function ImportQueue({
                     pill={<StagePill pack={pack} />}
                     note={pack.phase === "interrupted" && "Interrupted"}
                     lead={
-                      <ReorderHandle
-                        label={pack.title}
-                        index={index}
-                        count={shownNext.length}
-                        onMove={(target) => void move(pack, target)}
-                        grip={grip}
-                      />
+                      <>
+                        {/* A place among only the packs found says nothing about the whole line. */}
+                        {!wanted && (
+                          <ReorderHandle
+                            label={pack.title}
+                            index={index}
+                            count={shownNext.length}
+                            onMove={(target) => void move(pack, target)}
+                            grip={grip}
+                          />
+                        )}
+                        {onChoose && (
+                          <Checkbox
+                            aria-label={`Import ${pack.title}`}
+                            checked={chosen.has(pack.id)}
+                            onCheckedChange={(on) => choose([pack.id], on)}
+                          />
+                        )}
+                      </>
                     }
                     actions={<PackActions actions={[leave(pack)]} onDelete={deleter(pack)} />}
                   />
@@ -199,7 +253,9 @@ export function ImportQueue({
             ))}
           </Reorder.Group>
         ) : (
-          <p className="text-muted-foreground">No packs waiting.</p>
+          <p className="text-muted-foreground">
+            {next.length ? "No pack has that name." : "No packs waiting."}
+          </p>
         )}
       </Section>
       {unsupported.length > 0 && (

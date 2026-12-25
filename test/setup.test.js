@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { askFirst, chosenLlms, defaultLlms } from '../src/labelers.js';
 import { openCatalog } from '../src/catalog.js';
 import { serve } from '../src/server.js';
-import { editedSettings } from '../src/setup.js';
+import { computer, editedSettings, storageOf } from '../src/setup.js';
+import { agentModels } from '../src/agent-models.js';
 import { agentCommand } from '../src/windows.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -73,6 +74,34 @@ test('settings.unreal: a version folder and a project folder are enough', t => {
   writeFileSync(editor, '');
   writeFileSync(join(dir, 'Heroes.uproject'), '{}');
   assert.deepEqual(editedSettings({ unrealExe: join(dir, 'UE_5.9'), metahumanProject: dir, cache: '' }), { unrealExe: editor, metahumanProject: join(dir, 'Heroes.uproject'), cache: null });
+});
+
+test('settings.storage: one folder holds the packs and the work, and what is apart stays apart', async t => {
+  const dir = folder(t);
+  const config = editedSettings({ storage: dir });
+  assert.deepEqual(config, { cache: join(dir, 'Fab packs'), scratch: join(dir, 'Unreal work') });
+  assert.ok(existsSync(config.cache) && existsSync(config.scratch));
+  assert.equal(storageOf(config), dir);
+  assert.equal(storageOf({ ...config, scratch: join(dir, 'elsewhere') }), null);
+  assert.equal(storageOf({}), null);
+  assert.equal((await computer(config)).suggested.storage, dir);
+});
+
+test('settings.agent: the models are the ones the agent lists, by their full names', async t => {
+  const dir = folder(t);
+  const claude = join(dir, 'claude.mjs');
+  writeFileSync(claude, `#!${process.execPath}
+process.stdin.once('data', () => console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', response: { models: [
+  { value: 'default', resolvedModel: 'claude-opus-9', displayName: 'Default' }, { value: 'opus', resolvedModel: 'claude-opus-9', displayName: 'Opus 9' },
+  { value: 'claude-old-1', displayName: 'Old 1' }] } } })));
+setTimeout(() => {}, 10_000);
+`, { mode: 0o700 });
+  process.env.SUPPLYDROP_CLAUDE = claude;
+  t.after(() => { delete process.env.SUPPLYDROP_CLAUDE; });
+  assert.deepEqual(await agentModels('claude'), [{ id: 'claude-opus-9', label: 'Opus 9' }, { id: 'claude-old-1', label: 'Old 1' }]);
+  process.env.SUPPLYDROP_CLAUDE = join(dir, 'missing');
+  await assert.rejects(agentModels('claude'), /isn't installed/);
+  await assert.rejects(agentModels('constructor'), /Unknown agent/);
 });
 
 test('settings.agent: nothing is asked of an agent nobody chose', async () => {

@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { agentReady } from './labelers.js';
 import { nativePath } from './windows.js';
@@ -68,14 +68,32 @@ function unrealEditors(roots) {
 
 const starts = (command, args) => exec(command, args, { timeout: 10_000, windowsHide: true }).then(() => true, () => false);
 
+// Everything big goes in one folder the person chooses, a folder for each kind.
+const inStorage = { cache: 'Fab packs', scratch: 'Unreal work' };
+const modelsFolder = 'Models';
+
+/** The one folder both of Unreal's are in, or null when the settings file has them anywhere else. */
+export function storageOf(config) {
+  const folder = config.cache && dirname(config.cache);
+  return folder && Object.entries(inStorage).every(([key, name]) => config[key] === join(folder, name)) ? folder : null;
+}
+
+// Where things go unless the person says otherwise: next to what is there already, on Unreal's drive, or else on the
+// emptiest one.
+function suggestedStorage(config, disks, unreal) {
+  const chosen = storageOf(config) ?? (!wsl && config.meshModels && basename(config.meshModels) === modelsFolder ? dirname(config.meshModels) : null);
+  const drive = disks.find(({ path, free }) => free > 50e9 && unreal[0]?.path.startsWith(path)) ?? disks[0];
+  return chosen ?? join(drive?.path ?? homedir(), 'Supplydrop');
+}
+
 /** What of this computer the app can use. */
-export async function computer() {
+export async function computer(config) {
   const [card, disks, media, ...ready] = await Promise.all([graphicsCard(), drives(), starts('ffmpeg', ['-version']), ...agents.map(({ id }) => agentReady(id))]);
-  const roomy = join(disks[0]?.path ?? homedir(), 'Supplydrop');
+  const unreal = unrealEditors(disks.map(({ path }) => path));
+  const storage = suggestedStorage(config, disks, unreal);
   return { card, drives: disks, ffmpeg: media, huggingFace: Boolean(process.env.HF_TOKEN) || existsSync(huggingFaceToken()),
-    // Where things go unless the person says otherwise: the emptiest drive. WSL reads models from a Windows drive several times slower.
-    suggested: { meshModels: join(wsl ? join(homedir(), 'Supplydrop') : roomy, 'Models'), cache: join(roomy, 'Fab packs'), scratch: join(roomy, 'Unreal work') },
-    unreal: unrealEditors(disks.map(({ path }) => path)), agents: agents.map((agent, i) => ({ ...agent, ...ready[i] })) };
+    // WSL reads models from a Windows drive several times slower.
+    suggested: { storage, meshModels: join(wsl ? join(homedir(), 'Supplydrop') : storage, modelsFolder) }, unreal, agents: agents.map((agent, i) => ({ ...agent, ...ready[i] })) };
 }
 
 // Where Hugging Face's own tools keep the sign-in, which mesh/install.py reads too.
@@ -147,7 +165,10 @@ const editable = { unrealExe: unrealEditor, metahumanProject: unrealProject, scr
 
 export const shownSettings = config => Object.fromEntries(Object.keys(editable).filter(key => key in config).map(key => [key, config[key]]));
 
-export function editedSettings(changes) {
+export function editedSettings({ storage, ...changes }) {
+  if (storage !== undefined) {
+    for (const [key, name] of Object.entries(inStorage)) changes[key] = storage && join(single(storage), name);
+  }
   return Object.fromEntries(Object.entries(changes).map(([key, value]) => {
     if (!Object.hasOwn(editable, key)) throw new Error(`Unknown setting ${key}`);
     return [key, editable[key](value)];

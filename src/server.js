@@ -24,7 +24,8 @@ import { downloadedPackIds, openPackFolder, packInventory, packPreferences, remo
 import { editorLock } from './queue.js';
 import { pruneRetainedPacks } from './retained-packs.js';
 import { changeConfig, configFile, readConfig } from './settings.js';
-import { appVersion, computer, editedSettings, pickFolder, showFolder, shownSettings, signInToHuggingFace } from './setup.js';
+import { agentModels } from './agent-models.js';
+import { appVersion, computer, editedSettings, pickFolder, showFolder, shownSettings, signInToHuggingFace, storageOf } from './setup.js';
 
 // The page is the web/ app, built by `pnpm build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
@@ -427,14 +428,15 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   if (req.method === 'GET' && url.pathname === '/api/import/failures') return sendJson(res, 200, { failures: importing.failures(url.searchParams.get('pack') ?? '') });
   if (req.method === 'GET' && url.pathname === '/api/import/events') return importing.follow(res);
   if (req.method === 'POST' && url.pathname === '/api/import/start') {
-    const { stage } = await readJson(req);
+    const { stage, list, packs } = await readJson(req);
+    if (packs !== undefined && !(Array.isArray(packs) && packs.length)) throw new Error('Choose at least one pack');
     if (generation?.busy()) throw new Error('Wait for the sound model to load or stop generation before starting an import');
     if (meshes?.busy()) throw new Error('Wait for mesh generation to finish before starting an import');
     await generation?.unload();
     await meshes?.unload();
     if (generation?.busy()) throw new Error('Wait for the sound model to load or stop generation before starting an import');
     sounds?.registerExisting();
-    return sendJson(res, 200, { job: importing.start(Boolean(stage)) });
+    return sendJson(res, 200, { job: importing.start({ stage, list, packs }) });
   }
   if (req.method === 'POST' && url.pathname === '/api/import/stop') {
     await importing.stop();
@@ -457,9 +459,10 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
       setup.reopen();
     }
     return sendJson(res, 200, { version: appVersion, desktop: process.env.SUPPLYDROP_DESKTOP === '1', startedAt: setup.startedAt, waiting: setup.busy(),
-      settings: shownSettings(readConfig(configFile())), places: setup.places });
+      settings: shownSettings(readConfig(configFile())), storage: storageOf(readConfig(configFile())), places: setup.places });
   }
-  if (setup && req.method === 'GET' && url.pathname === '/api/setup/computer') return sendJson(res, 200, await computer());
+  if (setup && req.method === 'GET' && url.pathname === '/api/setup/computer') return sendJson(res, 200, await computer(readConfig(configFile())));
+  if (setup && req.method === 'GET' && url.pathname === '/api/setup/models') return sendJson(res, 200, { models: await agentModels(url.searchParams.get('agent')) });
   if (setup && req.method === 'POST' && url.pathname === '/api/setup/pick-folder') return sendJson(res, 200, { folder: await pickFolder() });
   if (setup && req.method === 'POST' && url.pathname === '/api/setup/hugging-face') {
     await signInToHuggingFace((await readJson(req)).token);

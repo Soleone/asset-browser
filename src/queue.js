@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { embedAssets, ingest, saveAnalyses, workRevision } from './catalog.js';
 import { hearSounds } from './sounds.js';
@@ -16,6 +17,7 @@ import { nativePath, workerCommand } from './windows.js';
 import { discardRetainedPack } from './retained-packs.js';
 
 const exec = promisify(execFile);
+const bundledWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
 const gib = 1024 ** 3;
 // The worker's exit code for a workspace it can't finish, such as a download whose editor was closed.
 const startOver = 75;
@@ -268,13 +270,35 @@ function verifyRetained(db, previewDir, listingId) {
   }
 }
 
+// What a worker said when it failed, without its progress.
+const messageOf = error => String(error.stderr || error.message).split('\n').filter(line => !/^(status|progress): /.test(line))
+  .join('\n').trim().slice(0, 500);
+
+// Runs the stage worker until it ends or signal stops it. Ours closes its editor first when its input ends, which also
+// works on Windows, where a signal would kill it and leave Unreal open.
+function startWorker(worker, args, { signal, env, ...options }) {
+  signal?.throwIfAborted();
+  const bundled = realpathSync(worker) === realpathSync(bundledWorker);
+  const running = exec(...workerCommand(worker, args), { ...options, env: { ...process.env, ...env, ...(bundled && { SUPPLYDROP_FETCH_PARENT: '1' }) } });
+  let kill;
+  const stop = () => {
+    if (!bundled) return running.child.kill();
+    running.child.stdin.on('error', () => {}).end();
+    kill = setTimeout(() => running.child.kill('SIGKILL'), 60_000).unref();
+  };
+  signal?.addEventListener('abort', stop, { once: true });
+  const over = () => { signal?.removeEventListener('abort', stop); clearTimeout(kill); };
+  running.then(over, over);
+  return running;
+}
+
 export async function runStageWorker(row, workspace, options, extra = {}) {
   checkSpace(options, 0);
   const request = { listingId: row.id, title: row.title, fabUrl: row.url, engineVersion: row.engine,
     workspace, cacheRoot: options.cache, manifest: join(workspace, 'manifest.json'), ...extra };
   // Room for the worker's 90 minute download and 90 minute export.
-  const worker = exec(...workerCommand(options.worker, [JSON.stringify(request)]), { cwd: workspace, signal: options.signal, timeout: 4 * 3600_000,
-    env: { ...process.env, SUPPLYDROP_UNREAL_PORT: String(options.port) } });
+  const worker = startWorker(options.worker, [JSON.stringify(request)], { cwd: workspace, signal: options.signal, timeout: 4 * 3600_000,
+    env: { SUPPLYDROP_UNREAL_PORT: String(options.port) } });
   createInterface({ input: worker.child.stderr }).on('line', line => {
     if (line.startsWith('progress: ')) (options.log ?? log)(line.slice(10));
     else if (line.startsWith('status: ')) {
@@ -444,8 +468,10 @@ export function stagePaths(file, { stageWorker, scratchRoot, cacheRoot, minFreeG
   return { worker, scratch, cache, previewDir, minFree: minFreeGib * gib, signal };
 }
 
+// sync looks for new packs in the Fab library first, and listOnly ends there. only is a set of the packs to download,
+// instead of every one in line.
 export async function runQueue(db, file, { visions, limits = {}, usage, stageWorker, scratchRoot, cacheRoot, minFreeGib,
-  noWait, retryVision, sync, editors = 1, executablePath, signal, onLog, onStatus, busy = new Set() }) {
+  noWait, retryVision, sync, listOnly, only, editors = 1, executablePath, signal, onLog, onStatus, busy = new Set() }) {
   const lock = editorLock(file);
   let pace;
   let ticker;
@@ -457,15 +483,19 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     if (stageWorker) options = stagePaths(file, { stageWorker, scratchRoot, cacheRoot, minFreeGib, signal });
     let synced;
     if (sync) {
-      onStatus?.({ lines: ['Fab: checking your library for new and updated packs'], fab: 'checking' });
+      const checking = () => onStatus?.({ lines: ['Fab: checking your library for new and updated packs'], fab: 'checking' });
+      checking();
+      ticker = setInterval(checking, 1000);
       // The worker's inventory opens a short editor window to list the Fab library; new packs join the queue as listed.
-      const { stdout } = await exec(...workerCommand(options.worker, ['inventory', options.scratch, options.cache]), { signal, maxBuffer: 64 * 1024 * 1024 });
+      const { stdout } = await startWorker(options.worker, ['inventory', options.scratch, options.cache], { signal, maxBuffer: 64 * 1024 * 1024 })
+        .catch(error => { throw new Error(messageOf(error)); }).finally(() => clearInterval(ticker));
       const { added, updated } = queueAdd(db, JSON.parse(stdout));
       for (const { listingId, restaged } of updated) {
         if (restaged) discardRetainedPack(db, options.scratch, listingId, { staleOnly: true });
       }
       synced = { added, updated };
       log(`${added} new packs in the Fab library${updated.length ? `, ${updated.length} updated on Fab and exported again` : ''}`);
+      if (listOnly) return { synced };
     }
     const analyzers = visions.map(vision => vision.analyzer);
     if (!visions.length) log('labeling is off: "vision" in the settings file names no provider');
@@ -509,7 +539,11 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       labelsWaiting = waiting.get().n;
       log(`labeled ${count} assets in the last 10 minutes, ${labelsWaiting} waiting${quota.filter(Boolean).map(text => `; ${text}`).join('')}`);
     }, 600_000);
-    const left = db.prepare(`SELECT count(*) AS n, count(*) FILTER (WHERE error IS NULL) AS fresh FROM fab_queue WHERE ${queued}`);
+    const inRun = `${queued} AND (?1 IS NULL OR id IN (SELECT value FROM json_each(?1)))`;
+    // Read anew each time, since the page can add a pack to the run.
+    const chosen = () => only ? JSON.stringify([...only]) : null;
+    const leftInRun = db.prepare(`SELECT count(*) AS n, count(*) FILTER (WHERE error IS NULL) AS fresh FROM fab_queue WHERE ${inRun}`);
+    const left = () => leftInRun.get(chosen());
     // Idle lanes and editors wait for news instead of querying the catalog in a loop, which on /mnt/d starved the import:
     // a pack imported, a batch done or handed back, staging over. The timeout is a safety net.
     let wake = Promise.withResolvers();
@@ -541,7 +575,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const now = Date.now();
       const lines = [];
       if (options) {
-        const { n, fresh } = left.get();
+        const { n, fresh } = left();
         const time = eta(now, fresh);
         lines.push(`Fab: ${stagedInRun} imported this run, ${fresh} waiting and ${n - fresh} to retry${time ? `, about ${duration(time)} for the waiting ones` : ''}`);
         if (fab === 'failed') lines.push('Fab downloads stopped: each editor hit three failures.');
@@ -570,7 +604,7 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const live = () => {
       const now = Date.now();
       const phase = ({ id, title, step, detail, phaseStarted }) => ({ id, title, step, detail, since: phaseStarted });
-      const { n, fresh } = options ? left.get() : { n: 0, fresh: 0 };
+      const { n, fresh } = options ? left() : { n: 0, fresh: 0 };
       return { imported: stagedInRun, waiting: fresh, retries: n - fresh, eta: eta(now, fresh),
         editors: [...slots].map(([editor, pack]) => ({ editor, ...phase(pack) })), catalog: [...importing].map(phase),
         labeled: labeledInRun, perMinute: Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000)), labelsWaiting,
@@ -591,8 +625,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       }, 1000);
     }
     const stage = async () => {
-      const next = db.prepare(`SELECT * FROM fab_queue WHERE ${queued} AND id NOT IN (SELECT value FROM json_each(?))
-        AND NOT (error IS NOT NULL AND id IN (SELECT value FROM json_each(?))) ORDER BY ${queueOrder} LIMIT 1`);
+      const next = db.prepare(`SELECT * FROM fab_queue WHERE ${inRun} AND id NOT IN (SELECT value FROM json_each(?2))
+        AND NOT (error IS NOT NULL AND id IN (SELECT value FROM json_each(?3))) ORDER BY ${queueOrder} LIMIT 1`);
       // Packs that failed in this run wait for the next one, keeping their workspace so a finished download is reused.
       // Put first from the page, which clears the error, one tries again in this run.
       const failed = [];
@@ -602,8 +636,6 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       let leftOut = 0;
       // Imports run beside the slots; the stage ends once the last is in.
       const imports = [];
-      const messageOf = error => String(error.stderr || error.message).split('\n').filter(line => !/^(status|progress): /.test(line))
-        .join('\n').trim().slice(0, 500);
       const fail = (row, message) => {
         failed.push(row.id);
         db.prepare('UPDATE fab_queue SET error = ? WHERE id = ?').run(message, row.id);
@@ -631,10 +663,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         let failedInARow = 0;
         while (failedInARow < 3) {
           signal.throwIfAborted();
-          const row = next.get(JSON.stringify([...inFlight]), JSON.stringify(failed));
+          const row = next.get(chosen(), JSON.stringify([...inFlight]), JSON.stringify(failed));
           if (!row) { slots.set(editor, { step: 'done' }); return; }
           inFlight.add(row.id);
-          log(`staging ${row.title} (${left.get().n - failed.length} packs left)`);
+          log(`staging ${row.title} (${left().n - failed.length} packs left)`);
           const started = Date.now();
           const pack = { id: row.id, title: row.title, step: 'starting', started, phaseStarted: started };
           slots.set(editor, pack);

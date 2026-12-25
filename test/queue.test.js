@@ -159,6 +159,29 @@ test('import.fab-stopped: shows export progress and a separate outcome when the 
   } finally { await reader.cancel(); }
 });
 
+test('import.choose: looking through Fab downloads nothing, and ticked packs come alone', async t => {
+  const f = await fixture(t, listings);
+  const server = f.start(['serve', '--port', '0', ...f.runArgs.slice(1)], {}, ['ignore', 'pipe', 'ignore']);
+  t.after(() => server.kill());
+  const { url } = JSON.parse((await once(server.stdout, 'data'))[0]);
+  const run = async body => {
+    const events = (await fetch(new URL('/api/import/events', url), { signal: AbortSignal.timeout(15_000) })).body.pipeThrough(new TextDecoderStream()).getReader();
+    await events.read();
+    const started = await (await fetch(new URL('/api/import/start', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    if (started.error) return started;
+    let stream = '';
+    while (!/"state":"(done|failed)"/.test(stream)) stream += (await events.read()).value;
+    await events.cancel();
+    assert.match(stream, /"state":"done"/);
+    return (await (await fetch(new URL('/api/import/queue', url))).json()).packs.map(({ title, phase }) => `${title} ${phase}`).sort();
+  };
+  assert.deepEqual(await run({ list: true }), ['Clutter 1 waiting', 'Clutter 2 waiting', 'Clutter 3 waiting']);
+  assert.equal(existsSync(f.log), false, 'nothing was downloaded or described');
+  assert.deepEqual(await run({ packs: [listings[1].listingId] }), ['Clutter 1 waiting', 'Clutter 2 imported', 'Clutter 3 waiting']);
+  assert.match((await run({ packs: [] })).error, /at least one pack/);
+  assert.deepEqual(await run({}), ['Clutter 1 waiting', 'Clutter 2 imported', 'Clutter 3 waiting']);
+});
+
 test('labels thumbnails of every kind, telling the model what each image shows', async t => {
   const f = await fixture(t);
   const { packs } = await f.invoke(f.runArgs, { TEST_MESHES: '3', TEST_KINDS: 'static-mesh,material,texture' });

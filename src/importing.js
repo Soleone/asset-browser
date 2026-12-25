@@ -31,7 +31,10 @@ export function importJob(db, embedder, settings) {
   // The packs an editor or the catalog is working on in this run; the page can't change them meanwhile.
   const busy = new Set();
   const packActions = {
-    first: id => queueFirst(db, id),
+    first: id => {
+      queueFirst(db, id);
+      run?.only?.add(id);
+    },
     move: (id, index) => {
       if (!Number.isInteger(index) || index < 0) throw new Error('A move needs the place to move the pack to');
       queueMove(db, id, index, busy);
@@ -42,7 +45,7 @@ export function importJob(db, embedder, settings) {
       queueDiscard(db, id, settings.stage.scratchRoot);
     },
   };
-  const view = () => run && { state: run.state, stage: run.stage, startedAt: run.startedAt, endedAt: run.endedAt,
+  const view = () => run && { state: run.state, stage: run.stage, listing: run.listing, startedAt: run.startedAt, endedAt: run.endedAt,
     error: run.error, status: run.status, live: run.live, updatedAt: run.updatedAt, fab: run.fab };
   const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const send = (event, data) => {
@@ -77,13 +80,15 @@ export function importJob(db, embedder, settings) {
       if (busy.has(id)) throw new Error('An editor is working on that pack right now');
       packActions[action](id, index);
     },
-    start(stage) {
+    // list only looks which packs the Fab library has; packs downloads those of them, instead of all that wait.
+    start({ stage: all, list: listing, packs }) {
+      const stage = Boolean(all || listing || packs);
       if (run?.state === 'running' || run?.state === 'stopping') throw new Error('The import is already running');
-      if (stage && !settings.stage) throw new Error('Start serve with --stage-worker, --scratch and --cache to download packs from the page');
+      if (stage && !settings.stage) throw new Error('Fab is not connected yet. Choose Unreal and a storage folder in Settings');
       const stop = new AbortController();
-      run = { state: 'running', stage, startedAt: Date.now(), status: [], stop };
+      run = { state: 'running', stage, listing: Boolean(listing), only: packs && new Set(packs), startedAt: Date.now(), status: [], stop };
       const current = run;
-      current.done = runQueue(db, settings.file, { ...settings, ...(stage && settings.stage), sync: stage, usage, signal: stop.signal, busy,
+      current.done = runQueue(db, settings.file, { ...settings, ...(stage && settings.stage), sync: stage && !packs, listOnly: listing, only: run.only, usage, signal: stop.signal, busy,
         onLog: line => send('log', `${today()} ${line}`), onStatus: ({ lines, live, fab }) => {
           Object.assign(current, { status: lines, live, updatedAt: Date.now(), fab });
           send('job', view());
@@ -110,7 +115,7 @@ export function importJob(db, embedder, settings) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
       pages.add(res);
       res.on('close', () => pages.delete(res));
-      res.write(frame('snapshot', { job: view(), canStage: Boolean(settings.stage), log: logTail(`${settings.file}.queue.log`) }));
+      res.write(frame('snapshot', { job: view(), canStage: Boolean(settings.stage), describes: settings.visions.length > 0, log: logTail(`${settings.file}.queue.log`) }));
     },
   };
 }

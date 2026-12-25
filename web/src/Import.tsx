@@ -1,10 +1,8 @@
 import { ScrollTextIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  type ImportJob,
   type ImportOverview,
   type ImportQueue as Queue,
-  type ImportSnapshot,
   loadImportDetails,
   loadImportQueue,
   redoImportStep,
@@ -14,6 +12,7 @@ import {
 import { ImportPacks, Redo, StepRow, StepTable, count } from "@/ImportPacks";
 import { ImportQueue, ImportRetry, type Shown, workingIds } from "@/ImportQueue";
 import { ImportStatus, UsageRings } from "@/ImportStatus";
+import { type ImportFeed, importing } from "@/import-job";
 import { stepNames } from "@/Steps";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,32 +21,34 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollingTabsContent, TabbedDialogContent } from "@/components/variants/dialog";
 
 const clock = (time: number) => new Date(time).toTimeString().slice(0, 5);
-const active = (job: ImportJob | null | undefined) =>
-  job?.state === "running" || job?.state === "stopping";
 // A line the log reads as trouble: a failure, an editor giving up or a pack left out. It stands out from the rest.
 const trouble = / failed: |failed\b.*:| stops | stopped:|no longer on Fab|crashed /;
 
 /** The import: what it does now and how far it has come, then its packs through three lenses (the line, what to retry, every pack) and its log. */
 export function ImportDialog({
+  feed,
   open,
   onOpenChange,
+  onConnect,
 }: {
+  feed: ImportFeed;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Goes to where Fab is connected. */
+  onConnect: () => void;
 }) {
+  const { job, log, canStage, connected } = feed;
+  const state = job?.state;
   const [tab, setTab] = useState("queue");
   const [queue, setQueue] = useState<Queue>();
   const [overview, setOverview] = useState<ImportOverview>();
-  const [job, setJob] = useState<ImportJob | null>(null);
-  const [log, setLog] = useState<string[]>([]);
   const [troubleOnly, setTroubleOnly] = useState(false);
   const [stage, setStage] = useState(false);
   const [error, setError] = useState("");
-  const [canStage, setCanStage] = useState(false);
-  const [connected, setConnected] = useState(false);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [loadingDetails, setLoadingDetails] = useState(false);
   const logBox = useRef<HTMLDivElement>(null);
-  const running = active(job);
+  const running = importing(feed);
 
   const refreshQueue = useCallback(async () => setQueue(await loadImportQueue()), []);
   const refresh = useCallback(async () => {
@@ -59,30 +60,14 @@ export function ImportDialog({
     }
   }, []);
   useEffect(() => {
+    if (open) void refreshQueue();
+  }, [open, state, refreshQueue]);
+  useEffect(() => {
     if (!open) return;
-    void refreshQueue();
     // A log line means a pack moved on, so the queue is read again once the lines settle.
-    let settle: ReturnType<typeof setTimeout> | undefined;
-    const events = new EventSource("/api/import/events");
-    events.addEventListener("snapshot", (event) => {
-      const snapshot: ImportSnapshot = JSON.parse(event.data);
-      setJob(snapshot.job);
-      setCanStage(snapshot.canStage);
-      setLog(snapshot.log);
-      setConnected(true);
-    });
-    events.addEventListener("job", (event) => setJob(JSON.parse(event.data)));
-    events.addEventListener("log", (event) => {
-      setLog((lines) => [...lines.slice(-499), JSON.parse(event.data)]);
-      clearTimeout(settle);
-      settle = setTimeout(() => void refreshQueue(), 2000);
-    });
-    events.onerror = () => setConnected(false);
-    return () => {
-      clearTimeout(settle);
-      events.close();
-    };
-  }, [open, refreshQueue]);
+    const settle = setTimeout(() => void refreshQueue(), 2000);
+    return () => clearTimeout(settle);
+  }, [open, log, refreshQueue]);
   useEffect(() => {
     if (tab === "log") logBox.current?.scrollIntoView({ block: "end" });
   }, [log, tab, troubleOnly]);
@@ -123,17 +108,19 @@ export function ImportDialog({
   );
   const tally = (...phases: string[]) =>
     queuePacks?.filter((pack) => phases.includes(pack.phase)).length || "";
+  const waiting = queuePacks?.filter((pack) => ["waiting", "interrupted"].includes(pack.phase));
+  // A chosen pack may have been left out or imported since.
+  const picked = waiting?.filter(({ id }) => chosen.has(id)).map(({ id }) => id) ?? [];
   const kept = new Set(queuePacks?.filter((pack) => pack.kept).map((pack) => pack.id));
   const shownLog = troubleOnly ? log.filter((line) => trouble.test(line)) : log;
 
+  const start = (what: Parameters<typeof startImport>[0]) => () =>
+    void act(async () => {
+      await startImport(what);
+      setChosen(new Set());
+    });
   const controls = connected && (
-    <span className="flex items-center gap-3">
-      {canStage && !running && (
-        <label className="flex items-center gap-2">
-          <Checkbox checked={stage} onCheckedChange={setStage} />
-          Download packs from Fab
-        </label>
-      )}
+    <span className="flex flex-wrap items-center gap-3">
       {running ? (
         <Button
           variant="outline"
@@ -144,21 +131,41 @@ export function ImportDialog({
           Stop
         </Button>
       ) : (
-        <Button size="sm" onClick={() => void act(() => startImport(stage))}>
-          Start
-        </Button>
+        <>
+          {canStage ? (
+            <Button variant="outline" size="sm" onClick={start({ list: true })}>
+              Look for new packs
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" onClick={onConnect}>
+              Connect Fab
+            </Button>
+          )}
+          {picked.length > 0 ? (
+            <Button size="sm" onClick={start({ packs: picked })}>
+              Import {count(picked.length)} {picked.length === 1 ? "pack" : "packs"}
+            </Button>
+          ) : (
+            <>
+              {/* A first import is about a few packs; everything at once is for a library that works. */}
+              {canStage && tally("imported") && waiting && waiting.length > 0 && (
+                <label className="flex items-center gap-2">
+                  <Checkbox checked={stage} onCheckedChange={setStage} />
+                  Download all {count(waiting.length)} waiting packs
+                </label>
+              )}
+              <Button size="sm" onClick={start({ stage })}>
+                Start
+              </Button>
+            </>
+          )}
+        </>
       )}
     </span>
   );
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setConnected(false);
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <TabbedDialogContent className="sm:max-w-4xl">
         <div className="flex items-center gap-2 pr-8">
           <DialogHeader className="flex-1">
@@ -203,6 +210,8 @@ export function ImportDialog({
                 packs={queuePacks!}
                 live={running ? job?.live : undefined}
                 now={job?.updatedAt ?? 0}
+                chosen={chosen}
+                onChoose={canStage && !running ? setChosen : undefined}
                 act={act}
                 onChanged={refreshQueue}
               />

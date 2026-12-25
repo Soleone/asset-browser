@@ -1,8 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { loadAgentModels } from "@/api";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+} from "@/components/ui/combobox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Looking, SettingList, SettingRow } from "@/SettingRows";
+import { WideComboboxContent } from "@/components/variants/combobox";
+import { Looking, SettingList, SettingRow, SetupProblem } from "@/SettingRows";
 import { type UseSetup, agentSettings, readSpec } from "@/setup";
 
 const NOBODY = "nobody";
@@ -76,11 +85,10 @@ export function AgentChoice({
       </div>
       {agent && (
         <AgentModels
-          key={`${agent.id} ${small?.model} ${smart?.model}`}
+          key={agent.id}
+          agent={agent.id}
           small={small?.agent === agent.id ? small.model : agent.small}
           smart={smart?.agent === agent.id ? smart.model : agent.smart}
-          example={agent.small ? undefined : "openrouter/vendor/model"}
-          saved={small?.agent === agent.id}
           saving={saving}
           onSave={(fast, clever) => void save(agentSettings(agent.id, fast, clever, settings))}
         />
@@ -95,87 +103,126 @@ export function AgentChoice({
   );
 }
 
+type Model = { id: string; label: string };
+
+// An agent takes seconds to list its models, and they don't change while the page is open.
+const listed = new Map<string, Promise<Model[]>>();
+function modelsOf(agent: string) {
+  const known = listed.get(agent) ?? loadAgentModels(agent).then(({ models }) => models);
+  listed.set(agent, known);
+  known.catch(() => listed.delete(agent));
+  return known;
+}
+
 function AgentModels({
+  agent,
   small,
   smart,
-  example,
-  saved,
   saving,
   onSave,
 }: {
+  agent: string;
   small: string;
   smart: string;
-  example?: string;
-  /** Whether these are the ones in use. */
-  saved: boolean;
   saving: boolean;
   onSave: (small: string, smart: string) => void;
 }) {
-  const [fast, setFast] = useState(small);
-  const [clever, setClever] = useState(smart);
-  const changed = !saved || fast.trim() !== small || clever.trim() !== smart;
+  const [models, setModels] = useState<Model[]>();
+  const [problem, setProblem] = useState("");
+  const [picked, setPicked] = useState({ small, smart });
+  useEffect(() => {
+    // Saving opens the server anew, which would cut the question off.
+    if (saving) return;
+    let current = true;
+    modelsOf(agent).then(
+      (found) => {
+        if (!current) return;
+        setModels(found);
+        setProblem("");
+      },
+      (error: Error) => current && setProblem(error.message),
+    );
+    return () => {
+      current = false;
+    };
+  }, [agent, saving]);
+  const pick = (change: Partial<typeof picked>) => {
+    const next = { ...picked, ...change };
+    setPicked(next);
+    // Pi has no usual models, so both have to be picked before there is anything to save.
+    if (next.small && next.smart) onSave(next.small, next.smart);
+  };
+  if (problem)
+    return <SetupProblem>{`Could not ask which models there are. ${problem}`}</SetupProblem>;
+  if (!models) return <Looking>Asking which models there are</Looking>;
   return (
-    <form
-      className="flex flex-col gap-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSave(fast.trim(), clever.trim());
-      }}
-    >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <ModelInput
-          label="Fast model"
-          note="For the many small jobs, such as describing pictures"
-          placeholder={example}
-          value={fast}
-          onChange={setFast}
-        />
-        <ModelInput
-          label="Smart model"
-          note="For plans and decisions"
-          placeholder={example}
-          value={clever}
-          onChange={setClever}
-        />
-      </div>
-      {changed && (
-        <Button
-          type="submit"
-          size="sm"
-          className="self-start"
-          disabled={saving || !fast.trim() || !clever.trim()}
-        >
-          Use these models
-        </Button>
-      )}
-    </form>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <ModelPicker
+        label="Fast model"
+        note="For the many small jobs, such as describing pictures"
+        models={models}
+        value={picked.small}
+        disabled={saving}
+        onChange={(id) => pick({ small: id })}
+      />
+      <ModelPicker
+        label="Smart model"
+        note="For plans and decisions"
+        models={models}
+        value={picked.smart}
+        disabled={saving}
+        onChange={(id) => pick({ smart: id })}
+      />
+    </div>
   );
 }
 
-function ModelInput({
+function ModelPicker({
   label,
   note,
-  placeholder,
+  models,
   value,
+  disabled,
   onChange,
 }: {
   label: string;
   note: string;
-  placeholder?: string;
+  models: Model[];
   value: string;
-  onChange: (value: string) => void;
+  disabled: boolean;
+  onChange: (id: string) => void;
 }) {
+  const chosen = models.find(({ id }) => id === value);
   return (
-    <label className="flex flex-col gap-1.5 text-sm">
+    <div className="flex flex-col gap-1.5 text-sm">
       <span className="font-medium">{label}</span>
-      <Input
-        required
-        spellCheck={false}
-        placeholder={placeholder}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <Combobox
+        items={models}
+        value={chosen ?? null}
+        isItemEqualToValue={(a: Model, b: Model) => a.id === b.id}
+        onValueChange={(next: Model | null) => next && onChange(next.id)}
+      >
+        <ComboboxTrigger
+          render={<Button variant="outline" className="justify-between" />}
+          aria-label={label}
+          disabled={disabled}
+        >
+          {/* The settings file can name one the agent doesn't list. */}
+          <span className="truncate">{chosen?.label ?? (value || "Choose a model")}</span>
+        </ComboboxTrigger>
+        <WideComboboxContent>
+          <ComboboxInput showTrigger={false} placeholder="Type to filter models" />
+          <ComboboxEmpty>No models match.</ComboboxEmpty>
+          <ComboboxList>
+            {(model: Model) => (
+              <ComboboxItem key={model.id} value={model}>
+                <span className="wrap-anywhere">{model.label}</span>
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </WideComboboxContent>
+      </Combobox>
       <span className="text-muted-foreground">{note}</span>
-    </label>
+    </div>
   );
 }

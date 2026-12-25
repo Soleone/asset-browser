@@ -771,7 +771,7 @@ type Project = {
 export type Projects = { projects: Project[]; canApply: boolean };
 
 /** The settings the page can change; the file can hold more. null takes one out. */
-export type Settings = {
+type Settings = {
   unrealExe?: string;
   metahumanProject?: string;
   /** Where Unreal projects are made for importing, and where Fab packs are downloaded to. */
@@ -792,6 +792,8 @@ export type Setup = {
   /** Something is running, and changed settings take effect after it. */
   waiting: boolean;
   settings: Settings;
+  /** The one folder Fab packs and Unreal's work go in, unless the settings file has them apart. */
+  storage: string | null;
   places: Record<SetupPlace, string>;
 };
 type SetupAgent = {
@@ -813,12 +815,20 @@ export type Computer = {
   huggingFace: boolean;
   unreal: { path: string; version: string | null }[];
   agents: SetupAgent[];
-  suggested: Required<Pick<Settings, "meshModels" | "cache" | "scratch">>;
+  suggested: { storage: string; meshModels: string };
 };
 
 export const loadSetup = () => api<Setup>("/api/setup");
 export const loadComputer = () => api<Computer>("/api/setup/computer");
-export type SettingChanges = { [Key in keyof Settings]: Settings[Key] | null };
+/** storage sets where Fab packs and Unreal's work go, a folder in it for each. */
+export type SettingChanges = { [Key in keyof Settings]: Settings[Key] | null } & {
+  storage?: string;
+};
+/** The models an agent has, as it lists them itself. */
+export const loadAgentModels = (agent: string) =>
+  api<{ models: { id: string; label: string }[] }>(
+    `/api/setup/models?${new URLSearchParams({ agent })}`,
+  );
 export const changeSettings = (changes: SettingChanges) => api<Setup>("/api/setup", changes);
 export const pickFolder = () => api<{ folder: string | null }>("/api/setup/pick-folder", {});
 export const showPlace = (place: SetupPlace) => api("/api/setup/show", { place });
@@ -969,6 +979,8 @@ export const stopFetch = (id: string) => api<{ stopping: true }>("/api/fetch/sto
 export type ImportJob = {
   state: "running" | "stopping" | "done" | "stopped" | "failed";
   stage: boolean;
+  /** It only looks which packs the Fab library has. */
+  listing: boolean;
   startedAt: number;
   endedAt?: number;
   error?: string;
@@ -978,7 +990,13 @@ export type ImportJob = {
   fab?: "checking" | "running" | "done" | "partial" | "failed";
 };
 
-export type ImportSnapshot = { job: ImportJob | null; canStage: boolean; log: string[] };
+/** canStage: Fab is connected. describes: an agent was chosen to describe assets. */
+export type ImportSnapshot = {
+  job: ImportJob | null;
+  canStage: boolean;
+  describes: boolean;
+  log: string[];
+};
 
 export type UsageWindow = { name: string; used: number; resetAt: number; at: number };
 
@@ -1073,8 +1091,9 @@ export type StepCounts = Record<string, Partial<Record<StepState, number>>>;
 export type StepFailure = { step: string; path: string; name: string; error: string };
 
 export const loadImportDetails = () => api<ImportOverview>("/api/import");
-export const startImport = (stage: boolean) =>
-  api<{ job: ImportJob }>("/api/import/start", { stage });
+/** Does every import step still missing. stage also downloads all waiting Fab packs, packs only those, and list only looks which there are. */
+export const startImport = (what: { stage?: boolean; packs?: string[]; list?: boolean }) =>
+  api<{ job: ImportJob }>("/api/import/start", what);
 export const loadFailures = (pack: string) =>
   api<{ failures: StepFailure[] }>(`/api/import/failures?${new URLSearchParams({ pack })}`);
 export const loadImportQueue = () => api<ImportQueue>("/api/import/queue");

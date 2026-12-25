@@ -60,12 +60,14 @@ export function Looking({ children }: { children: ReactNode }) {
 export function FolderButton({
   label = "Change",
   name,
+  size = "sm",
   disabled,
   onPick,
 }: {
   label?: string;
   /** What the folder is for. */
   name: string;
+  size?: "sm" | "default";
   disabled?: boolean;
   onPick: (folder: string) => void;
 }) {
@@ -101,7 +103,7 @@ export function FolderButton({
   return (
     <Button
       variant="outline"
-      size="sm"
+      size={size}
       aria-label={`${label}: ${name}`}
       disabled={disabled || picking}
       onClick={async () => {

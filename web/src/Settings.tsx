@@ -8,22 +8,26 @@ import {
   signInToHuggingFace,
 } from "@/api";
 import { AgentChoice } from "@/AgentChoice";
+import { FolderList } from "@/FolderList";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HuggingFace, ModelSetup } from "@/ModelSetup";
 import { ModelsPanel } from "@/ModelsDialog";
 import { SettingList, SettingRow, SetupProblem } from "@/SettingRows";
 import { UnrealSetup, unrealSettings } from "@/UnrealSetup";
-import { FolderList } from "@/Welcome";
 import { type UseSetup, useSetup } from "@/setup";
 
 const repo = "https://github.com/Soleone/supplydrop";
 
+export type SettingsTab = "agent" | "unreal" | "generation" | "files";
+
 /** Everything that differs between computers and people, in place of the settings file. */
 export function Settings({
+  tab,
   meshes,
   onChange,
 }: {
+  tab: SettingsTab;
   meshes: { state: MeshSnapshot | null; refresh: () => Promise<void> };
   /** Settings changed, and with them what the other views can do. */
   onChange: () => void;
@@ -39,7 +43,7 @@ export function Settings({
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 p-4 py-8">
       <h1 className="text-2xl font-semibold">Settings</h1>
-      <Tabs defaultValue="agent">
+      <Tabs defaultValue={tab}>
         <TabsList aria-label="Settings">
           <TabsTrigger value="agent">Agent</TabsTrigger>
           <TabsTrigger value="unreal">Unreal and Fab</TabsTrigger>
@@ -55,7 +59,8 @@ export function Settings({
         <Panel value="agent">
           <p className="text-sm text-muted-foreground">
             Describes your assets, plans collections and checks what was made, on your own plan.
-            Nothing is sent until you choose one.
+            Nothing is sent until you choose one. It describes while you import: to have it describe
+            what is here already, press Start in Import.
           </p>
           <AgentChoice setup={setup} />
         </Panel>
@@ -115,12 +120,12 @@ function Panel({ value, children }: { value: string; children: ReactNode }) {
 function TurnOnUnreal({ setup: { setup, computer, saving, save } }: { setup: UseSetup }) {
   if (!setup || !computer) return null;
   const { unrealExe, cache, scratch } = setup.settings;
-  const found = unrealSettings(setup.settings, computer);
+  const found = unrealSettings(setup, computer);
   if ((unrealExe && cache && scratch) || !found.unrealExe) return null;
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
       <Button disabled={saving} onClick={() => void save(found)}>
-        Use these
+        Connect Fab
       </Button>
       Importing from Fab and adding to projects is off until then.
     </div>
