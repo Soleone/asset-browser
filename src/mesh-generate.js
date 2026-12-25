@@ -136,12 +136,13 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   addMissingSizes(db);
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
-  function python(name, args) {
-    return host.python(script(name), args, { MESH_MODELS: meshModels, HF_HOME: hf ?? meshModels });
+  function python(name, args, env) {
+    return host.python(script(name), args, { MESH_MODELS: meshModels, HF_HOME: hf ?? meshModels, ...env });
   }
 
   function startWorker() {
-    const [cmd, argv, env] = fake ? [process.execPath, [fake]] : python('make.py', ['serve']);
+    // Offline, or loading would download a model that is missing, or that has changed online, without being asked.
+    const [cmd, argv, env] = fake ? [process.execPath, [fake]] : python('make.py', ['serve'], { HF_HUB_OFFLINE: '1' });
     const child = spawn(cmd, argv, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const started = { child, stderr: '', closed: new Promise(done => child.on('close', done)) };
     child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
@@ -703,7 +704,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     if (!Object.hasOwn(medium, kind)) throw new Error(`Choose a kind: ${Object.keys(medium).join(', ')}`);
     if (typeof brief !== 'string' || !brief.trim() || brief.length > 16000) throw new Error('Describe the set in 1 to 16000 characters');
     if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > mostQueued)) throw new Error(`Choose 1 to ${mostQueued} assets`);
-    return planAssets(askFirst(llms.smart, closing.signal), { brief, kind, count, world: project && worldOf(briefs.projectBrief(project), kind) });
+    return planAssets(askFirst(llms.smart, closing.signal), { brief, kind, count, usualStyle: drafts.lastStyle(), world: project && worldOf(briefs.projectBrief(project), kind) });
   }
 
   // Everything the page can do with a described motion.

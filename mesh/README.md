@@ -214,7 +214,13 @@ address, built for RTX 40 and 50 cards. They have only run on an RTX 4090. Chara
 4. Run `mesh/setup.sh`. It builds the image and TRELLIS environments (the TRELLIS extensions compile for a few
    minutes), installs xatlas and CoACD into Blender and renders the mannequin pose.
    If you set this up before December 22, 2026, run the last two commands of `setup.sh` again: they add CoACD and `pose-open.png`.
-5. Accept the FLUX.2 klein terms on Hugging Face and log in with `hf auth login`.
+5. Log in with `hf auth login`, accept the terms of FLUX.2 klein and DINOv3 on Hugging Face, and download the weights. The app never
+   does that while generating:
+
+   ```sh
+   for model in black-forest-labs/FLUX.2-klein-4B microsoft/TRELLIS.2-4B microsoft/TRELLIS-image-large \
+     facebook/dinov3-vitl16-pretrain-lvd1689m ZhengPeng7/BiRefNet; do hf download "$model"; done
+   ```
 6. Optional: copy the TRELLIS weights to WSL's own disk, in `$MESH_MODELS/trellis2/hf`, laid out like `HF_HOME`
    (`hub/models--microsoft--TRELLIS.2-4B`, `--TRELLIS-image-large`, `--facebook--dinov3-vitl16-pretrain-lvd1689m` and
    `--ZhengPeng7--BiRefNet`, 17 GB). `make.py` uses them from there when the folder exists.
