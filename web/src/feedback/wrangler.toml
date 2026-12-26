@@ -13,4 +13,4 @@ simple = { limit = 3, period = 60 }
 # and replace the id below before deploying.
 [[kv_namespaces]]
 binding = "COUNTS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "22155bee4636447e8b6059a415aa0ee0"
