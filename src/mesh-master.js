@@ -180,7 +180,7 @@ export async function masterAction(db, packs, job, build) {
   const destination = join(dir, key({ requestedTriangles: target, route: job.route }));
   const reused = existsSync(destination);
   if (!reused) {
-    const built = await build(kind, archive);
+    const built = await build(kind, archive, meta.delivery.assembly);
     if (built.delivery.requestedTriangles !== target || built.delivery.route !== job.route) throw new Error('Unexpected export recipe');
     if (!existsSync(archive)) throw new Error('Master removed during export');
     cache(dir, nativePath(built.fbx), { ...built.delivery, openEdges: built.open_edges,

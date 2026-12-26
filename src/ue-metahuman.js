@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nativePath } from './windows.js';
@@ -51,7 +51,7 @@ export const metahumanOptions = () => ({
 });
 
 const hairSet = new Set(rawHairIds);
-const ueScript = fileURLToPath(new URL('../mesh/ue_metahuman.py', import.meta.url));
+const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
 const windows = process.platform === 'win32';
 
 const minimalPlugins = [
@@ -85,13 +85,15 @@ export function findUnrealEditor() {
   return candidates.find(path => /UnrealEditor\.exe$/i.test(path) && existsSync(path)) ?? null;
 }
 
-function ensurePreviewProject(scratchRoot) {
+function chosenProject() {
   const configured = process.env.SUPPLYDROP_METAHUMAN_PROJECT;
-  if (configured) {
-    const target = nativePath(configured);
-    if (!existsSync(target)) throw new Error(`No Unreal project at ${configured}`);
-    return target;
-  }
+  if (!configured) return null;
+  const target = nativePath(configured);
+  if (!existsSync(target)) throw new Error(`No Unreal project at ${configured}`);
+  return target;
+}
+
+function ownProject(scratchRoot) {
   const projectDir = join(scratchRoot, 'MetaHumanPreview');
   const uproject = join(projectDir, 'MetaHumanPreview.uproject');
   if (!existsSync(uproject)) {
@@ -107,41 +109,46 @@ function ensurePreviewProject(scratchRoot) {
   return uproject;
 }
 
-export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, preset, hair, hairColor, motion = false, outDir, scratch, characterName, signal }) {
-  const editor = findUnrealEditor();
-  if (!editor) throw new Error('Set SUPPLYDROP_UNREAL_EXE to UE 5.9 UnrealEditor.exe');
-  const motionClip = motion ? findMotionClip() : null;
-  if (motion && !motionClip) throw new Error('Set SUPPLYDROP_METAHUMAN_MOTION_FBX to a UE5 Manny FBX animation clip');
-  mkdirSync(outDir, { recursive: true });
+const unrealFolder = scratch => nativePath(process.env.SUPPLYDROP_UE_SCRATCH ?? scratch);
 
-  const scratchRoot = nativePath(process.env.SUPPLYDROP_UE_SCRATCH ?? scratch);
+/** Where the head and body outfits are fitted to are kept. */
+export const metahumanBase = scratch => join(unrealFolder(scratch), 'base');
+
+/** Has Unreal make the head and body once. They are Epic's, so they come from the person's own engine and aren't shipped. */
+export async function ensureMetahumanBase({ scratch, signal, onStart }) {
+  const base = metahumanBase(scratch);
+  if (existsSync(base)) return;
+  onStart();
+  const scratchRoot = unrealFolder(scratch);
+  const project = ownProject(scratchRoot);
+  const outDir = mkdtempSync(join(scratchRoot, 'base-'));
+  try {
+    await runUnreal('ue_metahuman_base.py', { project, scratchRoot, outDir, signal, flags: ['-nullrhi'] });
+    // Only whole exports get the final name.
+    renameSync(outDir, base);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new Error(`Could not get the MetaHuman body from Unreal: ${error.message}`, { cause: error });
+  }
+}
+
+// Runs one of the mesh/ue_*.py scripts in the editor, and resolves the summary.json it leaves in outDir.
+async function runUnreal(scriptName, { project, scratchRoot, outDir, config, flags = [], signal }) {
+  const editor = findUnrealEditor();
+  if (!editor) throw new Error('MetaHumans need Unreal Engine 5.9. Choose it in Settings under Unreal and Fab');
+  signal?.throwIfAborted();
   const tmpDir = join(scratchRoot, 'tmp');
   const ddcDir = join(scratchRoot, 'ddc');
-  mkdirSync(tmpDir, { recursive: true });
-  mkdirSync(ddcDir, { recursive: true });
-
-  const uproject = ensurePreviewProject(scratchRoot);
-  const winTextures = Object.fromEntries(
-    Object.entries(textures).filter(([, p]) => p && existsSync(p)).map(([k, p]) => [k, windowsPath(p)])
-  );
+  for (const dir of [outDir, tmpDir, ddcDir]) mkdirSync(dir, { recursive: true });
   const configPath = join(outDir, 'ue_metahuman_config.json');
   const logPath = join(outDir, 'ue_metahuman.log');
-  writeFileSync(configPath, JSON.stringify({
-    character_name: characterName || `MH_${preset}`,
-    preset,
-    hair,
-    hair_color: hairColor,
-    garment_fbx: windowsPath(fbx),
-    hands_fbx: handsFbx && existsSync(handsFbx) ? windowsPath(handsFbx) : null,
-    garment_textures: winTextures,
-    motion_fbx: motionClip ? windowsPath(motionClip) : null,
-    hide_default_clothing: true,
-    out_dir: windowsPath(outDir),
-  }, null, 2));
+  const summaryPath = join(outDir, 'summary.json');
+  rmSync(summaryPath, { force: true });
+  writeFileSync(configPath, JSON.stringify({ ...config, out_dir: windowsPath(outDir) }, null, 2));
 
   const winEditor = windowsPath(editor);
-  const winProject = windowsPath(uproject);
-  const winScript = windowsPath(ueScript).replaceAll('\\', '/');
+  const winProject = windowsPath(project);
+  const winScript = windowsPath(script(scriptName)).replaceAll('\\', '/');
   const winConfig = windowsPath(configPath);
   const winLog = windowsPath(logPath);
   const winTmp = windowsPath(tmpDir);
@@ -151,7 +158,7 @@ export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, pre
     let child;
     if (windows) {
       child = spawn(winEditor, [
-        winProject, '-unattended', '-nop4', '-nosplash',
+        winProject, '-unattended', '-nop4', '-nosplash', ...flags,
         `-ExecCmds=py ${winScript}`, `-abslog=${winLog}`,
       ], {
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -166,7 +173,7 @@ export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, pre
         `set TMP=${winTmp}`,
         `set UE-LocalDataCachePath=${winDdc}`,
         `set UE_METAHUMAN_CONFIG=${winConfig}`,
-        `"${winEditor}" "${winProject}" -unattended -nop4 -nosplash -ExecCmds="py ${winScript}" -abslog="${winLog}"`,
+        `"${winEditor}" "${winProject}" ${['-unattended', '-nop4', '-nosplash', ...flags].join(' ')} -ExecCmds="py ${winScript}" -abslog="${winLog}"`,
       ].join('\r\n') + '\r\n');
       child = spawn('/mnt/c/Windows/System32/cmd.exe', ['/c', windowsPath(batPath)], {
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -184,17 +191,37 @@ export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, pre
     child.on('close', code => {
       signal?.removeEventListener('abort', onAbort);
       if (signal?.aborted) return;
-      if (code !== 0 && !existsSync(join(outDir, 'summary.json'))) {
-        return rejectRun(new Error(`Unreal MetaHuman preview failed (exit ${code}): ${stderr.trim() || `see ${logPath}`}`));
+      if (code !== 0 && !existsSync(summaryPath)) {
+        return rejectRun(new Error(`Unreal failed (exit ${code}): ${stderr.trim() || `see ${logPath}`}`));
       }
       resolveRun();
     });
   });
 
-  const summaryPath = join(outDir, 'summary.json');
   if (!existsSync(summaryPath)) throw new Error(`Unreal finished without writing summary.json (see ${logPath})`);
   const summary = JSON.parse(readFileSync(summaryPath, 'utf8'));
-  if (summary.status !== 'ok') throw new Error(summary.error || 'Unreal MetaHuman preview failed');
+  if (summary.status !== 'ok') throw new Error(summary.error || 'Unreal failed');
+  return summary;
+}
+
+export async function renderMetahumanPreview({ fbx, handsFbx, textures = {}, preset, hair, hairColor, motion = false, outDir, scratch, characterName, signal }) {
+  const motionClip = motion ? findMotionClip() : null;
+  if (motion && !motionClip) throw new Error('Set SUPPLYDROP_METAHUMAN_MOTION_FBX to a UE5 Manny FBX animation clip');
+  const scratchRoot = unrealFolder(scratch);
+  const winTextures = Object.fromEntries(
+    Object.entries(textures).filter(([, p]) => p && existsSync(p)).map(([k, p]) => [k, windowsPath(p)])
+  );
+  const summary = await runUnreal('ue_metahuman.py', { project: chosenProject() ?? ownProject(scratchRoot), scratchRoot, outDir, signal, config: {
+    character_name: characterName || `MH_${preset}`,
+    preset,
+    hair,
+    hair_color: hairColor,
+    garment_fbx: windowsPath(fbx),
+    hands_fbx: handsFbx && existsSync(handsFbx) ? windowsPath(handsFbx) : null,
+    garment_textures: winTextures,
+    motion_fbx: motionClip ? windowsPath(motionClip) : null,
+    hide_default_clothing: true,
+  } });
 
   const views = {};
   for (const view of metahumanPreviewViews) {

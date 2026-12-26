@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { openCatalog } from '../src/catalog.js';
 import { draftStore } from '../src/drafts.js';
 import { planFetch } from '../src/fetch.js';
-import { validateMetahumanOptions } from '../src/ue-metahuman.js';
+import { ensureMetahumanBase, metahumanBase, validateMetahumanOptions } from '../src/ue-metahuman.js';
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'human-assembly-'));
@@ -181,4 +181,21 @@ test('planFetch supports metahuman-garment without characterSkeleton and carries
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('generate.human-assembly: the body comes from Unreal once, and a failed try leaves none behind', async t => {
+  const { dir: scratch, cleanup } = setup();
+  const before = process.env.SUPPLYDROP_UNREAL_EXE;
+  process.env.SUPPLYDROP_UNREAL_EXE = join(scratch, 'UnrealEditor.exe');
+  t.after(() => {
+    if (before === undefined) delete process.env.SUPPLYDROP_UNREAL_EXE; else process.env.SUPPLYDROP_UNREAL_EXE = before;
+    cleanup();
+  });
+  let started = 0;
+  const get = () => ensureMetahumanBase({ scratch, onStart: () => started++ });
+  await assert.rejects(get(), /Could not get the MetaHuman body from Unreal: MetaHumans need Unreal Engine 5\.9/);
+  assert.ok(!existsSync(metahumanBase(scratch)));
+  mkdirSync(metahumanBase(scratch));
+  await get();
+  assert.equal(started, 1);
 });

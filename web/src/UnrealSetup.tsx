@@ -130,11 +130,10 @@ export function UnrealSetup({
                 .
               </li>
               <li>
-                Export the head and body meshes of a MetaHuman from Unreal as head.fbx and body.fbx,
-                into a folder named metahuman in{" "}
-                {settings.meshModels ?? "the models folder you choose under Generation"}.
+                In Generate, make a character with MH Garment, then press Render in Unreal. The
+                first one takes about a minute longer, while Unreal makes the body to fit outfits
+                to.
               </li>
-              <li>In Generate, make a character with MH Garment, then press Render in Unreal.</li>
             </ol>
             <p>
               {settings.metahumanProject

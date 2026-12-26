@@ -26,7 +26,7 @@ import { meshSizeCm } from './mesh-size.js';
 import { clipOnly, motionStore, publishMotion, writeManny } from './motion.js';
 import { briefStore } from './briefs.js';
 import { motionSentence } from './direction.js';
-import { metahumanMotionViews, metahumanOptions, metahumanStaticViews, renderMetahumanPreview, validateMetahumanOptions } from './ue-metahuman.js';
+import { ensureMetahumanBase, metahumanBase, metahumanMotionViews, metahumanOptions, metahumanStaticViews, renderMetahumanPreview, validateMetahumanOptions } from './ue-metahuman.js';
 
 const script = name => fileURLToPath(new URL(`../mesh/${name}`, import.meta.url));
 
@@ -160,6 +160,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     catch { /* Catalog closed before deferred size backfill ran. */ }
   });
   sizeScan.unref?.();
+  // Unreal's compiled shaders stay here, so later previews start faster.
+  const metahumanScratch = join(scratch ?? tmpdir(), 'metahuman-preview');
   const hasJobs = () => [...recent.values()].some(job => !job.endedAt);
 
   function python(name, args, env) {
@@ -168,7 +170,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
 
   function startWorker() {
     // Offline, or loading would download a model that is missing, or that has changed online, without being asked.
-    const [cmd, argv, env] = fake ? [process.execPath, [fake]] : python('make.py', ['serve'], { HF_HUB_OFFLINE: '1' });
+    const [cmd, argv, env] = fake ? [process.execPath, [fake]] : python('make.py', ['serve'], { HF_HUB_OFFLINE: '1', METAHUMAN_BASE: metahumanBase(metahumanScratch) });
     const child = spawn(cmd, argv, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const started = { child, stderr: '', closed: new Promise(done => child.on('close', done)) };
     child.stderr.on('data', chunk => { started.stderr = (started.stderr + chunk).slice(-4000); });
@@ -209,6 +211,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       } };
       service.child.stdin.write(JSON.stringify(args.map(arg => host.path(String(arg)))) + '\n');
     }).finally(() => { service.request = undefined; });
+  }
+
+  async function needBody(job) {
+    if (fake) return;
+    await ensureMetahumanBase({ scratch: metahumanScratch, signal: signalOf(job),
+      onStart: () => { job.progress = 'Getting a MetaHuman body from Unreal, only this once'; } });
   }
 
   // Closing stdin ends the service with everything it started, also in the middle of a job.
@@ -283,7 +291,11 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     const run = async args => {
       const [step] = args;
       queue.next(job, madeBy(drafts.get(job.draft), job)[step]().filter(({ id }) => id === step).slice(0, 1));
-      const results = await useGpu(job, () => { queue.reach(job, step); return make(job, args); }, modelOf(args));
+      const results = await useGpu(job, async () => {
+        queue.reach(job, step);
+        if (args.includes('metahuman-garment')) await needBody(job);
+        return make(job, args);
+      }, modelOf(args));
       const mapPaths = value => typeof value === 'string' ? nativePath(value)
         : value && typeof value === 'object' && !Array.isArray(value)
           ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, typeof v === 'string' ? nativePath(v) : v]))
@@ -447,8 +459,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       hairColor: job.hairColor,
       motion: job.motion,
       outDir,
-      // Unreal's compiled shaders stay here, so later previews start faster.
-      scratch: join(scratch ?? tmpdir(), 'metahuman-preview'),
+      scratch: metahumanScratch,
       characterName: `AB_${draft.id.slice(0, 8)}_${job.preset.replace(/[^a-zA-Z0-9]/g, '')}`,
       signal: signalOf(job),
     }));
@@ -573,8 +584,9 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       job.results = [{ pack: job.pack, path: job.path, previewRig: 'manny' }];
       return;
     }
-    job.results = [await masterAction(db, packs, job, async (kind, archive) => {
+    job.results = [await masterAction(db, packs, job, async (kind, archive, assembly) => {
       if (!fake && !meshModels) throw new Error('Set meshModels to export from a master');
+      if (assembly === 'metahuman-garment') await needBody(job);
       const [built] = await make(job, ['export', kind, join(work, 'export'), archive, job.triangles, job.route]);
       saving.add(job);
       return built;
