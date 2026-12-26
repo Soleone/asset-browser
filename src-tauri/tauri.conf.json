@@ -10,6 +10,6 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
     "resources": { "backend/": "backend/" },
-    "windows": { "nsis": { "installMode": "currentUser" } }
+    "windows": { "nsis": { "installMode": "currentUser", "compression": "zlib" } }
   }
 }
