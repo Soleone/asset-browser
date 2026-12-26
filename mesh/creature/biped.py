@@ -176,7 +176,6 @@ class Biped:
                 self.bend(A, c, lift, lifts)
             self.lay_tail(A, c, lift, lifts)
             A[upper, 2, 3] += max(-0.004 - self.skin(A, self.ends)[:, 2].min(), 0)
-        self.spread(A, c)
         miss = 0
         for s, j in self.legs.items():
             sign, b, long = (1 if s == 'Left' else -1, self.leg_bones[s], self.leg_long(j))
@@ -209,7 +208,7 @@ class Biped:
                 goal[2] += low
             if c['air'] == 0 and not (steps and steps[s][2]):
                 miss = max(miss, off)
-        P = self.skin(A)
+        P = self.finish_pose(A, c)
         if c['air'] and not c.get('hang'):
             # it lies on the ground, not in it
             low = max(-0.004 - P[:, 2].min(), 0)
@@ -259,8 +258,9 @@ class Biped:
             A[b] = A[hold] @ about(self.bind[b, :3, 3], turn(0, side - left / len(self.tail), 0) @ turn(up, 0, 0) @ turn(0, -side, 0))
             hold = b
 
-    def spread(self, A, c):
-        """Places the wings of a body that has them."""
+    def finish_pose(self, A, c):
+        """Skin the final pose, placing wings on bodies that have them."""
+        return self.skin(A)
 
     def leg_long(self, j):
         return np.linalg.norm(j[1] - j[0]) + np.linalg.norm(j[2] - j[1]) + np.linalg.norm(j[3] - j[2])

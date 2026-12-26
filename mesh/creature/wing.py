@@ -59,6 +59,19 @@ def about(o, R):
     M[:3, 3] = o - R @ o
     return M
 
+def clear_floor(joints, skin, share):
+    """Move a wing and its share of the final skin together, including the shoulder seam."""
+    z = skin[:, 2]
+    # Rotations can dip between keys even when both endpoints touch.
+    gap = 0.0005
+    below = (z < gap) & (share > 0)
+    # Each point rises by its wing share of the lift. Fade out the influence
+    # of tiny weights so a buried body part cannot pull up the whole wing.
+    s = share[below]
+    lift = np.max((gap - z[below]) * s / np.maximum(s, 0.25)**2, initial=0)
+    joints[:, 2, 3] += lift
+    z += lift * share
+
 def beat(phase, wing, flap):
     """Where a wing is, that far through a beat: (up, back, front edge up, folded, how far the hand hangs behind), and how high in the beat, from 1 to -1."""
     up, back, twist, fold = wing

@@ -8,7 +8,7 @@ from body import arrays
 from plant import strain
 from walk import curve
 from weights import step
-from wing import Wing, beat, fold_alike
+from wing import Wing, beat, clear_floor, fold_alike
 from wing_paint import grow
 SIDES = {'Left': 1, 'Right': -1}
 BEAT = 24
@@ -71,6 +71,8 @@ class Winged:
             wing.carry(v, w, wing.first, (on, share), len(own))
         np.put_along_axis(w, np.argsort(w, 1)[:, :-4], 0, 1)
         self.w = w / w.sum(1, keepdims=True)
+        for wing in wings:
+            wing.share = self.w[:, wing.first:wing.first + each].sum(1)
         self.wings, self.v, self.f, self.bind = (wings, v, f, np.array(bind))
         self.d = dict(names=np.array([str(x) for x in names]), parents=np.array(par), bind=self.bind, skin_v=v, skin_f=f, skin_w=self.w, fused=d['fused'])
         normals = np.zeros_like(own)
@@ -140,14 +142,16 @@ class Winged:
                 if limp is not None:
                     up += limp[f] * (low - up)
                 for more in range(0, 100, 7):
-                    # a wing never goes into the ground
+                    # Sample the span for the angle, then check the whole skin below.
                     A, z = self.wing_skin(wing, chest, (up + more, *c[1:], 0 if limp is None else limp[f]))
                     if c[3] > 0.7 or z.min() > -0.01:
                         break
-                A[:, 2, 3] += max(-0.004 - z.min(), 0)
                 out[f, b:b + len(wing.bones)] = A @ self.bind[b:b + len(wing.bones)]
             T = out[f] @ inv
-            P.append(np.einsum('vj,jab,vb->va', self.w, T[:, :3], np.c_[self.v, np.ones(len(self.v))], optimize=True))
+            skin = np.einsum('vj,jab,vb->va', self.w, T[:, :3], np.c_[self.v, np.ones(len(self.v))], optimize=True)
+            for wing in self.wings:
+                clear_floor(out[f, wing.first:wing.first + len(wing.bones)], skin, wing.share)
+            P.append(skin)
         return out, np.array(P)
 
 def fly(d, base, below, parts, hooves, n, still, keys):

@@ -9,7 +9,7 @@ from biped import Biped, SIDES
 from reptile import keyed, turn, unit
 from straighten import Reject
 from weights import step
-from wing import Wing, beat, fold_alike
+from wing import Wing, beat, clear_floor, fold_alike
 from wing_paint import grow
 WINGS = {'bird': 'feathers', 'bat': 'skin', 'wyvern': 'skin'}
 # frames one beat of the wings takes; every clip in the air lasts whole beats
@@ -90,7 +90,10 @@ class Flyer(Biped):
         self.w /= self.w.sum(1, keepdims=True)
         trunk = [1, *self.wing_bones.values()]
         self.regions(trunk)
-        self.wing_ids = {s: np.flatnonzero(self.only(list(range(b, b + len(self.wings[s].bones)))) > 0.9)[::4] for s, b in self.wing_bones.items()}
+        for s, wing in self.wings.items():
+            b = self.wing_bones[s]
+            wing.share = self.w[:, b:b + len(wing.bones)].sum(1)
+            wing.sample = np.flatnonzero(wing.share > 0.9)[::4]
         n = np.cross(self.v[self.f[:, 1]] - self.v[self.f[:, 0]], self.v[self.f[:, 2]] - self.v[self.f[:, 0]])
         normals = np.zeros_like(self.v)
         for k in range(3):
@@ -143,7 +146,7 @@ class Flyer(Biped):
         """Counts the beats of the wings, too."""
         return [dict(p, beat=i / BEAT[self.kind] % 1) for i, p in enumerate(super().trailing(lively(self, poses), loops))]
 
-    def spread(self, A, c):
+    def finish_pose(self, A, c):
         (up, back, twist, fold, bend), _ = beat(c['beat'], c['wing'], c['flap'])
         # a back that stood up straight lies level in the air, but an open wing stays as it was
         level = turn(-c['level'] * self.lean * (1 - fold) * (1 - c['limp']), 0, 0)
@@ -151,13 +154,16 @@ class Flyer(Biped):
             b = self.wing_bones[s]
             # one that is limp falls until it lies on the ground
             for more in np.arange(-70 * c['limp'], 90, 6):
-                A[b:b + len(self.wings[s].bones)] = A[1] @ np.array(wing.pose(up + more, back, twist, fold, bend, level, c['limp']))
-                low = self.skin(A, self.wing_ids[s])[:, 2].min()
+                A[b:b + len(wing.bones)] = A[1] @ np.array(wing.pose(up + more, back, twist, fold, bend, level, c['limp']))
+                low = self.skin(A, wing.sample)[:, 2].min()
                 if c.get('hang') or fold > 0.6 or low > -0.01:
                     break
-            if not c.get('hang'):
-                # a folded one is lifted out of the ground
-                A[b:b + len(wing.bones), 2, 3] += max(-0.004 - low, 0)
+        skin = self.skin(A)
+        if not c.get('hang'):
+            for s, wing in self.wings.items():
+                b = self.wing_bones[s]
+                clear_floor(A[b:b + len(wing.bones)], skin, wing.share)
+        return skin
 
 def lively(rig, poses):
     """Every beat of the wings goes through the whole body: it rocks, the head stays calm, the tail pumps and the feet dangle, each a little later."""
