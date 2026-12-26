@@ -1,3 +1,7 @@
+# Supplydrop generative quality
+
+For assigned `supplydrop-quality` work, use the `continuity` skill with `${DATA:-$HOME/data}/plans/supplydrop-quality`. Read `PROJECT.md` and only the assigned stream's `PLAN.md` and `STATE.md`. For “next” use the selection rule in `PROJECT.md`. Claim before writing, checkpoint evidence and the next action before stopping, and release your claim at handoff. Keep Motion, attachments and release assignments separate.
+
 # Supplydrop Motion handoffs
 
 Only for assigned Motion roadmap work, including recovery after compaction: use the `continuity` skill if available. The local plan root is `${DATA:-$HOME/data}/plans/supplydrop-motion`. Read `PROJECT.md` and only the assigned `streams/<slug>/PLAN.md` and `STATE.md` before acting. If the stream is unclear, see `INDEX.md` and confirm the assignment. If files are missing, ask for the handoff rather than guessing permissions.
