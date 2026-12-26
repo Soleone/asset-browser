@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
-import { closeSync, constants, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -40,6 +40,14 @@ function masterRequest({ action, pack, path, triangles, route = 'grid' }) {
 const mostQueued = 32;
 const slugOf = (text, words) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, words).join('-').slice(0, 60);
 
+function linkOrCopy(source, dest) {
+  try { linkSync(source, dest); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw error;
+    copyFileSync(source, dest, constants.COPYFILE_EXCL);
+  }
+}
+
 // Publish the GLB last so a scanner never sees it without its metadata and preview.
 async function publish(directory, built, metadata, index) {
   const { skinOf } = metadata;
@@ -57,7 +65,7 @@ async function publish(directory, built, metadata, index) {
       finally { closeSync(fd); }
       for (const [source, suffix] of [[built.fbx, '.fbx'], [built.hands, '-hands.fbx'], [built.preview, '-preview.png'], [built.image, '-reference.png'], [built.glb, '.glb']]) {
         if (!source) continue;
-        copyFileSync(source, base + suffix, constants.COPYFILE_EXCL);
+        linkOrCopy(source, base + suffix);
         written.push(base + suffix);
       }
       if (built.textures && Object.keys(built.textures).length) {
@@ -67,7 +75,7 @@ async function publish(directory, built, metadata, index) {
         for (const [channel, source] of Object.entries(built.textures)) {
           if (!source) continue;
           const dest = join(texDir, `${channel}.png`);
-          copyFileSync(source, dest, constants.COPYFILE_EXCL);
+          linkOrCopy(source, dest);
           written.push(dest);
         }
       }
@@ -800,10 +808,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     loaded,
     drafts: (all = drafts.list()) => ({ drafts: all, checking: [...checking], motions: motions.list(), style: drafts.lastStyle(all), models: models.list(), checkedBy: askedNames(llms.small), plannedBy: askedNames(llms.smart), painter: usualPainter(all), loaded: loaded(), move: models.move(), metahuman: metahumanOptions(), creatureBuilds, headCounts, oneHeaded }),
     modelFiles: () => models.files(),
+    linkModels: folder => models.link(folder),
+    doctorModels: () => models.doctor(),
     useFolder,
     useAgents,
     async changeModel(action, id) {
-      if (action === 'move') {
+      if (action === 'move' || action === 'uninstall') {
         if (loading || hasJobs()) throw new Error('Wait until no asset is being generated');
         await unload();
       }

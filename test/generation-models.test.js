@@ -117,3 +117,53 @@ test('generate.model-folder: moving takes every download along, also from other 
   assert.equal((await settled('hidream')).installed, true);
   assert.equal(realpathSync(join(root, 'hidream/model')), join(otherDisk, 'hidream/model'));
 });
+
+test('models.link: adopts pre-existing shared weight folders without deleting local conflicts, and doctor catches LXSS symlinks', async t => {
+  const { directory, root, models } = library(t);
+  const shared = join(directory, 'windows-models');
+  mkdirSync(join(shared, 'trellis2/hf/hub/models--test/snapshots/rev1'), { recursive: true });
+  writeFileSync(join(shared, 'trellis2/hf/hub/models--test/snapshots/rev1/weights.bin'), 'shared-trellis');
+  mkdirSync(join(shared, 'image/hf'), { recursive: true });
+  writeFileSync(join(shared, 'image/hf/local.bin'), 'shared-flux2');
+  mkdirSync(join(shared, 'flux3/model'), { recursive: true });
+  writeFileSync(join(shared, 'flux3/model/w.bin'), 'shared-flux3');
+
+  // Create a local conflict on image/hf (non-symlink) while trellis2/hf does not exist yet.
+  mkdirSync(join(root, 'image/hf'), { recursive: true });
+  writeFileSync(join(root, 'image/hf/mine.bin'), 'local-flux2');
+
+  const res = await models.link(shared);
+  assert.equal(res.folder, realpathSync(shared));
+  assert.deepEqual(res.linked.map(item => `${item.model}/${item.part}`), ['trellis2/hf']);
+  assert.deepEqual(res.conflicts.map(item => `${item.model}/${item.part}`), ['flux2/hf']);
+  assert.deepEqual(res.available.map(item => `${item.model}/${item.part}`), ['flux3/model']);
+  assert.equal(readFileSync(join(root, 'trellis2/hf/hub/models--test/snapshots/rev1/weights.bin'), 'utf8'), 'shared-trellis');
+  assert.equal(readFileSync(join(root, 'image/hf/mine.bin'), 'utf8'), 'local-flux2', 'local conflict directory is preserved');
+
+  const healthy = await models.doctor();
+  assert.equal(healthy.ok, true);
+  assert.deepEqual(healthy.brokenLinks, []);
+});
+
+test('models.uninstall: removes model and blocks uninstalling trellis2 while pixal3d depends on it', async t => {
+  const { root, models, named } = library(t);
+  mkdirSync(join(root, 'pixal3d/env'), { recursive: true });
+  mkdirSync(join(root, 'pixal3d/model'), { recursive: true });
+  writeFileSync(join(root, 'pixal3d/model/p.bin'), 'pixal-weights');
+  mkdirSync(join(root, 'trellis2/env'), { recursive: true });
+
+  // Uninstall trellis2 blocked while pixal3d exists.
+  await assert.rejects(models.change('uninstall', 'trellis2'), /Pixal3D/);
+  assert.equal(named('trellis2').installed, true);
+
+  // Uninstall pixal3d succeeds and removes its files.
+  await models.change('uninstall', 'pixal3d');
+  assert.equal(named('pixal3d').installed, false);
+  assert.equal(existsSync(join(root, 'pixal3d')), false);
+
+  // Now trellis2 can be uninstalled cleanly.
+  await models.change('uninstall', 'trellis2');
+  assert.equal(named('trellis2').installed, false);
+  assert.equal(existsSync(join(root, 'trellis2')), false);
+  await assert.rejects(models.change('uninstall', 'openai'), /online/);
+});

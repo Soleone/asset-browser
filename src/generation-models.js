@@ -106,6 +106,24 @@ export function modelLibrary(db, root, python) {
       if (typeof folder !== 'string' || !folder.trim()) throw new Error('Enter a folder');
       start('move', 'model_files.py', ['move', folder.trim()]);
     },
+    /** Uninstalls a local model and its owned weights. */
+    async uninstall(id) {
+      if (!root) throw new Error('Choose a folder for the models in Settings first');
+      if (current) throw new Error('Wait until the models finish installing or moving');
+      const { model } = find(id);
+      if (id === 'openai') throw new Error('OpenAI is online and has no local files');
+      if (!model.installed) throw new Error('That model is not installed');
+      await host.prepare();
+      const [cmd, args, env] = python('model_files.py', ['uninstall', id]);
+      try {
+        await promisify(execFile)(cmd, args, { env, windowsHide: true });
+      } catch (error) {
+        const message = String(error.stderr || error.message).trim().split(/[\r\n]+/).at(-1);
+        throw new Error(message || `Could not uninstall ${model.label}`);
+      }
+      db.prepare('DELETE FROM hidden_models WHERE id = ?').run(id);
+      folders = undefined;
+    },
     // What was downloaded or moved stays, so doing it again goes on from there.
     async cancel(id) {
       if (waiting.includes(id)) return void waiting.splice(waiting.indexOf(id), 1);
@@ -118,17 +136,36 @@ export function modelLibrary(db, root, python) {
     },
   };
 
+  async function runModelFiles(args) {
+    if (!root) throw new Error('Choose a folder for the models in Settings first');
+    await host.prepare();
+    const [cmd, argv, env] = python('model_files.py', args);
+    try {
+      return JSON.parse((await promisify(execFile)(cmd, argv, { env, windowsHide: true })).stdout);
+    } catch (error) {
+      const message = String(error.stderr || error.message).trim().split(/[\r\n]+/).at(-1);
+      throw new Error(message || 'Model files command failed');
+    }
+  }
+
   return {
     list,
     move: () => ({ progress: current?.id === 'move' ? current.progress : undefined, error: failures.move }),
     /** Which folder downloads go to, what is free there, and the size of each model and whether it is somewhere else. */
     async files() {
-      if (!root) throw new Error('Choose a folder for the models in Settings first');
-      await host.prepare();
-      const [cmd, args, env] = python('model_files.py', ['show']);
-      const files = JSON.parse((await promisify(execFile)(cmd, args, { env, windowsHide: true })).stdout);
+      const files = await runModelFiles(['show']);
       return { ...files, folder: nativePath(files.folder) };
     },
+    /** Links this install to an existing weights folder (such as Windows's Models folder) without copying. */
+    async link(folder) {
+      if (typeof folder !== 'string' || !folder.trim()) throw new Error('Enter a folder');
+      if (current) throw new Error('Wait until the models finish installing or moving');
+      const linked = await runModelFiles(['link', folder.trim()]);
+      folders = undefined;
+      return linked;
+    },
+    /** Checks model symlinks and Windows-drive HF cache compatibility. */
+    doctor: () => runModelFiles(['doctor']),
     /** The one a new asset starts with. */
     first: type => list()[type].find(({ on }) => on)?.id,
     async change(action, id) {

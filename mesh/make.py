@@ -136,17 +136,31 @@ class ModelStopped(Exception):
     pass
 
 
+def _offline_guard(hf_path):
+    """Avoid letting Linux/WSL huggingface_hub write LXSS symlinks into a Windows-owned /mnt/ cache."""
+    if not WINDOWS and re.match(r"^/mnt/[a-z]/", str(Path(hf_path).resolve())):
+        return {"HF_HUB_OFFLINE": "1"}
+    return {}
+
+
 def trellis_env():
     # WSL reads its own disk several times faster than a Windows drive, where HF_HOME usually is.
-    weights = TRELLIS / "hf" if (TRELLIS / "hf").exists() else os.environ["HF_HOME"]
-    return {**os.environ, "PYTHONPATH": str(TRELLIS / "TRELLIS.2"), "HF_HOME": str(weights),
+    weights = TRELLIS / "hf" if (TRELLIS / "hf").exists() else Path(os.environ["HF_HOME"])
+    return {**os.environ, **_offline_guard(weights), "PYTHONPATH": str(TRELLIS / "TRELLIS.2"), "HF_HOME": str(weights),
             "ATTN_BACKEND": ATTENTION}
 
 
 def own_files(model):
     """For a model installed with its files in its own folder instead of the shared HF_HOME."""
     own = MODELS / model / "hf"
-    return {**os.environ, "HF_HOME": str(own)} if own.exists() else None
+    if own.exists():
+        return {**os.environ, **_offline_guard(own), "HF_HOME": str(own)}
+    shared = os.environ.get("HF_HOME")
+    if shared:
+        guard = _offline_guard(shared)
+        if guard:
+            return {**os.environ, **guard}
+    return None
 
 
 def pixal_env():
