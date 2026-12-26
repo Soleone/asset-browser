@@ -353,6 +353,8 @@ unpack(await call_tool('FabToolset.FabToolset.InstallFabListing', listingId=${JS
       const mb = bytesIn(join(workspace, 'Content')) / 1e6;
       if (fetchCache) progress(`Fab staged ${(mb / 1000).toFixed(2)} GB of project files in ${since(started)}`);
       else progress(`downloaded ${(mb / 1000).toFixed(1)} GB in ${since(started)} (${Math.round(mb / ((Date.now() - started) / 1000))} MB/s)`);
+      // The import estimates the export from this size.
+      if (!fetchCache) status(`downloaded, ${(mb / 1000).toFixed(2)} GB`);
       // Interchange leaves the assets it imports from model files unsaved, and the export finds assets on disk.
       if (fileFormats.includes(engineVersion)) await python(`${unpack}\nunreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)\nTrue`);
     }

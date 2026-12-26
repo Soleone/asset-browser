@@ -16,8 +16,8 @@ import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
 import { discardRetainedPack } from './retained-packs.js';
-import { stepTimes } from './step-times.js';
-import { countProgress, packsLeft, stepLeft } from './import-time.js';
+import { followPack, packLeft, packsLeft, stepLeft } from './import-time.js';
+import { contentsOf, initPackTimes, logPackTime, packEstimates } from './pack-times.js';
 
 const exec = promisify(execFile);
 const bundledWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
@@ -36,17 +36,18 @@ function channelMapLabel({ kind, source }) {
   if (compression === 'TC_MASKS') return { caption: 'A packed mask map, such as roughness, metallic and occlusion.', tags: ['mask map', 'packed channels'] };
   return { caption: 'A linear data map, such as roughness, height or opacity.', tags: ['data map'] };
 }
-// What an editor's time for one pack, from its start to the end of the export, is kept under.
-const packTime = 'fab pack';
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 
-// Fab says no size before a download, so the next one goes by what the pack's files took up in the last import.
+// Fab says nothing about a pack's contents before a download, so the next one goes by the size of its files and its
+// assets of each kind in the last import.
 const packSize = 'estimatedBytes = coalesce((SELECT sum(bytes) FROM packages WHERE pack = fab_queue.id), 0)';
+const packKinds = `kinds = (SELECT json_group_object(kind, n) FROM
+  (SELECT kind, count(*) AS n FROM assets WHERE pack = fab_queue.id GROUP BY kind))`;
 
 export function initQueue(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS fab_queue (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, engine TEXT NOT NULL,
-    estimatedBytes INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'listed', workspace TEXT, error TEXT
+    estimatedBytes INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'listed', workspace TEXT, error TEXT, kinds TEXT
   );
   CREATE TABLE IF NOT EXISTS vision_pause (analyzer TEXT PRIMARY KEY, resetAt INTEGER, reason TEXT NOT NULL);
   -- engine is the Unreal build a pack installs, such as UE_5.7, or the model format of a pack without one, such as fbx.
@@ -57,6 +58,18 @@ export function initQueue(db) {
   UPDATE fab_queue SET state = 'imported' WHERE state = 'evicted';
   -- Catalogs before kept no size of an imported pack.
   UPDATE fab_queue SET ${packSize} WHERE estimatedBytes = 0 AND state = 'imported';`);
+  // The lock keeps two processes opening an older catalog at once from both adding the column.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!db.prepare('PRAGMA table_info(fab_queue)').all().some(column => column.name === 'kinds')) {
+      db.exec(`ALTER TABLE fab_queue ADD COLUMN kinds TEXT; UPDATE fab_queue SET ${packKinds} WHERE state = 'imported'`);
+    }
+    initPackTimes(db);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function queueAdd(db, inventory) {
@@ -120,9 +133,11 @@ const queueOrder = `error IS NOT NULL, ${redoneFirst('fab_queue.id')}, CASE stat
 
 // Every Fab pack and its phase, those in line first and in the order import takes them.
 export function packQueue(db) {
-  return db.prepare(`SELECT id, title, url, state, error, workspace, estimatedBytes FROM fab_queue ORDER BY ${queued} DESC, ${queueOrder}`).all()
+  const estimate = packEstimates(db);
+  return db.prepare(`SELECT id, title, url, state, error, workspace, estimatedBytes, kinds FROM fab_queue ORDER BY ${queued} DESC, ${queueOrder}`).all()
     .map(row => ({ id: row.id, title: row.title, fabUrl: row.url, phase: packPhase(row), error: row.error, bytes: row.estimatedBytes || null, kept: Boolean(row.workspace),
-      ...(!['imported', 'listing-only'].includes(row.state) && { stage: stageOf(row) }) }));
+      ...(!['imported', 'listing-only'].includes(row.state) && { stage: stageOf(row) }),
+      ...(packPhase(row) === 'waiting' && { usual: estimate('seconds', contentsOf(row)) }) }));
 }
 
 // Puts a pack first in line. One that failed or was left out tries again, from the files it kept.
@@ -397,7 +412,7 @@ async function importPack(db, row, workspace, options) {
   progress('clearing scratch');
   db.prepare("UPDATE fab_queue SET state = 'indexed', error = NULL WHERE id = ?").run(row.id);
   await rm(workspace, { recursive: true, force: true });
-  db.prepare(`UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL, ${packSize} WHERE id = ?`).run(row.id);
+  db.prepare(`UPDATE fab_queue SET state = 'imported', workspace = NULL, error = NULL, ${packSize}, ${packKinds} WHERE id = ?`).run(row.id);
 }
 
 // Picks up to six unclaimed previews for one lane, from a redone pack or else the pack with the fewest left, so packs finish one by one. Previews another analyzer already labeled are copied, and
@@ -453,12 +468,6 @@ export function editorLock(file, { skipBusy = false } = {}) {
 }
 
 const minutes = ms => `${Math.floor(ms / 60_000)}m${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}s`;
-function updatePack(pack, step, detail) {
-  const now = Date.now();
-  countProgress(pack, step, detail, now);
-  if (pack.step !== step) pack.phaseStarted = now;
-  Object.assign(pack, { step, detail });
-}
 const packLine = (pack, now) => `${pack.title}: ${pack.step}${pack.detail ? `, ${pack.detail}` : ''} (${minutes(now - pack.phaseStarted)} in this phase)`;
 // A run also appends its log next to the catalog, so a night's numbers can be read the next day.
 let logFile = null;
@@ -575,10 +584,11 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const inRun = `${queued} AND (?1 IS NULL OR id IN (SELECT value FROM json_each(?1)))`;
     // Read anew each time, since the page can add a pack to the run.
     const chosen = () => only ? JSON.stringify([...only]) : null;
-    const leftInRun = db.prepare(`SELECT count(*) AS n, count(*) FILTER (WHERE error IS NULL) AS fresh,
-      count(*) FILTER (WHERE error IS NULL AND id NOT IN (SELECT value FROM json_each(?2))) AS unstarted FROM fab_queue WHERE ${inRun}`);
-    const left = () => leftInRun.get(chosen(), JSON.stringify([...busy]));
-    const times = stepTimes(db);
+    const leftInRun = db.prepare(`SELECT count(*) AS n, count(*) FILTER (WHERE error IS NULL) AS fresh FROM fab_queue WHERE ${inRun}`);
+    const left = () => leftInRun.get(chosen());
+    const unstarted = db.prepare(`SELECT estimatedBytes, kinds FROM fab_queue
+      WHERE ${inRun} AND error IS NULL AND id NOT IN (SELECT value FROM json_each(?2))`);
+    let estimate = packEstimates(db);
     // Idle lanes and editors wait for news instead of querying the catalog in a loop, which on /mnt/d starved the import:
     // a pack imported, a batch done or handed back, staging over. The timeout is a safety net.
     let wake = Promise.withResolvers();
@@ -605,18 +615,21 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         : `${state.busy} ${state.busy === 1 ? 'batch' : 'batches'} running${state.retrying ? `, ${state.retrying} waiting to retry` : ''}`;
     };
     // Failed packs go last and often fail again, so the time left counts only the packs that haven't failed.
-    const eta = (now, waiting) => {
+    const eta = now => {
       if (fab !== 'running') return null;
-      const usual = times.average(packTime);
-      return packsLeft({ waiting, started: [...slots.values()].filter(({ id }) => id).map(({ started }) => started),
-        editors, usual: usual && usual * 1000 }, now);
+      const waiting = unstarted.all(chosen(), JSON.stringify([...busy])).map(row => {
+        const usual = estimate('seconds', contentsOf(row));
+        return usual && usual * 1000;
+      });
+      const working = [...slots.values()].filter(({ id }) => id).map(pack => packLeft(pack, estimate, now));
+      return packsLeft([...waiting, ...working], editors);
     };
     const status = () => {
       const now = Date.now();
       const lines = [];
       if (options) {
-        const { n, fresh, unstarted } = left();
-        const time = eta(now, unstarted);
+        const { n, fresh } = left();
+        const time = eta(now);
         lines.push(`Fab: ${stagedInRun} imported this run, ${fresh} waiting and ${n - fresh} to retry${time ? `, about ${duration(time)} left` : ''}`);
         if (fab === 'failed') lines.push('Fab downloads stopped: each editor hit three failures.');
         if (fab === 'partial') lines.push('Fab staging ended with packs left out or waiting to retry.');
@@ -644,8 +657,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const live = () => {
       const now = Date.now();
       const phase = pack => ({ id: pack.id, title: pack.title, step: pack.step, detail: pack.detail, since: pack.phaseStarted, left: stepLeft(pack, now) });
-      const { n, fresh, unstarted } = options ? left() : { n: 0, fresh: 0, unstarted: 0 };
-      return { imported: stagedInRun, waiting: fresh, retries: n - fresh, eta: eta(now, unstarted),
+      const { n, fresh } = options ? left() : { n: 0, fresh: 0 };
+      return { imported: stagedInRun, waiting: fresh, retries: n - fresh, eta: eta(now),
         editors: [...slots].map(([editor, pack]) => ({ editor, ...phase(pack) })), catalog: [...importing].map(phase),
         labeled: labeledInRun, perMinute: Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000)), labelsWaiting,
         rendered: rendered.rendered, renderFailed: rendered.failed, embedded, embedding: Boolean(embedding),
@@ -684,7 +697,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
       const importOne = async (row, workspace, pack) => {
         importing.add(pack);
         try {
-          await importPack(db, row, workspace, { ...options, onStatus: (step, detail) => updatePack(pack, step, detail) });
+          await importPack(db, row, workspace, { ...options, onStatus: (step, detail) => followPack(pack, step, detail, Date.now()) });
+          estimate = packEstimates(db);
           log(`staged ${row.title} in ${minutes(Date.now() - pack.started)}`);
           stagedInRun++;
           importing.delete(pack);
@@ -708,11 +722,11 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           inFlight.add(row.id);
           log(`staging ${row.title} (${left().n - failed.length} packs left)`);
           const started = Date.now();
-          const pack = { id: row.id, title: row.title, step: 'starting', started, phaseStarted: started };
+          const pack = { id: row.id, title: row.title, contents: contentsOf(row), step: 'starting', started, phaseStarted: started };
           slots.set(editor, pack);
           let workspace;
           try {
-            workspace = await exportPack(db, row, { ...options, port, onStatus: (step, detail) => updatePack(pack, step, detail) });
+            workspace = await exportPack(db, row, { ...options, port, onStatus: (step, detail) => followPack(pack, step, detail, Date.now()) });
           } catch (error) {
             inFlight.delete(row.id);
             signal.throwIfAborted();
@@ -744,7 +758,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
           }
           failedInARow = 0;
           // One that went on from an earlier try says nothing about a whole pack.
-          if (!row.workspace) times.log(packTime, (Date.now() - started) / 1000);
+          if (!row.workspace && pack.downloadedAt) {
+            const secondsSince = time => (Date.now() - time) / 1000;
+            logPackTime(db, { pack: row.id, seconds: secondsSince(started), exportSeconds: secondsSince(pack.downloadedAt) });
+          }
           imports.push(importOne(row, workspace, { ...pack, step: 'importing' }));
         }
         slots.set(editor, { step: 'stopped after three failures in a row' });

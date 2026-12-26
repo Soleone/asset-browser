@@ -228,7 +228,12 @@ export function ImportQueue({
                     title={pack.title}
                     bytes={pack.bytes}
                     pill={<StagePill pack={pack} />}
-                    note={pack.phase === "interrupted" && "Interrupted"}
+                    note={
+                      pack.phase === "interrupted"
+                        ? "Interrupted"
+                        : pack.usual &&
+                          `about ${roughly(pack.usual)}${pack.bytes ? "" : " on average"}`
+                    }
                     lead={
                       <>
                         {/* A place among only the packs found says nothing about the whole line. */}

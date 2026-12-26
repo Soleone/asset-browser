@@ -1058,7 +1058,7 @@ export type ImportLive = {
   imported: number;
   waiting: number;
   retries: number;
-  /** Milliseconds the editors still need, from what packs took before, also in earlier runs; failed ones go last and aren't counted. */
+  /** Milliseconds the editors still need, from what each holds and what packs took before, also in earlier runs; failed ones go last and aren't counted. */
   eta: number | null;
   editors: (LivePack & { editor: number })[];
   catalog: LivePack[];
@@ -1094,6 +1094,8 @@ export type QueuePack = {
   error: string | null;
   /** Its size when it was last imported, unknown before that. */
   bytes: number | null;
+  /** The seconds an editor should need for it while it waits: by its size and assets when known, or else what packs take on average. */
+  usual?: number;
   /** It keeps a download or export in scratch, which its next try uses. */
   kept: boolean;
   /** The step it is at, for every pack not imported and importable. */

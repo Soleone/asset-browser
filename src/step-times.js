@@ -15,12 +15,6 @@ export function stepTimes(db) {
   }
   return {
     usual,
-    // For adding up many things of very different sizes, such as packs: a few big ones take most of the time, which the
-    // middle leaves out. Unknown before there are three.
-    average(step) {
-      const times = latest(step);
-      return times.length < 3 ? undefined : times.reduce((sum, seconds) => sum + seconds, 0) / times.length;
-    },
     log(step, seconds) {
       db.prepare('INSERT INTO step_times (step, seconds) VALUES (?, ?)').run(step, seconds);
       db.prepare('DELETE FROM step_times WHERE step = ? AND id <= (SELECT id FROM step_times WHERE step = ? ORDER BY id DESC LIMIT 1 OFFSET ?)')
