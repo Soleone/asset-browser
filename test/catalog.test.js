@@ -336,7 +336,14 @@ test('animations.character: whole bodies and animals that have animations can be
   mesh('Collar', 'Zoo', { Skeleton: 'Cat', sizeCm: [10, 10, 5] }, 'cat.glb');
   mesh('Statue', 'Zoo', { Skeleton: 'Stone', sizeCm: [30, 80, 40] }, 'cat.glb');
   add('Pounce', { pack: 'Zoo', kind: 'animation', source: { Skeleton: 'Cat' }, media: '[{"role":"animation","file":"cat.glb"}]' });
-  assert.deepEqual(characters(db, previews).map(({ pack, name, on }) => [pack, name, on]), [['Zoo', 'Cat', 'Cat'], ['A', 'Knight', 'mannequin']]);
+  const clips = { Idle: { frames: 73, metres_per_second: 0 }, Slither: { frames: 30, metres_per_second: 0.4 } };
+  mesh('Cobra', 'Mine', { generated: { kind: 'creature', clips } }, 'cat.glb');
+  setClipCategory(db, ['Slither'], 'Sneaky');
+  const { fits } = fitting(db, 'Mine', '/Game/Cobra.Cobra', previews);
+  assert.deepEqual(fits.map(({ name, seconds, category }) => [name, seconds, category]), [['Idle', 3, null], ['Slither', 1.25, 'Sneaky']], 'a creature plays its own');
+  const { model, animation, clip } = scene(db, 'Mine', fits[1].path, previews);
+  assert.deepEqual([model, animation, clip], [join(previews, 'cat.glb'), null, 'Slither']);
+  assert.deepEqual(characters(db, previews).map(({ pack, name, on }) => [pack, name, on]), [['Mine', 'Cobra', 'Mine\n/Game/Cobra.Cobra'], ['Zoo', 'Cat', 'Cat'], ['A', 'Knight', 'mannequin']]);
 });
 
 test('animations.similar: animations come by how alike their descriptions are, each name once', async t => {

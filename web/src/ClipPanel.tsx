@@ -63,7 +63,8 @@ export function ClipPanel({
   onAssign?: (slot: string) => void;
   onCategory?: (category: string, one: boolean) => void;
   onSimilar: () => void;
-  onDetails: () => void;
+  /** Undefined for an animation in the character's own file. */
+  onDetails?: () => void;
 }) {
   const { clip } = version;
   const target = slots.find(({ name }) => name === slot);
@@ -78,11 +79,13 @@ export function ClipPanel({
       <div className="flex min-w-0 flex-col gap-0.5">
         <div className="flex items-center gap-1">
           <h2 className="min-w-0 flex-1 text-lg font-medium">{move.title}</h2>
-          <IconButton label="Details of this file" size="icon-sm" onClick={onDetails}>
-            <Info />
-          </IconButton>
+          {onDetails && (
+            <IconButton label="Details of this file" size="icon-sm" onClick={onDetails}>
+              <Info />
+            </IconButton>
+          )}
         </div>
-        <Clipped text={clip.name} className="text-muted-foreground" />
+        {clip.name !== move.title && <Clipped text={clip.name} className="text-muted-foreground" />}
         <p className="truncate text-muted-foreground">
           {packTitle(clip.pack)}
           {clip.seconds && ` · ${clip.seconds.toFixed(1)} s`}

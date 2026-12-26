@@ -42,6 +42,8 @@ type MeshRef = { pack: string; path: string; name: string };
 export type Scene = {
   model: string | null;
   animation: string | null;
+  /** For an animation in the model's own file: its name there. */
+  clip?: string;
   /** For an animation: the skeletal mesh it plays on. */
   mesh: MeshRef | null;
   materials: Record<string, Record<string, string>>;

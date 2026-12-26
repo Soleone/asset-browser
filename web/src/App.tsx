@@ -41,7 +41,6 @@ import {
   assetKey,
   changeTags,
   createList,
-  generatedMesh,
   generatedSound,
   lastMesh,
   loadCatalog,
@@ -165,11 +164,10 @@ type AssetRef = { pack: string; path: string };
 type Shown = { asset: Asset; clip: AssetRef | null; side: Side };
 const hasMedia = (asset: Asset, role: Asset["media"][number]["role"]) =>
   asset.media.some((entry) => entry.role === role);
-/** What opens as a character's page. A creature with animations in its own file has a popup, as does the rest. */
+/** What opens as a character's page. The rest has a popup. */
 const hasPage = (asset: Asset) =>
-  asset.kind === "skeletal-mesh"
-    ? hasMedia(asset, "model") && !Object.keys(generatedMesh(asset)?.clips ?? {}).length
-    : asset.kind === "animation" && hasMedia(asset, "animation");
+  (asset.kind === "skeletal-mesh" && hasMedia(asset, "model")) ||
+  (asset.kind === "animation" && hasMedia(asset, "animation"));
 
 /** The counts cover every result, so they also tell of one added or gone further down. */
 const startsWith = (page: Page, first: Omit<Page, "error">) =>

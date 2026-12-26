@@ -39,6 +39,14 @@ test("animations.cards: a plain walk beside a backward one goes forward, and a l
   expect(movesOf(clips("Knock_Back"))[0].versions[0].direction).toBeUndefined();
 });
 
+test("animations.categories: what generated creatures do has a category too", () => {
+  const own = "Slither Dash Strike Rear Threat Breath Pounce TakeOff TailWhip".split(" ");
+  const found = new Map(movesOf(clips(...own)).map(({ title, category }) => [title, category]));
+  expect(
+    own.map((name) => found.get(name.replace(/(?<=.)[A-Z]/, (big) => ` ${big.toLowerCase()}`))),
+  ).toEqual(["Walk", "Run", "Attack", "Gesture", "Gesture", "Ability", "Attack", "Fly", "Attack"]);
+});
+
 test("animations.categories: a name decides the category until you file the clip yourself", () => {
   const moves = movesOf([
     ...clips("Crouch_Idle", "Zombie_Death_1", "Mystery"),

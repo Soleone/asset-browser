@@ -9,6 +9,7 @@ import type {
   Projects,
   Scene,
 } from "../api";
+import { generatedMesh } from "../api";
 import { type ReplayRun, createReplay } from "./replay";
 
 /** What scripts/export-showcase.mjs writes about an asset. Its files are next to the catalog. */
@@ -161,6 +162,15 @@ export function createShowcase(
   }
 
   function fitting({ rig, asset }: Entry): Fitting {
+    const own = generatedMesh(asset)?.clips;
+    if (own) {
+      const { pack, path, previews, media } = asset;
+      const shared = { pack, previews, media, kind: "animation", metadata: {}, close: false };
+      return {
+        rig,
+        fits: Object.keys(own).map((name) => ({ ...shared, name, path: `${path}#${name}` })),
+      };
+    }
     const other = asset.kind === "animation" ? "skeletal-mesh" : "animation";
     const fits = rig
       ? assets.filter((entry) => entry.rig === rig && entry.asset.kind === other)
@@ -258,14 +268,19 @@ export function createShowcase(
       return { uses: [], usedBy: [], skeleton: null, animations: [], skins: [], mesh: null };
     if (route === "/api/characters")
       return {
-        characters: assets.flatMap(({ rig, asset: { pack, path, name, kind, previews } }) =>
-          rig && kind === "skeletal-mesh"
-            ? [{ pack, path, name, previews, on: "mannequin" } satisfies Character]
-            : [],
-        ),
+        characters: assets.flatMap(({ rig, asset }) => {
+          const { pack, path, name, kind, previews } = asset;
+          if (kind !== "skeletal-mesh" || !(rig || generatedMesh(asset)?.clips)) return [];
+          const on = rig ? "mannequin" : `${pack}\n${path}`;
+          return [{ pack, path, name, previews, on } satisfies Character];
+        }),
       };
     if (route === "/api/fitting") return fitting(find(params));
-    if (route === "/api/scene") return scene(find(params), params.get("mesh"));
+    if (route === "/api/scene") {
+      const [path, clip] = (params.get("path") ?? "").split("#");
+      params.set("path", path);
+      return { ...scene(find(params), params.get("mesh")), clip };
+    }
     throw new Error(`Unavailable in the demo: ${route}`);
   };
 }

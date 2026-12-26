@@ -41,7 +41,6 @@ import {
   type Asset,
   type Scene,
   assetKey,
-  generatedMesh,
   loadMannequin,
   loadScene,
   favoriteMeshes,
@@ -50,7 +49,6 @@ import {
 } from "@/api";
 import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
-import { ClipSelect } from "@/viewers/ClipSelect";
 import { fitClip, inView } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
@@ -109,7 +107,6 @@ export default function ModelView({
   const [shown, setShown] = useState<Scene | null>(null);
   const [ahead, setAhead] = useState<Scene[]>([]);
   const [favorites, setFavorites] = useState(favoriteMeshes);
-  const [clip, setClip] = useState<string>();
   const [wireframe, setWireframe] = useState(false);
   const [person, setPerson] = useState(false);
   const [animated, setAnimated] = useState(false);
@@ -139,7 +136,6 @@ export default function ModelView({
   const sphere = shown !== null && !shown.model && !shown.animation;
   const bare = sphere && plain(shown);
   const url = shown?.model ?? shown?.animation;
-  const ownClips = Object.keys(generatedMesh(asset)?.clips ?? {});
   const moving = !sphere && animated;
   return (
     <div className={`relative min-w-0 ${playback ? "size-full" : ""}`}>
@@ -179,7 +175,7 @@ export default function ModelView({
                       <Model
                         url={url}
                         clipUrl={shown.animation ?? url}
-                        clipName={ownClips.length ? clip : undefined}
+                        clipName={shown.clip}
                         materials={materials}
                         wireframe={wireframe}
                         person={person}
@@ -237,9 +233,6 @@ export default function ModelView({
               </IconButton>
             )}
         </div>
-      )}
-      {ownClips.length > 0 && (
-        <ClipSelect clips={ownClips} value={clip ?? ownClips[0]} onChange={setClip} />
       )}
       {!sphere && (
         <div className="absolute right-2 bottom-2 flex flex-col gap-0.5 rounded-lg bg-background/80 p-0.5 backdrop-blur">
@@ -620,17 +613,18 @@ function Model({
     now.duration = clip.duration;
   });
   // Where the clip was when its character last changed, so the next one goes on from there.
-  const left = useRef({ clipFile, time: 0 });
+  const left = useRef({ clipFile, clipName, time: 0 });
   useEffect(() => {
     onAnimated(Boolean(clip));
     if (!clip) return;
     const action = mixer.clipAction(clip, scene).play();
-    if (left.current.clipFile === clipFile) action.time = left.current.time;
+    if (left.current.clipFile === clipFile && left.current.clipName === clipName)
+      action.time = left.current.time;
     return () => {
-      left.current = { clipFile, time: action.time };
+      left.current = { clipFile, clipName, time: action.time };
       mixer.stopAllAction();
     };
-  }, [mixer, clip, scene, clipFile, onAnimated]);
+  }, [mixer, clip, scene, clipFile, clipName, onAnimated]);
   useEffect(() => {
     dress(scene, materials, wireframe);
     invalidate();

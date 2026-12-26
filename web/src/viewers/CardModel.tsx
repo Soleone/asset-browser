@@ -40,7 +40,8 @@ export function CardModel({ asset, register }: { asset: Previewed; register: Reg
           <CardScene
             assetId={assetKey(asset)}
             url={url}
-            clipUrl={data.animation}
+            clipUrl={data.animation ?? (data.clip ? url : null)}
+            clipName={data.clip}
             materials={materials}
             scene={scene}
             camera={camera}
@@ -57,6 +58,7 @@ function CardScene({
   assetId,
   url,
   clipUrl,
+  clipName,
   materials,
   scene,
   camera,
@@ -65,6 +67,8 @@ function CardScene({
   assetId: string;
   url: string;
   clipUrl: string | null;
+  /** Which of its animations plays, the first without. */
+  clipName?: string;
   materials: Materials;
   scene: Scene;
   camera: PerspectiveCamera;
@@ -75,13 +79,11 @@ function CardScene({
   const clipFile = useGLTF(clipUrl ?? url, false, true);
   usePinGltf(url, source);
   usePinGltf(clipUrl ?? url, clipFile.scene);
-  const clip = useMemo(
-    () =>
-      clipUrl && clipFile.animations[0]
-        ? inView(fitClip(clipFile.animations[0], clipFile, file))
-        : undefined,
-    [clipUrl, clipFile, file],
-  );
+  const clip = useMemo(() => {
+    const { animations } = clipFile;
+    const clip = animations.find(({ name }) => name === clipName) ?? animations[0];
+    return clipUrl && clip ? inView(fitClip(clip, clipFile, file)) : undefined;
+  }, [clipUrl, clipName, clipFile, file]);
   // Several cards can animate the same mesh. Share loader assets, not bones, mixer or material state.
   const model = useMemo(() => clone(source), [source]);
   const skeleton = useMemo(() => bareSkeleton(model), [model]);

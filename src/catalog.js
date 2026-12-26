@@ -1044,11 +1044,20 @@ const wholeBody = ([width, , height], legs) => height / 100 >= legs * 1.45 && wi
 // any pack, and when its bones match a mannequin's, everything else that does. Each name once, since many packs ship the
 // same mannequin and clips: the asset's own pack first, then generated ones, then the same mannequin. An animation's default
 // mesh leads. close marks what was made for the other mannequin: UE4's and UE5's differ in the spine, hands and feet. Hidden packs are left out, except its own.
+// A generated creature plays the animations in its own file. Each is addressed as the creature's path#name.
 export function fitting(db, pack, path, previewDir) {
   readRigs(db, previewDir);
-  const { kind, skeleton, rig } = db.prepare(`SELECT a.kind, json_extract(source, '$.Skeleton') AS skeleton, ${rigOf('a')} AS rig
+  const { kind, skeleton, rig, own, previews, media } = db.prepare(`SELECT a.kind, a.previews, a.media, json_extract(source, '$.generated.clips') AS own, json_extract(source, '$.Skeleton') AS skeleton, ${rigOf('a')} AS rig
     FROM assets a WHERE pack = ? AND path = ?`).get(pack, path) ?? {};
   if (kind !== 'animation' && kind !== 'skeletal-mesh') return { rig: null, fits: [] };
+  if (own) {
+    const filed = db.prepare('SELECT category FROM clip_categories WHERE name = lower(?)');
+    return { rig: null, fits: Object.entries(JSON.parse(own)).map(([clip, { frames, metres_per_second }]) => ({
+      pack, path: `${path}#${clip}`, name: clip, kind: 'animation', close: false, caption: '', category: filed.get(clip)?.category ?? null,
+      // A gait ends on its first frame again, which isn't counted (mesh/creature/bake.py).
+      seconds: (frames - (metres_per_second > 0 ? 0 : 1)) / 24, metadata: {}, previews: JSON.parse(previews), media: JSON.parse(media),
+    })) };
+  }
   const [other, role] = kind === 'animation' ? ['skeletal-mesh', 'model'] : ['animation', 'animation'];
   const rigExpr = `CASE WHEN json_extract(a.source, '$.generated.kind') = 'motion' OR json_extract(a.source, '$.previewRig') = 'manny' THEN 'ue5' ELSE r.rig END`;
   const category = '(SELECT category FROM clip_categories c WHERE c.name = lower(a.name)) AS category';
@@ -1081,12 +1090,12 @@ export function fitting(db, pack, path, previewDir) {
   return { rig: rig ?? null, fits };
 }
 
-// Every character that can play animations, for choosing one by name: whole bodies on a mannequin's bones, and the large
+// Every character that can play animations, for choosing one by name: generated creatures, whole bodies on a mannequin's bones, and the large
 // meshes of any other skeleton that has animations, since its small ones are weapons and parts. on tells which play the
 // same animations. Each name once.
 export function characters(db, previewDir) {
   readRigs(db, previewDir);
-  const rows = db.prepare(`SELECT a.pack, a.path, a.name, a.previews, json_extract(a.source, '$.Skeleton') AS skeleton, json_extract(a.source, '$.sizeCm') AS size,
+  const rows = db.prepare(`SELECT a.pack, a.path, a.name, a.previews, json_extract(a.source, '$.Skeleton') AS skeleton, json_extract(a.source, '$.sizeCm') AS size, json_extract(a.source, '$.generated.clips') AS own,
       ${rigOf('a')} AS rig, (SELECT legs FROM rigs r WHERE r.pack = a.pack AND r.skeleton = json_extract(a.source, '$.Skeleton')) AS legs
     FROM assets a WHERE a.kind = 'skeletal-mesh' AND a.media LIKE '%"model"%' AND a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1)
     ORDER BY json_extract(a.source, '$.generated') IS NULL, a.name COLLATE NOCASE, a.pack`).all()
@@ -1096,11 +1105,12 @@ export function characters(db, previewDir) {
   const largest = new Map();
   for (const { skeleton, size } of rows) if (size) largest.set(skeleton, Math.max(largest.get(skeleton) ?? 0, ...size));
   const seen = new Set();
-  return rows.filter(({ name, skeleton, size, rig, legs }) => {
+  return rows.filter(({ name, skeleton, size, rig, legs, own }) => {
+    if (own) return true;
     if (rig ? legs && size && !wholeBody(size, legs) : !animated.has(skeleton) || (size && Math.max(...size) < largest.get(skeleton) * 0.6)) return false;
     const key = `${name.toLowerCase()}\n${rig ? '' : skeleton}`;
     return !seen.has(key) && seen.add(key);
-  }).map(({ pack, path, name, previews, skeleton, rig }) => ({ pack, path, name, previews: JSON.parse(previews), on: rig ? 'mannequin' : skeleton }));
+  }).map(({ pack, path, name, previews, skeleton, rig, own }) => ({ pack, path, name, previews: JSON.parse(previews), on: own ? `${pack}\n${path}` : rig ? 'mannequin' : skeleton }));
 }
 
 // What the viewer draws: the model or animation, and for each material slot its baked material ("material"), or else
@@ -1136,7 +1146,8 @@ export function scene(db, pack, path, previewDir, chosen = null) {
     mapCache.set(key, result);
     return result;
   };
-  const asset = get.get(pack, path);
+  const [, creature, clip] = /^(.+)#(.+)$/.exec(path) ?? [];
+  const asset = get.get(pack, path) ?? (creature && get.get(pack, creature));
   if (!asset) throw new Error(`No asset ${path} in pack ${pack}`);
   const animation = asset.kind === 'animation' ? file(asset, 'animation') : null;
   const { Skeleton = null } = JSON.parse(asset.source);
@@ -1150,6 +1161,7 @@ export function scene(db, pack, path, previewDir, chosen = null) {
   return {
     model: file(mesh, 'model'),
     animation,
+    ...(asset.path === creature && { clip }),
     mesh: asset.kind === 'animation' && mesh ? { pack: mesh.pack, path: mesh.path, name: mesh.name } : null,
     // With no replacement media, let the viewer keep the material that came with the primitive.
     materials: Object.fromEntries(slots.map(slot => [leaf(packageOf(slot)), maps(mesh?.pack ?? pack, slot)])

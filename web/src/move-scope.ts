@@ -22,13 +22,15 @@ const first = (move: Move): Listed => ({ move, version: move.versions[0] });
 
 function byCategory(moves: Move[]): Section[] {
   const groups = Map.groupBy(moves, ({ category }) => category);
+  // Headings over a card or two each would only push the rest out of sight.
+  if (moves.length < groups.size * 3) return [{ title: "", listed: moves.map(first) }];
   return [...groups].map(([category, moves]) => ({
     title: groups.size > 1 ? category : "",
     listed: moves.map(first),
   }));
 }
 
-/** The animations of a scope in sections, without titles when there is just one. A search looks at every animation. */
+/** The animations of a scope in sections, without titles when there is just one or they have few each. A search looks at every animation. */
 export function sectionsOf(moves: Move[], scope: Scope, query: string, set?: MotionSet): Section[] {
   if (query.trim()) return [{ title: "", listed: searchMoves(moves, query).found }];
   switch (scope.by) {

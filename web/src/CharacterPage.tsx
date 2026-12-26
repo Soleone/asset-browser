@@ -16,6 +16,7 @@ import {
   type MotionSet,
   SHOWCASE,
   assetKey,
+  generatedMesh,
   loadFitting,
   loadSimilarClips,
   setClipCategory,
@@ -131,6 +132,9 @@ export function CharacterPage({
   const moves = useMemo(() => movesOf(fits), [fits]);
   const find = useMemo(() => clipIndex(moves), [moves]);
 
+  // A generated creature brings its own animations. They come with it into a game, so it needs no set.
+  const bringsOwn = generatedMesh(asset)?.clips !== undefined;
+  const hasSet = !SHOWCASE && !bringsOwn;
   const { sets, change } = useMotionSets();
   const set = setOf(sets, asset, (ref) => find(ref) !== undefined);
   const slots = useMemo(() => slotsOf(set?.clips ?? [], moves), [set, moves]);
@@ -302,7 +306,7 @@ export function CharacterPage({
   const [similar, setSimilar] = useState<{ to: string; names: string[] } | null>(null);
   const playingKey = playing ? assetKey(playing.version.clip) : "";
   useEffect(() => {
-    if (SHOWCASE || !playingKey || side !== "animations") return;
+    if (SHOWCASE || bringsOwn || !playingKey || side !== "animations") return;
     const request = new AbortController();
     const [pack, path] = playingKey.split("\n");
     // Stepping through the cards asks only for the one it stops at.
@@ -318,7 +322,7 @@ export function CharacterPage({
       clearTimeout(timer);
       request.abort();
     };
-  }, [playingKey, side]);
+  }, [playingKey, side, bringsOwn]);
   const alike = useMemo(
     () =>
       similar && similar.to === playingKey
@@ -409,14 +413,14 @@ export function CharacterPage({
         if (field.current) field.current.focus();
         else setTimeout(() => field.current?.focus());
       },
-      a: SHOWCASE
-        ? undefined
-        : () => {
+      a: hasSet
+        ? () => {
             if (!playing) return;
             if (!target) return setMenu("slot");
             const slot = slots.find(({ name }) => name === target);
             if (!slot || !holds(slot, playing.move, playing.version)) assignTo(target, playing);
-          },
+          }
+        : undefined,
       c: SHOWCASE || !playing ? undefined : () => setMenu("category"),
       s: showSimilar,
       l: side === "model" ? () => labelInput.current?.select() : undefined,
@@ -509,7 +513,7 @@ export function CharacterPage({
                   menu={menu}
                   onMenu={setMenu}
                   onPlay={play}
-                  onAssign={SHOWCASE ? undefined : (slot) => assignTo(slot, playing)}
+                  onAssign={hasSet ? (slot) => assignTo(slot, playing) : undefined}
                   onCategory={
                     SHOWCASE
                       ? undefined
@@ -520,7 +524,7 @@ export function CharacterPage({
                           )
                   }
                   onSimilar={showSimilar}
-                  onDetails={() => onDetails(playing.version.clip)}
+                  onDetails={bringsOwn ? undefined : () => onDetails(playing.version.clip)}
                 />
               </>
             )}
@@ -753,7 +757,7 @@ export function CharacterPage({
           </div>
         )}
       </div>
-      {!SHOWCASE && moves.length > 0 && (
+      {hasSet && moves.length > 0 && (
         <SetStrip
           character={asset}
           set={set}

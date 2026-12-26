@@ -22,6 +22,9 @@ const ORDER = [...KIND_OF.keys()];
 
 // The words that tell a category, the most telling first: a crouched idle is a crouch, a jump attack an attack.
 const TELLS: [category: string, words: RegExp][] = [
+  // On their own these are what generated creatures call a fast slither and breathing fire.
+  ["Run", /^dash$/],
+  ["Ability", /^breath$/],
   ["Gesture", /\b(emote|kiss)/],
   ["Takedown", /\b(neck ?break|finisher|execut|takedown|assassinat|counter victim)/],
   ["Death", /\b(death|die|dead|dying)/],
@@ -43,17 +46,17 @@ const TELLS: [category: string, words: RegExp][] = [
   ["Throw", /\b(throw|grenade)/],
   [
     "Attack",
-    /\b(attack|atk|combo|punch|kick|slash|swing|strike|bite|stab|smash|melee|slam|claw|headbutt)/,
+    /\b(attack|atk|combo|punch|kick|slash|swing|strike|bite|stab|smash|melee|slam|claw|headbutt|pounce|sting|stomp|swipe|thrust|gore|ram\b|swoop|tail ?whip)/,
   ],
   ["Shoot", /\b(fire|shoot|shot|aim|ironsight|burst)/],
   ["Flip", /\b(flip|backflip|cart ?wheel|handspring|somersault)/],
-  ["Fly", /\b(fly|flight|hover|glid|levitat)/],
+  ["Fly", /\b(fly|flight|hover|glid|levitat|take ?off)/],
   ["Jump", /\b(jump|leap)/],
   ["Fall", /\bfall/],
   ["Land", /\bland/],
   ["Crouch", /\b(crouch|sneak|stealth)/],
   ["Turn", /\b(turn|rotat|pivot)/],
-  ["Walk", /\b(walk|side ?step|strafe|shuffle|march)/],
+  ["Walk", /\b(walk|side ?step|strafe|shuffle|march|slither|scuttle)/],
   ["Run", /\b(run|jog|trot|sprint|gallop)/],
   ["Ability", /\b(ability|cast|spell|ultimate|magic|buff|blast|[qer]|[lr]mb)\b/],
   ["Doors and levers", /\b(door|lever|valve|button|gate|open|close)/],
@@ -63,7 +66,7 @@ const TELLS: [category: string, words: RegExp][] = [
   ["Sit", /\b(sit|seat|sleep|lying)/],
   [
     "Gesture",
-    /\b(talk|gesture|danc|wave|taunt|cheer|laugh|clap|salute|hug|celebrat|shrug|explain|bow|scream|yell|shout)/,
+    /\b(talk|gesture|danc|wave|taunt|cheer|laugh|clap|salute|hug|celebrat|shrug|explain|bow|scream|yell|shout|threat|howl|roar|rear$)/,
   ],
   ["Idle", /\b(idle|stand|breath|relax|wait|rest|look|pose|lean|guard)/],
 ];

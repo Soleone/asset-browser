@@ -127,6 +127,17 @@ test("showcase.inspect: clips play on every character, and on the chosen one", (
   expect(request(`/api/fitting?${at(dragon)}`)).toEqual({ rig: null, fits: [] });
 });
 
+test("showcase.inspect: a creature plays the animations in its own file", () => {
+  const made = { kind: "creature", clips: { Idle: {}, Walk: {} } };
+  const { request, search } = open([{ ...rows[0], metadata: { generated: made } }]);
+  const { fits } = request(`/api/fitting?${at(search().results[0])}`) as Fitting;
+  expect(fits.map(({ name }) => name)).toEqual(["Idle", "Walk"]);
+  const model = "/library/files/red-dragon_1.glb";
+  expect(request(`/api/scene?${at(fits[1])}`)).toMatchObject({ model, clip: "Walk" });
+  const { characters } = request("/api/characters") as { characters: Character[] };
+  expect(characters.map(({ name }) => name)).toEqual(["red-dragon_1"]);
+});
+
 test("showcase.lists: stars and lists last in this browser and filter the grid", () => {
   const { request } = open();
   request("/api/picks", { list: "favorites", ...rowAt(3), picked: true });
