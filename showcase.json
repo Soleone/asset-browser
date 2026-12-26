@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/Soleone/showcase/main/schema/showcase.schema.json",
   "title": "Supplydrop",
-  "pitch": "Find the right prop in an Unreal asset library by what it looks like, not just what its file is called.",
-  "description": "Preview meshes and textures in the browser, inspect exact Unreal references, and export pick lists for a game or coding agent. The demo runs the real interface on assets generated with it.",
+  "pitch": "Search every Unreal asset you own by what it looks like, generate the ones you're missing, and land them in your project.",
+  "description": "Props, characters, creatures, motions and sounds are made on your own PC. Preview them in 3D and collect pick lists for your game or coding agent. The demo runs the real interface on assets generated with it.",
   "kind": "local-web-app",
   "stage": "prototype",
   "year": 2026,
