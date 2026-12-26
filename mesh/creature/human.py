@@ -6,6 +6,7 @@ from mathutils import Vector
 from mathutils.kdtree import KDTree
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).parent))
+from apart import SLACK, Solid, smooth
 from body import arrays
 from mitten import FINGERS, digits, mitten
 from plant import strain
@@ -40,7 +41,7 @@ UPPER = {
    right={0:N,9:(.45,-.75,-.45,.15,.95,-.05),13:(.05,1,.0,-.05,1,.02),17:(.05,1,-.05,-.05,1,-.02),32:N}, left={0:N,9:(.35,.85,-.3,-.1,.95,.2),13:(.6,-.4,-.6,.3,.75,-.4),17:(.6,-.4,-.6,.3,.75,-.4),32:N}),
  # it turns its left side to the target, pulls the string to its chin and lets go
  'Shoot': dict(waist={0:(0,0,0),12:(0,-28,0),40:(0,-30,0),56:(0,0,0)}, chest={0:(0,0,0),12:(-3,-32,0),28:(-5,-36,0),40:(-5,-36,0),43:(-3,-32,0),56:(0,0,0)}, neck={0:(0,0,0),12:(0,30,0),42:(0,32,0),56:(0,0,0)}, head={0:(0,0,0),12:(2,30,0),30:(4,32,5),42:(3,32,4),56:(0,0,0)},
-   left={0:N,12:(.86,.50,-.05,.86,.52,.04),42:(.86,.50,.04,.86,.52,.04),44:(.88,.46,.10,.88,.46,.16),56:N}, right={0:N,7:(.5,-.5,.7,-.1,-.2,1),12:(.1,.85,-.1,-.75,.6,.1),18:(.3,.8,.0,-.9,.35,.05),30:(.95,-.25,.12,-.93,.33,.05),40:(.95,-.30,.12,-.93,.33,.05),42:(.97,-.32,.10,.1,-.2,.95),47:(.9,-.35,-.1,.5,-.3,.6),56:N}),
+   left={0:N,12:(.86,.50,-.05,.86,.52,.04),42:(.86,.50,.04,.86,.52,.04),44:(.88,.46,.10,.88,.46,.16),56:N}, right={0:N,7:(.5,-.5,.7,-.1,-.2,1),12:(.1,.85,-.1,-.75,.6,.1),18:(.3,.8,.0,-.9,.35,.05),30:(.95,.0,.15,-.84,.52,.12),40:(.95,-.05,.15,-.84,.52,.12),42:(.97,-.15,.12,.1,.1,.95),47:(.9,-.35,-.1,.5,-.3,.6),56:N}),
  'Throw': dict(waist={0:(0,0,0),11:(-10,-30,0),15:(14,20,0),19:(13,22,0),36:(0,0,0)}, chest={0:(0,0,0),11:(-10,-20,0),15:(10,16,0),36:(0,0,0)}, head={0:(0,0,0),11:(12,40,0),15:(-14,-22,0),36:(0,0,0)},
    right={0:N,7:(.8,-.3,.5,.1,-.2,1),11:(.7,-.5,.55,.1,-.6,.75),14:(.4,.7,.7,.1,.85,.6),16:(.05,.98,.1,-.1,1,-.1),21:(-.2,.7,-.6,-.4,.6,-.7),36:N}, left={0:N,11:(.35,.9,.25,.2,.9,.45),15:(.7,-.1,-.7,.4,.6,-.6),36:N}),
  # both hands gather it over the head and throw it forward
@@ -181,6 +182,11 @@ class Human:
         self.arms = {s: [self.bones[s + n] for n in ARM] for s in SIDES}
         self.trunk = [self.bones[n] for n in TRUNK]
         self.on = {k: np.flatnonzero(W[:, b].sum(1) > 0.5)[::3] for k, b in (('trunk', self.trunk), *self.arms.items())}
+        of = {s: W[:, [*b, *self.digits[s]]].sum(1) for s, b in self.arms.items()}
+        solid = Solid(self.v, f, W)
+        # an arm from the elbow on, and all it can run into
+        self.reach = {s: solid.part(of[s] - W[:, b[0]] > 0.9) for s, b in self.arms.items()}
+        self.rest = solid.part(sum(of.values()) < 0.1)
         self.straight = {s: [self.turned.T @ unit(x) for x in np.diff(place(w[s]), axis=0)[:2]] for s in SIDES}
         print('scale', round(self.scale, 3), 'held by', names[self.hold], 'human vertices', int((~old).sum()), 'of', len(v))
 
@@ -234,8 +240,9 @@ class Human:
         T = (self.w[ids] @ A[:, :3].reshape(len(A), 12)).reshape(-1, 3, 4)
         return np.einsum('vab,vb->va', T[..., :3], self.v[ids]) + T[..., 3]
 
-    def pose(self, M, c):
-        """The joints with those of the human added. M: the joints of the animal; c: see AT_EASE and STAND."""
+    def pose(self, M, c, away):
+        """The joints with those of the human added. M: the joints of the animal; c: see AT_EASE and STAND.
+        away: how the upper arm and the forearm of each side turn away from what is in their way, seen from the chest."""
         inv = np.linalg.inv(self.bind)
         A = np.tile(np.eye(4), (len(self.bind), 1, 1))
         A[:self.count] = M @ inv[:self.count]
@@ -260,7 +267,7 @@ class Human:
                 break
         chest = A[self.bones['Chest'], :3, :3] @ self.turned
         for s, sign in SIDES.items():
-            want = [unit(np.array([sign * k[0], -k[1], k[2]])) for k in np.reshape(c[s.lower()], (2, 3))]
+            want = [turned(x) @ unit(np.array([sign * k[0], -k[1], k[2]])) for x, k in zip(away[s], np.reshape(c[s.lower()], (2, 3)))]
             for lift in range(0, 120, 6):
                 R, parent = np.eye(3), A[self.bones['Chest']]
                 for b, was, way in zip(self.arms[s], self.straight[s], want):
@@ -274,9 +281,41 @@ class Human:
                     break
         return A
 
-    def add(self, M, poses):
-        A = np.array([self.pose(m, c) for m, c in zip(M, poses)])
-        return A @ self.bind, np.array([self.skin(a) for a in A])
+    def add(self, M, poses, loops):
+        away, best = {s: np.zeros((len(M), 2, 3)) for s in SIDES}, np.inf
+        for _ in range(12):
+            A = np.array([self.pose(m, c, {s: x[f] for s, x in away.items()}) for f, (m, c) in enumerate(zip(M, poses))])
+            turns, deep = self.blocked(A)
+            if deep.sum() < best:
+                best, kept = deep.sum(), A
+            if deep.max() < SLACK:
+                break
+            for s, x in turns.items():
+                away[s] += 1.2 * smooth(x, loops)
+                # further than this it would be another pose
+                away[s] *= np.minimum(1, 0.7 / (np.linalg.norm(away[s], axis=-1, keepdims=True) + 1e-9))
+        return kept @ self.bind, np.array([self.skin(a) for a in kept])
+
+    def blocked(self, A):
+        """For each arm, how its upper arm and forearm have to turn to get out of the way, seen from the chest, as an axis times
+        the angle, per frame. Also how deep they are in something, per frame, with the room they should keep."""
+        rest, chest = self.rest.move(A), A[:, self.bones['Chest'], :3, :3] @ self.turned
+        out, deepest = {}, np.zeros(len(A))
+        for s, balls in self.reach.items():
+            at = balls.move(A)
+            gap = at[:, :, None] - rest[:, None]
+            far = np.linalg.norm(gap, axis=-1)
+            deep = np.maximum(balls.r[:, None] + self.rest.r + SLACK - far, 0)
+            deepest = np.maximum(deepest, deep.max((1, 2)))
+            push = (gap / far[..., None] * (deep ** 2)[..., None]).sum(2) / (deep.sum(2)[..., None] + 1e-9)
+            turns = []
+            for b in self.arms[s][:2]:
+                arm = at - (A[:, b, :3, :3] @ self.bind[b, :3, 3] + A[:, b, :3, 3])[:, None]
+                turn = np.cross(arm, push) / (arm ** 2).sum(-1, keepdims=True)
+                share = deep.max(2)[..., None]
+                turns.append((share * turn).sum(1) / (share.sum(1) + 1e-9))
+            out[s] = np.einsum('fba,fkb->fka', chest, np.stack(turns, 1))
+        return out, deepest
 
 def hung(parent, joint, R):
     """What turns by R and hangs from its parent at that joint."""
@@ -294,6 +333,11 @@ def spin(axis, degrees):
     K = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
     a = np.radians(degrees)
     return np.eye(3) + np.sin(a) * K + (1 - np.cos(a)) * K @ K
+
+def turned(x):
+    """A turn given as its axis times its angle."""
+    angle = np.linalg.norm(x)
+    return spin(x, np.degrees(angle)) if angle > 1e-6 else np.eye(3)
 
 def between(a, b):
     """The shortest turn from one direction to another."""
@@ -344,7 +388,7 @@ def main(folder, kind):
             continue
         M = np.load(folder / f'{name}.npz')['M'].astype(float)
         c = FALL[kind] if name == 'Death' else UPPER.get(name)
-        M, P = rig.add(M, keyed(c, rig.stand, len(M)) if c else cycle(rig.stand, name, len(M)))
+        M, P = rig.add(M, keyed(c, rig.stand, len(M)) if c else cycle(rig.stand, name, len(M)), report[name]['loops'])
         np.savez(folder / f'{name}.npz', M=M, P=P)
         report[name].update(stretched=round(strain(rig.d, P), 4), lowest_mm=round(float(P[..., 2].min()) * 1000, 1))
         print(name, report[name])

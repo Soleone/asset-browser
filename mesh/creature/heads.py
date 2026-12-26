@@ -3,6 +3,7 @@ blender -b -P heads.py -- folder 2|3|5. Changes mouth.blend, rigged.npz, the cli
 import bmesh, bpy, sys, json, numpy as np
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
+from apart import SLACK, Solid, smooth
 from fit import surface_points
 from plant import strain
 from reptile import about, unit
@@ -59,6 +60,11 @@ class Hydra:
             ids = ids[::len(ids) // 400 + 1]
             # how much of each joint's place is in each point
             self.low.append((self.w[ids][:, b, None] * np.c_[self.v[ids], np.ones(len(ids))][:, None]).reshape(len(ids), -1))
+        solid = Solid(self.v, self.f, self.w)
+        self.balls = [solid.part(self.w[:, b[-2:]].sum(1) > 0.9) for b in self.bones]
+        self.reach = np.linalg.norm(skull - at[0])
+        # where a neck that bends up brings its head
+        self.lift = unit(np.cross([-1.0, 0, 0], skull - at[0]))
 
     def spread(self, fan, skull, start):
         """How far each neck leans out, in degrees, so that the heads have room. Where a neck is too short for that, it also starts further out."""
@@ -150,6 +156,44 @@ class Hydra:
 
     def add(self, M, loops, attack, falls):
         """The clip with all heads. falls: how far the creature has fallen over, per frame."""
+        # how much of the way it is on its side. A snake ends up on its back
+        lies = falls * abs((M[:, self.hold] @ self.inv[self.hold])[:, 2, 0])
+        away = np.zeros((len(M), len(self.fan)))
+        best = np.inf
+        for _ in range(12):
+            out = self.all(M, loops, attack, falls, lies, away)
+            T = out @ self.inv
+            push = self.crowded(T, lies)
+            if (left := abs(push).max(1).sum()) < best:
+                best, kept, skin = left, out, T
+            if abs(push).max() < 0.5:
+                break
+            away = np.clip(away + 1.2 * smooth(push, loops), -45, 45)
+        return kept, np.einsum('vj,fjab,vb->fva', self.w, skin[:, :, :3], np.c_[self.v, np.ones(len(self.v))], optimize=True)
+
+    def crowded(self, T, lies):
+        """How many degrees further each neck has to lean, per frame, for the heads to be clear of each other: to its left,
+        or along the ground once the creature lies on its side."""
+        at = [b.move(T) for b in self.balls]
+        way = np.outer(1 - lies, [1.0, 0, 0]) + np.outer(lies, self.lift)
+        way = unit(np.einsum('fab,fb->fa', T[:, self.hold, :3, :3], way))
+        push = np.zeros((len(T), len(at)))
+        for a in range(len(at)):
+            for b in range(len(at)):
+                if self.fan[a][0] <= self.fan[b][0]:
+                    continue
+                gap = at[a][:, :, None] - at[b][:, None]
+                room = self.balls[a].r[:, None] + self.balls[b].r + SLACK
+                along = np.einsum('fijx,fx->fij', gap, way)
+                aside = room ** 2 - (gap ** 2).sum(-1) + along ** 2
+                short = np.where(aside > 0, np.sqrt(np.maximum(aside, 0)) - along, 0).max((1, 2)).clip(0)
+                turn = np.degrees(short / self.reach)
+                push[:, a] += turn / 2
+                push[:, b] -= turn / 2
+        return push
+
+    def all(self, M, loops, attack, falls, lies, away):
+        """The joints of all heads. lies: how far it is on its side. away: see crowded."""
         n = len(M)
         A = M[:, [self.hold, *self.chain]] @ np.linalg.inv(self.bind[[self.hold, *self.chain]])
         L = np.linalg.inv(A[:, :-1]) @ A[:, 1:]
@@ -158,7 +202,7 @@ class Hydra:
             turn = 2 * np.pi * np.arange(n) / (n - 1)
             if loops:
                 # heads never look around or nod at the same time
-                when = (np.arange(n) - round(0.31 * k * n)) % n if n > 60 else (np.arange(n) - k) % n
+                when = (np.arange(n) - round(0.07 * k * n)) % n if n > 60 else (np.arange(n) - k) % n
                 aside, nod = 5 * np.sin(turn + 2.1 * k), 3 * np.sin(2 * turn + 1.3 * k)
             else:
                 # those that are late catch up at the end
@@ -168,9 +212,9 @@ class Hydra:
             for f in range(n):
                 steps = L[when[f]]
                 # on its side, heads spread over the ground instead of on top of each other
-                spread = up + nod[f] + falls[f] * (0.9 * left if k else 0)
+                spread = up + nod[f] + lies[f] * (away[f, k] + (0.9 * left if k else 0))
                 hold = A[f, 0]
-                pose = lambda lift: self.follow(k, lifted(hold, self.binds[k][0][:3, 3], self.binds[k][self.neck][:3, 3], lift), scaled(steps, self.binds[k], size), left * (1 - 0.4 * falls[f]) + aside[f], spread) @ self.binds[k]
+                pose = lambda lift: self.follow(k, lifted(hold, self.binds[k][0][:3, 3], self.binds[k][self.neck][:3, 3], lift), scaled(steps, self.binds[k], size), left * (1 - 0.4 * lies[f]) + aside[f] + (1 - lies[f]) * away[f, k], spread) @ self.binds[k]
                 def height(lift):
                     out[f, self.bones[k]] = pose(lift)
                     return (self.low[k] @ np.einsum('jb,jbc->jc', out[f, self.bones[k], 2], self.inv[self.bones[k]]).ravel()).min()
@@ -181,8 +225,7 @@ class Hydra:
                         mid = 0.5 * (a + b)
                         a, b = (mid, b) if height(mid) < -0.002 else (a, mid)
                     height(b if z < -0.004 else falls[f] * b)
-        T = out @ self.inv
-        return out, np.einsum('vj,fjab,vb->fva', self.w, T[:, :, :3], np.c_[self.v, np.ones(len(self.v))], optimize=True)
+        return out
 
 def lifted(hold, start, end, degrees):
     """The body's turn, with everything beyond this joint lifted off the ground."""

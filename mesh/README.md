@@ -211,6 +211,10 @@ and prefers pictures where both are right. If none is, the best one is still bui
 `heads.py` runs last, on any of these with a neck: it copies the neck and head with their joints, leans the copies apart until
 there is room for all, and lets every head act a little later than the first.
 
+`apart.py` keeps those heads out of each other in every clip, and the arms of a half-human out of its body and legs. It fills any
+part of a mesh with balls and turns necks or arms away where the balls meet, smoothly over time, so it needs to know nothing about
+the animal. A turn has a limit, or it would become another pose: a very thin gap between two legs can still be too small for an arm.
+
 `stretched` in `rigged.json` is the share of skin edges a clip pulls to over one and a half times their length. Above 1%
 the take gets a warning, mostly for Run on bulky bodies. `fox.npz` holds the skeleton, the coarse skin and three clips of
 the [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox): model by PixelMannen (CC0),
