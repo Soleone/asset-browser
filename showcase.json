@@ -4,7 +4,7 @@
   "pitch": "Search every Unreal asset you own by what it looks like, generate the ones you're missing, and land them in your project.",
   "description": "Props, characters, creatures, motions and sounds are made on your own PC. Preview them in 3D and collect pick lists for your game or coding agent. The demo runs the real interface on assets generated with it.",
   "kind": "local-web-app",
-  "stage": "prototype",
+  "stage": "product",
   "year": 2026,
   "repo": "https://github.com/Soleone/supplydrop",
   "live": "https://demo.supplydrop.soleone.xyz",
