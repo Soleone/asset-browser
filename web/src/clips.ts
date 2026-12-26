@@ -1,42 +1,16 @@
-import { type FittingAsset, type Linked, type MotionSet, assetKey, generatedMotion } from "@/api";
-
-// Animation packs name clips by their action, so a word in the name is enough to sort them.
-const ACTIONS = [
-  "Idle",
-  "Walk",
-  "Run",
-  "Attack",
-  "Jump",
-  "Hit",
-  "Death",
-  "Crouch",
-  "Turn",
-  "Climb",
-];
+import { type FittingAsset, type MotionSet, assetKey, generatedMotion } from "@/api";
 
 export type Clip = Omit<FittingAsset, "previews">;
 
 export const rigName = (rig: "ue5" | "ue4") => (rig === "ue5" ? "UE5 mannequin" : "UE4 mannequin");
 
-export const nameHas = (item: { name: string }, query: string) =>
-  item.name.toLowerCase().includes(query.toLowerCase());
-
-// Many packs ship the same Epic mannequin clips. The server lists the asset's own pack first, so its copy stays.
-// shortcut: same name means same clip, until packs turn up that change a mannequin clip but keep its name.
-export function uniqueNames<T extends Linked>(items: T[]): T[] {
-  const seen = new Set<string>();
-  return items.filter((item) => !seen.has(item.name) && Boolean(seen.add(item.name)));
-}
-
-export const actionCounts = (items: { name: string }[]) =>
-  ACTIONS.map(
-    (action) => [action, items.filter((item) => nameHas(item, action)).length] as const,
-  ).filter(([, count]) => count > 0);
-
 /** What a character needs, by group. Saved sets, docs/motion.md and games use these names, so renaming one breaks them. */
 export const GROUPS = {
   Basics: ["Idle", "Walk", "Run", "Stop"],
   Directions: ["Walk back", "Walk left", "Walk right", "Run back", "Run left", "Run right"],
+  Diagonals: ["Walk", "Run", "Crouch"].flatMap((base) =>
+    ["forward left", "forward right", "back left", "back right"].map((way) => `${base} ${way}`),
+  ),
   Crouch: ["Crouch idle", "Crouch walk", "Crouch back", "Crouch left", "Crouch right"],
   Air: ["Jump", "Fall", "Land"],
   Reactions: ["Hit", "Death"],

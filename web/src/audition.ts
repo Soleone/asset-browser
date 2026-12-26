@@ -239,6 +239,8 @@ type Heading = keyof typeof HEADINGS;
 
 /** Which way a clip goes when that isn't what its role says. Packs do name clips after the wrong side. */
 function wrongWay(role: string, { velocity }: Motion) {
+  // Between two of the ways below, so neither would be right.
+  if (/ (forward|back) (left|right)$/.test(role)) return undefined;
   const side = role.match(/ (back|left|right)$/)?.[1] as Heading | undefined;
   const wanted = side ?? (/walk$|^run$/i.test(role) ? "forward" : undefined);
   if (!wanted || velocity.length() < 0.2) return undefined;

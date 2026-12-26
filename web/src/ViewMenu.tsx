@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { CardSizeSlider } from "@/CardSize";
 import { FilterSelect } from "@/FilterSelect";
 import { Tip } from "@/Tip";
 
@@ -22,6 +23,8 @@ export function ViewMenu({
   previews,
   composites,
   autoplay,
+  cardSize,
+  onCardSize,
   onLayout,
   onPreviews,
   onComposites,
@@ -31,6 +34,8 @@ export function ViewMenu({
   previews: string;
   composites: boolean;
   autoplay: boolean;
+  cardSize: number;
+  onCardSize: (size: number) => void;
   onLayout: (layout: "grid" | "list") => void;
   onPreviews: (mode: string) => void;
   onComposites: (on: boolean) => void;
@@ -62,6 +67,12 @@ export function ViewMenu({
             ))}
           </ButtonGroup>
         </div>
+        {layout === "grid" && (
+          <div className="flex items-center justify-between gap-2">
+            Card size
+            <CardSizeSlider size={cardSize} onChange={onCardSize} />
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2">
           Previews
           <FilterSelect

@@ -21,16 +21,17 @@ Rules live in one file per area, listed here. This README only explains the form
 
 ## Areas
 
-| Area                    | Covers                                        |
-| ----------------------- | --------------------------------------------- |
-| [Browse](browse.md)     | Searching, filtering, details and pick lists  |
-| [Preview](preview.md)   | 3D, texture and sound previews in the panel   |
-| [Import](import.md)     | Live progress and catalog details             |
-| [Generate](generate.md) | Local sound generation and custom packs       |
-| [Agent](agent.md)       | The chat that looks through the catalog       |
-| [Settings](settings.md) | First launch, and what differs per computer   |
-| [Theme](theme.md)       | Picking a theme                               |
-| [Showcase](showcase.md) | Public sample catalog without a local service |
+| Area                        | Covers                                        |
+| --------------------------- | --------------------------------------------- |
+| [Browse](browse.md)         | Searching, filtering, details and pick lists  |
+| [Preview](preview.md)       | 3D, texture and sound previews in the panel   |
+| [Animations](animations.md) | A character's page, categories and sets       |
+| [Import](import.md)         | Live progress and catalog details             |
+| [Generate](generate.md)     | Local sound generation and custom packs       |
+| [Agent](agent.md)           | The chat that looks through the catalog       |
+| [Settings](settings.md)     | First launch, and what differs per computer   |
+| [Theme](theme.md)           | Picking a theme                               |
+| [Showcase](showcase.md)     | Public sample catalog without a local service |
 
 ## Glossary
 

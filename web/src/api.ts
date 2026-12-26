@@ -728,7 +728,13 @@ export const loadLinks = (asset: Asset, signal?: AbortSignal) =>
 export type FittingAsset = Pick<
   Asset,
   "pack" | "path" | "name" | "kind" | "metadata" | "previews" | "media"
-> & { close: boolean };
+> & {
+  close: boolean;
+  /** Of an animation: what an agent wrote about it, how long it is and where you filed it. The demo has none of these. */
+  caption?: string | null;
+  seconds?: number | null;
+  category?: string | null;
+};
 /** rig: the mannequin whose bones it has, null when it has others. */
 export type Fitting = { rig: "ue5" | "ue4" | null; fits: FittingAsset[] };
 export const loadFitting = (asset: Asset, signal?: AbortSignal) =>
@@ -1188,12 +1194,40 @@ export const setLabels = (project: string, labels: { asset: Asset; label: string
   });
 
 /** Clips that play together, one for each role. A clip can be missing from the catalog by now. */
-export type MotionSet = { name: string; clips: { role: string; pack: string; path: string }[] };
+type AssetRef = { pack: string; path: string };
+export type MotionSet = {
+  name: string;
+  clips: ({ role: string } & AssetRef)[];
+  /** Who uses it. A character uses one set at a time. */
+  characters: AssetRef[];
+};
 
 export const loadMotionSets = () => api<{ sets: MotionSet[] }>("/api/motion-sets");
-/** Replaces the set of that name. Without clips the set is removed. */
-export const saveMotionSet = (set: MotionSet) =>
+/** Replaces the set of that name, or the one called was. Without clips and characters the set is gone. */
+export const saveMotionSet = (set: MotionSet & { was?: string }) =>
   api<{ sets: MotionSet[] }>("/api/motion-sets", set);
+/** Files the clips with these names on every character. null puts them back where their names say. */
+export const setClipCategory = (names: string[], category: string | null) =>
+  api("/api/clip-categories", { names, category });
+
+/** on: characters with the same value play the same animations. */
+export type Character = AssetRef & { name: string; previews: string[]; on: string };
+let characters: Promise<Character[]> | undefined;
+export const loadCharacters = () =>
+  (characters ??= api<{ characters: Character[] }>("/api/characters").then(
+    (found) => found.characters,
+    (error) => {
+      characters = undefined;
+      throw error;
+    },
+  ));
+/** The names of animations that look alike, in lowercase, the closest first. */
+export const loadSimilarClips = ({ pack, path }: AssetRef, signal: AbortSignal) =>
+  api<{ names: string[] }>(
+    `/api/similar-clips?${new URLSearchParams({ pack, path })}`,
+    undefined,
+    signal,
+  );
 
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });

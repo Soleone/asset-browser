@@ -8,16 +8,16 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { type Asset, assetKey } from "@/api";
-import type { HoverTarget } from "@/BrowsePreview";
+import { assetKey } from "@/api";
+import type { HoverTarget, Previewed } from "@/BrowsePreview";
 import { CardModel, type CardView } from "./CardModel";
 import { Studio } from "./ModelView";
 
 type StageProps = {
   main: HTMLElement;
   hoverTarget: HoverTarget | null;
-  active: Asset[];
-  preload: Asset[];
+  active: Previewed[];
+  preload: Previewed[];
 };
 
 // One bad asset should not blank the other cards. No WebGL falls back to thumbnails for all of them.
@@ -51,7 +51,6 @@ export default function CardPreviewStage(props: StageProps) {
 function PreviewRegions({ main, hoverTarget, active, preload }: StageProps) {
   const activeKeys = new Set(active.map(assetKey));
   const views = useRef(new Map<string, { target: HTMLElement; view: CardView }>());
-  const header = useRef<HTMLElement | null>(null);
   const invalidate = useThree((state) => state.invalidate);
   const register = useCallback(
     (key: string, view: CardView) => {
@@ -69,10 +68,8 @@ function PreviewRegions({ main, hoverTarget, active, preload }: StageProps) {
   );
 
   useEffect(() => {
-    header.current = main.parentElement?.querySelector("header") ?? null;
     const resize = new ResizeObserver(() => invalidate());
     resize.observe(main);
-    if (header.current) resize.observe(header.current);
     const scrolled = () => invalidate();
     window.addEventListener("scroll", scrolled, { passive: true, capture: true });
     return () => {
@@ -87,7 +84,8 @@ function PreviewRegions({ main, hoverTarget, active, preload }: StageProps) {
   // One transparent canvas composites each scene into its card's viewport. Priority 1 takes over rendering.
   // Batch all layout reads before DOM attribute mutations to avoid forced synchronous reflows per card.
   useFrame(({ gl, size, scene }, delta) => {
-    const clipTop = header.current?.getBoundingClientRect().bottom ?? size.top;
+    // Results that scroll on their own end where their box does.
+    const box = main.getBoundingClientRect();
     const canvasBottom = size.top + size.height;
     const canvasRight = size.left + size.width;
     const toDraw: {
@@ -106,10 +104,10 @@ function PreviewRegions({ main, hoverTarget, active, preload }: StageProps) {
         continue;
       }
       const rect = target.getBoundingClientRect();
-      const left = Math.max(size.left, rect.left);
-      const right = Math.min(canvasRight, rect.right);
-      const top = Math.max(size.top, clipTop, rect.top);
-      const bottom = Math.min(canvasBottom, rect.bottom);
+      const left = Math.max(size.left, box.left, rect.left);
+      const right = Math.min(canvasRight, box.right, rect.right);
+      const top = Math.max(size.top, box.top, rect.top);
+      const bottom = Math.min(canvasBottom, box.bottom, rect.bottom);
       if (right <= left || bottom <= top) continue;
       toDraw.push({ target, view, rect, left, right, top, bottom });
     }

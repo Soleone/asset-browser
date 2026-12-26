@@ -14,6 +14,8 @@ import { type PreviewMode, activePreviews, previewNeighbors } from "@/browse-pre
 
 const CardPreviewStage = lazy(() => import("@/viewers/CardPreviewStage"));
 
+export type Previewed = Pick<Asset, "pack" | "path" | "name" | "kind" | "previews" | "media">;
+
 // Switch already-prepared views without waiting for React to load a new neighbor.
 function createHoverTarget() {
   let key: string | null = null;
@@ -42,7 +44,7 @@ export function BrowsePreviewLayer({
   hoverRef,
 }: {
   mode: PreviewMode;
-  results: Asset[];
+  results: Previewed[];
   main: HTMLElement | null;
   hoverRef: RefObject<(key: string | null) => void>;
 }) {
@@ -152,7 +154,7 @@ export function BrowsePreviewLayer({
   );
 }
 
-export function BrowseThumb({ asset }: { asset: Asset }) {
+export function BrowseThumb({ asset }: { asset: Previewed }) {
   return (
     <div
       className="bg-muted data-[preview-ready]:[&>*]:opacity-0"
@@ -163,5 +165,5 @@ export function BrowseThumb({ asset }: { asset: Asset }) {
   );
 }
 
-export const has3d = (asset: Asset) =>
+export const has3d = (asset: Pick<Asset, "media">) =>
   asset.media.some((entry) => entry.role === "model" || entry.role === "animation");

@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import type { Asset, Catalog, Fitting, PickList, ProjectScan, Scene } from "../api";
+import type { Asset, Catalog, Character, Fitting, PickList, ProjectScan, Scene } from "../api";
 import { type ShowcaseAsset, type ShowcaseProject, createShowcase } from "./catalog";
 
 const row = (
@@ -121,6 +121,8 @@ test("showcase.inspect: clips play on every character, and on the chosen one", (
     model: "/library/files/witch_1.glb",
     animation: "/library/files/walk_1.glb",
   });
+  const { characters } = request("/api/characters") as { characters: Character[] };
+  expect(characters.map(({ name }) => name)).toEqual(["knight_1", "witch_1"]);
   const [dragon] = search({ q: "dragon" }).results;
   expect(request(`/api/fitting?${at(dragon)}`)).toEqual({ rig: null, fits: [] });
 });

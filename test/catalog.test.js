@@ -279,7 +279,7 @@ test('a new catalog needs no backup, and one from a newer version is left alone'
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 99);
 });
 
-test('preview.sets: a set is replaced as a whole, outlives its clips and goes without any', t => {
+test('animations.sets: a set is replaced as a whole, outlives its clips and goes without any', t => {
   const { db, add } = catalog(t);
   for (const name of ['Idle', 'Walk', 'Stop']) add(name, { kind: 'animation' });
   add('SM_Sword');

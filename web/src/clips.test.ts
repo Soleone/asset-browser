@@ -1,17 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import {
-  type Clip,
-  actionCounts,
-  candidates,
-  clipsFor,
-  inOrder,
-  isFree,
-  openSet,
-  rolesIn,
-  uniqueNames,
-} from "@/clips";
+import { type Clip, candidates, clipsFor, inOrder, isFree, openSet, rolesIn } from "@/clips";
 
-const clip = (pack: string, name: string) => ({ pack, path: name, name });
 const animation = (pack: string, path: string) =>
   ({
     pack,
@@ -20,23 +9,7 @@ const animation = (pack: string, path: string) =>
     media: [{ role: "animation", file: `${pack}${path}` }],
   }) as unknown as Clip;
 
-test("preview.manny: same-named clips show once, the first pack's copy kept", () => {
-  const items = [clip("own", "MM_Idle"), clip("fab", "MM_Idle"), clip("fab", "MM_Run_Fwd")];
-  expect(uniqueNames(items).map((item) => item.pack + "/" + item.name)).toEqual([
-    "own/MM_Idle",
-    "fab/MM_Run_Fwd",
-  ]);
-});
-
-test("preview.manny: action chips count matching clips and skip actions with none", () => {
-  const items = [clip("a", "MM_Idle"), clip("a", "Idle_Breathe"), clip("a", "MM_Run_Fwd")];
-  expect(actionCounts(items)).toEqual([
-    ["Idle", 2],
-    ["Run", 1],
-  ]);
-});
-
-test("preview.sets: a set opens with its own clips, a shipped copy counts, and what is gone is named", () => {
+test("animations.sets: a set opens with its own clips, a shipped copy counts, and what is gone is named", () => {
   const clips = [
     animation("own", "/Game/Own/MM_Idle.MM_Idle"),
     animation("moves", "stop_91.glb"),
@@ -44,6 +17,7 @@ test("preview.sets: a set opens with its own clips, a shipped copy counts, and w
   ];
   const set = {
     name: "Guard",
+    characters: [],
     clips: [
       { role: "Idle", pack: "fab", path: "/Game/Fab/MM_Idle.MM_Idle" },
       { role: "Run", pack: "fab", path: "/Game/Fab/MM_Run_Fwd.MM_Run_Fwd" },

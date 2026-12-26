@@ -1,6 +1,7 @@
 import type {
   Asset,
   Catalog,
+  Character,
   Fitting,
   PickList,
   ProjectGroup,
@@ -255,6 +256,14 @@ export function createShowcase(
     if (route === "/api/asset") return find(params).asset;
     if (route === "/api/links")
       return { uses: [], usedBy: [], skeleton: null, animations: [], skins: [], mesh: null };
+    if (route === "/api/characters")
+      return {
+        characters: assets.flatMap(({ rig, asset: { pack, path, name, kind, previews } }) =>
+          rig && kind === "skeletal-mesh"
+            ? [{ pack, path, name, previews, on: "mannequin" } satisfies Character]
+            : [],
+        ),
+      };
     if (route === "/api/fitting") return fitting(find(params));
     if (route === "/api/scene") return scene(find(params), params.get("mesh"));
     throw new Error(`Unavailable in the demo: ${route}`);

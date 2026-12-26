@@ -41,15 +41,19 @@ import {
   assetKey,
   changeTags,
   createList,
+  generatedMesh,
   generatedSound,
+  lastMesh,
   loadCatalog,
   loadAsset,
   loadPicks,
   changeProjects,
   loadProjects,
+  loadScene,
   lastProjectScan,
   scanProject,
   searchAssets,
+  selectAnimationMesh,
   savePackPreference,
   setLabels,
   setPick,
@@ -58,7 +62,10 @@ import {
 } from "@/api";
 import { AgentDock, type AgentEvent } from "@/agent/AgentDock";
 import { AssetCard, useCardHandlers } from "@/AssetCard";
+import type { AssetHandlers } from "@/AssetAbout";
 import { BrowsePreviewLayer } from "@/BrowsePreview";
+import { useCardSize } from "@/CardSize";
+import { CharacterBar, type Side } from "@/CharacterBar";
 import { useBoxSelection } from "@/box-selection";
 import { initialPreviewMode } from "@/browse-preview";
 import { referenceText, useAssetSelection } from "@/browse-selection";
@@ -93,6 +100,9 @@ import { IconButton, Tip } from "@/Tip";
 import { ThemePicker } from "@/components/soleone/theme-picker";
 
 const AssetDetail = lazy(() => import("@/AssetDetail").then((m) => ({ default: m.AssetDetail })));
+const CharacterPage = lazy(() =>
+  import("@/CharacterPage").then((m) => ({ default: m.CharacterPage })),
+);
 const PackManager = lazy(() => import("@/PackManager").then((m) => ({ default: m.PackManager })));
 const ProjectsDialog = lazy(() =>
   import("@/Projects").then((m) => ({ default: m.ProjectsDialog })),
@@ -150,6 +160,17 @@ type Page = {
   kindCounts?: Record<string, number>;
   error?: string;
 };
+type AssetRef = { pack: string; path: string };
+/** The character shown in place of the results. */
+type Shown = { asset: Asset; clip: AssetRef | null; side: Side };
+const hasMedia = (asset: Asset, role: Asset["media"][number]["role"]) =>
+  asset.media.some((entry) => entry.role === role);
+/** What opens as a character's page. A creature with animations in its own file has a popup, as does the rest. */
+const hasPage = (asset: Asset) =>
+  asset.kind === "skeletal-mesh"
+    ? hasMedia(asset, "model") && !Object.keys(generatedMesh(asset)?.clips ?? {}).length
+    : asset.kind === "animation" && hasMedia(asset, "animation");
+
 /** The counts cover every result, so they also tell of one added or gone further down. */
 const startsWith = (page: Page, first: Omit<Page, "error">) =>
   JSON.stringify([page.results.slice(0, first.results.length), page.kindCounts]) ===
@@ -192,7 +213,9 @@ export function App() {
   const [picked, setPicked] = useState(new Set<string>());
   const [open, setOpen] = useState<Asset | null>(null);
   const [openedFrom, setOpenedFrom] = useState<DOMRect | null>(null);
+  const [character, setCharacter] = useState<Shown | null>(null);
   const [cardsElement, cards] = useState<HTMLElement | null>(null);
+  const cardSize = useCardSize("cardSize", cardsElement);
   const hoverRef = useRef<(key: string | null) => void>(() => {});
   const [projects, setProjects] = useState<Projects>({ projects: [], canApply: false });
   const [project, setProject] = useState<string>(
@@ -230,29 +253,34 @@ export function App() {
   // Both views scroll the page, so each switch puts Browse back where it was left.
   // Deferring past commit avoids forcing synchronous scroll/layout while WebView2 toggles hidden views.
   const browsedTo = useRef(0);
+  const onPage = character !== null;
   useEffect(() => {
-    const top = generate || settings ? 0 : browsedTo.current;
+    const top = generate || settings || onPage ? 0 : browsedTo.current;
     const frame = requestAnimationFrame(() => scrollTo(0, top));
     return () => cancelAnimationFrame(frame);
-  }, [generate, settings]);
+  }, [generate, settings, onPage]);
+  const keepPlace = () => {
+    if (!generate && !settings && !character) browsedTo.current = scrollY;
+  };
   const browseAnew = () => {
     browsedTo.current = 0;
+    setCharacter(null);
     setGenerate(false);
     setSettings(false);
   };
   const openGenerate = (change: Partial<GeneratePlace> = {}) => {
-    if (!generate && !settings) browsedTo.current = scrollY;
+    keepPlace();
     goInGenerate(change);
     setGenerate(true);
     setSettings(false);
   };
   const toggleSettings = () => {
-    if (!generate && !settings) browsedTo.current = scrollY;
+    keepPlace();
     setSettingsTab("agent");
     setSettings(!settings);
   };
   const openSettings = (tab: SettingsTab) => {
-    if (!generate && !settings) browsedTo.current = scrollY;
+    keepPlace();
     setSettingsTab(tab);
     setSettings(true);
   };
@@ -260,6 +288,7 @@ export function App() {
   const [empty, setEmpty] = useState(false);
   const welcome = empty && !SHOWCASE;
   const browsing = !generate && !settings;
+  const listing = browsing && !character;
   const [soundOpened, setSoundOpened] = useState(false);
   if (generatePlace?.tab === "sound" && !soundOpened) setSoundOpened(true);
   const sounds = useSoundJobs(soundOpened);
@@ -388,7 +417,7 @@ export function App() {
   }, [page, load]);
   useEffect(() => {
     // Hidden results leave the end in view, which would load the whole catalog behind Generate.
-    if (!browsing || !more.current) return;
+    if (!listing || !more.current) return;
     // A busy page can report leaving and coming back at once; only the last says where the end is now.
     const observer = new IntersectionObserver(
       (entries) => entries.at(-1)!.isIntersecting && loadMore(),
@@ -396,20 +425,52 @@ export function App() {
     );
     observer.observe(more.current);
     return () => observer.disconnect();
-  }, [loadMore, browsing]);
-  const index = open ? page.results.findIndex((a) => assetKey(a) === assetKey(open)) : -1;
+  }, [loadMore, listing]);
+  const index =
+    open && !character ? page.results.findIndex((a) => assetKey(a) === assetKey(open)) : -1;
   useEffect(() => {
     if (index >= 0 && index >= page.results.length - 2) loadMore();
   }, [index, page.results.length, loadMore]);
-  // Clips opened from an animation list step through that list instead of the results.
-  const [clips, setClips] = useState<Asset[]>([]);
-  const clipIndex = open ? clips.findIndex((a) => assetKey(a) === assetKey(open)) : -1;
-  const step = (by: number) =>
-    clipIndex >= 0
-      ? (clips[clipIndex + by] ?? null)
-      : index >= 0
-        ? (page.results[index + by] ?? null)
-        : null;
+  // Assets opened from a list in the popup step through that list instead of the results.
+  const [within, setWithin] = useState<Asset[]>([]);
+  /** The next asset that opens in the popup too. */
+  const step = (by: 1 | -1) => {
+    if (!open) return null;
+    const inList = within.findIndex((a) => assetKey(a) === assetKey(open));
+    const [among, at] = inList >= 0 ? [within, inList] : [page.results, index];
+    if (at < 0) return null;
+    const rest = by > 0 ? among.slice(at + 1) : among.slice(0, at).reverse();
+    return rest.find((asset) => !hasPage(asset)) ?? null;
+  };
+  const showCharacter = (next: Shown) => {
+    keepPlace();
+    // Cards and stepping play on it from here on.
+    selectAnimationMesh(assetKey(next.asset));
+    setOpen(null);
+    setGenerate(false);
+    setSettings(false);
+    setCharacter(next);
+  };
+  const openAsset = async (asset: Asset, from: DOMRect | null = null) => {
+    if (hasPage(asset)) {
+      if (asset.kind === "skeletal-mesh")
+        return showCharacter({
+          asset,
+          clip: character?.clip ?? null,
+          side: character?.side ?? "model",
+        });
+      const { mesh } = await loadScene(asset, character ? assetKey(character.asset) : lastMesh());
+      const { pack, path } = asset;
+      if (mesh)
+        return showCharacter({
+          asset: await loadAsset(mesh.pack, mesh.path),
+          clip: { pack, path },
+          side: "animations",
+        });
+    }
+    setOpenedFrom(from);
+    setOpen(asset);
+  };
 
   const applyCatalog = useCallback((next: Catalog) => {
     setEmpty(!next.packs.some(({ assets }) => assets));
@@ -474,11 +535,45 @@ export function App() {
         group: showProject ? group : "",
         asset,
         assetPack: folderAsset ? open.pack : "",
+        character: character?.asset.path ?? "",
+        characterPack: character?.asset.pack ?? "",
+        clip: character?.clip?.path ?? "",
+        clipPack: character?.clip?.pack ?? "",
+        side: character?.side ?? "",
         view: settings ? "settings" : generate ? "generate" : "",
       }).filter(([, v]) => v),
     );
-    history.replaceState(null, "", p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname);
-  }, [query, list, showPicks, project, showProject, group, open, generate, settings]);
+    const url = p.size ? `?${p}`.replaceAll("%2F", "/") : location.pathname;
+    // A character is a place of its own, so the browser's Back leads to the results again.
+    if (character && !new URLSearchParams(location.search).has("character"))
+      history.pushState({ character: true }, "", url);
+    else history.replaceState(character ? history.state : null, "", url);
+  }, [query, list, showPicks, project, showProject, group, open, generate, settings, character]);
+  const showLinked = useEffectEvent(async (linked: URLSearchParams) => {
+    const path = linked.get("character");
+    if (!path) return setCharacter(null);
+    const clipPath = linked.get("clip");
+    // A character since removed from the catalog opens nothing.
+    const asset = await loadAsset(linked.get("characterPack") ?? "", path).catch(() => null);
+    if (!asset) return;
+    keepPlace();
+    selectAnimationMesh(assetKey(asset));
+    setCharacter({
+      asset,
+      clip: clipPath ? { pack: linked.get("clipPack") ?? "", path: clipPath } : null,
+      side: linked.get("side") === "animations" ? "animations" : "model",
+    });
+  });
+  useEffect(() => {
+    if (params.has("character")) void showLinked(params);
+    const onBack = () => void showLinked(new URLSearchParams(location.search));
+    addEventListener("popstate", onBack);
+    return () => removeEventListener("popstate", onBack);
+  }, []);
+  // With a character's page in the link too, it was the popup over it.
+  const showLinkedAsset = useEffectEvent((asset: Asset) =>
+    params.has("character") ? setOpen(asset) : void openAsset(asset),
+  );
   useEffect(() => {
     const linked = params.get("asset");
     if (!linked) return;
@@ -486,7 +581,7 @@ export function App() {
     const linkedPack = params.get("assetPack");
     // An asset since removed from the catalog opens nothing.
     loadAsset(linkedPack ?? linked.slice(0, split), linkedPack ? linked : linked.slice(split)).then(
-      setOpen,
+      showLinkedAsset,
       () => {},
     );
   }, []);
@@ -494,6 +589,7 @@ export function App() {
     const onKey = (event: KeyboardEvent) => {
       if (
         event.key === "/" &&
+        !onPage &&
         !document.activeElement?.closest("input, textarea, [contenteditable], [role=dialog]")
       ) {
         event.preventDefault();
@@ -511,7 +607,7 @@ export function App() {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, []);
+  }, [onPage]);
 
   const filter = (change: Partial<typeof query>) => setQuery((q) => ({ ...q, ...change }));
   const chooseList = (name: string) => {
@@ -564,8 +660,9 @@ export function App() {
       return now ? { ...asset, userTags: now.userTags, labels: now.labels, text: now.text } : asset;
     };
     setPage((p) => ({ ...p, results: p.results.map(update) }));
-    setClips((c) => c.map(update));
+    setWithin((c) => c.map(update));
     setOpen((o) => o && update(o));
+    setCharacter((c) => c && { ...c, asset: update(c.asset) });
   };
   const followAgent = (event: AgentEvent) => {
     if (event.type === "tags") return applyTags(event);
@@ -600,6 +697,7 @@ export function App() {
   };
   // An empty id is the whole project.
   const browseProject = (inThis: boolean, id = "") => {
+    setCharacter(null);
     // Assets of the place just left could otherwise be selected under the new one's name while it loads.
     if (inThis !== showProject || id !== groupId) setPage({ results: [], nextOffset: null });
     setShowProject(inThis);
@@ -712,9 +810,8 @@ export function App() {
     open: (asset, from) => {
       selection.setAnchor(asset);
       hoverRef.current(null);
-      setOpenedFrom(from);
-      setClips([]);
-      setOpen(asset);
+      setWithin([]);
+      void openAsset(asset, from);
     },
     select: selection.select,
     startDrag: (asset) => {
@@ -738,6 +835,69 @@ export function App() {
     addToProject: (asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name),
     removeFromProject: (asset) => setRemoving([asset]),
   });
+  /** For a filter chosen on an asset's details: the results come back with it. */
+  const browseWith = (change: Partial<typeof query>) => {
+    setOpen(null);
+    browseAnew();
+    filter(change);
+  };
+  // The way in is a step in the browser's history, unless a link led here.
+  const leaveCharacter = () => {
+    if (history.state?.character) history.back();
+    else setCharacter(null);
+  };
+  const assetHandlers: AssetHandlers = {
+    list,
+    isPicked: (asset) => picked.has(assetKey(asset)),
+    onTogglePick: togglePick,
+    project: activeProject,
+    projectItems,
+    onProject: chooseProject,
+    groups: inProject?.groups ?? NO_GROUPS,
+    onGroup: (id) => {
+      browseWith({ ...NO_FILTERS, in: query.in, composites: query.composites });
+      setShowPicks(false);
+      setShowProject(true);
+      setGroup(id);
+    },
+    onAddToProject: (asset) => addToProject({ pack: asset.pack, path: asset.path }, asset.name),
+    onRemoveFromProject: (asset) => setRemoving([asset]),
+    labels: catalog.labels,
+    onLabel: relabel,
+    tags: catalog.tags,
+    onRetag: (asset, change) => retag([asset], change),
+    onUserTag: (tag) => browseWith({ tag }),
+    onTag: (tag) => browseWith({ q: tag }),
+    onSkeleton: (skeleton) => browseWith({ q: "", kind: "", pack: "", ids: "", skeleton }),
+    onOpen: (asset, among = []) => {
+      setWithin(among);
+      void openAsset(asset);
+    },
+    onGenerate: (asset) => {
+      const meta = generatedSound(asset);
+      if (!meta) return;
+      setOpen(null);
+      openGenerate({
+        tab: "sound",
+        asset: undefined,
+        sound: {
+          askedAt: Date.now(),
+          pack: asset.pack,
+          prompt: meta.prompt,
+          duration: meta.duration,
+          stereo: meta.stereo,
+        },
+      });
+    },
+    onSteps: ({ id, kind }) => {
+      setOpen(null);
+      openGenerate({ tab: kind, asset: id });
+    },
+    onDeleteSound: () => {
+      setOpen(null);
+      refreshGenerated();
+    },
+  };
   const resultCount = `${page.results.length}${page.nextOffset ? "+" : ""} ${page.results.length === 1 && !page.nextOffset ? "asset" : "assets"}`;
   const reading = showProject && !inProject && !page.error;
   const place = activeGroup?.name ?? (showProject ? project : "");
@@ -784,10 +944,23 @@ export function App() {
             <TabsTrigger value="generate">Generate</TabsTrigger>
           </TabsList>
         </Tabs>
+        {character && browsing && (
+          <CharacterBar
+            character={character.asset}
+            side={character.side}
+            packTitle={packTitle}
+            isGenerated={(pack) => packSource(catalog, pack) === "Generated"}
+            onBack={leaveCharacter}
+            onCharacter={({ pack, path }) =>
+              void loadAsset(pack, path).then((asset) => showCharacter({ ...character, asset }))
+            }
+            onSide={(side) => setCharacter({ ...character, side })}
+          />
+        )}
         <div
           role="group"
           aria-label="Asset filters"
-          className={`min-w-0 flex-1 flex-wrap items-center gap-2 max-md:order-last max-md:w-full max-md:flex-none ${browsing ? "flex" : "hidden"}`}
+          className={`min-w-0 flex-1 flex-wrap items-center gap-2 max-md:order-last max-md:w-full max-md:flex-none ${listing ? "flex" : "hidden"}`}
         >
           <div className="sm:hidden">
             <IconButton label="Show the sidebar" aria-expanded={sidebar} onClick={toggleSidebar}>
@@ -877,7 +1050,7 @@ export function App() {
           />
         </div>
         <div className="ml-auto flex items-center gap-1" role="group" aria-label="Workspace tools">
-          {browsing && (
+          {listing && (
             <>
               <p
                 role="status"
@@ -893,6 +1066,8 @@ export function App() {
                 layout={view}
                 previews={previewMode}
                 composites={!query.composites}
+                cardSize={cardSize.size}
+                onCardSize={cardSize.change}
                 autoplay={autoplay}
                 onLayout={chooseView}
                 onPreviews={(value) => {
@@ -930,7 +1105,7 @@ export function App() {
                     return setImportOpen(true);
                   }
                   if (target === "models") return openSettings("generation");
-                  if ("pack" in target) return setOpen(await loadAsset(target.pack, target.path));
+                  if ("pack" in target) return openAsset(await loadAsset(target.pack, target.path));
                   openGenerate({ asset: undefined, ...target });
                 }}
                 refresh={meshes.refresh}
@@ -1053,7 +1228,7 @@ export function App() {
           </div>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
-          {parted && browsing && (
+          {parted && listing && (
             <div className="z-10 border-b bg-background px-4 py-2 sm:sticky sm:top-(--header-height)">
               <GroupParts
                 groups={inProject?.groups ?? NO_GROUPS}
@@ -1062,7 +1237,7 @@ export function App() {
               />
             </div>
           )}
-          {browsing && (page.error || query.skeleton || rigged || query.ids || uncataloged > 0) && (
+          {listing && (page.error || query.skeleton || rigged || query.ids || uncataloged > 0) && (
             <div className="flex flex-wrap items-center gap-3 px-4 pt-3 text-sm text-muted-foreground">
               {page.error && <p role="alert">{page.error}</p>}
               {!query.skeleton && rigged && (
@@ -1105,7 +1280,7 @@ export function App() {
               )}
             </div>
           )}
-          {browsing &&
+          {listing &&
             !welcome &&
             importSummary.connected &&
             !importSummary.describes &&
@@ -1168,10 +1343,34 @@ export function App() {
                 onSaveBrief={saveProjectOrPersona}
                 meshes={meshes}
                 sounds={soundOpened ? sounds : undefined}
-                onOpen={setOpen}
+                onOpen={(asset) => void openAsset(asset)}
                 onAddToProject={addToProject}
                 onBrowse={browseGenerated}
                 onChange={refreshGenerated}
+              />
+            </Suspense>
+          )}
+          {character && browsing && (
+            <Suspense fallback={null}>
+              <CharacterPage
+                asset={character.asset}
+                clip={character.clip}
+                side={character.side}
+                packTitle={packTitle}
+                covered={
+                  open !== null || managing || adding !== null || removing !== null || fetchOpen
+                }
+                onClip={(clip) => setCharacter((now) => now && { ...now, clip })}
+                onSide={(side) => setCharacter((now) => now && { ...now, side })}
+                onBack={leaveCharacter}
+                onDetails={({ pack, path }) =>
+                  void loadAsset(pack, path).then((clip) => {
+                    setOpenedFrom(null);
+                    setOpen(clip);
+                  })
+                }
+                onAddSetToProject={(set) => addToProject({ set }, `set "${set}"`)}
+                {...assetHandlers}
               />
             </Suspense>
           )}
@@ -1180,10 +1379,10 @@ export function App() {
             tabIndex={-1}
             {...pointerHandlers}
             className={`relative flex-1 p-4 outline-none ${
-              !browsing || welcome
+              !listing || welcome
                 ? "hidden"
                 : view === "grid"
-                  ? "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] content-start gap-3"
+                  ? `grid ${cardSize.columns} content-start gap-3`
                   : "flex flex-col gap-2"
             }`}
           >
@@ -1225,7 +1424,7 @@ export function App() {
             })}
           </main>
           <div ref={more} />
-          {browsing && (selection.count > 0 || undoable || listed) && (
+          {listing && (selection.count > 0 || undoable || listed) && (
             <FloatingBar>
               {undoable && (
                 <>
@@ -1332,7 +1531,7 @@ export function App() {
         </div>
       </div>
       <BrowsePreviewLayer
-        mode={open ? "thumbnails" : previewMode}
+        mode={open || !listing ? "thumbnails" : previewMode}
         results={page.results}
         main={cardsElement}
         hoverRef={hoverRef}
@@ -1353,80 +1552,10 @@ export function App() {
             asset={open}
             from={openedFrom}
             packTitle={packTitle}
-            list={list}
-            picked={picked.has(assetKey(open))}
-            onTogglePick={togglePick}
-            project={activeProject}
-            projectItems={projectItems}
-            onProject={chooseProject}
-            labels={catalog.labels}
-            onLabel={relabel}
-            groups={inProject?.groups ?? NO_GROUPS}
-            onGroup={(id) => {
-              setOpen(null);
-              filter({
-                q: "",
-                kind: "",
-                pack: "",
-                packScope: "",
-                skeleton: "",
-                tag: "",
-                ids: "",
-                labeled: "",
-              });
-              setShowPicks(false);
-              setShowProject(true);
-              setGroup(id);
-            }}
-            onAddToProject={(asset) =>
-              addToProject({ pack: asset.pack, path: asset.path }, asset.name)
-            }
-            onAddSetToProject={(set) => addToProject({ set }, `set "${set}"`)}
-            onRemoveFromProject={(asset) => setRemoving([asset])}
-            onSkeleton={(skeleton) => {
-              setOpen(null);
-              filter({ q: "", kind: "", pack: "", ids: "", skeleton });
-            }}
-            tags={catalog.tags}
-            onRetag={(change) => retag([open], change)}
-            onUserTag={(tag) => {
-              setOpen(null);
-              filter({ tag });
-            }}
-            onTag={(tag) => {
-              setOpen(null);
-              filter({ q: tag });
-            }}
-            onOpen={(asset, within) => {
-              if (within) setClips(within);
-              setOpen(asset);
-            }}
-            onGenerate={(asset) => {
-              const meta = generatedSound(asset);
-              if (!meta) return;
-              setOpen(null);
-              openGenerate({
-                tab: "sound",
-                asset: undefined,
-                sound: {
-                  askedAt: Date.now(),
-                  pack: asset.pack,
-                  prompt: meta.prompt,
-                  duration: meta.duration,
-                  stereo: meta.stereo,
-                },
-              });
-            }}
-            onSteps={({ id, kind }) => {
-              setOpen(null);
-              openGenerate({ tab: kind, asset: id });
-            }}
-            onDeleteSound={() => {
-              setOpen(null);
-              refreshGenerated();
-            }}
             prev={step(-1)}
             next={step(1)}
+            onStep={setOpen}
+            {...assetHandlers}
             onClose={() => setOpen(null)}
           />
         </Suspense>
@@ -1487,7 +1616,7 @@ export function App() {
   if (SHOWCASE) return app;
   return (
     <AgentDock
-      onOpenAsset={(pack, path) => void loadAsset(pack, path).then(setOpen)}
+      onOpenAsset={(pack, path) => void loadAsset(pack, path).then((asset) => openAsset(asset))}
       onEvent={followAgent}
       library={library}
       meshes={meshes.state}

@@ -8,8 +8,18 @@ import {
   useTexture,
 } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Clapperboard, Grid3x3, Ruler } from "lucide-react";
-import { type ReactNode, Suspense, use, useEffect, useMemo, useRef, useState } from "react";
+import { Clapperboard, Grid3x3, Maximize, Minus, Plus, Ruler } from "lucide-react";
+import {
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+  Suspense,
+  use,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type Bone,
   Box3,
@@ -29,8 +39,6 @@ import {
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import {
   type Asset,
-  type FittingAsset,
-  type Fitting,
   type Scene,
   assetKey,
   generatedMesh,
@@ -38,18 +46,17 @@ import {
   loadScene,
   favoriteMeshes,
   lastMesh,
-  selectAnimationMesh,
   setFavoriteMesh,
 } from "@/api";
 import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
-import { CharacterStrip } from "@/viewers/CharacterStrip";
 import { ClipSelect } from "@/viewers/ClipSelect";
 import { fitClip, inView } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
 
-export const sceneOf = (asset: Asset) =>
+type Shown = Pick<Asset, "pack" | "path" | "kind">;
+export const sceneOf = (asset: Shown) =>
   loadScene(asset, asset.kind === "animation" ? lastMesh() : null);
 // A slot's baked material is a small glTF ("material"); a slot without one has its textures by map.
 const textureUrls = (scene: Scene) => [
@@ -68,26 +75,39 @@ const bakedUrls = (scene: Scene) => [
 export const plain = (scene: Scene) =>
   !Object.values(scene.materials).some((maps) => Object.keys(maps).length);
 
+/** What a page and its viewer tell each other about the playing clip, many times a second and so without rendering. */
+export type Playback = {
+  /** In seconds. */
+  time: number;
+  duration: number;
+  /** 0 holds it still. */
+  speed: number;
+  /** Where to go next, null once there. */
+  seek: number | null;
+};
+
 // The 3D viewer and three.js load only when a panel shows a model, an animation or a material. It stays mounted while
 // stepping through assets and keeps showing the last model until the next one has loaded, and loads the neighbours
 // ahead so stepping to them is instant.
 export default function ModelView({
   asset,
-  playing,
-  characters,
+  playing = null,
   neighbours,
+  playback,
+  covered = false,
 }: {
   asset: Asset;
   /** The clip a character plays, null while it stands. */
-  playing: FittingAsset | null;
-  /** Who an animation can play on, null until known and for anything else. */
-  characters: Fitting | null;
-  neighbours: Asset[];
+  playing?: Shown | null;
+  neighbours: Shown[];
+  /** Fills the room it is given and lets the page around it control the clip. */
+  playback?: RefObject<Playback>;
+  /** Something is open over it, so it draws nothing new. */
+  covered?: boolean;
 }) {
   const [pending, setPending] = useState<Scene | null>(null);
   const [shown, setShown] = useState<Scene | null>(null);
   const [ahead, setAhead] = useState<Scene[]>([]);
-  const [chosen, setChosen] = useState(0);
   const [favorites, setFavorites] = useState(favoriteMeshes);
   const [clip, setClip] = useState<string>();
   const [wireframe, setWireframe] = useState(false);
@@ -102,13 +122,18 @@ export default function ModelView({
     return () => {
       current = false;
     };
-  }, [asset, playing, chosen]);
+  }, [asset, playing]);
   useEffect(() => {
     void Promise.all(neighbours.map(sceneOf)).then(setAhead);
   }, [neighbours]);
-  const choose = (mesh: string) => {
-    selectAnimationMesh(mesh);
-    setChosen((n) => n + 1);
+  // Once it is framed, the view is yours: another clip on the same model leaves it where you put it.
+  const [framed, setFramed] = useState(0);
+  const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
+  const zoom = (by: number) => {
+    if (!controls.current) return;
+    const { object, target } = controls.current;
+    object.position.sub(target).multiplyScalar(by).add(target);
+    controls.current.update();
   };
   const favorite = favorites.includes(assetKey(asset));
   const sphere = shown !== null && !shown.model && !shown.animation;
@@ -117,114 +142,117 @@ export default function ModelView({
   const ownClips = Object.keys(generatedMesh(asset)?.clips ?? {});
   const moving = !sphere && animated;
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <div className="relative">
-        <Canvas
-          className={`aspect-square w-full rounded-lg bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
-          frameloop={moving ? "always" : "demand"}
-          camera={{ fov: 35 }}
-          // The popup grows in with a scale transform; layout sizes ignore it, so the canvas isn't sized mid-animation.
-          resize={{ offsetSize: true }}
-        >
-          {pending && (
-            <Suspense fallback={null}>
-              <Loaded scene={pending} onLoaded={setShown} />
-            </Suspense>
-          )}
-          {ahead.map((scene, i) => (
-            <Suspense key={i} fallback={null}>
-              <Loaded scene={scene} />
-            </Suspense>
-          ))}
-          {person && (
-            <Suspense fallback={null}>
-              <LoadMannequin onLoaded={setMannequin} />
-            </Suspense>
-          )}
-          {shown && (
-            <Suspense fallback={null}>
-              <Fit refit={`${url}|${shown.animation}|${person}|${mannequin}`} still={!moving}>
-                <WithMaterials scene={shown}>
-                  {(materials) =>
-                    sphere ? (
-                      <mesh material={Object.values(materials)[0]}>
-                        <sphereGeometry args={[0.5, 64, 32]} />
-                      </mesh>
-                    ) : (
-                      url && (
-                        <Model
-                          url={url}
-                          clipUrl={shown.animation ?? url}
-                          clipName={ownClips.length ? clip : undefined}
-                          materials={materials}
-                          wireframe={wireframe}
-                          person={person}
-                          mannequin={mannequin}
-                          onAnimated={setAnimated}
-                        />
-                      )
+    <div className={`relative min-w-0 ${playback ? "size-full" : ""}`}>
+      <Canvas
+        className={`w-full ${playback ? "h-full" : "aspect-square rounded-lg"} bg-muted transition-opacity ${pending !== shown ? "opacity-60" : ""}`}
+        frameloop={moving && !covered ? "always" : "demand"}
+        camera={{ fov: 35 }}
+        // The popup grows in with a scale transform; layout sizes ignore it, so the canvas isn't sized mid-animation.
+        resize={{ offsetSize: true }}
+      >
+        {pending && (
+          <Suspense fallback={null}>
+            <Loaded scene={pending} onLoaded={setShown} />
+          </Suspense>
+        )}
+        {ahead.map((scene, i) => (
+          <Suspense key={i} fallback={null}>
+            <Loaded scene={scene} />
+          </Suspense>
+        ))}
+        {person && (
+          <Suspense fallback={null}>
+            <LoadMannequin onLoaded={setMannequin} />
+          </Suspense>
+        )}
+        {shown && (
+          <Suspense fallback={null}>
+            <Fit refit={`${url}|${person}|${mannequin}|${framed}`} still={!moving}>
+              <WithMaterials scene={shown}>
+                {(materials) =>
+                  sphere ? (
+                    <mesh material={Object.values(materials)[0]}>
+                      <sphereGeometry args={[0.5, 64, 32]} />
+                    </mesh>
+                  ) : (
+                    url && (
+                      <Model
+                        url={url}
+                        clipUrl={shown.animation ?? url}
+                        clipName={ownClips.length ? clip : undefined}
+                        materials={materials}
+                        wireframe={wireframe}
+                        person={person}
+                        mannequin={mannequin}
+                        onAnimated={setAnimated}
+                        playback={playback}
+                      />
                     )
-                  }
-                </WithMaterials>
-              </Fit>
-            </Suspense>
-          )}
-          <Studio />
-          <OrbitControls makeDefault />
-        </Canvas>
-        {/* Until the first model loads, or for a material without textures, the thumbnail stands in. */}
-        {(!shown || (bare && shown === pending)) && (
-          <div className="absolute inset-0 overflow-hidden rounded-lg">
-            <Thumb asset={asset} />
-          </div>
+                  )
+                }
+              </WithMaterials>
+            </Fit>
+          </Suspense>
         )}
-        {!sphere && (
-          <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg bg-background/80 p-0.5 backdrop-blur">
-            <IconButton
-              label="Wireframe"
-              size="icon-sm"
-              variant={wireframe ? "secondary" : "ghost"}
-              onClick={() => setWireframe((w) => !w)}
-            >
-              <Grid3x3 />
-            </IconButton>
-            <IconButton
-              label="Person for scale"
-              size="icon-sm"
-              variant={person ? "secondary" : "ghost"}
-              onClick={() => setPerson((p) => !p)}
-            >
-              <Ruler />
-            </IconButton>
-            {asset.kind === "skeletal-mesh" &&
-              (!asset.metadata.generated || asset.metadata.previewRig === "manny") && (
-                <IconButton
-                  label={
-                    favorite
-                      ? "Listed first for every animation it can play"
-                      : "List it first for every animation it can play"
-                  }
-                  size="icon-sm"
-                  variant={favorite ? "secondary" : "ghost"}
-                  onClick={() => setFavorites(setFavoriteMesh(assetKey(asset), !favorite))}
-                >
-                  <Clapperboard />
-                </IconButton>
-              )}
-          </div>
-        )}
-        {ownClips.length > 0 && (
-          <ClipSelect clips={ownClips} value={clip ?? ownClips[0]} onChange={setClip} />
-        )}
-      </div>
-      {characters && characters.fits.length > 0 && (
-        <CharacterStrip
-          key={assetKey(asset)}
-          fitting={characters}
-          favorites={favorites}
-          current={pending?.mesh ?? null}
-          onChange={choose}
-        />
+        <Studio />
+        <OrbitControls ref={controls} makeDefault />
+      </Canvas>
+      {/* Until the first model loads, or for a material without textures, the thumbnail stands in. */}
+      {(!shown || (bare && shown === pending)) && (
+        <div className="absolute inset-0 overflow-hidden rounded-lg">
+          <Thumb asset={asset} />
+        </div>
+      )}
+      {!sphere && (
+        <div className="absolute top-2 right-2 flex gap-0.5 rounded-lg bg-background/80 p-0.5 backdrop-blur">
+          <IconButton
+            label="Wireframe"
+            size="icon-sm"
+            variant={wireframe ? "secondary" : "ghost"}
+            onClick={() => setWireframe((w) => !w)}
+          >
+            <Grid3x3 />
+          </IconButton>
+          <IconButton
+            label="Person for scale"
+            size="icon-sm"
+            variant={person ? "secondary" : "ghost"}
+            onClick={() => setPerson((p) => !p)}
+          >
+            <Ruler />
+          </IconButton>
+          {asset.kind === "skeletal-mesh" &&
+            (!asset.metadata.generated || asset.metadata.previewRig === "manny") && (
+              <IconButton
+                label={
+                  favorite
+                    ? "Listed first among the characters"
+                    : "List it first among the characters"
+                }
+                size="icon-sm"
+                variant={favorite ? "secondary" : "ghost"}
+                onClick={() => setFavorites(setFavoriteMesh(assetKey(asset), !favorite))}
+              >
+                <Clapperboard />
+              </IconButton>
+            )}
+        </div>
+      )}
+      {ownClips.length > 0 && (
+        <ClipSelect clips={ownClips} value={clip ?? ownClips[0]} onChange={setClip} />
+      )}
+      {!sphere && (
+        <div className="absolute right-2 bottom-2 flex flex-col gap-0.5 rounded-lg bg-background/80 p-0.5 backdrop-blur">
+          <IconButton label="Zoom in" size="icon-sm" onClick={() => zoom(0.8)}>
+            <Plus />
+          </IconButton>
+          <IconButton label="Zoom out" size="icon-sm" onClick={() => zoom(1.25)}>
+            <Minus />
+          </IconButton>
+          <IconButton label="Frame it again" size="icon-sm" onClick={() => setFramed((n) => n + 1)}>
+            <Maximize />
+          </IconButton>
+        </div>
       )}
     </div>
   );
@@ -373,7 +401,9 @@ export function Fit({
       if ((object as Bone).isBone) box.expandByPoint(object.getWorldPosition(new Vector3()));
     });
     const sphere = box.getBoundingSphere(new Sphere());
-    const distance = (sphere.radius * 1.15) / Math.sin((camera.fov * Math.PI) / 360);
+    // In a picture taller than wide, the width is what it has to fit.
+    const distance =
+      (sphere.radius * 1.15) / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect);
     camera.position
       .copy(sphere.center)
       .add(new Vector3(0, 0.35, 1).normalize().multiplyScalar(distance));
@@ -543,6 +573,7 @@ function Model({
   person,
   mannequin,
   onAnimated,
+  playback,
 }: {
   url: string;
   clipUrl: string;
@@ -553,12 +584,18 @@ function Model({
   person: boolean;
   mannequin: string | null;
   onAnimated: (animated: boolean) => void;
+  playback?: RefObject<Playback>;
 }) {
   const file = useGLTF(url, false, true);
-  const { scene } = file;
+  // A copy, since the popup may show the character that stands on the page behind it.
+  const scene = useMemo(() => cloneSkinned(file.scene), [file]);
+  useEffect(
+    () => () => scene.traverse((object) => (object as SkinnedMesh).skeleton?.dispose()),
+    [scene],
+  );
   // An animation plays on its mesh; without one, clipUrl is url itself and the clip plays on the bare skeleton.
   const clipFile = useGLTF(clipUrl, false, true);
-  usePinGltf(url, scene);
+  usePinGltf(url, file.scene);
   usePinGltf(clipUrl, clipFile.scene);
   const invalidate = useThree((state) => state.invalidate);
   // A new array on every render would make drei stop the clip on the next render.
@@ -569,6 +606,19 @@ function Model({
   }, [clipFile, clipName, file]);
   const [clip] = clips;
   const { mixer } = useAnimations(clips, scene);
+  useFrame(() => {
+    if (!playback || !clip) return;
+    const now = playback.current;
+    const action = mixer.clipAction(clip, scene);
+    mixer.timeScale = now.speed;
+    if (now.seek !== null) {
+      action.time = now.seek;
+      now.seek = null;
+      mixer.update(0);
+    }
+    now.time = action.time;
+    now.duration = clip.duration;
+  });
   // Where the clip was when its character last changed, so the next one goes on from there.
   const left = useRef({ clipFile, time: 0 });
   useEffect(() => {

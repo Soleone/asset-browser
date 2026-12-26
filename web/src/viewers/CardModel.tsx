@@ -14,7 +14,8 @@ import {
   Vector3,
 } from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { type Asset, assetKey } from "@/api";
+import { assetKey } from "@/api";
+import type { Previewed } from "@/BrowsePreview";
 import { type Materials, WithMaterials, bareSkeleton, sceneOf, usePinGltf } from "./ModelView";
 import { fitClip, inView } from "@/viewers/fit-clip";
 
@@ -25,7 +26,7 @@ export type CardView = {
 };
 type RegisterView = (key: string, view: CardView) => (() => void) | undefined;
 
-export function CardModel({ asset, register }: { asset: Asset; register: RegisterView }) {
+export function CardModel({ asset, register }: { asset: Previewed; register: RegisterView }) {
   const data = use(sceneOf(asset));
   const url = data.model ?? data.animation;
   const scene = useMemo(() => new Scene(), []);
