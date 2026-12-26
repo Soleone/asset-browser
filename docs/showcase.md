@@ -26,12 +26,10 @@ With Chrome for `agent-browser`, FFmpeg and curl available, `showcase capture .`
 
 ## Published demo
 
-The [public demo](https://demo.supplydrop.soleone.xyz) is a static build with the library copied into it:
+The [public demo](https://demo.supplydrop.soleone.xyz) is a static build with the library copied into it. This builds the checkout as it is, copies the library from `$DATA/apps/supplydrop-demo/library` and publishes both:
 
 ```sh
-pnpm demo:build
-cp -r "$DATA/apps/supplydrop-demo/library" web/dist-showcase/
-vercel deploy web/dist-showcase --prod --scope soleones-projects --project asset-browser-demo --yes
+pnpm release:demo
 ```
 
 Verify the production site in a fresh browser and run `showcase check . --verbose` against the public checkout. Keep local catalog data, private development notes, and other makers' assets out of public builds and source updates.

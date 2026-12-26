@@ -30,6 +30,7 @@
     "demo:build": "pnpm --dir web install --frozen-lockfile && pnpm --dir web build --mode showcase",
     "demo": "pnpm demo:build && pnpm --dir web preview --mode showcase --host 127.0.0.1 --port 4312 --strictPort",
     "release": "release-it",
+    "release:demo": "pnpm demo:build && cp -r \"$DATA/apps/supplydrop-demo/library\" web/dist-showcase/ && pnpm dlx vercel deploy web/dist-showcase --prod --scope soleones-projects --project asset-browser-demo --yes",
     "release:feedback": "pnpm dlx wrangler deploy -c web/src/feedback/wrangler.toml",
     "check": "pnpm run --no-bail \"/^test(:|$)/\"",
     "test": "node --test test/*.test.js",
