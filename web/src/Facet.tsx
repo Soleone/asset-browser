@@ -18,6 +18,27 @@ type Item = {
   source?: string;
 };
 
+/** Picks the bulk toggle label and resulting selection for the currently listed facet items. */
+export function listedSelectionAction(
+  selected: string[],
+  visible: string[],
+  { source, searched }: { source: string; searched: boolean },
+) {
+  const listed = new Set(visible);
+  const allSelected = visible.length > 0 && visible.every((id) => selected.includes(id));
+  const target = searched ? "listed" : source !== "All" ? source : "all";
+  return {
+    label: allSelected
+      ? `Deselect ${target}`
+      : target === "all"
+        ? "Select all"
+        : `Select all ${target}`,
+    next: allSelected
+      ? selected.filter((id) => !listed.has(id))
+      : [...new Set([...selected, ...visible])],
+  };
+}
+
 /** Names replace the selection; checkboxes edit it without closing the menu. */
 export function Facet({
   label,
@@ -66,11 +87,17 @@ export function Facet({
     : selected.length === 1
       ? (items.find((item) => item.value === selected[0])?.label ?? selected[0])
       : `${selected.length} selected`;
-  const narrowed = Boolean(term.trim()) || source !== "All";
+  const searched = Boolean(term.trim());
+  const narrowed = searched || source !== "All";
   const visible = items.filter(
     (item) =>
       (source === "All" || source === item.source) &&
       item.label.toLowerCase().includes(term.trim().toLowerCase()),
+  );
+  const bulkAction = listedSelectionAction(
+    selected,
+    visible.map((item) => item.value),
+    { source, searched },
   );
 
   const triggerButton = (
@@ -198,16 +225,9 @@ export function Facet({
           )}
           <span>{scope ? "Click a field for one" : "Name for one"} · Checkboxes for several</span>
         </div>
-        {!scope && narrowed && visible.length > 0 && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={visible.every((item) => selected.includes(item.value))}
-            onClick={() =>
-              onChange([...new Set([...selected, ...visible.map((item) => item.value)])].join(","))
-            }
-          >
-            Select all listed
+        {!scope && visible.length > 0 && (
+          <Button size="sm" variant="outline" onClick={() => onChange(bulkAction.next.join(","))}>
+            {bulkAction.label}
           </Button>
         )}
         {countNote && <p className="px-1 text-xs text-muted-foreground">{countNote}</p>}
