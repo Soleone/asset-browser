@@ -108,7 +108,7 @@ export function startProposal(item: Proposal, library: Library, state: MeshSnaps
     imageModel: chosenModel(state.models, "image").id,
     meshModel: chosenModel(state.models, "mesh").id,
     project: project?.id,
-    ...(!project?.style && { style: state.style }),
+    ...(!project && { style: state.style }),
     check: localStorage.getItem("checkAssets") !== "off",
     auto,
     direction,

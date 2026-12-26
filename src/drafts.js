@@ -60,7 +60,7 @@ function checked(draft) {
   const { kind, prompt, size, settings } = draft;
   oneOf('a kind', kind, Object.keys(medium));
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw new Error('Enter a description of 1 to 2000 characters');
-  if (typeof draft.style !== 'string' || !draft.style.trim() || draft.style.length > 500) throw new Error('Enter a style of 1 to 500 characters');
+  if (typeof draft.style !== 'string' || draft.style.length > 500) throw new Error('Enter a style of up to 500 characters');
   if (size != null && !validSize(size)) throw new Error('Choose a size of up to 100 meters, or none to have it estimated');
   // A skin's picture must keep the outline, which only FLUX.2 klein is known to do.
   oneOf('an image model', settings.imageModel, draft.skinOf ? ['flux2'] : Object.keys(imageModels));
@@ -105,7 +105,7 @@ function withChanges(draft, { prompt, style, size, imageModel, takes, meshModel,
   if (build && draft.takes.image.length && creatureBuilds[build] !== creatureBuilds[draft.settings.build]) {
     throw new Error(`Its picture was drawn with the body of a ${draft.settings.build}. Make a new creature that is built like a ${build}`);
   }
-  return checked({ ...draft, ...given({ prompt, style, size }), direction: redirected(draft, prompt),
+  return checked({ ...draft, ...given({ prompt, style: typeof style === 'string' ? style.trim() : style, size }), direction: redirected(draft, prompt),
     settings: { ...draft.settings, ...given({ imageModel, takes, meshModel, quality, triangles, underside, assembly, match, check, back, pivot, build, heads,
       glow: glow && { strength: glow.strength, colors: glow.colors } }) } });
 }

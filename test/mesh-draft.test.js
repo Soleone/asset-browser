@@ -385,6 +385,16 @@ test('generate.project: a project draws its assets in its style, with its notes 
   const { args } = JSON.parse(readFileSync(join(directory, 'asked.json')));
   assert.match(args.at(-1), /Image 1 shows another asset of the same game.*style: Hand-painted/s);
   assert.equal(args[args.indexOf('-i') + 1], 'image-1.png');
+
+  // A project without its own style starts blank instead of copying an earlier asset's style, and blank style is omitted from the prompt.
+  const { id: plainId } = await meshes.draft({ ...lid, check: false, project: 'Breakwater', imageModel: 'openai', takes: 1 });
+  await meshes.wait();
+  const plain = meshes.drafts().drafts.find(item => item.id === plainId);
+  assert.equal(plain.style, '');
+  const plainPrompt = JSON.parse(readFileSync(join(directory, 'asked.json'))).args.at(-1);
+  assert.doesNotMatch(plainPrompt, /style:/);
+  assert.doesNotMatch(brief.creature('a cobra', ''), /style:/);
+  assert.match(brief.creature('a cobra', ''), /Game creature\. Realistic PBR materials\./);
 });
 
 test('generate.human-assembly: an outfit for a MetaHuman is drawn on a bare mannequin', async t => {

@@ -115,6 +115,7 @@ export function AssetComposer({
   const resolved = resolveDirection(library, medium, prompt, excluded);
   const hasDirection = !supplied && (resolved.layers.length > 0 || override !== undefined);
   const project = supplied || excluded.includes("Project") ? undefined : selected(library.Project);
+  const effectiveStyle = style ?? (project ? "" : state.style);
   const directionInvalid =
     hasDirection && prompt.trim()
       ? Boolean(directionError({ medium, raw: prompt, effective: override ?? resolved.effective }))
@@ -140,7 +141,7 @@ export function AssetComposer({
           : {
               imageModel: painter.id,
               project: project?.id,
-              ...(!project?.style && { style: style ?? state.style }),
+              ...(!project?.style && { style: effectiveStyle.trim() }),
               ...(direction && { direction }),
               ...(reference && { referenceData: reference.data }),
             }),
@@ -257,11 +258,11 @@ export function AssetComposer({
         )}
         {!supplied && !project?.style && (
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">Style</span>
+            <span className="font-medium">Art style (optional)</span>
             <Input
-              required
               maxLength={500}
-              value={style ?? state.style}
+              value={effectiveStyle}
+              placeholder="Hand-painted, chunky shapes, muted colors"
               onChange={(event) => setStyle(event.target.value)}
             />
           </label>

@@ -630,10 +630,11 @@ export function AssetPage({
                   ) : (
                     <>
                       <label className="flex flex-col gap-1.5 text-sm">
-                        <span className="font-medium">Style</span>
+                        <span className="font-medium">Art style (optional)</span>
                         <Input
                           maxLength={500}
                           value={form.style}
+                          placeholder="Hand-painted, chunky shapes, muted colors"
                           onChange={(event) => change({ style: event.target.value })}
                         />
                       </label>

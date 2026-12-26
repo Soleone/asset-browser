@@ -35,7 +35,7 @@ export function SetComposer({
   const least = state.triangleLimits[kind][0];
   const [brief, setBrief] = useState("");
   const [count, setCount] = useState("");
-  const [style, setStyle] = useState(state.style);
+  const [style, setStyle] = useState<string | null>(null);
   const [assets, setAssets] = useState<PlannedAsset[]>([]);
   const [imageModel, setImageModel] = useState(() => chosenModel(state.models, "image").id);
   const [meshModel, setMeshModel] = useState(() => chosenModel(state.models, "mesh").id);
@@ -44,6 +44,7 @@ export function SetComposer({
   const [error, setError] = useState("");
   const pack = usePackTarget();
   const project = selected(library.Project);
+  const effectiveStyle = style ?? (project ? "" : state.style);
   const painter = chosenModel(state.models, "image", imageModel);
   const builder = chosenModel(state.models, "mesh", meshModel);
   const planned = assets.length > 0;
@@ -69,7 +70,7 @@ export function SetComposer({
         imageModel: painter.id,
         meshModel: builder.id,
         project: project?.id,
-        ...(!project?.style && { style }),
+        ...(!project?.style && { style: effectiveStyle.trim() }),
         pack: target,
         auto: true,
         check: true,
@@ -170,11 +171,11 @@ export function SetComposer({
               <p className="text-sm text-muted-foreground">Drawn in the style of {project.name}.</p>
             ) : (
               <label className="flex flex-col gap-1.5 text-sm">
-                <span className="font-medium">Style</span>
+                <span className="font-medium">Art style (optional)</span>
                 <Input
-                  required
                   maxLength={500}
-                  value={style}
+                  value={effectiveStyle}
+                  placeholder="Hand-painted, chunky shapes, muted colors"
                   onChange={(event) => setStyle(event.target.value)}
                 />
               </label>

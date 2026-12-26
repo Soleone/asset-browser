@@ -689,7 +689,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       const direction = input.direction ?? briefs.direct(medium[input.kind], input.prompt, { project, persona });
       const painter = input.imageModel ?? usualPainter();
       if (!painter && !supplied) throw new Error('Choose an image model. None is installed on this machine, and OpenAI only draws when you ask for it');
-      const created = drafts.create({ ...(!painter && { back: false }), ...input, style: input.style ?? style, direction, examples, id, imageModel: painter, meshModel: input.meshModel ?? models.first('mesh') }, { supplied, reference });
+      const created = drafts.create({ ...(!painter && { back: false }), ...input, style: input.style ?? (project ? (style ?? '') : undefined), direction, examples, id, imageModel: painter, meshModel: input.meshModel ?? models.first('mesh') }, { supplied, reference });
       startDraft(created.id, { auto, pack });
       return created;
     }
