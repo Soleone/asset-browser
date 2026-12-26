@@ -1,5 +1,6 @@
 import type { Computer, SettingChanges, Setup } from "@/api";
 import { FilterSelect } from "@/FilterSelect";
+import { Button } from "@/components/ui/button";
 import { FolderButton, Looking, SettingList, SettingRow } from "@/SettingRows";
 import { type UseSetup, gigabytes } from "@/setup";
 
@@ -88,18 +89,59 @@ export function UnrealSetup({
       </SettingRow>
       {metahumans && (
         <SettingRow
-          title="MetaHuman project"
+          title="MetaHumans (optional)"
           action={
-            <FolderButton
-              label={settings.metahumanProject ? "Change" : "Choose folder"}
-              name="MetaHuman project"
-              disabled={saving}
-              onPick={(path) => void save({ metahumanProject: path })}
-            />
+            <div className="flex flex-wrap gap-2">
+              {settings.metahumanProject && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => void save({ metahumanProject: "" })}
+                >
+                  Use Supplydrop’s project
+                </Button>
+              )}
+              <FolderButton
+                label="Use my own project"
+                name="MetaHuman project"
+                disabled={saving}
+                onPick={(path) => void save({ metahumanProject: path })}
+              />
+            </div>
           }
         >
-          {settings.metahumanProject ??
-            "Optional. An Unreal project with a MetaHuman, to put generated characters on its body."}
+          <div className="flex flex-col gap-2">
+            <p>
+              Puts a generated outfit on one of Epic’s realistic humans, with its face, hair and
+              hands. Other characters don’t need any of this.
+            </p>
+            <ol className="list-decimal space-y-1 pl-5">
+              <li>
+                In the Epic Games Launcher, open Options for Unreal 5.9 and add{" "}
+                <a
+                  href="https://dev.epicgames.com/documentation/metahuman/getting-started-with-metahuman-creator"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-4"
+                >
+                  MetaHuman Creator Core Data
+                </a>
+                .
+              </li>
+              <li>
+                Export the head and body meshes of a MetaHuman from Unreal as head.fbx and body.fbx,
+                into a folder named metahuman in{" "}
+                {settings.meshModels ?? "the models folder you choose under Generation"}.
+              </li>
+              <li>In Generate, make a character with MH Garment, then press Render in Unreal.</li>
+            </ol>
+            <p>
+              {settings.metahumanProject
+                ? `Previews render in ${settings.metahumanProject}, which needs the MetaHuman Creator plugin. Their files are added to it.`
+                : "Previews render in a project Supplydrop makes itself, so you don’t need to choose one."}
+            </p>
+          </div>
         </SettingRow>
       )}
     </SettingList>
