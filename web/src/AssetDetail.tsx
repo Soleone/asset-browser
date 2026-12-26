@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Info, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
+import { lazy, type RefObject, Suspense, useEffect, useMemo, useRef } from "react";
 import type { Asset } from "@/api";
 import { AssetAbout, AssetActions, type AssetHandlers } from "@/AssetAbout";
 import { KindIcon } from "@/KindIcon";
@@ -41,6 +41,7 @@ export function AssetDetail({
   const measure = fact("Length") ?? fact("Size");
   const popup = useRef<HTMLDivElement>(null);
   const labelInput = useRef<HTMLInputElement>(null);
+  const viewDirection = useRef<readonly [number, number, number] | null>(null);
   useEffect(() => {
     popup.current?.scrollTo(0, 0);
   }, [asset]);
@@ -101,7 +102,7 @@ export function AssetDetail({
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="relative min-w-0 self-start md:sticky md:top-0">
-            <Preview asset={asset} neighbours={neighbours} />
+            <Preview asset={asset} neighbours={neighbours} viewDirection={viewDirection} />
             {asset.media.length === 0 && asset.kind !== "material" && (
               <Tip label="Only a thumbnail so far: this pack was cataloged before 3D models, full textures and sounds were saved. Staging the pack again adds them.">
                 <span className="absolute bottom-2 left-2 rounded-md bg-background/80 p-1">
@@ -130,7 +131,15 @@ const media = (asset: Asset, role: Asset["media"][number]["role"]) =>
 const shows3d = (asset: Asset) =>
   Boolean(media(asset, "model") ?? media(asset, "animation")) || asset.kind === "material";
 
-function Preview({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
+function Preview({
+  asset,
+  neighbours,
+  viewDirection,
+}: {
+  asset: Asset;
+  neighbours: Asset[];
+  viewDirection: RefObject<readonly [number, number, number] | null>;
+}) {
   const audio = media(asset, "audio");
   const texture = media(asset, "texture");
   if (audio) return <SoundView key={audio} src={audio} />;
@@ -143,7 +152,7 @@ function Preview({ asset, neighbours }: { asset: Asset; neighbours: Asset[] }) {
   if (!shows3d(asset)) return thumb;
   return (
     <Suspense fallback={thumb}>
-      <ModelView asset={asset} neighbours={neighbours} />
+      <ModelView asset={asset} neighbours={neighbours} viewDirection={viewDirection} />
     </Suspense>
   );
 }

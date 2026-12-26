@@ -49,6 +49,7 @@ import {
 } from "@/api";
 import { Thumb } from "@/Thumb";
 import { IconButton } from "@/Tip";
+import { fitDirection, type ViewDirection, viewDirection } from "@/viewers/fit-camera";
 import { fitClip, inView } from "@/viewers/fit-clip";
 
 export type Materials = Record<string, MeshStandardMaterial>;
@@ -93,6 +94,7 @@ export default function ModelView({
   neighbours,
   playback,
   covered = false,
+  viewDirection: savedDirection,
 }: {
   asset: Asset;
   /** The clip a character plays, null while it stands. */
@@ -102,6 +104,8 @@ export default function ModelView({
   playback?: RefObject<Playback>;
   /** Something is open over it, so it draws nothing new. */
   covered?: boolean;
+  /** Remembered camera angle across assets in the same detail session. */
+  viewDirection?: RefObject<ViewDirection | null>;
 }) {
   const [pending, setPending] = useState<Scene | null>(null);
   const [shown, setShown] = useState<Scene | null>(null);
@@ -163,7 +167,12 @@ export default function ModelView({
         )}
         {shown && (
           <Suspense fallback={null}>
-            <Fit refit={`${url}|${person}|${mannequin}|${framed}`} still={!moving}>
+            <Fit
+              refit={`${url}|${person}|${mannequin}`}
+              reset={framed}
+              direction={savedDirection}
+              still={!moving}
+            >
               <WithMaterials scene={shown}>
                 {(materials) =>
                   sphere ? (
@@ -363,32 +372,64 @@ function LoadMannequin({ onLoaded }: { onLoaded: (url: string) => void }) {
   return url && <Gltf url={url} onLoaded={onLoaded} />;
 }
 
+type OrbitTarget = {
+  target: Vector3;
+  update(): void;
+  addEventListener?: (type: string, listener: () => void) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+};
+
 // Frames what was drawn once it has been posed. Precise bounds apply the skeleton, which compressed skinned meshes need:
 // their vertices keep their real size only in the bind matrix. A bare skeleton has no vertices, so its bones count.
 // The shadow of something still is drawn once instead of every frame, which also lets its canvas draw on demand.
 export function Fit({
   refit,
+  reset = 0,
+  direction,
   still = false,
   children,
 }: {
   refit: unknown;
+  /** Changing this resets the camera back to the default angle instead of keeping the current one. */
+  reset?: unknown;
+  /** Shared ref to remember the chosen camera angle even if the viewer unmounts between assets. */
+  direction?: RefObject<ViewDirection | null>;
   still?: boolean;
   children: ReactNode;
 }) {
   const group = useRef<Group>(null);
   const frames = useRef(0);
+  const fitted = useRef(false);
+  const lastReset = useRef(reset);
+  const ownDirection = useRef<ViewDirection | null>(null);
+  const savedDirection = direction ?? ownDirection;
   const [floor, setFloor] = useState<{ y: number; size: number } | null>(null);
   const invalidate = useThree((state) => state.invalidate);
+  const camera = useThree((state) => state.camera);
+  const controls = useThree((state) => state.controls as unknown as OrbitTarget | null);
   useEffect(() => {
     frames.current = 0;
     invalidate();
-  }, [refit, invalidate]);
+  }, [refit, reset, invalidate]);
+  useEffect(() => {
+    if (!controls?.addEventListener) return;
+    const remember = () => {
+      if (!fitted.current) return;
+      const current = viewDirection(camera.position, controls.target);
+      if (current) savedDirection.current = current;
+    };
+    controls.addEventListener("change", remember);
+    return () => {
+      remember();
+      controls.removeEventListener?.("change", remember);
+    };
+  }, [camera, controls, savedDirection]);
   useFrame((state) => {
-    const camera = state.camera as PerspectiveCamera;
-    const controls = state.controls as unknown as { target: Vector3; update(): void } | null;
+    const cam = state.camera as PerspectiveCamera;
+    const orbit = state.controls as unknown as OrbitTarget | null;
     // The first frames draw the bind pose before the animation has moved the bones.
     if (++frames.current < 3) invalidate();
-    if (frames.current !== 3 || !group.current || !controls) return;
+    if (frames.current !== 3 || !group.current || !orbit) return;
     const box = new Box3().setFromObject(group.current, true);
     group.current.traverse((object) => {
       if ((object as Bone).isBone) box.expandByPoint(object.getWorldPosition(new Vector3()));
@@ -396,15 +437,23 @@ export function Fit({
     const sphere = box.getBoundingSphere(new Sphere());
     // In a picture taller than wide, the width is what it has to fit.
     const distance =
-      (sphere.radius * 1.15) / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect);
-    camera.position
-      .copy(sphere.center)
-      .add(new Vector3(0, 0.35, 1).normalize().multiplyScalar(distance));
-    camera.near = distance / 100;
-    camera.far = distance * 100;
-    camera.updateProjectionMatrix();
-    controls.target.copy(sphere.center);
-    controls.update();
+      (sphere.radius * 1.15) / Math.sin((cam.fov * Math.PI) / 360) / Math.min(1, cam.aspect);
+    const isReset = reset !== lastReset.current;
+    lastReset.current = reset;
+    if (isReset) {
+      savedDirection.current = null;
+    } else if (fitted.current) {
+      const current = viewDirection(cam.position, orbit.target);
+      if (current) savedDirection.current = current;
+    }
+    const dir = fitDirection(savedDirection.current, isReset);
+    cam.position.copy(sphere.center).addScaledVector(dir, distance);
+    cam.near = distance / 100;
+    cam.far = distance * 100;
+    cam.updateProjectionMatrix();
+    orbit.target.copy(sphere.center);
+    orbit.update();
+    fitted.current = true;
     setFloor({ y: box.min.y, size: sphere.radius * 4 });
     invalidate();
   });
