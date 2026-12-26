@@ -4,6 +4,7 @@ by what they show."""
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -100,3 +101,23 @@ def difference(points, colors, view, picture, box):
     fine = blurred((theirs[:1] - blurred(theirs[:1], mask, 24)).abs(), mask, 12) * skin
     light = ((blurred(ours[:1], mask, 5) - blurred(theirs[:1], mask, 5)).abs() * fine).sum() / fine.sum()
     return float(tint / TINT + light / LIGHT)
+
+
+def missing(points, colors, view, picture, box):
+    """How little of the face in the picture can be found on the head, piece by piece and near where it should be, from 0
+    to 1. Under a helmet or in a hood the features are small and dark, and difference() misses eyes that came out black."""
+    size, piece, near = 512, 28, 14
+    left, top, width = (round(share * size) for share in box)
+    light = lambda image: tones.oklab(image.cpu().numpy())[:, :, 0].astype(np.float32)
+    shown = light(seen(points, colors, view, size)[0])
+    wanted = light(F.interpolate(picture.permute(2, 0, 1)[None], (size, size), mode="area")[0].permute(1, 2, 0))
+    found, weights = [], []
+    for y in range(top, top + width - piece, piece // 2):
+        for x in range(left, left + width - piece, piece // 2):
+            part = wanted[y:y + piece, x:x + piece]
+            if part.std() < .015:  # plain skin is everywhere
+                continue
+            around = shown[y - near:y + piece + near, x - near:x + piece + near]
+            found.append(max(0, cv2.matchTemplate(around, part, cv2.TM_CCOEFF_NORMED).max()))
+            weights.append(part.std())
+    return 1 - float(np.average(found, weights=weights)) if found else 1.

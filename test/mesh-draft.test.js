@@ -451,6 +451,22 @@ test('generate.head: another of the heads built for a half-human goes on the sam
   await assert.rejects(meshes.draft({ action: 'head', id, head: 8 }), /Choose one of its 8 heads/);
 });
 
+test('generate.head: a character gets one too, but only its best mesh, and an outfit or a rough mesh none', async t => {
+  const { meshes } = fixture(t);
+  process.env.FAKE_OPEN_EDGES = '90,70,80';
+  t.after(() => delete process.env.FAKE_OPEN_EDGES);
+  const made = async settings => {
+    const { id } = await meshes.draft({ action: 'new', kind: 'character', prompt: 'a guard', imageModel: 'flux2', takes: 1, back: false, ...settings });
+    await meshes.wait();
+    if (!settings.auto) { await meshes.draft({ action: 'run', id, step: 'cutout' }); await meshes.wait(); }
+    const { takes, pick } = meshes.drafts().drafts.find(draft => draft.id === id);
+    return takes.mesh.map(take => [take.openEdges, take.id === pick.mesh, take.headChoices]);
+  };
+  assert.deepEqual((await made({ auto: true })).sort(), [[70, true, 8], [80, false, undefined], [90, false, undefined]]);
+  assert.deepEqual(await made({ quality: 'draft' }), [[0, true, undefined]]);
+  assert.deepEqual(await made({ assembly: 'metahuman-garment' }), [[0, true, undefined]]);
+});
+
 test('generate.direction: a changed description keeps the notes of its brief and drops wording edited by hand', async t => {
   const { meshes } = fixture(t);
   const make = async effective => {

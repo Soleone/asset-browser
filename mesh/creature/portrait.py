@@ -116,7 +116,7 @@ def tinted(points, colors, cutout):
 def join(body, head, body_cutout, head_cutout):
     """body and head: (points, faces, colors 0 to 1, materials). Returns the same for the creature with its new head, and
     what full_color.py needs to read the colors of both: how to recolor the body's cells, how to recolor the head's,
-    where a point of the new head was before, and the height above which it is. None if the head doesn't fit."""
+    where a point of the new head was before, and the height of the neck. None if the head doesn't fit."""
     points, faces, colors, materials = body
     neck = find_neck(points)
     size = points[:, 2].max() - neck
@@ -201,7 +201,7 @@ def join(body, head, body_cutout, head_cutout):
     head_number[head_used] = np.arange(len(head_used)) + len(used)
     whole = (np.concatenate([sunk[used], moved[head_used]]), np.concatenate([number[faces[kept]], head_number[ours]]),
              np.concatenate([colors[used], head_colors[head_used]]), np.concatenate([materials[used], head[3][head_used]]))
-    return whole, lambda points, colors: fade(points, match_body(colors)), match_head, place, neck
+    return whole, lambda points, colors: fade(points, match_body(colors)), match_head, place, {"neck": neck}
 
 
 if __name__ == "__main__":

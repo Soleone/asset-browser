@@ -29,6 +29,12 @@ class ReferenceDetailTest(unittest.TestCase):
         self.assertTrue(np.all(self.texture[:, 64:] == 80))
         self.assertTrue(np.all(self.texture[64:] == 80))
 
+    def test_leaves_a_head_with_detail_of_its_own_alone(self):
+        self.ref[120:140, 180:300, 0] = 240
+        self.assertTrue(recover_detail(self.mesh, Image.fromarray(self.ref), self.texture, own_head=True))
+        self.assertTrue(np.all(self.texture[:19] == 80))
+        self.assertGreater(self.texture[32, 24, 0], 100)
+
     def test_leaves_misaligned_or_empty_reference_untouched(self):
         self.ref[:, 200:] = 0
         for ref in (self.ref, np.zeros_like(self.ref)):

@@ -38,7 +38,8 @@ with tempfile.TemporaryDirectory() as folder:
     bust_faces = faces[(points[faces][:, :, 2] > .5).all(1)] - bust[0]
     turn = trimesh.transformations.rotation_matrix(.3, [0, 0, 1])[:3, :3]
     head = (points[bust] @ turn.T * 2.2 + [.1, .2, -1.5], bust_faces, colors[bust], materials[bust] + 7)
-    (made, triangles, _, made_materials), _, _, moved, neck = portrait.join((points, faces, colors, materials), head, picture, picture)
+    (made, triangles, _, made_materials), _, _, moved, seam = portrait.join((points, faces, colors, materials), head, picture, picture)
+    neck = seam['neck']
     assert abs(moved(head[0]) - points[bust])[points[bust, 2] > neck].max() < .01, 'the head lies where the old one was'
     assert set(made_materials[made[:, 2] > neck + .03].ravel()) == {7}, 'of the old head only the stump inside the new neck is left'
     assert (made_materials[made[:, 2] < neck - .1] == 0).all() and made[:, 0].max() > .29, 'the body is as it was'

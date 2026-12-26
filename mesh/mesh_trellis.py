@@ -7,9 +7,10 @@ one JSON line; make.py keeps it running between jobs.
 {"skin_of": <high.ply>, "image": <cutout>, "out": <stem>, "seed"} paints an earlier take's surface to match a new
 picture and writes the same files, except the low meshes. TRELLIS only.
 {"head_of": <stem>, "image": <cutout>, "kept": <folder>, "face": [left, top, size], "out": <stem>, "seed",
-"lows", "low_resolution"} builds the head of an earlier take several times from the close-up kept/picture.png and puts the one
+"lows", "low_resolution", "kind"} builds the head of an earlier take several times from the close-up kept/picture.png and puts the one
 most like it on, unless it doesn't fit. face is where the face is in the close-up, in shares of its width. Every head stays in
-kept: <n>.png shows it, and shape-<n>.npz is what the model made of it. With "head": <n> instead of face and seed, that one is
+kept: <n>.png shows it, and shape-<n>.npz is what the model made of it. kept/tints.png, if there is one, is the close-up in
+the colors to match. With "head": <n> instead of face and seed, that one is
 put on. "head" in the .json says which one it has. TRELLIS only.
 
 Writes <stem>.ply (vertex base color), <stem>.material.npy
@@ -31,6 +32,7 @@ import itertools, json, time
 from hashlib import sha256
 from pathlib import Path
 
+import character_head
 import cumesh
 import full_color
 import tones
@@ -217,16 +219,22 @@ def make_take(image, back, out, seed, type, lows, low_resolution, kind, build=No
     ply.with_suffix(".json").write_text(json.dumps(stats, indent=2))
 
 
+def tints_of(kept):
+    """The close-up in the colors its head gets."""
+    tints = kept / "tints.png"
+    return tints if tints.exists() else kept / "picture.png"
+
+
 def show_head(points, colors, view, kept, number):
     """Draws a head with the tints it gets once it is put on."""
-    match = tones.tinting(points.cpu().numpy(), colors.cpu().numpy(), np.asarray(Image.open(kept / "picture.png").convert("RGBA")) / 255)
+    match = tones.tinting(points.cpu().numpy(), colors.cpu().numpy(), np.asarray(Image.open(tints_of(kept)).convert("RGBA")) / 255)
     shown, covered = (part.cpu().numpy() for part in likeness.seen(points, colors, view, 512))
     rgba = np.dstack([match(shown.reshape(-1, 3)).reshape(shown.shape), covered]) * 255
     Image.fromarray(rgba.clip(0, 255).round().astype(np.uint8)).save(kept / f"{number}.png")
 
 
 @torch.no_grad()
-def closest_head(kept, face, seed):
+def closest_head(kept, face, seed, kind):
     """Builds a head several times. Returns the one that looks most like its picture, and its number."""
     pipeline.cuda()
     picture = pipeline.preprocess_image(Image.open(kept / "picture.png"))
@@ -245,9 +253,9 @@ def closest_head(kept, face, seed):
             points = (mesh.coords + .5) * mesh.voxel_size - .5
             colors = mesh.attrs[:, pipeline.pbr_attr_layout["base_color"]].clamp(0, 1)
             view = view or likeness.find_view(points, colors, wanted)
-            off = likeness.difference(points, colors, view, wanted, face)
+            off = (likeness.missing if kind == "character" else likeness.difference)(points, colors, view, wanted, face)
             made = i * HEAD_PAINTS + paint
-            print(f"head {made}: off by {off:.2f}", file=sys.stderr)
+            print(f"head {made}: off by {off:.3f}", file=sys.stderr)
             show_head(points, colors, view, kept, made)
             latents[f"paint_{paint}"] = texture.feats
             if off < least:
@@ -272,18 +280,18 @@ def kept_head(kept, number):
         return pipeline.decode_latent(shape, texture, int(latents["resolution"]))[0]
 
 
-def make_head(head_of, image, kept, out, lows, low_resolution, seed=None, face=None, head=None):
+def make_head(head_of, image, kept, out, lows, low_resolution, kind, seed=None, face=None, head=None):
     """Builds the head of the take head_of from a close-up of its picture, or takes one built before, and puts it on."""
-    head_image = kept / "picture.png"
+    head_image, chosen = kept / "picture.png", head is not None
 
     def build():
         nonlocal head
         if head is not None:
             return kept_head(kept, head)
-        mesh, head = closest_head(kept, face, seed)
+        mesh, head = closest_head(kept, face, seed, kind)
         return mesh
 
-    make_take(head_image, None, out, seed, "1024_cascade", [], low_resolution, "creature", build)
+    make_take(head_image, None, out, seed, "1024_cascade", [], low_resolution, kind, build)
     started = time.perf_counter()
 
     def load(stem):
@@ -291,21 +299,24 @@ def make_head(head_of, image, kept, out, lows, low_resolution, seed=None, face=N
         material = np.load(stem.with_name(f"{stem.name}.material.npy"))
         return np.asarray(mesh.vertices), np.asarray(mesh.faces), np.asarray(mesh.visual.vertex_colors)[:, :3] / 255, material
 
-    joined = portrait.join(load(head_of), load(out), image, head_image)
+    if kind == "character":  # a head somebody chose goes on even if its seam shows
+        joined = character_head.join(load(head_of), load(out), image, tints_of(kept), whatever_it_costs=chosen)
+    else:
+        joined = portrait.join(load(head_of), load(out), image, head_image)
     if not joined:
         return
-    (vertices, faces, color, material), recolor, recolor_head, moved, neck = joined
+    (vertices, faces, color, material), recolor, recolor_head, moved, seam = joined
     ply = head_of.with_name(f"{head_of.name}.ply")
     rgba = np.c_[color, np.ones(len(color))].clip(0, 1) * 255
     trimesh.Trimesh(vertices, faces, vertex_colors=rgba.round().astype(np.uint8), process=False).export(ply)
     np.save(ply.with_suffix(".material.npy"), material)
-    full_color.join(ply.with_suffix(".grid.npz"), out.with_name(f"{out.name}.grid.npz"), recolor, recolor_head, moved, neck)
+    full_color.join(ply.with_suffix(".grid.npz"), out.with_name(f"{out.name}.grid.npz"), recolor, recolor_head, moved, seam)
     notes = ply.with_suffix(".json")
     stats = json.loads(notes.read_text())
     vertices, faces, color = (torch.tensor(np.ascontiguousarray(part), dtype=kind, device="cuda") for part, kind in
                               ((vertices, torch.float32), (faces, torch.int32), (color, torch.float32)))
     save_preview(ply.with_suffix(".glb"), vertices, faces, color)
-    stats |= make_lows(head_of, vertices, faces, lows, low_resolution, "creature")
+    stats |= make_lows(head_of, vertices, faces, lows, low_resolution, kind)
     stats |= {"faces": len(faces), "vertices": len(vertices), "head": head,
               "head_seconds": round(time.perf_counter() - started, 2), **checksums(ply)}
     notes.write_text(json.dumps(stats, indent=2))

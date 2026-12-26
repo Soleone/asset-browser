@@ -4,7 +4,7 @@
 usage: python3 make.py images <kind> <out> <prompt> [--model flux2] [--takes 4] [--seed 0] [--skin-of m]
        python3 make.py cutout <image> <out.png> [--skin-of m]
        python3 make.py mesh <kind> <cutout> <out stem> --seed n [--model trellis2] [--quality standard] [--triangles n]
-                                     [--back cutout] [--skin-of m] [--build naga]
+                                     [--back cutout] [--skin-of m] [--build naga|character [--heads]]
        python3 make.py finish <kind> <out> <mesh stem> <image> <cutout> [--size m] [--triangles n]
                                      [--glow strength [--glow-colors #40e0d0 ...]] [--underside "plain planks"] [--match]
                                      [--pivot stands|hangs|wall|door|lid] [--build wolf]
@@ -102,10 +102,10 @@ REPTILES = ("lizard", "snake")
 HALF_HUMAN = ("centaur", "naga", "arachne")
 # Where their head and neck are in every picture, since all are drawn over the same pose: left, top and size as
 # shares of its width. The head is then built once more from a close-up of that.
-CLOSE_UPS = {"centaur": (.414, .045, .19), "naga": (.255, .18, .195), "arachne": (.397, .045, .2)}
+CLOSE_UPS = {"character": (.4, .015, .2), "centaur": (.414, .045, .19), "naga": (.255, .18, .195), "arachne": (.397, .045, .2)}
 # Where the face is in the close-up, the same way.
-FACES = {"centaur": (.17, .25, .56), "naga": (.2, .04, .58), "arachne": (.2, .35, .62)}
-# Saying more, even about the face, changes who it is.
+FACES = {"character": (.3, .215, .4), "centaur": (.17, .25, .56), "naga": (.2, .04, .58), "arachne": (.2, .35, .62)}
+# Saying more changes who it is: told to keep hair and beard, a witch got a beard.
 CLOSE_UP = ("Sharpen this blurry picture and add fine detail. Change nothing else: the same head, the same face, the same mouth "
             "line, the same colors, the same camera angle. Soft even light, no shiny highlights. Plain light grey background, "
             "nothing behind the shoulders.")
@@ -364,8 +364,6 @@ def build_mesh(kind, cutout, stem, model, quality, seed, triangles, back, animal
     step("Building the mesh")
     loaded.ask(model, image=cutout, back=back, out=stem, seed=seed, type=pipeline_type, lows=[triangles],
                low_resolution=rebuild_grid(kind, triangles, animal), kind=kind)
-    if animal in HALF_HUMAN:
-        build_head(cutout, stem, seed, triangles, animal)
     tell_mesh(stem, triangles)
 
 
@@ -384,16 +382,16 @@ def copy_mesh(source, target):
         shutil.copyfile(source.with_name(source.name + part), target.with_name(target.name + part))
 
 
-def change_head(cutout, stem, triangles, build, head_of, head):
-    triangles = triangles or KINDS["creature"]["tris"]
-    check_triangles("creature", triangles)
+def change_head(kind, cutout, stem, triangles, build, head_of, head):
+    triangles = triangles or KINDS[kind]["tris"]
+    check_triangles(kind, triangles)
     loaded.load("trellis2")
     step("Putting on another head")
     kept = heads_of(head_of)
     copy_mesh(kept / "body", stem)
     with tempfile.TemporaryDirectory() as folder:
         loaded.ask("trellis2", head_of=stem, image=cutout, kept=kept, head=head, out=Path(folder) / "head", lows=[triangles],
-                   low_resolution=rebuild_grid("creature", triangles, build))
+                   low_resolution=rebuild_grid(kind, triangles, build), kind=kind)
     if "head" not in json.loads(stem.with_name(f"{stem.name}.json").read_text()):
         raise ValueError("That head doesn't fit the body. Choose another one.")
     tell_mesh(stem, triangles)
@@ -408,7 +406,8 @@ def touch_up(stem, out, mode, marks):
         raise ValueError(made.stderr.strip().rsplit("\n", 1)[-1])
 
 
-def build_head(cutout, stem, seed, triangles, build):
+def build_heads(kind, cutout, stem, seed, triangles, build):
+    triangles = triangles or KINDS[kind]["tris"]
     step("Drawing its head up close")
     kept = heads_of(stem)
     kept.mkdir()
@@ -416,12 +415,23 @@ def build_head(cutout, stem, seed, triangles, build):
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         run(python_of(TRELLIS / "env"), HERE / "creature/portrait.py", cutout, folder / "crop.png", *CLOSE_UPS[build])
-        draw("flux2", out=folder, seeds=[seed], pose=folder / "crop.png", prompts={"close": ("" if build == "naga" else TIDY) + CLOSE_UP})
-        cut_out(folder / f"close-{seed}.png", kept / "picture.png", None)
+        seeds = list(range(seed, seed + (4 if kind == "character" else 1)))
+        draw("flux2", out=folder, seeds=seeds, pose=folder / "crop.png", prompts={"close": (TIDY if build in ("centaur", "arachne") else "") + CLOSE_UP})
+        drawings = [folder / f"close-{one}.png" for one in seeds]
+        if kind == "character":
+            tool = [python_of(TRELLIS / "env"), HERE / "character_head.py"]
+            # Now and then one is another person.
+            pick = subprocess.run([*tool, "closest", folder / "crop.png", *drawings], check=True, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, text=True).stdout
+            cut_out(drawings[int(pick)], kept / "picture.png", None)
+            run(*tool, "tints", folder / "crop.png", kept / "picture.png", kept / "tints.png")
+        else:
+            cut_out(drawings[0], kept / "picture.png", None)
         loaded.load("trellis2")
         step("Building its head several times")
         loaded.ask("trellis2", head_of=stem, image=cutout, kept=kept, face=FACES[build],
-                   out=folder / "head", seed=seed, lows=[triangles], low_resolution=rebuild_grid("creature", triangles, build))
+                   out=folder / "head", seed=seed, lows=[triangles], low_resolution=rebuild_grid(kind, triangles, build), kind=kind)
+    tell_mesh(stem, triangles)
 
 
 def paint_underside(mesh, look):
@@ -735,7 +745,9 @@ def execute(argv):
     elif args.step == "mesh" and args.skin_of:
         build_skin(args.cutout, args.stem, args.seed, args.skin_of)
     elif args.step == "mesh" and args.head_of:
-        change_head(args.cutout, args.stem, args.triangles, args.build, args.head_of, args.head)
+        change_head(args.kind, args.cutout, args.stem, args.triangles, args.build, args.head_of, args.head)
+    elif args.step == "mesh" and args.heads:
+        build_heads(args.kind, args.cutout, args.stem, args.seed, args.triangles, args.build)
     elif args.step == "mesh":
         build_mesh(args.kind, args.cutout, args.stem, args.model, args.quality, args.seed, args.triangles, args.back, args.build)
     elif args.step == "finish":
@@ -798,8 +810,9 @@ p.add_argument("--quality", choices=QUALITIES, default="standard")
 p.add_argument("--seed", type=int, required=True)
 p.add_argument("--triangles", type=int)
 p.add_argument("--back", type=Path)
-p.add_argument("--build", choices=HALF_HUMAN, help="builds the head of a half-human once more from a close-up")
-p.add_argument("--head-of", type=Path, help="an earlier mesh of a half-human: this one gets the same body")
+p.add_argument("--build", choices=CLOSE_UPS, help="whose head to build from a close-up")
+p.add_argument("--heads", action="store_true", help="builds only the head, several times, for the mesh that is at the stem already")
+p.add_argument("--head-of", type=Path, help="an earlier mesh with --heads: this one gets the same body")
 p.add_argument("--head", type=int, help="with --head-of, which of the heads built for it to put on, from 0")
 p.add_argument("--skin-of", type=Path)
 p = sub.add_parser("finish")

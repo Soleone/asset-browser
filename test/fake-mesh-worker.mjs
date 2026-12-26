@@ -8,6 +8,7 @@ import sharp from 'sharp';
 
 const png = color => sharp({ create: { width: 8, height: 8, channels: 3, background: color } }).png().toBuffer();
 let loaded;
+const openEdges = {};
 function load(name) {
   if (loaded === name) return;
   if (loaded) console.log('model: off');
@@ -66,14 +67,17 @@ async function execute([step, kind, out, ...rest]) {
     mkdirSync(dirname(stem), { recursive: true });
     writeFileSync(`${stem}.glb`, await scene());
     // Set to the open edges of each mesh in turn, like "40,12,90".
-    const [edges = '0', ...later] = (process.env.FAKE_OPEN_EDGES ?? '').split(',').filter(Boolean);
-    process.env.FAKE_OPEN_EDGES = later.join();
+    if (!(stem in openEdges)) {
+      const [next = '0', ...later] = (process.env.FAKE_OPEN_EDGES ?? '').split(',').filter(Boolean);
+      process.env.FAKE_OPEN_EDGES = later.join();
+      openEdges[stem] = Number(next);
+    }
     const after = name => rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined;
-    if (after('--build') && !after('--head-of')) {
+    if (rest.includes('--heads')) {
       mkdirSync(`${stem}-heads`);
       for (const name of ['picture', 0, 1, 2, 3, 4, 5, 6, 7]) writeFileSync(join(`${stem}-heads`, `${name}.png`), await png('#c09070'));
     }
-    return console.log(JSON.stringify({ open_edges: Number(edges), ...(after('--build') && { head: Number(after('--head') ?? 2) }) }));
+    return console.log(JSON.stringify({ open_edges: openEdges[stem], ...((after('--head') || rest.includes('--heads')) && { head: Number(after('--head') ?? 2) }) }));
   }
   if (step === 'touch') {
     readFileSync(`${kind}.glb`);

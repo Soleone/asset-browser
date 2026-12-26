@@ -30,4 +30,7 @@ assert abs(found[0] - turned[0]) < .1 and abs(found[1] - turned[1]) < .1, found
 off = {name: likeness.difference(*made, found, picture, (.1, .1, .8)) for name, made in
        {'same': head(), 'white eyes': head(eyes=(.9, .9, .9)), 'green': head(cheeks=(.5, .8, .5))}.items()}
 assert off['same'] < off['white eyes'] and off['same'] < off['green'], off
+lost = {name: likeness.missing(*made, found, picture, (.1, .1, .8)) for name, made in
+        {'same': head(), 'no eyes': head(eyes=(.8, .6, .5)), 'white eyes': head(eyes=(.95, .95, .95))}.items()}
+assert lost['same'] < .1 and lost['same'] < min(lost['no eyes'], lost['white eyes']) - .1, lost
 print('ok')

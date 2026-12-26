@@ -15,7 +15,7 @@ import { drawWithOpenAI, pictureBrief } from './openai-images.js';
 import { planAssets, worldOf } from './asset-plan.js';
 import { buildUntilGood, glowStrength } from './build-until-good.js';
 import { judgeMesh, judgePictures, judgeSize } from './checks.js';
-import { creatureBuilds, draftStore, foxBodies, halfHuman, headCounts, medium, oneHeaded, steps, wanted } from './drafts.js';
+import { creatureBuilds, draftStore, foxBodies, headCounts, headFrom, medium, oneHeaded, steps, wanted } from './drafts.js';
 import { finishedNote } from './finished-note.js';
 import { soundModel } from './generate.js';
 import { generationQueue, onlineQueue } from './generation-queue.js';
@@ -599,7 +599,8 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
   const saveStep = kind => ({ id: 'save', name: 'Save to the pack', turn: 'save', time: `save ${kind}` });
 
   // What each step of a draft takes on this machine.
-  function madeBy({ kind, size, skinOf, settings: { imageModel, takes, meshModel, quality, underside, assembly, back, pivot, build } }, { head } = {}) {
+  function madeBy(draft, { head } = {}) {
+    const { kind, size, skinOf, settings: { imageModel, takes, meshModel, quality, underside, assembly, back, pivot } } = draft;
     const cutout = { id: 'cutout', name: 'Cut it out', turn: 'cutout', time: 'cutout' };
     const sized = assembly === 'metahuman-garment' || (size && (kind !== 'prop' || pivot));
     return {
@@ -607,7 +608,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       cutout: () => [cutout, ...(back && !skinOf && meshModelInfo[meshModel].back ? [backStep(imageModel), { ...cutout, name: 'Cut out its back' }] : [])],
       mesh: () => [skinOf ? { id: 'mesh', name: 'Paint the mesh', turn: 'mesh', time: 'skin', model: 'trellis2' }
         : head !== undefined ? { id: 'mesh', name: 'Put on another head', turn: 'mesh', time: 'head', model: 'trellis2' }
-        : { id: 'mesh', name: 'Build the mesh', turn: 'mesh', time: `mesh ${meshModel} ${quality}${halfHuman.includes(build) ? ' heads' : ''}`, model: meshModel }],
+        : { id: 'mesh', name: 'Build the mesh', turn: 'mesh', time: `mesh ${meshModel} ${quality}${headFrom(draft) ? ' heads' : ''}`, model: meshModel }],
       touch: () => [{ id: 'touch', name: 'Touch up the mesh', turn: 'mesh', time: 'touch' }],
       finish: () => [...(sized ? [] : [sizeStep]),
         { id: 'finish', name: 'Make the game mesh', turn: 'finish', time: ['finish', kind, assembly, underside && 'underside'].filter(Boolean).join(' ') }],
@@ -727,12 +728,12 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
       startDraft(id, { step: 'mesh', touch: { mode, marks } });
       return drafts.get(id);
     }
-    // Puts another of the heads that were built for a half-human on its picked mesh, as another take.
+    // Puts another of the heads that were built from a close-up on the picked mesh, as another take.
     if (action === 'head') {
       const { takes: { mesh: meshes }, pick } = drafts.get(id);
       const current = meshes.find(take => take.id === pick.mesh);
       const body = meshes.find(take => take.id === (current?.headOf ?? pick.mesh));
-      if (!body?.headChoices) throw new Error('Only the mesh of a half-human has other heads');
+      if (!body?.headChoices) throw new Error('This mesh has no other heads');
       if (!Number.isInteger(head) || head < 0 || head >= body.headChoices) throw new Error(`Choose one of its ${body.headChoices} heads`);
       const made = meshes.find(take => (take.headOf ?? take.id) === body.id && take.head === head);
       if (made) return drafts.pick(id, 'mesh', made.id);

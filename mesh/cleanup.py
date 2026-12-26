@@ -105,6 +105,7 @@ if args.input.suffix == ".ply" and material_path.exists():
 # Where on the mesh model's own surface every point is, to read its color grid there. full_color.py tells
 # them from texels without a point by the distance it adds.
 grid_path = args.input.with_suffix(".grid.npz")
+own_head = grid_path.exists() and "head_coords" in np.load(grid_path)
 if grid_path.exists():
     places = np.array([v.co[:] for v in high.data.vertices], np.float32) + 10
     high.data.attributes.new("Place", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", places.ravel())
@@ -231,7 +232,7 @@ def recover_detail(low, image):
                  normals=np.array([v.normal[:] for v in mesh.vertices])[indices],
                  uv=np.array([p.uv[:] for p in mesh.uv_layers.active.data]).reshape(-1, 3, 2))
         status = subprocess.check_output([TRELLIS_PYTHON, Path(__file__).with_name("reference_detail.py"), geometry,
-                                         args.reference, image.filepath_raw], text=True)
+                                         args.reference, image.filepath_raw, *["--own-head"] * own_head], text=True)
     stats["reference_detail"] = status.strip() == "applied"
     if stats["reference_detail"]:
         image.reload()

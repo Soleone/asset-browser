@@ -178,14 +178,23 @@ share its turns, so that it can coil up and strike. That goes for any animal, so
 
 A crab is an insect with claws at the end of its arms and a gait to the side. A moth's front and hind wing beat as one.
 
-The head of a half-human is a few percent of its mesh, too little for a mouth and eyelids. So `make.py mesh creature --build
-naga` builds it once more: FLUX sharpens a close-up of the cutout and TRELLIS builds that. About half of its shapes have eyes
+The head of a character or half-human is a few percent of its mesh, too little for a mouth and eyelids. So `make.py mesh creature
+<cutout> <stem> --build naga --heads` builds it once more for a finished mesh, and `mesh character ... --build character --heads` does: FLUX sharpens a close-up of the cutout and TRELLIS builds that. About half of its shapes have eyes
 that no paint gets right, so it makes four, each painted twice, and `likeness.py` keeps the one whose face is closest to the
-close-up: in tint, and in lights and darks around the eyes and mouth. `portrait.py` lays that over the head the body already
+close-up: in tint, and in lights and darks around the eyes and mouth. On half-humans, `portrait.py` lays that over the head the body already
 has, gives both the tints of the picture and joins them at the bottom of the neck. The pictures therefore show a bare neck and
 hair tied up. A head that doesn't fit is left out. All eight stay beside the mesh in `<stem>-heads`, as pictures and as TRELLIS's own
 latents, with the body as it was without them (about 45 MB). `--head-of <stem> --head 5` puts another one on. Test them with `$MESH_MODELS/trellis2/env/bin/python
-test/mesh_portrait_test.py` and `mesh_likeness_test.py`.
+test/mesh_portrait_test.py`, `mesh_likeness_test.py` and `mesh_character_head_test.py`.
+
+Characters wear hoods, helmets, beards and collars, so theirs has no fixed place to join. `character_head.py` lays the new head
+over the old one and finds the cheapest cut through the space around it, where cutting costs more the further the two surfaces are
+apart in place and color. It ended up under the collar of an armored man and around the face of a hooded one, whose hood kept its
+back. Which of its eight
+heads goes on is decided by how much of the face can be found again piece by piece (`missing` in `likeness.py`): black eyes in the
+shade of a helmet hardly change the tints. Through long loose hair no cut hides, and its cost says so: that character keeps the head it had, unless someone chooses
+another. FLUX draws the close-up four times and the one most like the original goes on, since now and then one is another person.
+The prompt must not name what a character may not have: "keep the beard" gave a woman one, four times out of four.
 
 Centaurs, nagas and arachnes: `waist.py` finds the hands and the shoulders between them, cuts the human off at the
 narrowest place below, and closes the cut. The rest is rigged like a horse, a snake or a spider. `human.py` joins the two again

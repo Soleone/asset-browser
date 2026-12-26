@@ -164,8 +164,9 @@ def bilinear(field, u, v):
             fy * ((1 - fx) * field[b + 1, a] + fx * field[b + 1, a + 1]))
 
 
-def recover_detail(mesh, image, texture):
-    """Blend only visible upper-body texels. Leave the original bake intact on alignment failure."""
+def recover_detail(mesh, image, texture, own_head=False):
+    """Blend only visible upper-body texels. Leave the original bake intact on alignment failure. A head of its own, built
+    from a close-up, has more detail than the picture, which would blur it."""
     positions = mesh["positions"] * (1024 / mesh["height"])
     size = len(texture)
     charts = mesh["uv"] * [size, -size] + [-0.5, size - 0.5]
@@ -197,6 +198,8 @@ def recover_detail(mesh, image, texture):
         head = np.clip((HEAD + 60 - v) / 60.0, 0, 1)
         values = bilinear(field, u + sdx + (dx - sdx) * face_shift, v + sdy + (dy - sdy) * face_shift)
         weight *= np.clip((values[:, 6] - 1) / 5, 0, 1) * np.clip((WAIST - v) / 80, 0, 1)
+        if own_head:
+            weight *= np.clip((v - HEAD) / 30, 0, 1)
 
         bb = bilinear(broad_baked, u, v)
         hb = bilinear(hair_full[:, :, None], u, v)[:, 0]
@@ -236,10 +239,10 @@ def recover_detail(mesh, image, texture):
 
 
 if __name__ == "__main__":
-    geometry, reference, base_color = sys.argv[1:]
+    geometry, reference, base_color, *own_head = sys.argv[1:]
     texture = np.array(Image.open(base_color).convert("RGB"))
     with np.load(geometry) as mesh:
-        applied = recover_detail(mesh, Image.open(reference).convert("RGBA"), texture)
+        applied = recover_detail(mesh, Image.open(reference).convert("RGBA"), texture, bool(own_head))
     if applied:
         Image.fromarray(texture).save(base_color)
     print("applied" if applied else "skipped")

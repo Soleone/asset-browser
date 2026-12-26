@@ -2,7 +2,7 @@ import { Check } from "lucide-react";
 import type { Draft, DraftTake } from "@/api";
 import { headUrl } from "@/api";
 
-/** The heads that were built for the picked mesh of a half-human, beside the picture they were built from. */
+/** The heads that were built from a close-up for the picked mesh, beside that close-up. */
 export function HeadChoices({
   draft,
   current,
@@ -21,8 +21,9 @@ export function HeadChoices({
       <div className="text-sm">
         <h2 className="font-medium">Head</h2>
         <p className="text-muted-foreground">
-          The app puts on the one most like the picture. If another looks better, click it: the body
-          stays, and it becomes another take.
+          {body.head === undefined
+            ? "Wherever a new head joins this mesh, the seam would show, so it kept the one it was built with. Click one to use it anyway: it becomes another take."
+            : "The app puts on the one most like the picture. If another looks better, click it: the body stays, and it becomes another take."}
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-5">

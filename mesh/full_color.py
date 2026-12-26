@@ -13,6 +13,8 @@ import cv2
 import numpy as np
 import torch
 
+from character_head import depth_at
+
 BATCH = 4_000_000
 # Glass comes out around half see-through, everything else at .98 and more.
 GLASS = .8
@@ -59,9 +61,9 @@ def read(grid, points):
     return out
 
 
-def join(path, head, recolor, recolor_head, moved, neck):
-    """Adds the grid of a creature's new head to its own. moved says where a point of the head went, and above neck
-    everything is its head."""
+def join(path, head, recolor, recolor_head, moved, seam):
+    """Adds the grid of a new head to that of its body. moved says where a point of the head went. seam is what
+    on_head() needs."""
     grid, head = np.load(path), np.load(head)
     back = np.linalg.inv(grid["to_grid"])
     colors = lambda values, points, change: np.c_[(change(points, values[:, :3] / 255) * 255).clip(0, 255).round().astype(np.uint8), values[:, 3:]]
@@ -70,8 +72,14 @@ def join(path, head, recolor, recolor_head, moved, neck):
     to_head = np.vstack([np.vstack([np.zeros(3), np.eye(3)]).T, np.ones(4)]) @ np.linalg.inv(corners)
     np.savez_compressed(path, coords=grid["coords"], to_grid=grid["to_grid"],
                         values=colors(grid["values"], (grid["coords"] + .5) @ back[:3, :3].T + back[:3, 3], recolor),
-                        head_coords=head["coords"], head_to_grid=head["to_grid"] @ to_head, neck=neck,
+                        head_coords=head["coords"], head_to_grid=head["to_grid"] @ to_head, **seam,
                         head_values=colors(head["values"], None, lambda _, some: recolor_head(some)))
+
+
+def on_head(points, grid):
+    if "neck" in grid:
+        return points[:, 2] > grid["neck"]
+    return depth_at(points, *(grid[f"seam_{key}"] for key in ("depth", "low", "cell"))) > 0
 
 
 def see_through(grid, points):
@@ -94,8 +102,8 @@ if __name__ == "__main__":
         return np.concatenate([read(grid, part.cuda()).cpu().numpy() for part in points.split(BATCH)])
 
     colors = colors_at(spots, grid)
-    if "neck" in grid:
-        above = spots[:, 2] > grid["neck"]
+    if "head_coords" in grid:
+        above = on_head(spots, grid)
         colors[above] = colors_at(spots[above], {key: grid[f"head_{key}"] for key in ("coords", "to_grid", "values")})
     _, nearest = cv2.distanceTransformWithLabels((~found).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
     order = np.empty(len(colors) + 1, np.int64)

@@ -307,7 +307,7 @@ export type DraftTake = {
   build?: string;
   /** How many heads it has, when more than one. */
   heads?: number;
-  /** Which of the heads built for a half-human's mesh it has, from 0. None when it didn't fit. */
+  /** Which of the heads built from a close-up it has, from 0. None when the seam would show. */
   head?: number;
   /** How many heads were built for it. */
   headChoices?: number;
@@ -480,7 +480,7 @@ export const createPart = (partOf: string, prompt: string) =>
   draftAction({ action: "new", partOf, prompt });
 export const giveCutout = (id: string, imageData: string) =>
   draftAction({ action: "cutout", id, imageData });
-/** Puts another of the heads built for a half-human on its picked mesh. */
+/** Puts another of the heads built from a close-up on the picked mesh. */
 export const swapHead = (id: string, head: number) => draftAction({ action: "head", id, head });
 export const saveDraft = (id: string, pack: string) => draftAction({ action: "save", id, pack });
 export const previewMetahuman = (
