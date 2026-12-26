@@ -173,6 +173,10 @@ def make(c, base, d, below, parts, hooves):
     t = np.arange(n)
     zero = {0: (0, 0, 0), 1: (0, 0, 0)}
     ch = {k: curve(c.get(k, zero), t - (2 if k == 'tail' else 0)) for k in ('move', 'turn', 'whip', *TRUNK, *LEGS)}
+    # Blending into flight can put a foot target below its planted idle pose.
+    # Keep it planted until lift-off, including the horizontal position.
+    for foot in LEGS:
+        ch[foot][ch[foot][:, 2] < 0] = 0
     loose = curve(c.get('loose', {0: 0, 1: 0}), t)[:, 0]
     inv = np.linalg.inv(d['bind'])
     rest = np.c_[d['skin_v'], np.ones(len(d['skin_v']))]
