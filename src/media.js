@@ -110,6 +110,17 @@ export async function meshFront(input) {
     .extend({ top: 16, bottom: 16, left: 16, right: 16, background }).webp({ quality: 85 }).toBuffer();
 }
 
+/** Converts a PNG thumbnail to WebP q82 when it saves space. */
+export async function previewWebp(bytes, { minBytes = 512 } = {}) {
+  if (bytes.length < minBytes) return null;
+  try {
+    const out = await sharp(bytes).webp({ quality: 82 }).toBuffer();
+    return out.length < bytes.length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 async function convert(role, input, keepMaterials) {
   if (role === 'model' && keepMaterials) return material(input);
   if (role === 'model' || role === 'animation') return model(input);

@@ -1,7 +1,9 @@
 """Portable winning inputs. Only fixed member names are ever read back to disk."""
 import hashlib
 import json
-from zipfile import ZipFile
+import sys
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 
 def retain(path, high, source, cutout, kind, settings, height, reconstruction):
@@ -18,7 +20,7 @@ def retain(path, high, source, cutout, kind, settings, height, reconstruction):
                   **({'assembly': settings['assembly']} if settings.get('assembly') and settings['assembly'] != 'freeform' else {}),
                   **({'build': settings['build'], 'heads': settings['heads'], 'size': settings['size']} if settings.get('build') else {}),
                   reconstruction={k: v for k, v in reconstruction.items() if k != 'image'}, sha256={})
-    with ZipFile(path, 'x') as archive:
+    with ZipFile(path, 'x', compression=ZIP_DEFLATED, compresslevel=6) as archive:
         for name, file in files.items():
             data = file.read_bytes()
             recipe['sha256'][name] = hashlib.sha256(data).hexdigest()
@@ -32,6 +34,32 @@ def retain(path, high, source, cutout, kind, settings, height, reconstruction):
     with ZipFile(path) as archive:
         if archive.testzip():
             raise ValueError('Failed to save winning inputs')
+
+
+def recompress(path, out):
+    """Rewrites an uncompressed master archive with deflate, verifying every member checksum.
+    Returns True if out was written, False if every member is already compressed."""
+    path, out = Path(path), Path(out)
+    with ZipFile(path) as src:
+        infos = src.infolist()
+        if not any(info.compress_type == ZIP_STORED for info in infos):
+            return False
+        recipe = json.loads(src.read('recipe.json'))
+        members = []
+        for info in infos:
+            data = src.read(info.filename)
+            if info.filename in recipe.get('sha256', {}):
+                if hashlib.sha256(data).hexdigest() != recipe['sha256'][info.filename]:
+                    raise ValueError(f'Master checksum mismatch: {info.filename}')
+            members.append((info.filename, data))
+    with ZipFile(out, 'w', compression=ZIP_DEFLATED, compresslevel=6) as dst:
+        for name, data in members:
+            dst.writestr(name, data)
+    with ZipFile(out) as check:
+        if check.testzip():
+            out.unlink(missing_ok=True)
+            raise ValueError('Recompressed master failed verification')
+    return True
 
 
 def restore(path, out):
@@ -53,3 +81,11 @@ def restore(path, out):
             file.write_bytes(data)
         (mesh / 'winner.json').write_text(json.dumps(recipe['reconstruction']))
         return recipe
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == 'recompress':
+        changed = recompress(sys.argv[2], sys.argv[3])
+        print(json.dumps({'recompressed': changed}))
+    else:
+        sys.exit('Usage: python3 master.py recompress <in> <out>')

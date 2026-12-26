@@ -535,7 +535,20 @@ async function copyFiles(files, from, to, signal) {
   signal?.throwIfAborted();
 }
 
+async function pruneStaleFetchWorkspaces(scratch, { maxAgeMs = 24 * 3600_000 } = {}) {
+  if (!existsSync(scratch)) return;
+  const cutoff = Date.now() - maxAgeMs;
+  for (const entry of readdirSync(scratch, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith('fetch-') || entry.name === 'fetch-cache') continue;
+    const dir = join(scratch, entry.name);
+    try {
+      if (statSync(dir).mtimeMs < cutoff) await rm(dir, { recursive: true, force: true });
+    } catch { /* best-effort cleanup of stale failed fetch workspaces */ }
+  }
+}
+
 async function copyPacks(plan, { db, worker, scratch, cache, signal, onProgress, onPhase, bundled, limits, minFreeGib }) {
+  await pruneStaleFetchWorkspaces(scratch);
   const copied = [];
   const roots = new Set();
   for (const { pack, title, fabUrl, engineVersion, picked, downloadBytes } of plan.packs) {

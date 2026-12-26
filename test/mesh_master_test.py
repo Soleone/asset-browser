@@ -6,11 +6,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 MESH = Path(__file__).resolve().parents[1] / 'mesh'
 sys.path.insert(0, str(MESH))
-from master import retain, restore
+from master import recompress, retain, restore
 
 
 class MasterTest(unittest.TestCase):
@@ -104,6 +104,35 @@ else:
         result = json.loads(output.splitlines()[-1])
         self.assertEqual(result['delivery']['assembly'], 'metahuman-garment')
         self.assertTrue(result['glb'].endswith('winner_assembled.glb'))
+
+    def test_retain_uses_deflate_and_recompress_migrates_stored_archives(self):
+        with ZipFile(self.archive) as z:
+            self.assertTrue(all(info.compress_type == ZIP_DEFLATED for info in z.infolist()))
+        # Build a legacy ZIP_STORED master with compressible payloads.
+        big = b'vertex 0.123456 0.654321 0.999999\n' * 2000
+        (self.root / 'big.ply').write_bytes(big)
+        (self.root / 'big_5000.ply').write_bytes(big[:4000])
+        stored = self.root / 'legacy.master'
+        with ZipFile(self.archive) as z:
+            recipe = json.loads(z.read('recipe.json'))
+        import hashlib
+        recipe['sha256']['high.ply'] = hashlib.sha256(big).hexdigest()
+        recipe['sha256']['low.ply'] = hashlib.sha256(big[:4000]).hexdigest()
+        with ZipFile(stored, 'w', compression=ZIP_STORED) as z:
+            z.writestr('high.ply', big)
+            z.writestr('low.ply', big[:4000])
+            z.writestr('reference.png', b'image.png')
+            z.writestr('cutout.png', b'cutout.png')
+            z.writestr('high.material.npy', b'take.material.npy')
+            z.writestr('recipe.json', json.dumps(recipe))
+        out = self.root / 'recompressed.master'
+        self.assertTrue(recompress(stored, out))
+        self.assertLess(out.stat().st_size, stored.stat().st_size // 4)
+        # Already compressed -> idempotent no-op.
+        self.assertFalse(recompress(out, self.root / 'again.master'))
+        restored = restore(out, self.root / 'restored-recompressed')
+        self.assertEqual(restored['height'], .7)
+        self.assertEqual((self.root / 'restored-recompressed/mesh/winner.ply').read_bytes(), big)
 
 
 if __name__ == '__main__':

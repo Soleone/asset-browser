@@ -270,6 +270,7 @@ export async function ingest(db, file, previewDir, onProgress) {
   }
   const seen = new Set();
   const jobs = [];
+  const previewInputs = [];
   const records = assets.map((asset, index) => {
     const { path, name, kind, previews = [], media = [], metadata = {} } = asset ?? {};
     if (!nonempty(path) || !nonempty(name) || !kinds.includes(kind) || !Array.isArray(previews) || !previews.every(nonempty)
@@ -281,15 +282,32 @@ export async function ingest(db, file, previewDir, onProgress) {
     seen.add(path);
     const images = previews.map(preview => {
       const input = resolve(dirname(file), preview);
-      const bytes = readFileSync(input);
       const extension = extname(input).toLowerCase();
       if (!['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) throw new Error(`Unsupported preview format: ${input}`);
-      return store(previewDir, bytes, extension);
+      return { input, extension };
     });
+    previewInputs.push(images);
     const stored = media.map(({ role }) => ({ role }));
     media.forEach(({ role, file: from }, i) => jobs.push({ role, input: resolve(dirname(file), from), entry: stored[i] }));
-    return { path, name, kind, source: JSON.stringify(metadata), previews: JSON.stringify(images), previewKey: images.join(':'), media: stored };
+    return { path, name, kind, source: JSON.stringify(metadata), previews: '[]', previewKey: '', media: stored };
   });
+  const { previewWebp } = await import('./media.js');
+  const storedPreviews = new Map();
+  for (let i = 0; i < records.length; i++) {
+    const images = [];
+    for (const { input, extension } of previewInputs[i]) {
+      let storedName = storedPreviews.get(input);
+      if (!storedName) {
+        const bytes = readFileSync(input);
+        const webp = extension === '.png' ? await previewWebp(bytes) : null;
+        storedName = webp ? store(previewDir, webp, '.webp') : store(previewDir, bytes, extension);
+        storedPreviews.set(input, storedName);
+      }
+      images.push(storedName);
+    }
+    records[i].previews = JSON.stringify(images);
+    records[i].previewKey = images.join(':');
+  }
   await convertAll(previewDir, jobs, onProgress);
   onProgress?.('writing catalog', `${records.length} assets`);
   const removed = saveAssets(db, pack, records, { packages: graph });

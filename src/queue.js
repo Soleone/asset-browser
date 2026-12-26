@@ -746,6 +746,12 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             // another pack downloaded is it the pack, which then isn't tried again.
             if (stagedInRun && message.includes('Fab has no such listing')) {
               leaveOut('unavailable');
+              // Discard any leftover workspace for an unavailable pack so scratch does not leak.
+              const stored = db.prepare('SELECT workspace FROM fab_queue WHERE id = ?').get(row.id);
+              if (stored?.workspace) {
+                try { queueDiscard(db, row.id, options.scratchRoot); }
+                catch { /* leave workspace note if it cannot be removed right now */ }
+              }
               log(`${row.title} is no longer on Fab, so it is left out`);
             } else if (message.includes('Unreal crashed')) {
               leaveOut('crashed');

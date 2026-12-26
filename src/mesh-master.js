@@ -1,7 +1,13 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { nativePath } from './windows.js';
+
+const exec = promisify(execFile);
+const masterScript = fileURLToPath(new URL('../mesh/master.py', import.meta.url));
 
 // The triangles a build or an export can have; the first number is also what a build gets by default.
 export const triangleLimits = { prop: [5000, 75000], character: [30000, 120000], creature: [20000, 120000] };
@@ -18,10 +24,22 @@ function copy(source, dest, knownDigest) {
   return digest;
 }
 
+function linkOrCopy(source, dest) {
+  try {
+    linkSync(source, dest);
+    const digest = hash(source);
+    if (!lstatSync(dest).size) throw new Error('Mesh link failed verification');
+    return digest;
+  } catch (error) {
+    if (error.code === 'EEXIST') throw error;
+    return copy(source, dest);
+  }
+}
+
 function cache(dir, fbx, delivery) {
   const temp = mkdtempSync(join(dir, '.export-'));
   try {
-    const sha256 = copy(fbx, join(temp, 'mesh'));
+    const sha256 = linkOrCopy(fbx, join(temp, 'mesh'));
     writeFileSync(join(temp, 'delivery.json'), JSON.stringify({ ...delivery, sha256 }));
     renameSync(temp, join(dir, key(delivery)));
     return { ...delivery, sha256 };
@@ -35,7 +53,7 @@ export function saveMaster(root, files, metadata) {
   const dir = join(root, id);
   const temp = mkdtempSync(join(root, '.save-'));
   try {
-    const sha256 = copy(files.master, join(temp, 'inputs'));
+    const sha256 = linkOrCopy(files.master, join(temp, 'inputs'));
     metadata.master = { id, sha256, bytes: lstatSync(files.master).size };
     metadata.delivery = cache(temp, files.fbx, metadata.delivery);
     renameSync(temp, dir);
@@ -180,4 +198,88 @@ export async function masterAction(db, packs, job, build) {
 function diskBytes(dir) {
   return readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile())
     .reduce((n, e) => n + lstatSync(join(e.parentPath, e.name)).size, 0);
+}
+
+/** True when a master ZIP's first local file header uses ZIP_STORED (uncompressed). */
+export function isUncompressedMaster(file) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const header = Buffer.alloc(10);
+    if (readSync(fd, header, 0, 10, 0) < 10) return false;
+    return header.readUInt32LE(0) === 0x04034b50 && header.readUInt16LE(8) === 0;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Losslessly recompresses uncompressed generated.masters/<id>/inputs archives and updates DB + sidecar hashes. */
+export async function recompressMasters(db, masterRoot, { dryRun = false, python = process.platform === 'win32' ? 'python' : 'python3', signal } = {}) {
+  const result = { dryRun, scanned: 0, uncompressed: 0, recompressed: 0, bytesBefore: 0, bytesAfter: 0, savedBytes: 0 };
+  if (!masterRoot || !lstatSync(masterRoot, { throwIfNoEntry: false })?.isDirectory()) return result;
+  const uuid = /^[a-f0-9-]{36}$/;
+  const entries = readdirSync(masterRoot, { withFileTypes: true }).filter(e => e.isDirectory() && uuid.test(e.name));
+  const findAssets = db?.prepare("SELECT id, pack, path, source FROM assets WHERE json_extract(source, '$.generated.master.id') = ?");
+  const updateAsset = db?.prepare("UPDATE assets SET source = json_set(source, '$.generated.master.sha256', ?, '$.generated.master.bytes', ?) WHERE id = ?");
+
+  for (const entry of entries) {
+    signal?.throwIfAborted();
+    const dir = join(masterRoot, entry.name);
+    const inputs = join(dir, 'inputs');
+    if (!lstatSync(inputs, { throwIfNoEntry: false })?.isFile()) continue;
+    result.scanned++;
+    if (!isUncompressedMaster(inputs)) continue;
+    const before = lstatSync(inputs).size;
+    result.uncompressed++;
+    result.bytesBefore += before;
+    if (dryRun) {
+      // Conservative estimate from live benchmarks (39-49% savings -> ~40% estimated).
+      const estAfter = Math.round(before * 0.6);
+      result.bytesAfter += estAfter;
+      result.savedBytes += before - estAfter;
+      continue;
+    }
+    const temp = join(dir, '.inputs.recompress');
+    rmSync(temp, { force: true });
+    try {
+      const { stdout } = await exec(python, [masterScript, 'recompress', inputs, temp], { windowsHide: true, signal });
+      const { recompressed } = JSON.parse(stdout);
+      if (!recompressed || !existsSync(temp)) {
+        result.bytesAfter += before;
+        continue;
+      }
+      const after = lstatSync(temp).size;
+      const newHash = hash(temp);
+      const rows = findAssets ? findAssets.all(entry.name) : [];
+      const sidecars = [];
+      for (const row of rows) {
+        const source = JSON.parse(row.source);
+        const file = source?.file && resolve(nativePath(source.file));
+        const sidecar = file && `${file}.json`;
+        if (sidecar && existsSync(sidecar)) sidecars.push({ sidecar, meta: json(sidecar) });
+      }
+      if (db) db.exec('BEGIN IMMEDIATE');
+      try {
+        renameSync(temp, inputs);
+        for (const { sidecar, meta } of sidecars) {
+          const nextSidecar = `${sidecar}.recompress`;
+          writeFileSync(nextSidecar, `${JSON.stringify({ ...meta, master: { ...meta.master, sha256: newHash, bytes: after } }, null, 2)}\n`);
+          renameSync(nextSidecar, sidecar);
+        }
+        for (const row of rows) updateAsset.run(newHash, after, row.id);
+        if (db) db.exec('COMMIT');
+      } catch (error) {
+        if (db?.isTransaction) db.exec('ROLLBACK');
+        throw error;
+      }
+      result.recompressed++;
+      result.bytesAfter += after;
+      result.savedBytes += Math.max(0, before - after);
+    } finally {
+      rmSync(temp, { force: true });
+    }
+  }
+  return result;
 }

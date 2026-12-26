@@ -463,6 +463,15 @@ async function main(args) {
   if (!scratch || !cache) throw new Error('Usage: fab-windows.mjs inventory <scratch-directory> <private-cache-directory> [listing-id ...]');
   mkdirSync(scratch, { recursive: true });
   mkdirSync(cache, { recursive: true });
+  // Sweep orphaned inventory-* folders left behind by Windows file locks on prior runs.
+  const cutoff = Date.now() - 3600_000;
+  for (const entry of readdirSync(resolve(scratch), { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith('inventory-')) continue;
+    const old = join(resolve(scratch), entry.name);
+    try {
+      if (statSync(old).mtimeMs < cutoff) rmSync(old, { recursive: true, force: true });
+    } catch { /* still locked or already removed */ }
+  }
   const directory = mkdtempSync(join(resolve(scratch), 'inventory-'));
   // Also after a failure or a stop. Unreal can hold on to a file for a moment longer, which is no reason to fail.
   process.once('exit', () => { try { rmSync(directory, { recursive: true, force: true, maxRetries: 5 }); } catch { /* left behind */ } });
