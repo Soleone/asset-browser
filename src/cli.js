@@ -380,12 +380,25 @@ async function main([command, ...args]) {
   if (command === 'models') {
     const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
     const [action, name] = positionals;
-    if (action === 'link') {
-      console.log(JSON.stringify(await serverJson(port, 'models/link', { folder: name }), null, 2));
-      return;
-    }
-    if (action === 'doctor') {
-      console.log(JSON.stringify(await serverJson(port, 'models/doctor'), null, 2));
+    if (action === 'link' || action === 'doctor') {
+      if (values.server !== undefined) {
+        console.log(JSON.stringify(await serverJson(port, `models/${action}`, action === 'link' ? { folder: name } : undefined), null, 2));
+        return;
+      }
+      const root = config.meshModels || process.env.SUPPLYDROP_MESH_MODELS;
+      if (!root) throw new Error('Set meshModels in config.json or pass --server <port>');
+      const [{ modelHost }, { execFile }, { promisify }] = await Promise.all([import('./model-host.js'), import('node:child_process'), import('node:util')]);
+      const host = modelHost(root);
+      await host.prepare();
+      const script = fileURLToPath(new URL('../mesh/model_files.py', import.meta.url));
+      const [cmd, argv, env] = host.python(script, action === 'link' ? ['link', name] : ['doctor'], { MESH_MODELS: root });
+      try {
+        const { stdout } = await promisify(execFile)(cmd, argv, { env, windowsHide: true });
+        console.log(JSON.stringify(JSON.parse(stdout), null, 2));
+      } catch (error) {
+        const message = String(error.stderr || error.message).trim().split(/[\r\n]+/).at(-1);
+        throw new Error(message || `models ${action} failed`);
+      }
       return;
     }
     if (action === 'move') {

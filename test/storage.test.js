@@ -173,4 +173,17 @@ test('CLI backup and storage commands run cleanly end to end', async t => {
 
   const verified = await runCli('backup', backupDir, '--verify', '--db', dbPath);
   assert.equal(verified.ok, true);
+
+  // models link + doctor run locally against meshModels without requiring a running server.
+  const localModels = join(root, 'local-models');
+  const sharedModels = join(root, 'shared-models');
+  mkdirSync(join(localModels, 'image'), { recursive: true });
+  mkdirSync(join(sharedModels, 'image', 'hf'), { recursive: true });
+  writeFileSync(join(sharedModels, 'image', 'hf', 'w.bin'), 'w');
+  const linkedEnv = { ...env, SUPPLYDROP_MESH_MODELS: localModels };
+  const runLocalCli = async (...args) => JSON.parse((await exec(process.execPath, [cli, ...args], { env: linkedEnv })).stdout);
+  const linked = await runLocalCli('models', 'link', sharedModels);
+  assert.equal(linked.linked.length, 1);
+  const doc = await runLocalCli('models', 'doctor');
+  assert.equal(doc.ok, true);
 });
