@@ -735,7 +735,7 @@ test('browse.add-set: a set of clips is added whole, and what the project has st
   }
   const clip = (role, pack, name) => ({ role, pack, path: `/Game/Props/${name}.${name}` });
   const db = openCatalog(join(f.dir, 'catalog.sqlite'));
-  saveMotionSet(db, 'Guard', [clip('Idle', 'Civil', 'A_Idle'), clip('Walk', 'Hero', 'A_Walk'), clip('Walk left', 'Hero', 'A_Left'), clip('Talk', 'Civil', 'A_Idle')]);
+  saveMotionSet(db, { name: 'Guard', clips: [clip('Idle', 'Civil', 'A_Idle'), clip('Walk', 'Hero', 'A_Walk'), clip('Walk left', 'Hero', 'A_Left'), clip('Talk', 'Civil', 'A_Idle')] });
   db.close();
   const project = join(f.dir, 'Game', 'Game.uproject');
   const content = join(f.dir, 'Game', 'Content', 'Props');

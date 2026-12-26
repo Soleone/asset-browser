@@ -11,7 +11,7 @@ export const kinds = ['static-mesh', 'skeletal-mesh', 'texture', 'material', 'de
 export const defaultDb = () => process.env.SUPPLYDROP_DB || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'supplydrop', 'catalog.sqlite');
 
 // Raise it when the schema below changes. A catalog at this version opens without taking the write lock.
-const schemaVersion = 10;
+const schemaVersion = 11;
 
 export function openCatalog(file, { readOnly = false } = {}) {
   if (!readOnly) mkdirSync(dirname(file), { recursive: true });
@@ -106,6 +106,19 @@ function migrate(db) {
       pack TEXT NOT NULL,
       path TEXT NOT NULL,
       PRIMARY KEY(name, role)
+    );
+    -- The set each character uses. Several can share one, and one that is used can be empty.
+    CREATE TABLE IF NOT EXISTS motion_set_uses (
+      pack TEXT NOT NULL,
+      path TEXT NOT NULL,
+      name TEXT NOT NULL,
+      PRIMARY KEY(pack, path)
+    );
+    -- Where you filed a clip whose name told the page the wrong category. By lowercase name, since many packs ship the
+    -- same clip and the page shows one of them.
+    CREATE TABLE IF NOT EXISTS clip_categories (
+      name TEXT PRIMARY KEY,
+      category TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS pack_preferences (
       pack TEXT NOT NULL PRIMARY KEY,
@@ -975,6 +988,16 @@ export async function similar(db, pack, path, previewDir, limit = 12) {
   return hydrateAssets(db, previewDir, ids);
 }
 
+// The names of the animations described most like this one, the closest first. By name, as the page lists one of a clip's copies.
+export async function similarClips(db, pack, path, limit = 300) {
+  const own = db.prepare('SELECT name, embedding, embedder FROM assets WHERE pack = ? AND path = ?').get(pack, path);
+  if (!own?.embedding) return [];
+  const clips = new Map(db.prepare("SELECT id, lower(name) AS name FROM assets WHERE kind = 'animation' AND lower(name) != lower(?)").all(own.name)
+    .map(({ id, name }) => [id, name]));
+  const ids = rank(await allVectors(db, 'embedding', own.embedder), new Float32Array(own.embedding.slice().buffer), -Infinity, id => clips.has(id));
+  return [...new Set(ids.map(id => clips.get(id)))].slice(0, limit);
+}
+
 // Packs ship Epic's grey mannequin to demo their animations; it is a stand-in for the pack's own character.
 const standIn = /mannequin|manny|quinn/i;
 
@@ -1028,15 +1051,16 @@ export function fitting(db, pack, path, previewDir) {
   if (kind !== 'animation' && kind !== 'skeletal-mesh') return { rig: null, fits: [] };
   const [other, role] = kind === 'animation' ? ['skeletal-mesh', 'model'] : ['animation', 'animation'];
   const rigExpr = `CASE WHEN json_extract(a.source, '$.generated.kind') = 'motion' OR json_extract(a.source, '$.previewRig') = 'manny' THEN 'ue5' ELSE r.rig END`;
+  const category = '(SELECT category FROM clip_categories c WHERE c.name = lower(a.name)) AS category';
   const rows = (rig !== null && rig !== undefined
-    ? db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, ${rigExpr} AS rig, r.legs AS legs
+    ? db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.caption, a.source, a.previews, a.media, ${category}, ${rigExpr} AS rig, r.legs AS legs
       FROM assets a LEFT JOIN rigs r ON r.pack = a.pack AND r.skeleton = json_extract(a.source, '$.Skeleton')
       WHERE a.kind = ? AND a.media LIKE ? AND ${notComposite('a')}
         AND (a.pack = ? OR a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1))
         AND (json_extract(a.source, '$.Skeleton') = ? OR json_extract(a.source, '$.generated.kind') = 'motion' OR json_extract(a.source, '$.previewRig') = 'manny' OR r.rig IS NOT NULL)`)
       .all(other, `%"${role}"%`, pack, skeleton)
     : skeleton
-      ? db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.source, a.previews, a.media, ${rigExpr} AS rig, r.legs AS legs
+      ? db.prepare(`SELECT a.pack, a.path, a.name, a.kind, a.caption, a.source, a.previews, a.media, ${category}, ${rigExpr} AS rig, r.legs AS legs
         FROM assets a LEFT JOIN rigs r ON r.pack = a.pack AND r.skeleton = json_extract(a.source, '$.Skeleton')
         WHERE json_extract(a.source, '$.Skeleton') = ? AND a.kind = ? AND a.media LIKE ? AND ${notComposite('a')}
           AND (a.pack = ? OR a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1))`)
@@ -1052,8 +1076,31 @@ export function fitting(db, pack, path, previewDir) {
     .sort((a, b) => a.rank - b.rank || a.row.name.localeCompare(b.row.name))
     .filter(({ row }) => !names.has(row.name.toLowerCase()) && names.add(row.name.toLowerCase()))
     .map(({ row }) => ({ pack: row.pack, path: row.path, name: row.name, kind: row.kind, close: row.rig !== (rig ?? null),
+      ...(row.kind === 'animation' && { caption: row.caption ?? '', category: row.category, seconds: Number(row.metadata.SequenceLength) || null }),
       metadata: { generated: row.metadata.generated }, previews: JSON.parse(row.previews), media: JSON.parse(row.media) }));
   return { rig: rig ?? null, fits };
+}
+
+// Every character that can play animations, for choosing one by name: whole bodies on a mannequin's bones, and the large
+// meshes of any other skeleton that has animations, since its small ones are weapons and parts. on tells which play the
+// same animations. Each name once.
+export function characters(db, previewDir) {
+  readRigs(db, previewDir);
+  const rows = db.prepare(`SELECT a.pack, a.path, a.name, a.previews, json_extract(a.source, '$.Skeleton') AS skeleton, json_extract(a.source, '$.sizeCm') AS size,
+      ${rigOf('a')} AS rig, (SELECT legs FROM rigs r WHERE r.pack = a.pack AND r.skeleton = json_extract(a.source, '$.Skeleton')) AS legs
+    FROM assets a WHERE a.kind = 'skeletal-mesh' AND a.media LIKE '%"model"%' AND a.pack NOT IN (SELECT pack FROM pack_preferences WHERE hidden = 1)
+    ORDER BY json_extract(a.source, '$.generated') IS NULL, a.name COLLATE NOCASE, a.pack`).all()
+    .map(row => ({ ...row, size: row.size && JSON.parse(row.size) }));
+  const animated = new Set(db.prepare(`SELECT DISTINCT json_extract(source, '$.Skeleton') AS skeleton FROM assets
+    WHERE kind = 'animation' AND media LIKE '%"animation"%'`).all().map(row => row.skeleton));
+  const largest = new Map();
+  for (const { skeleton, size } of rows) if (size) largest.set(skeleton, Math.max(largest.get(skeleton) ?? 0, ...size));
+  const seen = new Set();
+  return rows.filter(({ name, skeleton, size, rig, legs }) => {
+    if (rig ? legs && size && !wholeBody(size, legs) : !animated.has(skeleton) || (size && Math.max(...size) < largest.get(skeleton) * 0.6)) return false;
+    const key = `${name.toLowerCase()}\n${rig ? '' : skeleton}`;
+    return !seen.has(key) && seen.add(key);
+  }).map(({ pack, path, name, previews, skeleton, rig }) => ({ pack, path, name, previews: JSON.parse(previews), on: rig ? 'mannequin' : skeleton }));
 }
 
 // What the viewer draws: the model or animation, and for each material slot its baked material ("material"), or else
@@ -1183,10 +1230,15 @@ export function setPick(db, { list, pack, path, picked }) {
   return db.prepare('INSERT OR IGNORE INTO picks(list, pack, path) VALUES (?, ?, ?)').run(list, pack, path).changes > 0;
 }
 
-// Every set of clips that play together, by name.
+// Every set of clips that play together and the characters that use it, by name.
 export function motionSets(db) {
-  const sets = Object.groupBy(db.prepare('SELECT name, role, pack, path FROM motion_sets ORDER BY name COLLATE NOCASE, name, rowid').all(), row => row.name);
-  return Object.entries(sets).map(([name, rows]) => ({ name, clips: rows.map(({ role, pack, path }) => ({ role, pack, path })) }));
+  const clips = Map.groupBy(db.prepare('SELECT name, role, pack, path FROM motion_sets ORDER BY rowid').all(), row => row.name);
+  const uses = Map.groupBy(db.prepare('SELECT name, pack, path FROM motion_set_uses ORDER BY rowid').all(), row => row.name);
+  return [...new Set([...clips.keys(), ...uses.keys()])].sort((a, b) => a.localeCompare(b)).map(name => ({
+    name,
+    clips: (clips.get(name) ?? []).map(({ role, pack, path }) => ({ role, pack, path })),
+    characters: (uses.get(name) ?? []).map(({ pack, path }) => ({ pack, path })),
+  }));
 }
 
 export function motionSet(db, name) {
@@ -1195,18 +1247,35 @@ export function motionSet(db, name) {
   return found;
 }
 
-// Replaces the set with these clips, each { role, pack, path }. Without clips the set is gone.
-export function saveMotionSet(db, name, clips) {
+// Replaces the set with these clips, each { role, pack, path }, and the characters that use it, each { pack, path }. A
+// character leaves the set it used before. was is the name it had, to rename it. Without either the set is gone.
+export function saveMotionSet(db, { name, was = name, clips, characters }) {
   if (!nonempty(name)) throw new Error('Expected a set name');
+  const to = name.trim();
+  const from = was.trim();
   const animation = db.prepare("SELECT 1 FROM assets WHERE pack = ? AND path = ? AND kind = 'animation'");
   const add = db.prepare('INSERT INTO motion_sets(name, role, pack, path) VALUES (?, ?, ?, ?)');
+  const use = db.prepare('INSERT OR REPLACE INTO motion_set_uses(pack, path, name) VALUES (?, ?, ?)');
   transaction(db, () => {
-    db.prepare('DELETE FROM motion_sets WHERE name = ?').run(name.trim());
+    const sets = motionSets(db);
+    if (to !== from && sets.some(set => set.name === to)) throw new Error(`There is already a set called ${to}`);
+    const old = sets.find(set => set.name === from) ?? { clips: [], characters: [] };
+    // One whose pack is gone since stays in the set.
+    const had = new Set(old.clips.map(clip => `${clip.pack}\n${clip.path}`));
+    db.prepare('DELETE FROM motion_sets WHERE name = ?').run(from);
+    db.prepare('DELETE FROM motion_set_uses WHERE name = ?').run(from);
     for (const { role, pack, path } of clips) {
-      if (!animation.get(pack, path)) throw new Error(`Unknown animation: ${path}`);
-      add.run(name.trim(), role, pack, path);
+      if (!had.has(`${pack}\n${path}`) && !animation.get(pack, path)) throw new Error(`Unknown animation: ${path}`);
+      add.run(to, role, pack, path);
     }
+    for (const { pack, path } of characters ?? old.characters) use.run(pack, path, to);
   });
+}
+
+// Files clips under a category on every character. Without one they go back to where their names put them.
+export function setClipCategory(db, names, category) {
+  const save = category ? db.prepare('INSERT OR REPLACE INTO clip_categories(category, name) VALUES (?, ?)') : db.prepare('DELETE FROM clip_categories WHERE name = ?');
+  transaction(db, () => { for (const name of names) save.run(...(category ? [category.trim()] : []), name.toLowerCase()); });
 }
 
 // A tag of yours is one lowercase word, so "Sci Fi" and "sci-fi" are the same tag.

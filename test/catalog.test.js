@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { assetAt, fitting, motionSets, openCatalog, packs, saveAssets, saveMotionSet, scene, search, workRevision } from '../src/catalog.js';
+import { assetAt, characters, fitting, motionSets, openCatalog, packs, saveAssets, saveMotionSet, scene, search, setClipCategory, similarClips, workRevision } from '../src/catalog.js';
 import { projects } from '../src/fetch.js';
 import { record, redo } from '../src/steps.js';
 
@@ -284,14 +284,70 @@ test('preview.sets: a set is replaced as a whole, outlives its clips and goes wi
   for (const name of ['Idle', 'Walk', 'Stop']) add(name, { kind: 'animation' });
   add('SM_Sword');
   const clip = role => ({ role, pack: 'A', path: `/Game/${role}.${role}` });
-  saveMotionSet(db, ' Guard ', [clip('Idle'), clip('Walk')]);
-  saveMotionSet(db, 'Guard', [clip('Idle'), clip('Stop')]);
-  const saved = [{ name: 'Guard', clips: [clip('Idle'), clip('Stop')] }];
+  saveMotionSet(db, { name: ' Guard ', clips: [clip('Idle'), clip('Walk')] });
+  saveMotionSet(db, { name: 'Guard', clips: [clip('Idle'), clip('Stop')] });
+  const saved = [{ name: 'Guard', clips: [clip('Idle'), clip('Stop')], characters: [] }];
   assert.deepEqual(motionSets(db), saved);
-  assert.throws(() => saveMotionSet(db, 'Guard', [clip('Idle'), clip('SM_Sword')]), /Unknown animation/);
+  assert.throws(() => saveMotionSet(db, { name: 'Guard', clips: [clip('Idle'), clip('SM_Sword')] }), /Unknown animation/);
   assert.deepEqual(motionSets(db), saved, 'a refused change keeps the old set');
   db.exec("DELETE FROM assets WHERE name = 'Stop'");
   assert.deepEqual(motionSets(db), saved);
-  saveMotionSet(db, 'Guard', []);
+  saveMotionSet(db, { name: 'Guard', clips: [clip('Stop'), clip('Walk')] });
+  assert.deepEqual(motionSets(db)[0].clips, [clip('Stop'), clip('Walk')], 'the rest can change while one is gone');
+  saveMotionSet(db, { name: 'Guard', clips: [] });
   assert.deepEqual(motionSets(db), []);
+});
+
+test('animations.sets: characters share a set, use one at a time, and a renamed set keeps them', t => {
+  const { db, add } = catalog(t);
+  add('Idle', { kind: 'animation' });
+  const clips = [{ role: 'Idle', pack: 'A', path: '/Game/Idle.Idle' }];
+  const [captain, guard] = ['Captain', 'Guard'].map(name => ({ pack: 'A', path: `/Game/${name}.${name}` }));
+  saveMotionSet(db, { name: 'On duty', clips, characters: [captain, guard] });
+  saveMotionSet(db, { name: 'Patrol', clips: [], characters: [guard] });
+  assert.deepEqual(motionSets(db), [{ name: 'On duty', clips, characters: [captain] }, { name: 'Patrol', clips: [], characters: [guard] }]);
+  assert.throws(() => saveMotionSet(db, { name: 'Patrol', was: 'On duty', clips }), /already a set called Patrol/);
+  saveMotionSet(db, { name: 'Alert', was: 'On duty', clips });
+  assert.deepEqual(motionSets(db)[0], { name: 'Alert', clips, characters: [captain] });
+});
+
+test('animations.categories: a corrected category holds for every copy of a clip until it is taken back', t => {
+  const { db, file, add } = catalog(t);
+  const previews = dirname(file);
+  writeRig(previews, 'cat.glb', { creature: true });
+  for (const pack of ['A', 'B']) add('Pounce', { pack, kind: 'animation', source: { Skeleton: 'Cat', SequenceLength: '1.5' }, media: '[{"role":"animation","file":"cat.glb"}]' });
+  add('Cat', { kind: 'skeletal-mesh', source: { Skeleton: 'Cat' }, media: '[{"role":"model","file":"cat.glb"}]' });
+  const filed = () => fitting(db, 'A', '/Game/Cat.Cat', previews).fits.map(({ name, category, seconds }) => [name, category, seconds]);
+  setClipCategory(db, ['Pounce'], 'Attack');
+  assert.deepEqual(filed(), [['Pounce', 'Attack', 1.5]]);
+  setClipCategory(db, ['pounce'], null);
+  assert.deepEqual(filed(), [['Pounce', null, 1.5]]);
+});
+
+test('animations.character: whole bodies and animals that have animations can be chosen, parts and weapons not', t => {
+  const { db, file, add } = catalog(t);
+  const previews = dirname(file);
+  for (const [name, options] of [['manny.glb'], ['cat.glb', { creature: true }]]) writeRig(previews, name, options);
+  const mesh = (name, pack, source, glb = 'manny.glb') => add(name, { pack, kind: 'skeletal-mesh', source, media: `[{"role":"model","file":"${glb}"}]` });
+  mesh('Knight', 'A', { Skeleton: 'Manny', sizeCm: [110, 40, 180] });
+  mesh('Knight', 'B', { Skeleton: 'Manny', sizeCm: [110, 40, 180] });
+  mesh('Trousers', 'A', { Skeleton: 'Manny', sizeCm: [40, 40, 100] });
+  mesh('Cat', 'Zoo', { Skeleton: 'Cat', sizeCm: [30, 80, 40] }, 'cat.glb');
+  mesh('Collar', 'Zoo', { Skeleton: 'Cat', sizeCm: [10, 10, 5] }, 'cat.glb');
+  mesh('Statue', 'Zoo', { Skeleton: 'Stone', sizeCm: [30, 80, 40] }, 'cat.glb');
+  add('Pounce', { pack: 'Zoo', kind: 'animation', source: { Skeleton: 'Cat' }, media: '[{"role":"animation","file":"cat.glb"}]' });
+  assert.deepEqual(characters(db, previews).map(({ pack, name, on }) => [pack, name, on]), [['Zoo', 'Cat', 'Cat'], ['A', 'Knight', 'mannequin']]);
+});
+
+test('animations.similar: animations come by how alike their descriptions are, each name once', async t => {
+  const { db, add } = catalog(t);
+  const describe = db.prepare("UPDATE assets SET embedding = ?, embedder = 'test' WHERE id = ?");
+  const clip = (name, pack, ...vector) => describe.run(new Uint8Array(new Float32Array(vector).buffer), add(name, { pack, kind: 'animation' }));
+  clip('Sneak', 'A', 1, 0);
+  clip('Dance', 'A', 0, 1);
+  clip('Creep', 'A', 0.8, 0.6);
+  clip('creep', 'B', 0.8, 0.6);
+  assert.deepEqual(await similarClips(db, 'A', '/Game/Sneak.Sneak'), ['creep', 'dance']);
+  add('New', { kind: 'animation' });
+  assert.deepEqual(await similarClips(db, 'A', '/Game/New.New'), []);
 });

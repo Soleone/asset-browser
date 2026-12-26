@@ -7,8 +7,8 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createGzip, gzip as gzipCb } from 'node:zlib';
-import { addList, addPicks, assetAt, changeTags, coverage, describeFacts, embedAssets, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
-  setLabels, setPick, similar, tagCounts, usedLabels, workRevision } from './catalog.js';
+import { addList, addPicks, assetAt, changeTags, characters, coverage, describeFacts, embedAssets, fitting, kinds, links, mannequin, motionSets, packs, pickLists, picks, resolveAssetPaths, scene, saveMotionSet, search,
+  setClipCategory, setLabels, setPick, similar, similarClips, tagCounts, usedLabels, workRevision } from './catalog.js';
 import { addFolder, folders, removeFolder } from './folders.js';
 import { addProject, fetchChoices, findProject, planFetch, planPackDownload, projects, removeProject, setInProject } from './fetch.js';
 import { groupsOfAsset, projectAssets, projectLabels, scanProject, shownScan } from './project-assets.js';
@@ -230,6 +230,20 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     return sendJson(res, 200, { rig, fits: fits.map(asset => ({ ...asset, previews: asset.previews.map(pageUrl),
       media: asset.media.map(entry => ({ ...entry, file: pageUrl(entry.file) })) })) });
   }
+  if (req.method === 'GET' && url.pathname === '/api/characters') {
+    return sendJson(res, 200, { characters: characters(db, previewDir).map(each => ({ ...each, previews: each.previews.map(pageUrl) })) });
+  }
+  if (req.method === 'GET' && url.pathname === '/api/similar-clips') {
+    return sendJson(res, 200, { names: await similarClips(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '') });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/clip-categories') {
+    const { names, category = null } = await readJson(req);
+    if (!Array.isArray(names) || names.some(name => typeof name !== 'string') || (category !== null && (typeof category !== 'string' || !category.trim()))) {
+      throw new Error('Expected names, and a category or null');
+    }
+    setClipCategory(db, names, category);
+    return sendJson(res, 200, {});
+  }
   if (req.method === 'GET' && url.pathname === '/api/similar') {
     const found = await similar(db, url.searchParams.get('pack') ?? '', url.searchParams.get('path') ?? '', previewDir);
     return sendJson(res, 200, { sounds: found && found.map(forPage) });
@@ -274,11 +288,12 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
   }
   if (url.pathname === '/api/motion-sets') {
     if (req.method === 'POST') {
-      const { name, clips } = await readJson(req);
-      if (!Array.isArray(clips) || clips.some(clip => ['role', 'pack', 'path'].some(key => typeof clip?.[key] !== 'string'))) {
-        throw new Error('Expected clips, each with role, pack and path');
-      }
-      saveMotionSet(db, name, clips);
+      const { name, was, clips, characters } = await readJson(req);
+      const each = (list, ...keys) => Array.isArray(list) && list.every(entry => keys.every(key => typeof entry?.[key] === 'string'));
+      if (!each(clips, 'role', 'pack', 'path')) throw new Error('Expected clips, each with role, pack and path');
+      if (characters !== undefined && !each(characters, 'pack', 'path')) throw new Error('Expected characters, each with pack and path');
+      if (was !== undefined && typeof was !== 'string') throw new Error('Expected the name the set had');
+      saveMotionSet(db, { name, was, clips, characters });
     }
     const name = url.searchParams.get('project');
     const project = name && listedProject(db, name);
