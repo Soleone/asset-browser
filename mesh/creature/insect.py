@@ -3,6 +3,7 @@ Its shell is stiff, so every part turns as one piece and only the joints bend.
 Writes mouth.blend, rigged.npz, one file per clip (M: joint matrices, P: skin, per frame) and clips.json, or reject.txt.
 Units: degrees, and body lengths for distances. The creature faces -Y, so its left is +X."""
 import bmesh, heapq, sys, json, numpy as np
+from itertools import combinations
 from pathlib import Path
 from mathutils import Vector
 from mathutils.kdtree import KDTree
@@ -25,6 +26,11 @@ PARTS = {'spider': ('Abdomen',), 'arachne': ('Abdomen',), 'scorpion': (), 'crab'
     'moth': ('Head', 'Abdomen', 'AbdomenMid', 'AbdomenTip')}
 FLYING = ('wasp', 'dragonfly', 'moth')
 CLAWED = ('scorpion', 'crab')
+
+class ExtraLegs(Exception):
+    """legs: the ones to take off, each a mask of the vertices of the mesh."""
+    def __init__(self, legs):
+        self.legs = legs
 
 def tree_of(p):
     tree = KDTree(len(p))
@@ -143,6 +149,17 @@ def find_leg(p, tip, away):
     joints = line[[0, knee, ankle, n - 1]]
     return joints, np.maximum(thick[[0, knee, ankle, max(ankle, n - 3)]], 0.008), at[0]
 
+def spare_legs(parts, low, high, middle, pairs):
+    """The legs a mesh has too many of. It has to stand on the same number of long legs on both sides. The pairs that stay are the
+    ones with the most room to step."""
+    stands = [b for b in parts if b[0][2] < low + 0.17 * (high - low) and b[2] > 0.4]
+    left, right = (sorted((b for b in stands if (b[0][0] > middle) == side), key=lambda b: b[0][1]) for side in (True, False))
+    if len(left) != len(right) or len(left) <= pairs:
+        return []
+    y = np.array([(a[0][1] + b[0][1]) / 2 for a, b in zip(left, right)])
+    stay = max(combinations(range(len(y)), pairs), key=lambda rows: np.diff(y[list(rows)]).min())
+    return [leg for side in (left, right) for row, leg in enumerate(side) if row not in stay]
+
 def pairs_in_front(p, others, hips):
     """Jaws and feelers, for those the mesh has: a left and a right one, each as (joints, how thick, how far from the tip it starts, the branch)."""
     found = {}
@@ -239,8 +256,9 @@ def thin_from(y, wide, middle):
     behind = y > middle
     return y[behind][np.argmax(wide[behind] < 0.62 * wide[abs(y - middle) < 0.1].max())]
 
-def find_wings(p, body, others, hips, feet, kind):
-    """Its wings, each as (joints, how thick, 0, minus how far each point is from where it joins the body)."""
+def find_wings(p, body, legs, others, hips, feet, kind):
+    """Its wings, each as (joints, how thick, 0, minus how far each point is from where it joins the body).
+    legs: which points are part of a leg. A knee can touch a wing."""
     y, wide, height = profile(body)
     off = np.hypot(p[:, 0], p[:, 2] - np.interp(p[:, 1], y, height))
     # they grow in front of the waist
@@ -255,8 +273,8 @@ def find_wings(p, body, others, hips, feet, kind):
     tips = [tip for tip, _, _ in others if tip[2] > hips[:, 2].max() and abs(tip[0]) > 0.15 * SIZE and tip[1] > hips[:, 1].min()]
     # The body is seldom round. The tightest tube around it that leaves each wing alone in the open is where the wings start.
     ball = np.interp(p[:, 1], y, wide)
-    for k in np.arange(1.1, 2.6, 0.1):
-        out = np.bincount(inv, off > k * ball + 0.01) > 0.5 * np.bincount(inv)
+    for k in np.arange(1.1, 4, 0.1):
+        out = np.bincount(inv, (off > k * ball + 0.01) & ~legs) > 0.5 * np.bincount(inv)
         wings = []
         for tip in tips:
             if any(np.linalg.norm(p[wing] - tip, axis=1).min() < 2 * CELL for wing, _ in wings):
@@ -603,6 +621,12 @@ class Rig:
         if kind in CLAWED:
             legs, arms, fingers, left = sort_claws(parts, shift[0], tail)
             parts = legs + left
+        elif spare := spare_legs(parts, low, high, shift[0], pairs):
+            tree = tree_of(p)
+            near = np.array([[i for _, i, _ in tree.find_n(x, 6)] for x in v])
+            tops = [(list(follow(p, tip, away))[2][0], long) for tip, away, long in spare]
+            # one with a frayed foot can't be followed
+            raise ExtraLegs([away[near].mean(1) < (top if top > 0.2 else long) for (_, away, _), (top, long) in zip(spare, tops)])
         # raised wings make it much higher
         found = [i for i, b in enumerate(parts) if b[0][2] < low + (0.12 if kind in FLYING else 0.25) * (high - low)][:2 * pairs]
         others = [b for i, b in enumerate(parts) if i not in found]
@@ -644,7 +668,8 @@ class Rig:
         front = {name: (joints, thick, top, away[near].mean(1)) for name, (joints, thick, top, away) in ({} if kind == 'arachne' else pairs_in_front(p * flip, [((tip - shift) * flip, away, long) for tip, away, long in others], hips) if not grown else grown).items()}
         if kind in FLYING:
             placed = [((tip - shift) * flip, away, long) for tip, away, long in others]
-            wings, waist = find_wings(p * flip, body * flip, placed, hips, [leg[0][3] * flip for leg in legs], kind)
+            on_legs = np.any([away < np.max(top) for _, _, top, away in legs], 0)
+            wings, waist = find_wings(p * flip, body * flip, on_legs, placed, hips, [leg[0][3] * flip for leg in legs], kind)
             front.update(along_skin(v * flip, self.f, {name: (joints, thick, top, far[near].mean(1)) for name, (joints, thick, top, far) in wings.items()}, waist))
             body = p[np.all([far > 0 for *_, far in wings.values()] + [away > np.max(top) for _, _, top, away in legs], 0)]
         self.v = v * flip
@@ -817,12 +842,16 @@ class Rig:
         if self.reaching:
             self.reach(A, c)
         for name, ids in self.wings.items():
-            b, (root, _, tip) = (self.bones[name], self.front[name])
-            low = self.skin(A, ids)[:, 2].min()
-            if low < 0:
+            b, root = (self.bones[name], self.front[name][0])
+            for _ in range(4):
+                skin = self.skin(A, ids)
+                low = skin[skin[:, 2].argmin()]
+                if low[2] >= 0:
+                    break
                 # it lies on the ground
-                way = A[b, :3, :3] @ (tip - root)
-                A[b:b + 2] = about(A[b, :3, :3] @ root + A[b, :3, 3], turn_about(np.cross(way, [0, 0, 1.0]), np.degrees(-low / np.linalg.norm(way)))) @ A[b:b + 2]
+                hinge = A[b, :3, :3] @ root + A[b, :3, 3]
+                way = low - hinge
+                A[b:b + 2] = about(hinge, turn_about(np.cross(way, [0, 0, 1.0]), np.degrees(-low[2] / np.linalg.norm(way)))) @ A[b:b + 2]
         miss = 0
         for name, rest in self.legs.items():
             sign, row = (1 if name[0] == 'L' else -1, int(name[1]))
@@ -965,25 +994,39 @@ def animate(rig, kind):
         print(name, 'tips', k, share)
     return clips
 
+def cut_off(body, legs):
+    """Takes legs off a mesh, each a mask of its vertices. Returns its new arrays."""
+    print('cut off', len(legs), 'extra legs')
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    bm.verts.ensure_lookup_table()
+    rings = [[bm.verts[i] for i in np.flatnonzero(leg)] for leg in legs]
+    for ring in rings:
+        # two legs can share vertices, which went with the first
+        ring = [x for x in ring if x.is_valid]
+        # into the point where it grew out of the body
+        edge = {w for x in ring for e in x.link_edges for w in e.verts} - set(ring)
+        if not edge:
+            # a piece of its own, or gone with the leg before
+            bmesh.ops.delete(bm, geom=ring)
+            continue
+        middle = sum((x.co for x in edge), Vector()) / len(edge)
+        bmesh.ops.pointmerge(bm, verts=ring, merge_co=middle)
+    bm.to_mesh(body.data)
+    bm.free()
+    return arrays(body)
+
 def main(src, folder, kind):
     body, v, f = load(src)
     if reason := torn(v, f):
         raise Reject(reason)
-    rig = Rig(v, f, kind)
+    try:
+        rig = Rig(v, f, kind)
+    except ExtraLegs as extra:
+        v, f = cut_off(body, extra.legs)
+        rig = Rig(v, f, kind)
     if rig.extra:
-        print('cut off', len(rig.extra), 'extra legs')
-        bm = bmesh.new()
-        bm.from_mesh(body.data)
-        bm.verts.ensure_lookup_table()
-        rings = [[bm.verts[i] for i in np.flatnonzero(leg)] for leg in rig.extra]
-        for ring in rings:
-            # into the point where it grew out of the body
-            edge = {w for x in ring for e in x.link_edges for w in e.verts} - set(ring)
-            middle = sum((x.co for x in edge), Vector()) / len(edge)
-            bmesh.ops.pointmerge(bm, verts=ring, merge_co=middle)
-        bm.to_mesh(body.data)
-        bm.free()
-        v, f = arrays(body)
+        v, f = cut_off(body, rig.extra)
         rig = Rig(v, f, kind)
     if rig.wings and not rig.broad:
         on = np.isin(np.arange(len(rig.v)), np.concatenate(list(rig.wings.values())))

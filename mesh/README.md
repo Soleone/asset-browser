@@ -144,7 +144,8 @@ its tail can take over its own back. A wasp's wings are what stays connected to 
 body; a front and a hind wing that touch become one. They fold back as flat as the body and the other side allow, and one
 beat takes four frames. In the air the `Body` joint is higher, while `Root` stays on the ground below it. Their pictures are seen from 55 degrees up and nearly from the front: six of six meshes
 from there had all their legs, and none of three from 30 degrees up. TRELLIS often adds a few short legs under the belly,
-which `insect.py` cuts off. `glass.py` gives the wings a material of their own (`_Wings`), see-through between the veins,
+which `insect.py` cuts off. When it adds whole pairs of long legs, the ones go that leave the others the most room to step
+(`spare_legs`). `glass.py` gives the wings a material of their own (`_Wings`), see-through between the veins,
 which it finds as thin dark lines in the picture. `import_generated.py` gives it a translucent material in Unreal.
 
 Wings of feathers or skin are built, not taken from the mesh: TRELLIS makes them one lumpy sheet that tears at the shoulder and
@@ -176,7 +177,9 @@ Dinosaurs on four legs and hydras take the four-legged way with clips of their o
 longer than the way between the front and hind legs, `fit.py` follows it to the head, and `neck.py` gives it six joints that
 share its turns, so that it can coil up and strike. That goes for any animal, so an imported giraffe gets it too.
 
-A crab is an insect with claws at the end of its arms and a gait to the side. A moth's front and hind wing beat as one.
+A crab is an insect with claws at the end of its arms and a gait to the side. A moth's front and hind wing beat as one. Its picture is seen
+from the front with the wings up like a butterfly's: turned aside or with flat wings, FLUX drew a fifth wing. It needs eyes, or
+FLUX takes the abdomen for the head. TRELLIS adds a fourth pair of legs behind nearly every one.
 
 The head of a character or half-human is a few percent of its mesh, too little for a mouth and eyelids. So `make.py mesh creature
 <cutout> <stem> --build naga --heads` builds it once more for a finished mesh, and `mesh character ... --build character --heads` does: FLUX sharpens a close-up of the cutout and TRELLIS builds that. About half of its shapes have eyes
