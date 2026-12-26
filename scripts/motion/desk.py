@@ -12,7 +12,7 @@ import sys
 import generate
 
 HERE = Path(__file__).resolve().parent
-TOOLS = Path.home() / '.local/share/asset-gen'
+TOOLS = Path.home() / '.local/share/asset-browser'
 OUT = Path.cwd()
 
 

@@ -95,7 +95,7 @@ For the stock Manny test (M12), use `-- --stock /path/to/fresh/output` instead o
 It requires the existing M12 full Manny fixture and local Kimodo environment and cached model revisions. Use only when licensed for local evaluation and the GPU is idle. No installer or online fallback. Verified with two fresh four-second takes. The CPU-encoder job reserves 6 GiB of free VRAM at launch and excludes competing compute and games, not normal browser playback.
 
 ```sh
-~/.local/share/asset-gen/kimodo/.venv/bin/python -B scripts/motion/generate.py \
+~/.local/share/asset-browser/kimodo/.venv/bin/python -B scripts/motion/generate.py \
   --target SKM_Manny --local-evaluation --seed 83 --duration 4 --takes 2 \
   'A cautious guard walks slowly forward with short careful steps and looks to the left'
 ```
@@ -126,7 +126,7 @@ Trace `review.json` → `runs/M16/<source>/job.json` → `source/source_NN.npz` 
 Use a completed, trusted M18 review and its matching M16 source. Set `job`, `review` and a **new** `out` directory under the verified D: runs folder. No generation or GPU render is needed.
 
 ```sh
-G=$HOME/.local/share/asset-gen
+G=$HOME/.local/share/asset-browser
 P=$G/kimodo/.venv/bin/python
 TMPDIR=$(dirname "$out") "$G/blender" -b --factory-startup --disable-autoexec -t 6 --python-exit-code 1 \
   -P scripts/motion/manny.py -- --gesture "$job" "$out" "$review"
@@ -254,7 +254,7 @@ Sound uses Stable Audio 3 Medium (4 seconds). Motion uses Kimodo (3 seconds, 30 
 **Checking Motion wording without running a model.** The desk preserves the reviewed text. The Motion parser strips surrounding whitespace and one final period. The desk also enforces the original 500 UTF-16 unit cap and ordinary spaces. Node and Python may recognize different Unicode characters, so use the target Python, not just the system interpreter, to check a proposed sentence. From the repository root this calls only argument parsing with synthetic options:
 
 ```sh
-printf '%s' '  Turn left.  ' | "$HOME/.local/share/asset-gen/kimodo/.venv/bin/python" -B -c '
+printf '%s' '  Turn left.  ' | "$HOME/.local/share/asset-browser/kimodo/.venv/bin/python" -B -c '
 import sys
 from scripts.motion.generate import request
 print(repr(request(["--target", "SKM_Manny", "--local-evaluation", "--seed", "0", "--", sys.stdin.read()])["prompt"]))'

@@ -43,7 +43,7 @@ export async function rig(dir) {
   const donorHash = hash(await readFile(donor));
   assert.equal(donorHash, "f3c49d899e2f6d0854e8e82faf66daa04b58ff910e01f6ceef355faa207bf2b0");
   const { stdout } = await promisify(execFile)(
-    `${homedir()}/.local/share/asset-gen/blender`,
+    `${homedir()}/.local/share/asset-browser/blender`,
     [
       "-b",
       "--factory-startup",

@@ -6,8 +6,8 @@ import { imageModels, meshModels } from "../../src/generation-models.js";
 
 // Read the existing Models switches without initializing the production model library.
 export function localModels(
-  catalog = "/mnt/d/workspace/asset-browser-live/catalog.sqlite",
-  root = join(homedir(), ".local/share/asset-gen"),
+  catalog = "/mnt/d/data/supplydrop/catalog.sqlite",
+  root = join(homedir(), ".local/share/asset-browser"),
 ) {
   // WSL cannot safely lock the Windows catalog. Never use an immutable snapshot with pending WAL changes.
   if (statSync(`${catalog}-wal`, { throwIfNoEntry: false })?.size)

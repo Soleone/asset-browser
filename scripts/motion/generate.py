@@ -13,7 +13,7 @@ import uuid
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / 'motion'))
 ROOT = Path('/mnt/d/Supplydrop/Motion')
-HUB = Path('/mnt/d/workspace/asset-browser-live/audio-models/hf/hub')
+HUB = Path('/mnt/d/data/supplydrop/audio-models/hf/hub')
 MODEL = 'Kimodo-SOMA-RP-v1.2'
 REVISION = '0e3c89024d896064b6851201373f7834784a386b'
 TARGET = {
