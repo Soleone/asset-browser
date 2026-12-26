@@ -11,6 +11,8 @@ import trimesh
 from full_color import see_through
 
 PREVIEW_FACES = 150_000
+# A face is as small as a boot, and would get as few triangles: 1 in 100, and its nose one or two.
+FACE_ROOM = 4
 
 
 def remesh(vertices, faces, resolution, center, size):
@@ -60,6 +62,51 @@ def simplify(surface, faces):
     return surface.read()
 
 
+def face_in(grid):
+    """The middle of the face that character_head.py or portrait.py put on, and how far it reaches. None if they didn't."""
+    if "seam_depth" in grid:  # laid out by character_head.Seam
+        size = grid["seam_cell"] * len(grid["seam_depth"]) / 1.3
+        return grid["seam_low"] + size * np.array([.65, .55, .6]), .25 * size
+    if "neck" in grid:
+        back = np.linalg.inv(grid["head_to_grid"])
+        head = (grid["head_coords"] + .5) @ back[:3, :3].T + back[:3, 3]
+        head = head[head[:, 2] > grid["neck"]]
+        height = head[:, 2].max() - grid["neck"]
+        return np.r_[np.median(head[:, 0]), np.median(head[:, 1]) - .17 * height, grid["neck"] + .5 * height], .42 * height
+
+
+def widened(points, face, back=False):
+    """Makes a face FACE_ROOM times as large and moves the rest out of its way, or takes that back."""
+    middle, reach = face
+    away = points - middle
+    far = np.linalg.norm(away, axis=1)
+    before = np.linspace(0, 4, 40_001)
+    after = before + (FACE_ROOM - 1) * reach * np.tanh(before / reach)
+    moved = np.interp(far, *((after, before) if back else (before, after)))
+    return middle + away * (moved / np.maximum(far, 1e-12))[:, None]
+
+
+def for_budgets(surface, budgets, grid):
+    """The points and triangles for each budget, from the largest. A face built from a close-up gets more of them."""
+    face = face_in(grid)
+
+    def redone(change, vertices, faces):
+        moved = cumesh.CuMesh()
+        moved.init(torch.tensor(change(vertices.cpu().numpy()), dtype=torch.float32, device="cuda"), faces)
+        return moved
+
+    if face:
+        surface = redone(lambda points: widened(points, face), *surface.read())
+    for budget in sorted(budgets, reverse=True):
+        low = simplify(surface, budget)
+        if face:
+            again = redone(lambda points: widened(points, face, back=True), *low)
+            again.fill_holes(max_hole_perimeter=3e-2)  # small ones in the face looked large
+            again.unify_face_orientations()
+            low = again.read()
+        yield budget, *low
+
+
 def save_preview(path, vertices, faces, color):
     """A colored GLB of the detailed surface, light enough for a browser. glTF wants linear colors and Y up."""
     detailed, detailed_faces = vertices, faces
@@ -103,10 +150,11 @@ def replay(path, target, grid, kind):
     else:
         surface = cumesh.CuMesh()
         surface.init(v, f)
+    grid = path.with_suffix('.grid.npz')
+    colors = np.load(grid) if grid.exists() else {}
     if kind != "character":
-        grid = path.with_suffix('.grid.npz')
-        drop_hidden(surface, np.load(grid) if kind == 'prop' and grid.exists() else None)
-    points, triangles = simplify(surface, target)
+        drop_hidden(surface, colors if kind == 'prop' and grid.exists() else None)
+    [(_, points, triangles)] = for_budgets(surface, [target], colors)
     if not len(triangles) or not points.isfinite().all() or triangles.min() < 0 or triangles.max() >= len(points):
         raise ValueError('Invalid simplified geometry')
     if ((points.amax(0) - points.amin(0)) < (hi - lo) * .9).any():

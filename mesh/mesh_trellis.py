@@ -37,7 +37,7 @@ import cumesh
 import full_color
 import tones
 from creature import likeness, portrait
-from simplify import drop_hidden, remesh, save_preview, simplify
+from simplify import drop_hidden, for_budgets, remesh, save_preview, simplify
 import numpy as np
 import torch
 import trimesh
@@ -145,13 +145,13 @@ def make_lows(out, vertices, faces, lows, low_resolution, kind):
     # merges them into solid shapes; cleanup.py bakes the lost detail back as a normal map.
     low, high = vertices.min(0).values, vertices.max(0).values
     coarse = remesh(vertices, faces, low_resolution, (low + high) / 2, float((high - low).max()))
+    grid = np.load(out.with_name(f"{out.name}.grid.npz"))
     if kind != "character":
         # The model paints thin spots into an animal's hide, and what shows through them would be left as scraps.
-        drop_hidden(coarse, np.load(out.with_name(f"{out.name}.grid.npz")) if kind == "prop" else None)
+        drop_hidden(coarse, grid if kind == "prop" else None)
     # Edges with one face are holes or ragged rims: the shape faults a better seed avoids.
     open_edges = {}
-    for tris in sorted(lows, reverse=True):
-        vertices, faces = simplify(coarse, tris)
+    for tris, vertices, faces in for_budgets(coarse, lows, grid):
         # Where more than two faces met, simplify gave each side its own copy of the points: a seam, with nothing open.
         joined = torch.unique(vertices, dim=0, return_inverse=True)[1][faces.long()]
         edges = torch.sort(torch.cat([joined[:, [0, 1]], joined[:, [1, 2]], joined[:, [2, 0]]]), 1).values

@@ -50,6 +50,23 @@ class MeshHiddenTest(unittest.TestCase):
         self.assertGreater((distance < .5).mean(), .3)
         self.assertGreater((distance > .5).mean(), .3)
 
+    def test_a_face_gets_more_triangles_and_stays_where_it_is(self):
+        size = 64 * .01 / 1.3
+        face = np.array([0, -.4, 0])
+        with TemporaryDirectory() as temp:
+            source = Path(temp) / "source.ply"
+            trimesh.creation.icosphere(subdivisions=5, radius=.4).export(source)
+            near = []
+            for grid in ({}, {"seam_depth": np.zeros((64, 64, 64)), "seam_low": face - size * np.array([.65, .55, .6]), "seam_cell": .01}):
+                np.savez(source.with_suffix(".grid.npz"), **grid)
+                replay(source, 2000, 64, "character")
+                low = trimesh.load(source.with_name("source_2000.ply"), process=False)
+                outer = low.triangles_center[np.linalg.norm(low.triangles_center, axis=1) > .38]
+                near.append((np.linalg.norm(outer - face, axis=1) < .2 * size).mean())
+                # As far off the ball as the grid's cells are wide.
+                self.assertLess(abs(np.linalg.norm(low.vertices, axis=1) - .4).max(), .02)
+        self.assertGreater(near[1], 3 * near[0])
+
 
 if __name__ == "__main__":
     unittest.main()

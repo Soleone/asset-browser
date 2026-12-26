@@ -194,8 +194,10 @@ back. Which of its eight
 heads goes on is decided by how much of the face can be found again piece by piece (`missing` in `likeness.py`): black eyes in the
 shade of a helmet hardly change the tints. Through long loose hair no such cut hides, and its cost says so: then only the face is new, from the hairline to
 the chin, and the skin around it gets its tint. If that costs too much as well, the character keeps the head it had, unless
-someone chooses another. FLUX draws the close-up four times and the one most like the original goes on, since now and then one is another person.
+someone chooses another. FLUX draws the close-up four times and the one most like the original goes on, since now and then one is another person. Glowing eyes, which FLUX mostly draws as plain ones, are put back into it.
 The prompt must not name what a character may not have: "keep the beard" gave a woman one, four times out of four.
+
+In the game mesh, a face built from a close-up counts as four times as large when the triangles are shared out (`for_budgets` in `simplify.py`). It gets about three to five times as many, from the same budget.
 
 Centaurs, nagas and arachnes: `waist.py` finds the hands and the shoulders between them, cuts the human off at the
 narrowest place below, and closes the cut. The rest is rigged like a horse, a snake or a spider. `human.py` joins the two again
