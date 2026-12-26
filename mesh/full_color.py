@@ -4,7 +4,7 @@ the high mesh can carry. Runs in the TRELLIS env.
 usage: python full_color.py <grid.npz> <places.npy> <out.npy>
 places holds a point of the high mesh for every texel, in the mesh's own coordinates plus 10; about 0 where there is
 none. Writes the values of the grid for each, 0 to 1: red, green, blue, roughness, metallic and opacity, 1 for
-all but glass. Grids from before December 2026 have no opacity. Texels without a
+all but glass, and then the point they are from. Grids from before December 2026 have no opacity. Texels without a
 point get those of the nearest one that has it, so smaller versions of the texture don't pull in a background.
 """
 import itertools, sys
@@ -110,4 +110,4 @@ if __name__ == "__main__":
     order[nearest[found]] = np.arange(len(colors))
     opacity = colors[:, 5:]
     opacity[opacity >= GLASS] = 1
-    np.save(target, colors[order[nearest]])
+    np.save(target, np.c_[colors, spots].astype(np.float32)[order[nearest]])

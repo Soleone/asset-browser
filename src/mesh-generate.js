@@ -750,7 +750,7 @@ export function meshJobs(db, previews, packs, { meshModels, audioModels, llms = 
     if (action === 'retry') {
       const asset = drafts.get(id);
       const { error } = asset;
-      const rejected = !error?.touch && (drafts.picked(asset, 'finish') ?? drafts.picked(asset, 'mesh'))?.review?.ok === false;
+      const rejected = !error?.touch && error?.head === undefined && (drafts.picked(asset, 'finish') ?? drafts.picked(asset, 'mesh'))?.review?.ok === false;
       if (!rejected && !error) throw new Error('Nothing went wrong with that asset');
       startDraft(id, rejected ? { step: 'mesh', auto: true, pack: error?.pack } : error);
       return drafts.get(id);

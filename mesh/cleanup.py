@@ -105,7 +105,8 @@ if args.input.suffix == ".ply" and material_path.exists():
 # Where on the mesh model's own surface every point is, to read its color grid there. full_color.py tells
 # them from texels without a point by the distance it adds.
 grid_path = args.input.with_suffix(".grid.npz")
-own_head = grid_path.exists() and "head_coords" in np.load(grid_path)
+grid = np.load(grid_path) if grid_path.exists() else {}
+own_head = "head_coords" in grid
 if grid_path.exists():
     places = np.array([v.co[:] for v in high.data.vertices], np.float32) + 10
     high.data.attributes.new("Place", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", places.ravel())
@@ -143,7 +144,20 @@ if not has_image and high.data.color_attributes:
     mat.node_tree.links.new(attr.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
     high.data.materials.clear()
     high.data.materials.append(mat)
-match = lambda colors: colors
+
+
+def match_body(match, colors, places):
+    """The new head of a character already has the colors of the picture, and the body fades to them toward the seam."""
+    if "seam_depth" not in grid:
+        return match(colors)
+    depth, cell = grid["seam_depth"], grid["seam_cell"]
+    where = np.floor((places - grid["seam_low"]) / cell).astype(int)
+    toward = depth[tuple(where.clip(0, np.array(depth.shape) - 1).T)]
+    share = np.where(where[:, 2] < 0, 1, np.clip(-toward / 20, 0, 1))[:, None]
+    return colors * (1 - share) + match(colors) * share
+
+
+match = None
 if high.data.color_attributes:
     attribute = high.data.color_attributes[0]
     colors = np.empty(len(attribute.data) * 4, np.float32)
@@ -152,7 +166,10 @@ if high.data.color_attributes:
     if args.match:
         points = np.array([v.co[:] for v in high.data.vertices])
         match = tones.matching(points, colors[:, :3], picture(args.match))
-        colors[:, :3] = match(colors[:, :3])
+        spots = np.empty(len(points) * 3, np.float32)
+        if own_head:
+            high.data.attributes["Place"].data.foreach_get("vector", spots)
+        colors[:, :3] = match_body(match, colors[:, :3], spots.reshape(-1, 3) - 10)
         attribute.data.foreach_set("color_srgb", colors.ravel())
     stats["palette"] = glow.palette(np.clip(colors[:, :3], 0, 1))
 done()
@@ -300,8 +317,9 @@ def bake_textures(low, size):
             places, colors = Path(temp) / "places.npy", Path(temp) / "colors.npy"
             np.save(places, pixels.reshape(size, size, 4)[:, :, :3])
             subprocess.check_call([TRELLIS_PYTHON, Path(__file__).with_name("full_color.py"), grid_path, places, colors])
-            values = np.load(colors).reshape(size * size, -1)
-        values[:, :3] = match(values[:, :3])
+            values, spots = np.split(np.load(colors).reshape(size * size, -1), [-3], axis=1)
+        if match:
+            values[:, :3] = match_body(match, values[:, :3], spots)
         return values
 
     def paint_map(kind, values, opacity=1):

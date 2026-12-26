@@ -1,8 +1,9 @@
 """Gives a character the head that was built from a close-up of its picture. Hair, hoods, helmets and collars cover most
 necks, so no one height suits as the cut: the seam goes where the old and the new surface agree best. That can be under a
-collar, or around a face whose hood stays. mesh_trellis.py runs join() on the body and the head.
+collar, or around a face whose hood stays. Under long loose hair only the face is new. mesh_trellis.py runs join() on the body and the head.
 
 usage: python character_head.py closest <crop> <drawing>...    prints which drawing is most like the crop, from 0
+       python character_head.py glow <crop> <drawing>    gives the drawing the glowing eyes of the crop
        python character_head.py tints <crop> <cutout> <out.png>    the cutout with the overall colors of the crop
 """
 import sys
@@ -23,7 +24,7 @@ from creature.portrait import pieces, tinted
 # Where the head is in every picture, since all are drawn over the same pose: left, top and size as shares of its width.
 CLOSE_UP = (.4, .015, .2)
 # What a seam costs where it fits: up to 1.4 million on short hair, beards, a helmet and a hood. Through long loose
-# hair, whose strands never match, it was 4.
+# hair, whose strands never match, it was 4, and 1.6 around the face alone.
 MOST = 2_500_000
 
 
@@ -41,6 +42,22 @@ def closest(crop, drawings):
         tint = (drawn - wanted)[:, 1:]
         return np.quantile(abs(light), .98) + 3 * np.quantile(np.linalg.norm(tint - np.median(tint, 0), axis=1), .98)
     return int(np.argmin([off(path) for path in drawings]))
+
+
+def keep_glow(crop, drawing):
+    """Drawn anew, glowing eyes mostly become plain ones, whatever the prompt says. They stand out from what is around them
+    in brightness and in color at once, unlike eyes, scars and trims."""
+    original = np.asarray(Image.open(crop).convert("RGB")) / 255
+    drawn = np.asarray(Image.open(drawing).convert("RGB")) / 255
+    lab = tones.oklab(original)
+    spot, around = (ndimage.gaussian_filter(lab, (blur, blur, 0)) for blur in (4, 25))
+    chroma = lambda lab: np.linalg.norm(lab[:, :, 1:], axis=2)
+    out = np.minimum((spot - around)[:, :, 0] / .12, (chroma(spot) - chroma(around)) / .04)
+    face = np.zeros(out.shape, bool)
+    face[200:640, 250:774] = True
+    glowing = ndimage.binary_propagation(face & (out > .95), mask=face & (out > .35))
+    share = ndimage.gaussian_filter(ndimage.binary_dilation(glowing, iterations=10) * 1., 5)[:, :, None] if glowing.any() else 0
+    Image.fromarray(((drawn * (1 - share) + original * share) * 255).round().astype(np.uint8)).save(drawing)
 
 
 def match_tints(crop, cutout, out):
@@ -121,8 +138,9 @@ class Seam:
     """The cheapest cut through the space around the head: free where neither surface is, dearer the further apart the two
     are in place and color. How far a point is on the head's side of it, below 0 on the body's."""
 
-    def __init__(self, surfaces, frame):
+    def __init__(self, surfaces, frame, only_face=False):
         """surfaces: points, faces and OKLab colors of the body and of the placed head."""
+        self.only_face = only_face
         size, cells = frame.size, 64
         self.cell = 1.3 * size / cells
         self.low = np.r_[frame.middle[:2] - .65 * size, frame.at(1.05)]
@@ -145,7 +163,10 @@ class Seam:
 
         x, y, z = (np.indices(shape) + .5) * self.cell + self.low[:, None, None, None] - np.r_[frame.middle[:2], 0][:, None, None, None]
         around = np.hypot(x, y)
-        face = (z > frame.at(.6)) & (around < .3 * size) & (y < -.02 * size)
+        if only_face:  # from the hairline to the chin
+            face = (np.hypot(x / (.13 * size), (z - frame.at(.43)) / (.23 * size)) < 1) & (y < -.08 * size)
+        else:
+            face = (z > frame.at(.6)) & (around < .3 * size) & (y < -.02 * size)
         body = ((z < frame.at(.95)) | (around > .55 * size) & (z < frame.at(.425)) | (y > .6 * size)) & ~face
         number = np.arange(cost.size).reshape(shape)
         source, sink, most = cost.size, cost.size + 1, 10 ** 7
@@ -205,6 +226,19 @@ def eased(points, facing, depth, body, body_facing, body_depth, size):
     return moved
 
 
+def adrift(kept, faces, points, head, size):
+    """Which faces belong to a part of the old head that the cut left in the air, like the tip of a beak where the new beak
+    is shorter: nothing of the new head is where it was cut off."""
+    piece = pieces(kept, len(points))
+    used = np.zeros(len(points), bool)
+    used[kept] = True
+    gone = np.bincount(faces.ravel(), minlength=len(points)) > np.bincount(kept.ravel(), minlength=len(points))
+    cut = np.flatnonzero(used & gone)
+    away = ndimage.median(cKDTree(head).query(points[cut], workers=4)[0], piece[cut], np.arange(piece.max() + 1))
+    away[np.bincount(piece[kept[:, 0]]).argmax()] = 0  # the body
+    return away[piece[kept[:, 0]]] > .03 * size
+
+
 def fading(points, lab, depth, head, head_lab, head_depth, seam, frame):
     """A function that gives colors of the body the tints of the head toward the seam, where they show the same thing."""
     size = frame.size
@@ -212,7 +246,8 @@ def fading(points, lab, depth, head, head_lab, head_depth, seam, frame):
     away, near = cKDTree(head[rim]).query(points[edge], workers=4)
     edge, near = edge[away < .03 * size], near[away < .03 * size]
     steps = head_lab[rim[near]] - lab[edge]
-    same = (abs(steps[:, 0]) < .3) & (np.hypot(steps[:, 1], steps[:, 2]) < .028)  # not a collar beside skin
+    # Not a collar beside skin. Around a face it is skin on both sides, however far apart their tints are.
+    same = (abs(steps[:, 0]) < .3) & (np.hypot(steps[:, 1], steps[:, 2]) < (.08 if seam.only_face else .028))
     edge, steps = edge[same], steps[same]
     if len(edge) < 60:
         return lambda points, colors: colors
@@ -242,7 +277,11 @@ def join(body, head, body_cutout, head_cutout, whatever_it_costs=False):
     # The body keeps its colors: the head's say more about the picture than a whole armor's average.
     head_colors, match_head = tinted(head[0], head[2], head_cutout)
     lab, head_lab = tones.oklab(colors), tones.oklab(head_colors)
-    seam = Seam([(points, faces, lab), (placed, head_faces, head_lab)], frame)
+    surfaces = [(points, faces, lab), (placed, head_faces, head_lab)]
+    seam = Seam(surfaces, frame)
+    if seam.cost > MOST:
+        print(f"head: a seam for all of it costs {seam.cost}", file=sys.stderr)
+        seam = Seam(surfaces, frame, only_face=True)
     print(f"head: the seam costs {seam.cost}", file=sys.stderr)
     if seam.cost > MOST and not whatever_it_costs:
         return None
@@ -257,6 +296,7 @@ def join(body, head, body_cutout, head_cutout, whatever_it_costs=False):
     sunk = points - inside(facing, depth)
     kept = faces[(depth[faces] < past).all(1)]
     ours = head_faces[(head_depth[head_faces] > -past).all(1)]
+    kept = kept[~adrift(kept, faces, points, moved[np.unique(ours)], size)]
     # Scraps that the cut leaves. Strands of hair are as small, but whole.
     piece = pieces(ours, len(placed))[ours[:, 0]]
     count = np.bincount(piece)
@@ -277,5 +317,7 @@ def join(body, head, body_cutout, head_cutout, whatever_it_costs=False):
 if __name__ == "__main__":
     if sys.argv[1] == "closest":
         print(closest(sys.argv[2], sys.argv[3:]))
+    elif sys.argv[1] == "glow":
+        keep_glow(*sys.argv[2:])
     else:
         match_tints(*sys.argv[2:])

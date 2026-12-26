@@ -423,6 +423,7 @@ def build_heads(kind, cutout, stem, seed, triangles, build):
             # Now and then one is another person.
             pick = subprocess.run([*tool, "closest", folder / "crop.png", *drawings], check=True, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, text=True).stdout
+            run(*tool, "glow", folder / "crop.png", drawings[int(pick)])
             cut_out(drawings[int(pick)], kept / "picture.png", None)
             run(*tool, "tints", folder / "crop.png", kept / "picture.png", kept / "tints.png")
         else:

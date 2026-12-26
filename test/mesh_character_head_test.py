@@ -58,6 +58,36 @@ with tempfile.TemporaryDirectory() as folder:
     assert character_head.join(body, wild, body_picture, head_picture) is None, 'no seam hides'
     assert character_head.join(body, wild, body_picture, head_picture, whatever_it_costs=True), 'but somebody chose it'
 
+    # The same face with other hair, down past the shoulders.
+    points, faces, colors, materials = close_up(*stacked(man, nose=.02))
+    colors[points[:, 1] > .2] = [.1, .5, .1]
+    character_head.MOST = 30_000
+    made, _, _, materials = character_head.join(body, (points, faces, colors, materials), body_picture, head_picture)[0]
+    new = (materials[:, 0] == 7) & (made[:, 2] > .8)
+    assert new[made[:, 1] < -.05].any() and not new[made[:, 1] > .03].any(), 'a new face, and the hair it had'
+
+    # A long beak on the old head, where the new one has none.
+    points, faces = stacked(man)
+    beak = trimesh.creation.cone(radius=.02, height=.24, sections=40)
+    beak = beak.subdivide().subdivide().subdivide().subdivide()
+    beak.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+    beak.apply_translation([0, -.045, .9])
+    beaked = np.concatenate([points, beak.vertices]), np.concatenate([faces, beak.faces + len(points)])
+    made, triangles, _, _ = character_head.join((*beaked, *skin(beaked[0], 0)), close_up(points, faces), body_picture, head_picture, True)[0]
+    assert made[triangles][:, :, 1].min() > -.2, 'nothing of it floats in front'
+
+    # Eyes that glow get their glow back.
+    drawn, original = np.full((1024, 1024, 3), 90), np.full((1024, 1024, 3), 90)
+    row, column = np.indices((1024, 1024))
+    for x in (430, 590):
+        original[np.hypot(row - 400, column - x) < 14] = [255, 170, 40]
+    paths = [Path(folder) / f'{name}.png' for name in ('lit', 'plain')]
+    for path, art in zip(paths, (original, drawn)):
+        Image.fromarray(art.astype(np.uint8)).save(path)
+    character_head.keep_glow(*paths)
+    kept = np.asarray(Image.open(paths[1]))
+    assert (kept[400, 430] == [255, 170, 40]).all() and (kept[700] == 90).all()
+
     # The same face drawn brighter is still the same. One with a beard is not.
     rng = np.random.default_rng(0)
     face = np.kron(rng.integers(90, 200, (16, 16, 1)), np.ones((32, 32, 3)))

@@ -192,8 +192,9 @@ over the old one and finds the cheapest cut through the space around it, where c
 apart in place and color. It ended up under the collar of an armored man and around the face of a hooded one, whose hood kept its
 back. Which of its eight
 heads goes on is decided by how much of the face can be found again piece by piece (`missing` in `likeness.py`): black eyes in the
-shade of a helmet hardly change the tints. Through long loose hair no cut hides, and its cost says so: that character keeps the head it had, unless someone chooses
-another. FLUX draws the close-up four times and the one most like the original goes on, since now and then one is another person.
+shade of a helmet hardly change the tints. Through long loose hair no such cut hides, and its cost says so: then only the face is new, from the hairline to
+the chin, and the skin around it gets its tint. If that costs too much as well, the character keeps the head it had, unless
+someone chooses another. FLUX draws the close-up four times and the one most like the original goes on, since now and then one is another person.
 The prompt must not name what a character may not have: "keep the beard" gave a woman one, four times out of four.
 
 Centaurs, nagas and arachnes: `waist.py` finds the hands and the shoulders between them, cuts the human off at the
