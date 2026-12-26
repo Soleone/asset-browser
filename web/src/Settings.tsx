@@ -15,12 +15,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HuggingFace, ModelSetup } from "@/ModelSetup";
 import { ModelsPanel } from "@/ModelsDialog";
 import { SettingList, SettingRow, SetupProblem } from "@/SettingRows";
+import { StoragePanel } from "@/StoragePanel";
 import { UnrealSetup, unrealSettings } from "@/UnrealSetup";
 import { type UseSetup, useSetup } from "@/setup";
 
 const repo = "https://github.com/Soleone/supplydrop";
 
-export type SettingsTab = "agent" | "unreal" | "generation" | "files";
+export type SettingsTab = "agent" | "unreal" | "generation" | "storage" | "files";
 
 /** Everything that differs between computers and people, in place of the settings file. */
 export function Settings({
@@ -53,6 +54,7 @@ export function Settings({
           <TabsTrigger value="agent">Agent</TabsTrigger>
           <TabsTrigger value="unreal">Unreal and Fab</TabsTrigger>
           <TabsTrigger value="generation">Generation</TabsTrigger>
+          <TabsTrigger value="storage">Storage</TabsTrigger>
           <TabsTrigger value="files">Files</TabsTrigger>
         </TabsList>
         <SetupProblem>{error}</SetupProblem>
@@ -104,6 +106,9 @@ export function Settings({
             ) : (
               <ModelsPanel models={state.models} move={state.move} refresh={refresh} />
             ))}
+        </Panel>
+        <Panel value="storage">
+          <StoragePanel />
         </Panel>
         <Panel value="files">
           <Files setup={setup} />

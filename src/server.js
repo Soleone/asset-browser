@@ -29,6 +29,8 @@ import { changeConfig, configFile, readConfig } from './settings.js';
 import { agentModels } from './agent-models.js';
 import { chosenLlms, visionsOf } from './labelers.js';
 import { appVersion, computer, editedSettings, pickFolder, showFolder, shownSettings, signInToHuggingFace, storageOf } from './setup.js';
+import { runBackup, verifyBackup } from './backup.js';
+import { archiveGenerated, cleanStorage, compactStorage, storageSummary } from './storage.js';
 
 // The page is the web/ app, built by `pnpm build`.
 const site = fileURLToPath(new URL('../web/dist/', import.meta.url));
@@ -403,6 +405,13 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     const { action, id } = await readJson(req);
     return sendJson(res, 200, { models: await meshes.changeModel(action, id) });
   }
+  if (meshes && req.method === 'POST' && url.pathname === '/api/models/link') {
+    const { folder } = await readJson(req);
+    return sendJson(res, 200, await meshes.linkModels(folder));
+  }
+  if (meshes && req.method === 'GET' && url.pathname === '/api/models/doctor') {
+    return sendJson(res, 200, await meshes.doctorModels());
+  }
   if (meshes && url.pathname === '/api/drafts') {
     if (req.method === 'GET') return sendJson(res, 200, { ...meshes.list(), ...meshes.drafts() });
     if (req.method === 'POST') {
@@ -549,6 +558,35 @@ async function route(db, previewDir, embedder, fetching, adds, importing, select
     console.log(JSON.stringify({ checkForUpdates: true }));
     return sendJson(res, 200, { checking: true });
   }
+  if (setup && req.method === 'GET' && url.pathname === '/api/storage') {
+    return sendJson(res, 200, await setup.storage(url.searchParams.get('refresh') === '1'));
+  }
+  if (setup && req.method === 'POST' && url.pathname === '/api/storage/clean') {
+    const { target, dryRun = true } = await readJson(req);
+    if (!dryRun && setup.busy()) throw new Error('Wait until imports, fetches and generation finish before cleaning storage');
+    const result = await cleanStorage(db, setup.places.catalog, setup.config(), { target, dryRun });
+    if (!dryRun) setup.invalidateStorage();
+    return sendJson(res, 200, result);
+  }
+  if (setup && req.method === 'POST' && url.pathname === '/api/storage/compact') {
+    const { target, dryRun = true } = await readJson(req);
+    if (!dryRun && setup.busy()) throw new Error('Wait until imports, fetches and generation finish before optimizing storage');
+    const result = await compactStorage(db, setup.places.catalog, setup.config(), { target, dryRun });
+    if (!dryRun) setup.invalidateStorage();
+    return sendJson(res, 200, result);
+  }
+  if (setup && req.method === 'POST' && url.pathname === '/api/storage/backup') {
+    const { targetDir, tier = 'with-masters', dryRun = false, verify = false } = await readJson(req);
+    if (verify) return sendJson(res, 200, verifyBackup(targetDir));
+    return sendJson(res, 200, runBackup(db, setup.places.catalog, setup.config(), { tier, target: targetDir, dryRun }));
+  }
+  if (setup && req.method === 'POST' && url.pathname === '/api/storage/archive') {
+    const { target, archiveDir, olderThanDays = 0, dryRun = true } = await readJson(req);
+    if (!dryRun && setup.busy()) throw new Error('Wait until imports, fetches and generation finish before archiving');
+    const result = await archiveGenerated(setup.places.catalog, setup.config(), { target, archiveDir, olderThanDays, dryRun });
+    if (!dryRun) setup.invalidateStorage();
+    return sendJson(res, 200, result);
+  }
   sendJson(res, 404, { error: 'Not found' });
 }
 
@@ -614,7 +652,17 @@ export function serve(db, previewDir, port, embedder, fetching, importing, sound
     meshes.useAgents(chosenLlms(config));
     imports?.useAgents(visionsOf(config.vision));
   };
-  const setup = reopen && { reopen, busy, useModels, useAgents, startedAt: Date.now(),
+  let cachedStorage = null;
+  let cachedStorageAt = 0;
+  const currentConfig = () => ({ ...soundSettings, ...readConfig(configFile()) });
+  const setup = reopen && { reopen, busy, useModels, useAgents, startedAt: Date.now(), config: currentConfig,
+    invalidateStorage: () => { cachedStorage = null; },
+    async storage(refresh = false) {
+      if (!refresh && cachedStorage && Date.now() - cachedStorageAt < 60_000) return cachedStorage;
+      cachedStorage = await storageSummary(db, soundSettings.file, currentConfig());
+      cachedStorageAt = Date.now();
+      return cachedStorage;
+    },
     places: { settings: configFile(), catalog: soundSettings.file, made: sounds.root, log: `${soundSettings.file}.queue.log` } };
   const server = createServer((req, res) => {
     if (embedder && sounds && req.url.startsWith('/api/search')) void embedGenerated();

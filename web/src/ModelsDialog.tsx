@@ -188,6 +188,8 @@ function ModelRow({
   waiting: boolean;
   act: Act;
 }) {
+  const [confirmingUninstall, setConfirmingUninstall] = useState(false);
+  const removable = model.installed && model.id !== "openai";
   return (
     <li className={tile}>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -225,14 +227,50 @@ function ModelRow({
         )}
         {model.progress && <Working>{model.progress}</Working>}
         {model.error && <Problem>{model.error}</Problem>}
+        {confirmingUninstall && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-xs text-muted-foreground">
+              Remove {model.label}
+              {bytes !== undefined ? ` (${gigabytes(bytes)})` : ""}? You can download it again
+              later.
+            </span>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={waiting}
+              onClick={() => {
+                setConfirmingUninstall(false);
+                act("uninstall", model.id);
+              }}
+            >
+              Uninstall
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmingUninstall(false)}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </div>
       {model.installed ? (
-        <Switch
-          aria-label={model.label}
-          checked={model.on}
-          disabled={last}
-          onCheckedChange={(on) => act(on ? "on" : "off", model.id)}
-        />
+        <div className="flex items-center gap-2">
+          {removable && !confirmingUninstall && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={waiting}
+              aria-label={`Uninstall ${model.label}`}
+              onClick={() => setConfirmingUninstall(true)}
+            >
+              Uninstall
+            </Button>
+          )}
+          <Switch
+            aria-label={model.label}
+            checked={model.on}
+            disabled={last}
+            onCheckedChange={(on) => act(on ? "on" : "off", model.id)}
+          />
+        </div>
       ) : model.progress ? (
         <Button variant="outline" size="sm" onClick={() => act("cancel", model.id)}>
           Cancel

@@ -44,8 +44,10 @@ const help = `Usage:
   supplydrop draft set <id> [the options of new] [--prompt text] [--glow strength [--glow-colors '#40e0d0,...']] [--underside text] [--match-colors on|off] [--back on|off] [--pivot stands|hangs|wall|door|lid]
                                                                           one asset step by step, as on the Generate page
   supplydrop models [load <model> | unload] [--server port]             which model is loaded, and what waits for one
-  supplydrop models list | on|off|install|cancel <model> [--server port]   which models Generate offers, and installing more
-  supplydrop models folder | move <folder> | cancel move [--server port]   where downloaded models are kept
+  supplydrop models list | on|off|install|uninstall|cancel <model> [--server port]   which models Generate offers, installing and uninstalling
+  supplydrop models folder | move <folder> | link <folder> | doctor | cancel move [--server port]   where downloaded models are kept
+  supplydrop backup <target-dir> [--tier essential|with-masters|full-generated] [--dry-run] [--verify] [--db path]
+  supplydrop storage [clean <scratch|orphans|ddc|uv-cache|unused-hf|project-undo|all> | compact <masters|previews|db|all> | archive <saved-drafts|old-masters> --to <dir> [--older-than-days n]] [--apply] [--db path]
   supplydrop master inspect|purge|preview <pack> <file.glb> [--db path | --server port]
   supplydrop master export <pack> <file.glb> --triangles n [--route grid|direct] [--db path | --server port]
   supplydrop generate --status | --stop <job-id> [--server port]
@@ -308,6 +310,8 @@ async function main([command, ...args]) {
     ['serve', ['port', 'stage-worker', 'scratch', 'cache', 'min-free-gib']], ['picks', ['add', 'pack', 'server']], ['tags', ['ai', 'server']], ['labels', ['project', 'since', 'server']], ['tag', ['add', 'remove', 'pack', 'server']], ['selection', ['server']], ['sets', ['project', 'server']], ['projects', []], ['folders', []], ['fetch', ['list', 'set', 'path', 'pack', 'project', 'nanite', 'update', 'apply', 'stage-worker', 'scratch', 'cache', 'server', 'status']],
     ['generate', ['pack', 'duration', 'takes', 'seed', 'stereo', 'project', 'persona', 'server', 'status', 'stop']], ['generated', ['server', 'pack', 'prompt', 'seed']],
     ['master', ['triangles', 'route', 'server']], ['models', ['server']],
+    ['backup', ['tier', 'dry-run', 'verify']],
+    ['storage', ['apply', 'to', 'older-than-days', 'scratch', 'cache']],
     ['status', ['vision']], ['config', []],
     ['backfill-materials', ['pack', 'path', 'limit', 'apply', 'stage-worker', 'scratch', 'cache', 'min-free-gib']],
     ['import', ['redo', 'pack', 'stage-worker', 'scratch', 'cache', 'vision', 'min-free-gib', 'editors', 'no-stage', 'no-wait', 'retry-vision']],
@@ -316,10 +320,10 @@ async function main([command, ...args]) {
   const options = [...commandOptions.get(command)];
   if (!['unreal-exporter', 'selection'].includes(command)) options.push('db');
   const { values, positionals } = parseArgs({ args, allowPositionals: true,
-    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin', 'stereo'].includes(name) ? 'boolean' : 'string',
+    options: Object.fromEntries(options.map(name => [name, { type: ['ai', 'no-stage', 'no-wait', 'retry-vision', 'apply', 'include-mannequin', 'hide-composites', 'text-only', 'with-coverage', 'status', 'plan', 'no-pin', 'stereo', 'dry-run', 'verify'].includes(name) ? 'boolean' : 'string',
       multiple: ['vision', 'add', 'remove', 'redo', 'with-animation', 'path', 'tag', 'ai-tag'].includes(name) }])) });
   if (values.server !== undefined && values.db !== undefined) throw new Error('Use --server or --db, not both');
-  if (['ingest', 'backfill-materials'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
+  if (['ingest', 'backfill-materials', 'backup'].includes(command) ? positionals.length !== 1 : command === 'search' ? !positionals.length && !values.tag && !values['ai-tag'] && !values.skeleton && !values['min-animations'] && !values['with-animation'] && !values.pack && !values.kind && !values['pack-scope']
     : command === 'packs' ? (positionals[0] === 'set' ? positionals.length !== 4 || !['true', 'false'].includes(positionals[3])
       : ['remove', 'download', 'create'].includes(positionals[0]) ? positionals.length !== 2 : positionals.length > 1)
     : command === 'generate' ? (values.status || values.stop !== undefined
@@ -327,8 +331,10 @@ async function main([command, ...args]) {
       : positionals.length !== 1 || !values.pack)
     : command === 'master' ? positionals.length !== 3 || !['inspect', 'purge', 'export', 'preview'].includes(positionals[0])
       || (positionals[0] === 'export' ? !values.triangles : values.triangles !== undefined || values.route !== undefined)
-    : command === 'models' ? positionals.length > 0 && !(positionals.length === 1 && ['list', 'folder', 'unload'].includes(positionals[0]))
-      && !(positionals.length === 2 && ['on', 'off', 'install', 'cancel', 'move', 'load'].includes(positionals[0]))
+    : command === 'models' ? positionals.length > 0 && !(positionals.length === 1 && ['list', 'folder', 'unload', 'doctor'].includes(positionals[0]))
+      && !(positionals.length === 2 && ['on', 'off', 'install', 'uninstall', 'cancel', 'move', 'link', 'load'].includes(positionals[0]))
+    : command === 'storage' ? positionals.length > 0 && !(positionals.length === 2 && ['clean', 'compact', 'archive'].includes(positionals[0]))
+      || (positionals[0] === 'archive' && !values.to)
     : command === 'generated' ? (positionals[0] === 'motion' ? positionals.length !== 2 || !values.pack || !values.prompt || !values.seed
       : positionals.length !== 3 || positionals[0] !== 'delete')
     : command === 'tag' ? !positionals.length || (!values.add && !values.remove)
@@ -374,6 +380,14 @@ async function main([command, ...args]) {
   if (command === 'models') {
     const port = integer(values.server ?? String(config.port ?? 4317), null, 'server', 1, 65535);
     const [action, name] = positionals;
+    if (action === 'link') {
+      console.log(JSON.stringify(await serverJson(port, 'models/link', { folder: name }), null, 2));
+      return;
+    }
+    if (action === 'doctor') {
+      console.log(JSON.stringify(await serverJson(port, 'models/doctor'), null, 2));
+      return;
+    }
     if (action === 'move') {
       await serverJson(port, 'models', { action, id: name });
       let move;
@@ -498,7 +512,7 @@ async function main([command, ...args]) {
   if (command === 'analyze' && !model) throw new Error('Set --model or SUPPLYDROP_MODEL to a served vision model');
   const file = resolve(values.db ?? defaultDb());
   const previews = `${file}.previews`;
-  const db = openCatalog(file, { readOnly: command === 'audit-materials' || (command === 'backfill-materials' && !values.apply) });
+  const db = openCatalog(file, { readOnly: command === 'audit-materials' || (command === 'backfill-materials' && !values.apply) || (command === 'backup' && values.verify) });
   const sounds = customPacks(db, file, config.generatedSounds);
   if (command === 'serve') {
     initQueue(db);
@@ -675,6 +689,29 @@ async function main([command, ...args]) {
         } finally {
           process.off('SIGINT', interrupt).off('SIGTERM', interrupt);
         }
+      }
+    }
+    if (command === 'backup') {
+      const { runBackup, verifyBackup } = await import('./backup.js');
+      result = values.verify
+        ? verifyBackup(positionals[0])
+        : runBackup(db, file, config, { tier: values.tier ?? 'with-masters', target: positionals[0], dryRun: Boolean(values['dry-run']) });
+      if (values.verify && !result.ok) process.exitCode = 1;
+    }
+    if (command === 'storage') {
+      const { archiveGenerated, cleanStorage, compactStorage, storageSummary } = await import('./storage.js');
+      const effective = { ...config, ...(values.scratch && { scratch: resolve(values.scratch) }), ...(values.cache && { cache: resolve(values.cache) }) };
+      const [sub, target] = positionals;
+      if (!sub) result = await storageSummary(db, file, effective);
+      else if (sub === 'clean') result = await cleanStorage(db, file, effective, { target, dryRun: !values.apply });
+      else if (sub === 'compact') result = await compactStorage(db, file, effective, { target, dryRun: !values.apply });
+      else if (sub === 'archive') {
+        result = await archiveGenerated(file, effective, {
+          target,
+          archiveDir: values.to,
+          olderThanDays: integer(values['older-than-days'], 0, 'older-than-days', 0, 10000),
+          dryRun: !values.apply,
+        });
       }
     }
     if (command === 'ingest') result = await ingest(db, resolve(positionals[0]), previews);

@@ -412,7 +412,7 @@ export type ModelFiles = {
 };
 export const loadModelFiles = () => api<ModelFiles>("/api/models");
 /** "move" takes a folder, and cancel also ends a "move". */
-export type ModelAction = "on" | "off" | "install" | "cancel" | "move";
+export type ModelAction = "on" | "off" | "install" | "uninstall" | "cancel" | "move";
 export const changeModel = (action: ModelAction, id: string) =>
   api<Pick<MeshSnapshot, "models">>("/api/models", { action, id });
 type DraftChanges = Partial<DraftSettings> & Partial<Pick<Draft, "prompt" | "style" | "size">>;
@@ -1197,3 +1197,120 @@ export const saveMotionSet = (set: MotionSet) =>
 
 export const setPick = (list: string, asset: Asset, picked: boolean) =>
   api<{ changed: boolean }>("/api/picks", { list, pack: asset.pack, path: asset.path, picked });
+
+export type StorageSummary = {
+  scannedAt: string;
+  drives: { path: string; freeBytes: number; totalBytes: number }[];
+  totalBytes: number;
+  safeReclaimableBytes: number;
+  optimizableBytes: number;
+  tiers: {
+    library: {
+      bytes: number;
+      catalog: { path: string; bytes: number; freelistBytes: number };
+      generated: { path: string; bytes: number; files: number };
+      masters: {
+        path: string;
+        bytes: number;
+        count: number;
+        uncompressedCount: number;
+        uncompressedBytes: number;
+        estimatedSavingsBytes: number;
+      };
+      drafts: {
+        path: string;
+        bytes: number;
+        totalCount: number;
+        savedCount: number;
+        savedBytes: number;
+        inProgressCount: number;
+      };
+      other: { bytes: number };
+    };
+    caches: {
+      bytes: number;
+      previews: {
+        path: string;
+        bytes: number;
+        files: number;
+        pngCount: number;
+        pngBytes: number;
+        estimatedPngSavingsBytes: number;
+        orphanCount: number;
+        orphanBytes: number;
+      };
+      fabPacks: { path: string | null; bytes: number; files: number };
+    };
+    models: {
+      bytes: number;
+      meshModels: { path: string | null; bytes: number; uvCacheBytes: number };
+      audioModels: {
+        path: string | null;
+        bytes: number;
+        unusedHfCount: number;
+        unusedHfBytes: number;
+      };
+    };
+    temp: {
+      bytes: number;
+      scratch: {
+        path: string | null;
+        bytes: number;
+        activeBytes: number;
+        leakCount: number;
+        leakBytes: number;
+      };
+      metahumanDdc: { path: string | null; bytes: number };
+      projectUndo: {
+        bytes: number;
+        projects: { project: string; path: string; bytes: number; files: number }[];
+      };
+    };
+  };
+};
+
+export type StorageCleanTarget =
+  | "scratch"
+  | "orphans"
+  | "ddc"
+  | "uv-cache"
+  | "unused-hf"
+  | "project-undo"
+  | "all";
+export type StorageCompactTarget = "masters" | "previews" | "db" | "all";
+export type BackupTier = "essential" | "with-masters" | "full-generated";
+
+export const loadStorage = (refresh = false) =>
+  api<StorageSummary>(refresh ? "/api/storage?refresh=1" : "/api/storage");
+export const cleanStorage = (target: StorageCleanTarget, dryRun = false) =>
+  api<{ dryRun: boolean; count?: number; freedBytes: number }>("/api/storage/clean", {
+    target,
+    dryRun,
+  });
+export const compactStorage = (target: StorageCompactTarget, dryRun = false) =>
+  api<{ dryRun: boolean; savedBytes?: number; freedBytes?: number }>("/api/storage/compact", {
+    target,
+    dryRun,
+  });
+export const backupStorage = (targetDir: string, tier: BackupTier = "with-masters") =>
+  api<{
+    target: string;
+    tier: BackupTier;
+    copiedFiles: number;
+    copiedBytes: number;
+    skippedFiles: number;
+    verified: boolean;
+  }>("/api/storage/backup", { targetDir, tier });
+export const archiveStorage = (
+  target: "saved-drafts" | "old-masters",
+  archiveDir: string,
+  dryRun = false,
+) =>
+  api<{
+    dryRun: boolean;
+    target: string;
+    archiveDir: string;
+    count: number;
+    bytes?: number;
+    freedBytes?: number;
+  }>("/api/storage/archive", { target, archiveDir, dryRun });
