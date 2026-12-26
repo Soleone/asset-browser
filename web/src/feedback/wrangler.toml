@@ -9,8 +9,6 @@ namespace_id = "1001"
 simple = { limit = 3, period = 60 }
 
 # Today's report counts, per address and in total.
-# Create once with `pnpm dlx wrangler kv namespace create COUNTS -c web/src/feedback/wrangler.toml`
-# and replace the id below before deploying.
 [[kv_namespaces]]
 binding = "COUNTS"
 id = "22155bee4636447e8b6059a415aa0ee0"
