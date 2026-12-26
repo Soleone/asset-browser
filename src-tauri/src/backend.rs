@@ -38,7 +38,8 @@ impl Backend {
         let logs = app.path().app_log_dir()?;
         fs::create_dir_all(&logs)?;
         let log = logs.join("backend.log");
-        let mut child = Command::new(backend.join("node.exe"))
+        let mut command = Command::new(backend.join("node.exe"));
+        command
             .args(["--no-warnings", "src/cli.js", "serve"])
             .current_dir(backend)
             .env("SUPPLYDROP_DESKTOP", "1")
@@ -46,8 +47,14 @@ impl Backend {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(File::create(&log)?)
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .spawn()?;
+            .creation_flags(0x08000000); // CREATE_NO_WINDOW
+        if let Ok(cache) = app.path().app_cache_dir() {
+            let compile_cache = cache.join("node-compile-cache");
+            if fs::create_dir_all(&compile_cache).is_ok() {
+                command.env("NODE_COMPILE_CACHE", compile_cache);
+            }
+        }
+        let mut child = command.spawn()?;
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         *self.0.lock().unwrap() = Some(child);
         let (send, receive) = mpsc::sync_channel(1);
