@@ -16,7 +16,7 @@ pnpm demo
 
 Open [127.0.0.1:4312](http://127.0.0.1:4312/). Search for `dragon` or `wooden`, hover a card to see it in 3D, and open one to turn it around, switch its animations or see how it was made. Open a clip from **Movement** to play it on any character. Press `T` to change themes.
 
-Everything in the demo was generated with Supplydrop. It runs the real interface with a fixed library, read from the published demo, instead of the local server. It needs no account, Unreal, Fab library or models. Generating, importing, projects, the agent and search by meaning are available only in the local app.
+Everything in the demo was generated with Supplydrop. It runs the real interface with a fixed library, read from the published demo, instead of the local server. It needs no account, Unreal, Fab library or models. **Generate** replays saved runs from a sentence to a finished mesh, and the sidebar browses an invented sample game. Making something new, importing, your own projects, the agent and search by meaning are available only in the local app.
 
 ## Windows desktop app
 
