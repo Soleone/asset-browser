@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { type Asset, type Draft, type GeneratedMesh, assetKey, createSkin } from "@/api";
@@ -11,12 +12,14 @@ export function Skins({
   skins,
   onOpen,
   onCreated,
+  className,
 }: {
   asset: Asset;
   /** Empty while the mesh has only one look. */
   skins: Asset[];
   onOpen: (asset: Asset) => void;
   onCreated: (draft: Draft) => void;
+  className?: string;
 }) {
   const [look, setLook] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -32,7 +35,7 @@ export function Skins({
     }
   };
   return (
-    <section className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
+    <section className={cn("flex min-w-0 flex-col gap-3 rounded-lg border p-3", className)}>
       <h3 className="text-xs font-medium text-muted-foreground">Skins</h3>
       {skins.length > 0 && (
         <ul className="grid grid-cols-3 gap-2">

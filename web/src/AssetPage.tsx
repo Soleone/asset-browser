@@ -21,7 +21,9 @@ import {
   createPart,
   deleteDraft,
   draftSteps,
+  generatedMesh,
   loadAsset,
+  loadLinks,
   metahumanPreviewUrl,
   pickTake,
   referenceUrl,
@@ -63,6 +65,7 @@ import { PictureInput } from "@/PictureInput";
 import { Segments } from "@/Segments";
 import { ReplayPanel } from "@/showcase/ReplayPanel";
 import { SizeField } from "@/SizeField";
+import { Skins } from "@/Skins";
 import { IconButton } from "@/Tip";
 
 const TakeView = lazy(() => import("@/viewers/TakeView"));
@@ -526,6 +529,14 @@ export function AssetPage({
               </div>
             )}
 
+            {step === "finish" && saved && (
+              <SavedSkins
+                key={saved.path}
+                {...saved}
+                onOpen={onOpen}
+                onCreated={(skin) => void refresh().then(() => onOther(skin.id))}
+              />
+            )}
             {step === "finish" && draft.pick.mesh && (
               <div className="flex flex-col gap-2 rounded-xl border bg-card p-4">
                 <Button
@@ -1189,6 +1200,38 @@ function MetahumanPreviewPanel({
         {current ? "Re-render in Unreal" : "Render in Unreal"}
       </Button>
     </fieldset>
+  );
+}
+
+/** The looks of a saved mesh, as its details in Browse show them. */
+function SavedSkins({
+  pack,
+  path,
+  onOpen,
+  onCreated,
+}: {
+  pack: string;
+  path: string;
+  onOpen: (asset: Asset) => void;
+  onCreated: (draft: Draft) => void;
+}) {
+  const [shown, setShown] = useState<{ asset: Asset; skins: Asset[] } | null>(null);
+  useEffect(() => {
+    let current = true;
+    void loadAsset(pack, path)
+      .then(async (asset) => {
+        const { skins } = await loadLinks(asset);
+        if (current) setShown({ asset, skins });
+      })
+      // The mesh may have been deleted from its pack since.
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [pack, path]);
+  if (!shown || !generatedMesh(shown.asset)?.master) return null;
+  return (
+    <Skins {...shown} onOpen={onOpen} onCreated={onCreated} className="rounded-xl bg-card p-4" />
   );
 }
 
