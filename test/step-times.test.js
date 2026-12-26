@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { generationQueue } from '../src/generation-queue.js';
+import { countProgress, packsLeft, stepLeft } from '../src/import-time.js';
 import { stepTimes } from '../src/step-times.js';
 
 const picture = number => ({ id: `image ${number}`, name: `Draw picture ${number}`, time: 'image flux3', model: 'flux3' });
@@ -86,4 +87,33 @@ test('generate.estimate: loading in the middle of a step is not part of its usua
     t.mock.timers.tick(5000);
   }, { needs: 'flux2' });
   assert.equal(stepTimes(db).usual('finish prop underside'), 15);
+});
+
+test('import.time-left: packs take their average, known after three, spread over the editors', () => {
+  const times = stepTimes(new DatabaseSync(':memory:'));
+  times.log('fab pack', 100);
+  times.log('fab pack', 100);
+  assert.equal(times.average('fab pack'), undefined);
+  times.log('fab pack', 1000);
+  assert.equal(times.average('fab pack'), 400);
+  const now = 10_000;
+  assert.equal(packsLeft({ waiting: 6, started: [now - 100, now - 900], editors: 2, usual: 400 }, now), 1350);
+  assert.equal(packsLeft({ waiting: 1, started: [], editors: 4, usual: 400 }, now), 400, 'one pack keeps only one editor busy');
+  assert.equal(packsLeft({ waiting: 0, started: [now - 900], editors: 2, usual: 400 }, now), null, 'the last one takes longer than usual');
+  assert.equal(packsLeft({ waiting: 6, started: [], editors: 2, usual: undefined }, now), null);
+});
+
+test('import.time-left: a step that counts goes by its own pace from where it began', () => {
+  const pack = {};
+  const update = (step, detail, now) => { countProgress(pack, step, detail, now); pack.step = step; };
+  update('assets', '100 of 500', 0);
+  assert.equal(stepLeft(pack, 0), undefined);
+  update('assets', '200 of 500', 50_000);
+  assert.equal(stepLeft(pack, 50_000), 150_000);
+  assert.equal(stepLeft(pack, 60_000), 140_000, 'it counts down between updates');
+  assert.equal(stepLeft(pack, 300_000), undefined);
+  update('converting media', '0 of 500 files', 300_000);
+  assert.equal(stepLeft(pack, 330_000), undefined);
+  update('writing catalog', '500 assets', 340_000);
+  assert.equal(stepLeft(pack, 340_000), undefined);
 });

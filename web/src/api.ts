@@ -1049,6 +1049,8 @@ type LivePack = {
   step: string;
   detail?: string;
   since?: number;
+  /** Milliseconds this step still needs at its own pace, once it has one. */
+  left?: number;
 };
 
 /** The run as values: what each editor and the catalog work on, and the steps after import. */
@@ -1056,7 +1058,7 @@ export type ImportLive = {
   imported: number;
   waiting: number;
   retries: number;
-  /** Time left for the waiting packs, once a few packs give a pace; failed ones go last and aren't counted. */
+  /** Milliseconds the editors still need, from what packs took before, also in earlier runs; failed ones go last and aren't counted. */
   eta: number | null;
   editors: (LivePack & { editor: number })[];
   catalog: LivePack[];

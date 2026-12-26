@@ -26,12 +26,10 @@ const LEFT: { phase: Shown; label: string }[] = [
 function PackBar({
   counts,
   total,
-  eta,
   onPick,
 }: {
   counts: Record<Shown, number>;
   total: number;
-  eta?: number;
   onPick: (phase: Shown) => void;
 }) {
   const starts = FILLS.map((_, i) => FILLS.slice(0, i).reduce((n, s) => n + counts[s.phase], 0));
@@ -63,7 +61,6 @@ function PackBar({
             className="tabular-nums hover:text-foreground"
           >
             {count(counts[segment.phase])} {segment.label}
-            {segment.phase === "waiting" && eta ? `, about ${elapsed(eta)}` : ""}
           </button>
         ))}
       </div>
@@ -197,10 +194,11 @@ export function ImportStatus({
               {count(counts.imported)} of {count(total)} packs imported
             </span>
             <span className="ml-auto text-muted-foreground">
+              {live?.eta ? `about ${elapsed(live.eta)} left, ` : ""}
               {Math.floor((100 * counts.imported) / total)}%
             </span>
           </div>
-          <PackBar counts={counts} total={total} eta={live?.eta ?? undefined} onPick={onPick} />
+          <PackBar counts={counts} total={total} onPick={onPick} />
         </div>
       )}
       {live && (

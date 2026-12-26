@@ -16,6 +16,8 @@ import { loadEmbedder } from './embeddings.js';
 import { UsageLimit, labelInput, labeler } from './labelers.js';
 import { nativePath, workerCommand } from './windows.js';
 import { discardRetainedPack } from './retained-packs.js';
+import { stepTimes } from './step-times.js';
+import { countProgress, packsLeft, stepLeft } from './import-time.js';
 
 const exec = promisify(execFile);
 const bundledWorker = fileURLToPath(new URL('../unreal/fab-windows.mjs', import.meta.url));
@@ -34,6 +36,8 @@ function channelMapLabel({ kind, source }) {
   if (compression === 'TC_MASKS') return { caption: 'A packed mask map, such as roughness, metallic and occlusion.', tags: ['mask map', 'packed channels'] };
   return { caption: 'A linear data map, such as roughness, height or opacity.', tags: ['data map'] };
 }
+// What an editor's time for one pack, from its start to the end of the export, is kept under.
+const packTime = 'fab pack';
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 
 // Fab says no size before a download, so the next one goes by what the pack's files took up in the last import.
@@ -450,7 +454,9 @@ export function editorLock(file, { skipBusy = false } = {}) {
 
 const minutes = ms => `${Math.floor(ms / 60_000)}m${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}s`;
 function updatePack(pack, step, detail) {
-  if (pack.step !== step) pack.phaseStarted = Date.now();
+  const now = Date.now();
+  countProgress(pack, step, detail, now);
+  if (pack.step !== step) pack.phaseStarted = now;
   Object.assign(pack, { step, detail });
 }
 const packLine = (pack, now) => `${pack.title}: ${pack.step}${pack.detail ? `, ${pack.detail}` : ''} (${minutes(now - pack.phaseStarted)} in this phase)`;
@@ -478,7 +484,7 @@ const log = message => {
   if (logFile) appendFileSync(logFile, `${new Date().toISOString().slice(0, 10)} ${line}\n`);
   logListener?.(line);
 };
-const duration = ms => ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3600_000).toFixed(1)} hours`;
+const duration = ms => ms < 90 * 60_000 ? `${Math.ceil(ms / 60_000)} minutes` : `${(ms / 3600_000).toFixed(1)} hours`;
 const clock = time => new Date(time).toTimeString().slice(0, 5);
 
 const errorRetryMs = Number(process.env.SUPPLYDROP_ERROR_RETRY_MS || 600_000);
@@ -569,8 +575,10 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     const inRun = `${queued} AND (?1 IS NULL OR id IN (SELECT value FROM json_each(?1)))`;
     // Read anew each time, since the page can add a pack to the run.
     const chosen = () => only ? JSON.stringify([...only]) : null;
-    const leftInRun = db.prepare(`SELECT count(*) AS n, count(*) FILTER (WHERE error IS NULL) AS fresh FROM fab_queue WHERE ${inRun}`);
-    const left = () => leftInRun.get(chosen());
+    const leftInRun = db.prepare(`SELECT count(*) AS n, count(*) FILTER (WHERE error IS NULL) AS fresh,
+      count(*) FILTER (WHERE error IS NULL AND id NOT IN (SELECT value FROM json_each(?2))) AS unstarted FROM fab_queue WHERE ${inRun}`);
+    const left = () => leftInRun.get(chosen(), JSON.stringify([...busy]));
+    const times = stepTimes(db);
     // Idle lanes and editors wait for news instead of querying the catalog in a loop, which on /mnt/d starved the import:
     // a pack imported, a batch done or handed back, staging over. The timeout is a safety net.
     let wake = Promise.withResolvers();
@@ -597,14 +605,19 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
         : `${state.busy} ${state.busy === 1 ? 'batch' : 'batches'} running${state.retrying ? `, ${state.retrying} waiting to retry` : ''}`;
     };
     // Failed packs go last and often fail again, so the time left counts only the packs that haven't failed.
-    const eta = (now, fresh) => fab === 'running' && stagedInRun >= 3 && fresh ? (now - runStarted) / stagedInRun * fresh : null;
+    const eta = (now, waiting) => {
+      if (fab !== 'running') return null;
+      const usual = times.average(packTime);
+      return packsLeft({ waiting, started: [...slots.values()].filter(({ id }) => id).map(({ started }) => started),
+        editors, usual: usual && usual * 1000 }, now);
+    };
     const status = () => {
       const now = Date.now();
       const lines = [];
       if (options) {
-        const { n, fresh } = left();
-        const time = eta(now, fresh);
-        lines.push(`Fab: ${stagedInRun} imported this run, ${fresh} waiting and ${n - fresh} to retry${time ? `, about ${duration(time)} for the waiting ones` : ''}`);
+        const { n, fresh, unstarted } = left();
+        const time = eta(now, unstarted);
+        lines.push(`Fab: ${stagedInRun} imported this run, ${fresh} waiting and ${n - fresh} to retry${time ? `, about ${duration(time)} left` : ''}`);
         if (fab === 'failed') lines.push('Fab downloads stopped: each editor hit three failures.');
         if (fab === 'partial') lines.push('Fab staging ended with packs left out or waiting to retry.');
         for (const [editor, pack] of slots) lines.push(`  Editor ${editor}: ${pack.title ? packLine(pack, now) : pack.step}`);
@@ -630,9 +643,9 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
     // The same status for the page, as values.
     const live = () => {
       const now = Date.now();
-      const phase = ({ id, title, step, detail, phaseStarted }) => ({ id, title, step, detail, since: phaseStarted });
-      const { n, fresh } = options ? left() : { n: 0, fresh: 0 };
-      return { imported: stagedInRun, waiting: fresh, retries: n - fresh, eta: eta(now, fresh),
+      const phase = pack => ({ id: pack.id, title: pack.title, step: pack.step, detail: pack.detail, since: pack.phaseStarted, left: stepLeft(pack, now) });
+      const { n, fresh, unstarted } = options ? left() : { n: 0, fresh: 0, unstarted: 0 };
+      return { imported: stagedInRun, waiting: fresh, retries: n - fresh, eta: eta(now, unstarted),
         editors: [...slots].map(([editor, pack]) => ({ editor, ...phase(pack) })), catalog: [...importing].map(phase),
         labeled: labeledInRun, perMinute: Math.round(labeledInRun / Math.max(1, (now - runStarted) / 60_000)), labelsWaiting,
         rendered: rendered.rendered, renderFailed: rendered.failed, embedded, embedding: Boolean(embedding),
@@ -730,6 +743,8 @@ export async function runQueue(db, file, { visions, limits = {}, usage, stageWor
             continue;
           }
           failedInARow = 0;
+          // One that went on from an earlier try says nothing about a whole pack.
+          if (!row.workspace) times.log(packTime, (Date.now() - started) / 1000);
           imports.push(importOne(row, workspace, { ...pack, step: 'importing' }));
         }
         slots.set(editor, { step: 'stopped after three failures in a row' });

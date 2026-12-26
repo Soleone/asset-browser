@@ -12,6 +12,7 @@ import {
   reasonOf,
 } from "@/PackCard";
 import { ReorderHandle } from "@/ReorderHandle";
+import { roughly } from "@/job-time";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -170,6 +171,7 @@ export function ImportQueue({
                     live.who,
                     live.step,
                     live.detail || (live.since && elapsed(now - live.since)),
+                    live.left && `about ${roughly(live.left / 1000)} left`,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
