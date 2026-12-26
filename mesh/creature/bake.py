@@ -87,11 +87,23 @@ for clip, facts in report.items():
     track.strips.new(clip, 0, act)
     rig.animation_data.action = None
     track.mute = True
-    facts['metres_per_second'] = round(facts['metres_per_second'] * size, 3)
 tracks = rig.animation_data.nla_tracks
-for clip in report:
+for clip, facts in report.items():
     tracks[clip].mute = False
     want = np.load(folder / f'{clip}.npz')['P'] * size
+    facts['working'] = {k: facts[k] for k in ('metres_per_second', 'lowest_mm', 'slip_mm')}
+    facts['metres_per_second'] = round(facts['metres_per_second'] * size, 3)
+    # Measure every final pose before rounding, including any grafted skin.
+    facts['lowest_mm'] = round(float(want[..., 2].min()) * 1000, 1)
+    facts['slip_mm'] = round(facts['slip_mm'] * size, 2)
+    # plant.slide measures per-frame stance travel error. Leg solvers report
+    # distance to the requested foot target. Slithering measures lateral travel.
+    if 'crouch' in facts:
+        facts['slip_kind'] = 'stance_drift'
+    elif 'Slither' in report:
+        facts['slip_kind'] = 'lateral_drift' if clip in ('Slither', 'Dash') else None
+    else:
+        facts['slip_kind'] = 'target_miss'
     for f in (0, len(want) // 2):
         S.frame_set(f)
         e = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
