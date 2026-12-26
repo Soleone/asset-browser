@@ -408,6 +408,8 @@ export type GenerationModel = {
   url?: string;
   /** The Hugging Face page where a license has to be accepted before it downloads. */
   gated?: string;
+  /** Name of the gated dependency when the license is for a different repo than the model itself. */
+  gatedName?: string;
   /** What an installation in progress is doing, and why the last one failed. */
   progress?: string;
   error?: string;

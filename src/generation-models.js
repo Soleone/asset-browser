@@ -22,7 +22,7 @@ export const meshModels = {
     note: 'Follows the image more closely. Better on flat and intricate shapes, worse on open frames.' },
 };
 const motionModels = {
-  kimodo: { label: 'Kimodo', folder: 'kimodo', gigabytes: 22, native: true, license: 'NVIDIA Open Model License', url: 'https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2', gated: 'https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct', note: 'Makes people move, from a description.' },
+  kimodo: { label: 'Kimodo', folder: 'kimodo', gigabytes: 22, native: true, license: 'NVIDIA Open Model License', url: 'https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2', gated: 'https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct', gatedName: 'Meta Llama 3', note: 'Makes people move, from a description.' },
 };
 // Elsewhere sounds have their own folder and Python, see audio/README.md.
 const soundModels = {

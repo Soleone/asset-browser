@@ -239,7 +239,7 @@ export function HuggingFace({
   return (
     <SettingRow title="Hugging Face account" status={signedIn ? "ready" : "todo"}>
       <div className="flex flex-col gap-2">
-        {licenses.map(({ id, label, gated }) => (
+        {licenses.map(({ id, label, gated, gatedName }) => (
           <p key={id}>
             <a
               href={gated}
@@ -247,9 +247,9 @@ export function HuggingFace({
               rel="noreferrer"
               className="underline underline-offset-4"
             >
-              Accept the license for {label}
-            </a>{" "}
-            before downloading it.
+              {gatedName ? `Accept the ${gatedName} license` : `Accept the license for ${label}`}
+            </a>
+            {gatedName ? ` (used by ${label})` : ""} before downloading it.
           </p>
         ))}
         {signedIn ? (

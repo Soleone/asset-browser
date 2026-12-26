@@ -220,9 +220,10 @@ function ModelRow({
               rel="noreferrer"
               className="underline underline-offset-4 hover:text-foreground"
             >
-              Accept the license
+              {model.gatedName ? `Accept the ${model.gatedName} license` : "Accept the license"}
             </a>{" "}
-            first, and sign in to Hugging Face under Settings, Generation.
+            first{model.gatedName ? ` (used by ${model.label})` : ""}, and sign in to Hugging Face
+            under Settings, Generation.
           </p>
         )}
         {model.progress && <Working>{model.progress}</Working>}
